@@ -129,6 +129,33 @@ class ChunkKind(enum.Enum):
     RAW = 'raw'
 
 
+def _owning_array(frame):
+    """The array that owns ``frame``'s memory (itself, or the end of its
+    ``base`` chain); None when ``frame`` is not an array."""
+    if not isinstance(frame, np.ndarray):
+        return None
+    owner = frame
+    while isinstance(owner.base, np.ndarray):
+        owner = owner.base
+    return owner
+
+
+def _frame_of_its_own(frame) -> np.ndarray:
+    """``frame`` as an array that keeps no larger block alive.
+
+    A camera driver hands a drain over as one block (the real Hamamatsu
+    driver stacks every frame since the last drain, gigabytes after a
+    backlog), and one frame of it is a view: latching that view kept the
+    whole block alive until the next drain, long after its frames were
+    written. A frame that is a view of something larger is copied; one that
+    owns its memory, or fills its block, is kept as it is.
+    """
+    frame = np.asarray(frame)
+    owner = _owning_array(frame)
+    if owner is not None and owner is not frame and owner.nbytes > frame.nbytes:
+        return frame.copy()
+    return frame
+
 @dataclass
 class ChunkPayload:
     """One destructive drain's worth of frames, in every form wanted.
@@ -840,6 +867,31 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
     def _markLatchConsumed(self) -> None:
         self.__dict__['_chunkLatchConsumed'] = True
 
+    def memoryHeld(self) -> Dict[str, int]:
+        """Bytes this detector's manager holds now, by what holds them.
+
+        ``consumer queues``: frames waiting for the registered chunk consumers
+        (a recording, BeadRec, ...). ``latest frame``: the memory the latched
+        display and raw frames keep alive, which is the whole block a frame
+        is a view of. A manager whose driver keeps buffers of its own adds
+        them under a name of its own. For the memory line a recording logs when
+        it ends; reading it touches no hardware.
+        """
+        held = {}
+        try:
+            with self._chunkConsumersLock:
+                held['consumer queues'] = int(sum(self._chunkConsumerBytes().values()))
+        except Exception:
+            pass
+        blocks = {}
+        for frame in (self.__dict__.get('_DetectorManager__image'),
+                      self.__dict__.get('_latestRawImage')):
+            owner = _owning_array(frame)
+            if owner is not None:
+                blocks[id(owner)] = int(owner.nbytes)
+        held['latest frame'] = int(sum(blocks.values()))
+        return held
+
     @staticmethod
     def _frameBytes(frame) -> int:
         """What one queued frame costs, pixels plus its own object overhead."""
@@ -879,13 +931,13 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
         display = payload.of(ChunkKind.DISPLAY)
         if display is not None and len(display) > 0:
             self.__image = with_frame_geometry(
-                np.asarray(display[-1]), payload.display_geometry
+                _frame_of_its_own(display[-1]), payload.display_geometry
             )
             # A frame nobody on the display path has taken yet.
             self.__dict__['_chunkLatchConsumed'] = False
         raw = payload.of(ChunkKind.RAW)
         if raw is not None and len(raw) > 0:
-            self._latestRawImage = np.asarray(raw[-1])
+            self._latestRawImage = _frame_of_its_own(raw[-1])
 
         kinds = self._chunkKinds() or {}
         for key, consumerQueue in self._chunkConsumers.items():
