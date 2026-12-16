@@ -480,6 +480,7 @@ def test_a_failing_in_memory_import_falls_back_to_the_file_route(qapp, tmp_path,
     assert session.is_open and len(dock.file_calls) == 1 and len(session.files) == 2
     assert [d.name for d in dock.localization_datasets] == ["Cell 1.hdf5"]
     assert "temporary Picasso file" in app.view.messages[-1]
+    assert any("in-memory import failed" in record.getMessage() for record in caplog.records)
 
 
 # -- one path for the menu, the button and old setup files --------------------------------------------
@@ -520,6 +521,8 @@ def test_a_setup_file_with_an_old_napari_storm_id_gets_the_working_entry_and_a_l
     with caplog.at_level(logging.INFO):
         app = _app(tmp_path, FileOnlyDock, result=result, config={"napariEndpoints": [entry]})
 
+    notes = [r.getMessage() for r in caplog.records if "napari endpoints:" in r.getMessage()]
+    assert len(notes) == 1 and entry["id"] in notes[0]
     offered = [e for e, _ok, _why in app.controller.offeredEndpoints(result)]
     assert [e.id for e in offered] == [NAPARI_STORM_ENDPOINT_ID]
     assert handoff.handles(offered[0])

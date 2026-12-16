@@ -100,6 +100,8 @@ The three lanes
    The result is exported to a temporary file in the format the adapter
    names, then opened *in ImProcess's viewer* with ``viewer.open(path,
    plugin=<reader>)``. Export runs off the GUI thread; opening runs on it.
+   ``napari-storm`` is the exception: its file is handed to its dock
+   directly, which lists it as a dataset (worked example 2).
 
 ``detached``
    Same export, opened in a separate napari window. For plugins that insist
@@ -260,9 +262,10 @@ checks each entry the way ImProcess reads it.
            },
            {
                "id": "napari-storm:reader",
-               "label": "napari-storm (open exported Picasso file)",
+               "label": "Open in napari-storm",
                "lane": "reader",
                "plugin": "napari-storm",
+               "widget": "Napari STORM",
                "reader": "napari-storm",
                "export": "picasso-hdf5",
                "kinds": ["localization"]
@@ -270,10 +273,17 @@ checks each entry the way ImProcess reads it.
        ]
    }
 
+The second entry is the built-in napari-storm adapter written out; it is
+there without being listed, and listing it only changes its label.
+
 Fields:
 
 ``id``, ``label``
-   Menu identity. A config entry with a built-in id replaces the built-in.
+   Menu identity. A config entry with a built-in id replaces the built-in
+   (a line in the log says so). An id that no longer exists is not an error:
+   ``napari-storm:dock`` is read as the built-in ``napari-storm:reader``,
+   and so is any ``dock`` entry for ``napari-storm`` (see worked example 2),
+   again with a line in the log.
 ``lane``
    ``dock``, ``reader`` or ``detached``.
 ``plugin``
@@ -327,12 +337,63 @@ unverified.
 Worked example 2: a file-based plugin (``napari-storm``)
 ----------------------------------------------------------
 
-``napari-storm`` renders SMLM data. It contributes both a dock widget and a
-reader, and the built-in adapters use both: the dock endpoint sends a
-localization result as a Points layer; the reader endpoint exports a
-Picasso-style HDF5 (with its YAML info sidecar) to a temporary directory
-and opens it with napari-storm's reader in ImProcess's viewer. The session
-keeps the files until its layers are gone.
+``napari-storm`` renders SMLM data in a dock of its own, with filters,
+channels, scenes and image export. That dock keeps its **own dataset list**
+and does not read the viewer's layers, so a Points layer beside it shows
+nothing in it. There is therefore one built-in adapter,
+**Open in napari-storm** (``napari-storm:reader``), and it loads the
+localization result into the dock as a dataset. It is offered in **Send
+current result to** and as the **Open in napari-storm** button of the SMLM
+render panel (:ref:`improcess-napari-storm`); both do the same thing.
+
+What happens:
+
+1. napari-storm's dock is opened in ImProcess's viewer, or brought forward
+   when it is already open.
+2. The result is exported to a temporary directory as a Picasso HDF5
+   (``locs``: ``frame``, ``x``/``y`` in camera pixels, ``z`` in nanometres
+   for 3D data, ``photons``, ``sx``/``sy``, ``lpx``/``lpy``/``lpz``) with its
+   YAML info file (``Width``, ``Height``, ``Frames``, ``Pixelsize``). The
+   YAML is always written, with or without PyYAML, and carries the pixel
+   size, so napari-storm asks nothing. ``Width`` and ``Height`` are the
+   camera frame when the result knows it and otherwise the smallest frame
+   that holds every localization.
+3. The dock's own importer reads the file and lists the dataset, named after
+   the result (``<result name>.hdf5``; characters a file name cannot hold
+   become ``_``). A dataset already in the dock stays: the new one is added
+   beside it. napari-storm cannot show 2D and 3D data together; when the
+   dock holds only datasets ImProcess put there they are closed to make
+   room, and when it holds data you loaded in napari-storm yourself the
+   send is refused with that reason.
+
+The endpoint session owns the dataset and the files, not the dock. Closing
+the session (**Endpoint sessions**, or leaving ImProcess) unloads the
+dataset from napari-storm and deletes the temporary files; unloading the
+dataset inside napari-storm closes the session. The files stay until then
+because napari-storm reads them again when a saved scene is reopened. A
+napari-storm too old to unload a single dataset keeps it, and the status
+bar says so. Sending a result that is already open brings the dock forward
+instead of loading it twice; the dataset is a copy taken at the time of the
+send, so close the session and send again after changing the result.
+
+With ``napariStormViewer`` on, ImProcess already draws the selected
+localization result as a point cloud on the same canvas. While a session
+has the result open in napari-storm's dock that embedded cloud is hidden,
+so the molecules are not drawn twice, and it comes back when the session
+closes.
+
+**In memory, when napari-storm can.** The file is the route napari-storm
+3.1 to 3.3 offer. If the installed napari-storm's dock has an
+``add_localizations`` method, ImProcess calls that instead with the
+nanometre columns (``name``, ``x_nm``, ``y_nm``, ``z_nm``, ``frame``,
+``photons``, ``lp_x_nm``, ``lp_y_nm``, ``lp_z_nm``, ``pixelsize_nm``,
+``merge``; a column the result does not have is left out) and writes no
+file; if the call fails, the file route is used. The status bar says which
+route was taken.
+
+A setup file written for an earlier version may name ``napari-storm:dock``
+(the Points layer beside an empty dock) or define a ``dock`` entry for
+``napari-storm``. Both are read as **Open in napari-storm**.
 
 Adding an adapter for another plugin (recipe)
 ---------------------------------------------
@@ -365,6 +426,32 @@ to a coding agent.
 7. **Run the native smoke test once** on a workstation
    (``IMSWITCH_NATIVE_GUI_TESTS=1``) to see the dock in the embedded window.
 8. **Document** the adapter in this page's list.
+
+Built-in adapters
+-----------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 14 18 38
+
+   * - id
+     - Lane
+     - Result kinds
+     - What it does
+   * - ``napari-storm:reader``
+     - ``reader``
+     - localization
+     - **Open in napari-storm**: loads the result into napari-storm's dock
+       as a dataset (worked example 2).
+   * - ``napari-skimage:gaussian``, ``napari-skimage:threshold``,
+       ``napari-skimage:label``
+     - ``dock``
+     - image
+     - Gaussian filter, Automated Threshold, Label connected components
+       (worked example 1).
+
+``napari-storm:dock`` was removed in 0.4.1; a setup that names it gets
+``napari-storm:reader``.
 
 Troubleshooting
 ===============
@@ -403,7 +490,11 @@ Endpoint code is tested at three levels, and the names mean what they say:
   2D/3D/anisotropic/assumed-z localization transforms and the translated
   preview), endpoint discovery and gating, import rules, sessions.
 * **Stubbed controller tests** (offscreen Qt, stub viewer): the viewer calls
-  made by each lane, ownership, cleanup on every exit path, the menu.
+  made by each lane, ownership, cleanup on every exit path, the menu. For
+  napari-storm, stub docks with and without the in-memory import.
+* **Real-package tests** (skipped without napari-storm): the exported file
+  read back by napari-storm's own importer, and a real dock in an offscreen
+  viewer in a child process.
 * **Native smoke test** (``IMSWITCH_NATIVE_GUI_TESTS=1``): the only test that
   builds the embedded viewer and observes a plugin dock inside it. It is
   skipped everywhere else because the offscreen Qt platform has no OpenGL.

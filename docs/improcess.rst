@@ -3069,8 +3069,9 @@ Render controls
 Set ``"smlmRenderPanel": true`` in the ``processing`` block to show a panel
 driving the point-cloud renderer for the selected localization result.  It is
 only useful together with ``napariStormViewer``: where no point cloud is drawn
-(the flag is off, or napari-storm is not installed) the panel is disabled and
-says which.  There is no *Apply* button; every change is drawn at once.
+(the flag is off, or napari-storm is not installed) the controls are disabled
+and the panel says which.  There is no *Apply* button; every change is drawn
+at once.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
@@ -3086,6 +3087,28 @@ says which.  There is no *Apply* button; every change is drawn at once.
 
 Until a control is touched the renderer decides from the data, so an untouched
 panel never overrides what a result would draw on its own.
+
+Open in napari-storm
+--------------------
+
+The embedded point cloud uses napari-storm's renderer only.  napari-storm's
+own dock (filters, channels, colour coding, scenes, image export) is a
+separate thing with its own dataset list, and the **Open in napari-storm**
+button at the top of the render panel loads the selected localization result
+into it; **Plugins → napari plugins → Send current result to → Open in
+napari-storm** does the same.  The dock opens in ImProcess's viewer and
+lists the result as a dataset named after it, with the pixel size, z,
+localization precision and frame numbers of the table, and without asking for
+anything.
+
+The button works with ``napariStormViewer`` off as well: it needs
+napari-storm, not the embedded point cloud.  Without napari-storm it is
+disabled and its tooltip gives the install line.  While the result is open in
+the dock its embedded point cloud is hidden, so the same molecules are not
+drawn twice; closing the endpoint session (**Plugins → napari plugins →
+Endpoint sessions**) or unloading the dataset in napari-storm gives it back.
+How the data gets there, and what a session owns, is described in
+:doc:`improcess-napari-plugins` (worked example 2).
 
 Directory watcher
 =================
