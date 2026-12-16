@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 from qtpy import QtCore
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.controller.basecontrollers import (
     WidgetController,
@@ -1374,7 +1375,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             self.saveScanParamsToFile(fileName)
         except (OSError, TypeError, ValueError) as e:
             self._logger.error(f'Scan parameters not saved: {e}')
-            guitools.showWarning(self._widget, 'Scan not saved', str(e))
+            guitools.showWarning(self._widget, 'Scan not saved', describeError(e, 'Scan not saved'))
 
     def loadScan(self):
         """ Load scan parameters template. """
@@ -1390,7 +1391,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             self.loadScanParamsFromFile(fileName)
         except (OSError, ValueError) as e:
             self._logger.error(f'Scan parameters not loaded: {e}')
-            guitools.showWarning(self._widget, 'Scan not loaded', str(e))
+            guitools.showWarning(self._widget, 'Scan not loaded', describeError(e, 'Scan not loaded'))
 
     def finishScanRunAfterCurrent(self, untickRepeat=True):
         """Gracefully make the current scan part the final part of its run.

@@ -5,6 +5,7 @@ import traceback
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.model import dirtools
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.workflows.smart_mode_workflow import (
@@ -379,7 +380,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Could not save manager draft for %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Save preset changes', str(exc))
+            self._widget.showError('Save preset changes', describeError(exc, 'Save preset changes'))
             return
         self._clearActiveMode(modeName)
         if newName != modeName:
@@ -399,7 +400,7 @@ class SetupModesController(ImConWidgetController):
         try:
             choices = self._setupModeController.getSetupModeGroupCaptureChoices(groupId)
         except Exception as exc:
-            self._widget.showError('Edit preset controls', str(exc))
+            self._widget.showError('Edit preset controls', describeError(exc, 'Edit preset controls'))
             return
         allNames = list(dict.fromkeys(list(choices) + list(state)))
         owned = self._setupModeController.getSetupModeGroupOwnership(groupId)
@@ -428,7 +429,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to edit preset controls for %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Edit preset controls', str(exc))
+            self._widget.showError('Edit preset controls', describeError(exc, 'Edit preset controls'))
             return
         self.refreshModes(self._widget.getSelectedModeName())
         self._refreshModeManager(modeName)
@@ -484,7 +485,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to prepare preset creation')
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Setup modes', str(exc))
+            self._widget.showError('Setup modes', describeError(exc, 'Setup modes'))
             return
 
         selectedName = None if creation else self._widget.getSelectedModeName()
@@ -534,7 +535,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to save setup mode %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Save setup mode', str(exc))
+            self._widget.showError('Save setup mode', describeError(exc, 'Save setup mode'))
             return
         self._setActiveMode(modeName, saved.get('mode'))
         self.refreshModes(modeName)

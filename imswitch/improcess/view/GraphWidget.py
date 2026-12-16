@@ -6,6 +6,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.improcess.model import PlotPayload, PlotSeries
 from imswitch.improcess.model.plotting import (
     build_graph_delta_x_record,
@@ -471,7 +472,7 @@ class GraphWidget(QtWidgets.QWidget):
         try:
             self.exportImage(path)
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Export graph image", f"Could not write {path}:\n{exc}")
+            QtWidgets.QMessageBox.warning(self, "Export graph image", f"Could not write {path}:\n{describeError(exc)}")
 
     def _currentPayload(self) -> PlotPayload | None:
         payloads = self._allPayloads()
