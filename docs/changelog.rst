@@ -8,7 +8,7 @@ Unreleased
 **Changes**
 
 - **The mock camera of a snap no longer shows the frame of the snap before.** With the live view off, a snap taken after another one returned the earlier frame whatever the lasers and the stage had done since (found by starting every mock setup for real). A restarted acquisition now takes a new frame. Simulated only.
-- **Example setups: the widefield example uses a stage that connects, and four camera scan setups open on a scan that runs.** ``example_mock.json`` used a Marzhauser stage that never connects in the mock (it started *did not start as configured*): it uses the Kinesis mock stage. ``hamamatsu_mock_scan_setup``, ``mixed_hamamatsu_apd_mock_scan_setup``, ``mock_scan_setup`` and ``mock_scan_monalisa_live`` opened on a scan that was refused as 20 minutes long (or ran ungated); they open on a one-minute scan now. Simulated only.
+- **Example setups: the widefield example uses a stage that connects, and four camera scan setups open on a scan that runs.** ``example_mock.json`` used a Marzhauser stage that never connects in the mock (it started *did not start as configured*): it uses the Kinesis mock stage. ``hamamatsu_mock_scan_setup``, ``mixed_hamamatsu_apd_mock_scan_setup``, ``mock_scan_setup`` and ``mock_scan_monalisa_live`` opened on a scan that was refused as 20 minutes long (or ran ungated); they open on a one-minute scan now. Simulated only. ``widefield_mock_setup.json`` ticks Flip X and Flip Y for tiling: its virtual stage moves the specimen under the camera, and without them the mosaic of the demo came out in pieces.
 
 **Developer / Internal**
 

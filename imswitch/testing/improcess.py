@@ -60,6 +60,20 @@ class ImProcess:
         """Id of the reconstructor that would run now."""
         return self._gui(lambda: self._private.activeReconstructor().id)
 
+    def loadReconstructor(self, pluginId):
+        """Tools > Load reconstructor > ``pluginId``: bring a known reconstructor
+        into the picker for the session (the picker only offers the setup's)."""
+        def load():
+            if pluginId in [self._private.picker().itemData(i)
+                            for i in range(self._private.picker().count())]:
+                return
+            self._view.sigLoadReconstructorRequested.emit(pluginId)
+            offered = [self._private.picker().itemData(i)
+                       for i in range(self._private.picker().count())]
+            if pluginId not in offered:
+                raise AssertionError(f'Load reconstructor {pluginId!r}: the picker now offers {offered}')
+        self._gui(load)
+
     def selectReconstructor(self, pluginId):
         """Pick a reconstructor in the Parameters dock's picker."""
         def pick():
