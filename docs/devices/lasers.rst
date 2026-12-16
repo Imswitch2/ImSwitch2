@@ -983,13 +983,7 @@ backend instead.
 
 **managerProperties**
 
-.. list-table::
-   :widths: 25 12 63
-   :header-rows: 1
-
-   * - Field
-     - Type
-     - Meaning
+None.  Whether it is simulated is the device's ``simulate`` setting.
 
 The class docstring lists ``digitalChannel`` / ``analogChannel`` but the
 implementation reads them from ``laserInfo.digitalLine`` /
