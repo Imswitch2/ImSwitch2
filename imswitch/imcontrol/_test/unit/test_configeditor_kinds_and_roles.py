@@ -164,7 +164,10 @@ class TestTopLevelFields:
         assert fields["resetOnClose"].default is False
         assert fields["analogChannel"].type == "text" and fields["analogChannel"].nullable
         assert fields["physicalActuator"].type == "text" and fields["physicalActuator"].default is None, "the dataclass default"
-        assert all(f.location == "top" and f.group == "Device" for f in fields.values())
+        assert all(f.location == "top" for f in fields.values())
+        # Device unless the kind names another tab (kinds.FIELD_GROUPS: simulate is Basic).
+        assert all(f.group == "Device" for k, f in fields.items() if k != "simulate")
+        assert fields["simulate"].group == "Basic" and fields["simulate"].type == "select"
         assert fields["forScanning"].tooltip == "Whether the positioner is used for scanning."
 
     def test_a_template_top_field_is_refined_by_the_kind(self):

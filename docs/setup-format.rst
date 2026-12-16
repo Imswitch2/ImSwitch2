@@ -23,6 +23,23 @@ entry is made in a script or a test with the old names.
 A file written by a newer ImSwitch2 (a higher ``setupFormat``) is read as it
 is, with a warning; settings this version does not know are ignored.
 
+In the Config Studio
+--------------------
+
+A format 1 file that uses any of the old names opens converted, with a bar
+above the devices that says how many settings were renamed or moved (the
+list is in its tooltip). The file is unchanged until you save. Saving it
+asks once, then keeps the original beside it as ``<name>.v1.json`` (an
+existing backup is never overwritten) and writes format 2. **Save As** to
+another name leaves the original as it is and does not ask. A format 1 file
+with nothing to rename is left as it is: it reads the same in both
+versions. A new file starts in format 2.
+
+Every device whose manager reads it shows **Simulate** on its *Basic* tab:
+*default (...)*, which names that manager's own default, ``off``,
+``onFailure`` or ``always``. Devices whose manager has no simulation do not
+offer it.
+
 What changed in format 2
 ========================
 
