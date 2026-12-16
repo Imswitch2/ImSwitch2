@@ -159,7 +159,7 @@ selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
+toolbar carries quick load, virtual load, *Save result…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
@@ -362,8 +362,8 @@ pane.
 
 The **Shortcuts** menu lists the current key bindings and opens the editor
 (*Configure shortcuts…*).  The defaults follow Fiji: ``Ctrl+O`` quick load,
-``Ctrl+Shift+O`` virtual load, ``Ctrl+S`` save reconstruction,
-``Ctrl+Shift+S`` save all reconstructions, ``Ctrl+Shift+C``
+``Ctrl+Shift+O`` virtual load, ``Ctrl+S`` save result,
+``Ctrl+Shift+S`` save all results, ``Ctrl+Shift+C``
 brightness/contrast, ``Ctrl+Shift+Z`` channels, ``Ctrl+Shift+D`` duplicate,
 ``Ctrl+Shift+X`` crop/substack, ``Ctrl+H`` graph, ``Ctrl+K`` profile,
 ``Ctrl+T`` ROI manager and ``Ctrl+M`` ROI stats; the ROI manager adds its
@@ -411,14 +411,31 @@ confirmation still guards against flooding napari with layers.
 Saving results
 ==============
 
-*File → Save reconstruction…* (``Ctrl+S``) saves the active result.  The file
-suffix picks the format, and the dialog offers OME-TIFF (``.ome.tif``) first,
-then HDF5 (``.h5``) and OME-Zarr (``.ome.zarr``); pixel size, axis labels and
-units are written with the pixels.  *Save all reconstructions…* writes every
-result in the list into one chosen folder as ``<name>.reconstruction.tiff``,
-numbering a name that already exists.  *Save coefficients of
-reconstruction…* and *Save all coefficients…* apply to MoNaLISA results
-only.
+*File → Save result…* (``Ctrl+S``) saves the active result; right-clicking an
+entry of the result list and choosing *Save result…* saves that entry.  The
+dialog offers the formats of that result and no others, the usual one first:
+
+* an image offers OME-TIFF (``.ome.tif``), then HDF5 (``.h5``) and OME-Zarr
+  (``.ome.zarr``); pixel size, axis labels and units are written with the
+  pixels;
+* a localization table offers Picasso HDF5, CSV, ThunderSTORM CSV and
+  ImSwitch2 HDF5 (see :ref:`improcess-saving-localizations`);
+* other tables, points and masks offer what their kind can be written as
+  (CSV, HDF5, JSON, TIFF).
+
+**The entry selected in the dialog decides the format**, not the suffix of the
+name typed: two entries can share a suffix.  A name typed without a fitting
+suffix gets the entry's suffix appended.  When the save succeeds the status bar
+names every file written; when it fails a message says why, and nothing is
+left half-written.
+
+*Save all results…* writes every result in the list into one chosen folder,
+each in the first format of its kind, as ``<name>.reconstruction<suffix>``
+(``.ome.tif`` for an image, ``.hdf5`` for a localization table), numbering a
+name that already exists.  A result that cannot be saved does not stop the
+others: the status bar says how many were saved and a message names the ones
+that failed.  *Save coefficients of reconstruction…* and *Save all
+coefficients…* apply to MoNaLISA results only.
 
 **Preferences → Default folders…** chooses where the dialogs start.
 *Open data from* sets the folder for *Quick load*, *Virtual load* and
@@ -884,6 +901,7 @@ smlm-render             Processor      Render a localization table into a super-
 smlm-filter             Processor      Keep or drop the localizations inside a band of one property (histogram-guided)
 smlm-drift              Processor      Segment cross-correlation drift correction with drift trace plots
 smlm-drift-comet        Processor      COMET all-pairs drift correction in x, y and z, GPU-optional (needs comet-smlm)
+smlm-drift-apply        Processor      Apply a drift from a drift file or from another drift-corrected result
 smlm-group              Processor      Link blinking repeats into photon-weighted merged localizations
 table-to-localizations  Processor      Promote a points table to localizations with an explicit column mapping
 ======================= ============== ====================================================
@@ -1196,6 +1214,14 @@ its second input), and ``pick`` accepts only ``points``.
      - ``DriftCorrectedLocalizationResult`` with x, y and z corrected by
        COMET's all-pairs estimate; the drift trace gains a Z series on a 3D
        table.  See :ref:`improcess-comet-drift`.
+   * - ``smlm-drift-apply``
+     - SMLM
+     - ``LocalizationResult``, and either a drift file (napari-storm drift
+       HDF5, Picasso drift text) or a second, drift-corrected, result checked
+       with it; the frames must overlap the range the drift covers.
+     - ``DriftCorrectedLocalizationResult`` with that drift subtracted, and
+       its trace over the table's own frames.  See
+       :ref:`improcess-apply-drift`.
    * - ``smlm-group``
      - SMLM
      - ``LocalizationResult`` only.
@@ -1278,7 +1304,8 @@ inside the result, drawn but unreadable.
 
 Built-in graph producers include ``drift-correct`` and ``widefield-starss``.
 Drift-corrected results expose Y and X drift traces over frame number (and
-Z, from ``smlm-drift-comet`` on a 3D table).
+Z, from ``smlm-drift-comet`` on a 3D table, or from ``smlm-drift-apply``
+when the applied drift has a z component).
 WidefieldSTARSS results expose an anisotropy histogram and region
 area-vs-anisotropy scatter plot.  ``frc`` results expose the FRC curve,
 threshold curve and cutoff marker.  The same graph contract is intended for
@@ -2954,6 +2981,8 @@ value entered under *Enter below*, and with *From the recording* it works in
 1 nm pixels.  Enter the pixel size for live runs, or re-run the batch
 reconstruction on the saved data afterwards.
 
+.. _improcess-importing-localizations:
+
 Importing localization tables
 =============================
 
@@ -2990,6 +3019,46 @@ later Picasso export, and the preview histogram's bin floor when no preview
 pixel size was chosen — but nothing downstream should report the assumed
 value as measured.
 
+.. _improcess-saving-localizations:
+
+Saving localization tables
+--------------------------
+
+*File → Save result…* (or *Save result…* on the entry in the result list)
+with a localization table active offers four formats.  Which to pick:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - To open the table in
+     - Pick
+   * - Picasso, napari-storm
+     - **Picasso HDF5** (``.hdf5``), the first entry.  A ``locs`` dataset
+       with positions in camera pixels (z in nm) and a ``.yaml`` beside it
+       that carries the pixel size; keep the two files together.
+   * - ThunderSTORM, and tools that read its tables
+     - **ThunderSTORM CSV** (``.csv``).  The header ThunderSTORM writes
+       (``"frame","x [nm]","y [nm]"``, ``"sigma [nm]"``,
+       ``"intensity [photon]"``, ``"uncertainty [nm]"``, ...), everything in
+       nanometres and frames counted from 1.
+   * - A spreadsheet, pandas, MATLAB
+     - **CSV** (``.csv``).  The table as it is held: one column per field
+       (``frame``, ``x_nm``, ``y_nm``, ...), frames counted from 0.
+   * - ImSwitch2 again, with nothing lost
+     - **ImSwitch2 HDF5** (``.h5``).  The table in nanometres under
+       ``localizations``, with the pixel size and the processing history.
+
+Picasso HDF5 and ImSwitch2 HDF5 are both HDF5 files with different contents,
+and the two CSV entries share ``.csv``, which is why the entry picked in the
+dialog decides and not the suffix.  ThunderSTORM has one lateral uncertainty
+and no axial PSF width: where the x and y precisions of a row differ, their
+root mean square is written, and ``sigma_z_nm`` is not written.  The Picasso
+and ThunderSTORM files open again through
+:ref:`Importing localization tables <improcess-importing-localizations>`.
+In a workflow the same formats are the ``save`` step's ``fmt``: ``picasso``,
+``thunderstorm``, ``csv`` and ``hdf5``.
+
 .. _improcess-comet-drift:
 
 COMET drift correction
@@ -3025,23 +3094,71 @@ The panel's button does two things in turn.  It first says **Estimate
 pairs**: that run is COMET's own safety check, the exact number of
 localization pairs within *Max drift*, which is what decides how long the
 correction takes and whether it fits in memory; it publishes nothing and
-leaves the count in the panel.  Above 500 million pairs the panel warns (and
-the log records it) that the run will be slow and may run out of memory, in
-which case COMET caps the localizations per window by itself and starts
-again; a smaller *Max drift*, or ``max_locs_per_window`` from a workflow,
-brings the count down.  The button then says **Run COMET**, and that run
-reuses the count; changing the table or *Max drift* puts the button back to
-the estimate.  (A workflow runs in one go: the ``stage`` parameter is ``run``
-unless it says ``estimate``.)  While the correction runs the panel shows the
-windows and the localizations they hold, the pairs found, each optimizer step
-with its kernel width, every 25th cost-function evaluation with its cost,
-whether the step was accepted, the interpolation and the correction.  The
-estimate is recorded in the result's metadata (``drift_pairs_estimated``)
+leaves the count in the panel, with the **memory** the run needs on top of
+what ImSwitch2 holds now, in GB, held against the machine's physical memory.
+*Within budget* means current use, the run and a reserve (a tenth of the
+memory, at least 1 GiB) fit.  *Over the comfortable memory budget* means
+they do not, although the run alone would fit: **Run COMET** then asks
+before going ahead, because the system may stop ImSwitch2 if memory runs
+out, and the panel says what share of the localizations should fit.  More
+than the machine has is said as that, and asked about in the same way.
+Nothing is refused outright in the panel; a workflow or a script, with
+nobody to ask, is refused with the same sentence unless it sets
+``allow_over_budget``.  (Without ``psutil`` there is no verdict and nothing
+is refused.)  Above 500 million pairs the panel also warns (and the log
+records it) that the run will be slow, in which case COMET caps the
+localizations per window by itself if it runs out of memory and starts
+again.  The button then says **Run COMET**, and that run reuses the count;
+changing the table, *Max drift* or anything that decides which rows the
+drift is estimated from puts the button back to the estimate.  (A workflow
+runs in one go: the ``stage`` parameter is ``run`` unless it says
+``estimate``.)
+
+While the correction runs a **progress bar** says ``Step 3 of ~7 (≤ 13) · σ
+44.4 nm · ETA 12 s``: the optimizer step, how many are expected for this
+*Max drift* (and how many there can be at the most), the kernel width, and
+the time left, estimated from the steps done so far.  Below it the log shows
+the windows and the localizations they hold, the pairs found, each optimizer
+step with its kernel width, every 25th cost-function evaluation with its
+cost, whether the step was accepted, the interpolation and the correction.
+The estimate is recorded in the result's metadata
+(``drift_pairs_estimated``, ``drift_memory_gb``, ``drift_memory_verdict``)
 beside the pairs actually found.
 **Cancel** in the panel lands at COMET's next progress report, after any
 cost-function evaluation, and leaves the input untouched.
 
-The panel asks for four things.  The **window** — localizations per window
+**What the drift is estimated from** is the panel's other half, and none of
+it changes what is corrected: the drift, once estimated, is subtracted from
+*every* localization of the table.
+
+* **Input** is *Localizations* (all of them) or *Group means*: one
+  photon-weighted mean position per linked emitter, at its first frame,
+  linked as *SMLM group/link* does (*Group radius*, 50 nm, and *dark
+  frames*, 0, appear beside it).  An emitter seen in ten consecutive frames
+  then counts once instead of ten times, which is what makes a dense, slowly
+  blinking sample manageable.
+* **Keep localizations** (1–100 %) estimates from a random share of the
+  input.  The pairs, and with them memory and time, fall with the square of
+  the share, so 50 % needs a quarter.  The share is reproducible: the same
+  rows are drawn every time (seed 0, or ``seed`` from a workflow), and the
+  seed is in the result's metadata (``drift_seed``, ``drift_keep_percent``,
+  ``drift_input_rows``).
+* **Fiducials** (folded away until clicked) finds fiducial beads, which
+  dominate the pair count and can bias the estimate towards themselves.
+  **Detect** runs COMET's fiducial finder (``comet_fiducials``) on the whole
+  table at *Max drift*, as a run of its own that publishes nothing, and
+  lists each candidate with its centre, radius and localization count;
+  confident ones are ticked, the ones marked *review* are not.  Ticked
+  candidates are left out of the estimate as discs (the bead cloud's
+  99th-percentile radius), and their localizations are corrected like all
+  others.  The discs travel as the ``exclude_discs_nm`` parameter (``[[x_nm,
+  y_nm, radius_nm], ...]``), so a workflow replays the same exclusion
+  without detecting again.  The discs are not drawn over the image.
+
+Rows inside excluded discs are dropped first, the rest is grouped, and the
+share is drawn from what is left.
+
+The panel asks for four more things.  The **window** — localizations per window
 (the default, 500), frames per window or the number of windows, by *Window
 mode* — cuts the acquisition into the pieces COMET estimates one drift
 vector for; the right size depends on how many localizations each frame
@@ -3058,7 +3175,9 @@ cubic interpolation — and are not offered.  A workflow or a script may
 additionally pass ``max_locs_per_window``, a random cap on localizations per
 window to bound memory and time (COMET lowers it by itself if the pair
 search runs out of memory), and ``seed``, which makes a capped run repeat
-exactly.
+exactly and picks the share *Keep localizations* draws.  napari-storm, which
+offers the same correction, defaults to 60 localizations per window where
+this panel defaults to 500.
 
 The result is the same ``DriftCorrectedLocalizationResult`` the built-in
 correction produces, so everything downstream (render, filter, group, export)
@@ -3069,6 +3188,23 @@ kernel width the estimate was accepted at, whether the cap was lowered,
 COMET's per-stage timings and the package version, and the panel shows the
 summary line after each run.
 
+**Save drift…** writes the drift of the selected drift-corrected result (or
+of the run just made) to a file, for another table or another program:
+
+* **napari-storm drift HDF5** (``.h5`` / ``.hdf5``): the window drifts with
+  their interpolation and frame range, in napari-storm's own layout
+  (``napari_storm_drift_schema`` 2), so a drift saved here loads in
+  napari-storm's post-processing tab and one saved there loads here.
+* **Picasso drift text** (``.txt``): one row per frame from frame 0, x and y
+  in camera pixels (the result's pixel size) and z in nm for a 3D table,
+  as Picasso's own ``_drift.txt``.
+
+The button works on any drift-corrected result, the built-in correction's
+included (its per-frame trace is the drift, linear between frames).
+:ref:`improcess-apply-drift` applies a saved drift.  The drift lives on the
+result in the session; a result reloaded from disk no longer carries it, so
+save the drift while the result is in the list.
+
 The package is looked for the moment the panel is built, by importing it:
 without it (or with an installation that does not import) the panel says so
 in bold, shows the install line ready to copy, keeps its controls and the
@@ -3078,6 +3214,45 @@ gate gives the same reason, so a workflow step is refused before the run
 starts, and a headless ``apply`` without the package fails with the same
 message; nothing else notices.  If you use COMET in published work, cite
 its preprint.
+
+.. _improcess-apply-drift:
+
+Apply drift from…
+-----------------
+
+``smlm-drift-apply`` subtracts a drift that was estimated elsewhere.  Two
+colour channels of one acquisition drift together, and so do a sparse
+structure and the bead channel recorded with it: estimate the drift once,
+where there is most to estimate it from, and apply it to the rest.  The
+drift comes from one of two places.
+
+* **A drift file**, named in the panel (**Browse…**): napari-storm's drift
+  HDF5 (what **Save drift…** in the COMET panel and napari-storm's
+  post-processing tab write) or Picasso's drift text file.  A Picasso file
+  is in camera pixels and is converted with the pixel size of the table
+  being corrected.
+* **Another result in the list**: check the table to correct *and* one
+  drift-corrected result (from ``smlm-drift-comet``, ``smlm-drift`` or an
+  earlier *Apply drift*).  Of the two checked results the one that carries a
+  drift is the source, whichever was checked first; if both carry one, the
+  second is.  A checked source is used even if a file is also named, and the
+  run says so.
+
+A drift is a function of the frame number, so both tables must count frames
+on the same clock: recorded simultaneously, or cut from the same movie.
+Nothing in the files can prove that; what is checked is the overlap.  A
+table whose frames lie entirely outside the range the drift was estimated
+over is refused, and when only some do, those localizations take the drift
+at the nearer end of the range and the run says how many
+(``drift_rows_outside_range`` in the metadata).  *Correct z* (on by default)
+also subtracts the drift's z component when it has one; a lateral-only
+drift never touches z.
+
+The result is a ``DriftCorrectedLocalizationResult`` like the other two
+corrections': the input stays in the list, the drift trace is drawn over the
+table's own frames, and the metadata names where the drift came from
+(``drift_source``, ``drift_source_kind``, ``drift_source_method``).  In a
+workflow the step takes ``drift_file``, or two inputs.
 
 Localization precision versus PSF width
 ---------------------------------------
@@ -3146,8 +3321,9 @@ Render controls
 Set ``"smlmRenderPanel": true`` in the ``processing`` block to show a panel
 driving the point-cloud renderer for the selected localization result.  It is
 only useful together with ``napariStormViewer``: where no point cloud is drawn
-(the flag is off, or napari-storm is not installed) the panel is disabled and
-says which.  There is no *Apply* button; every change is drawn at once.
+(the flag is off, or napari-storm is not installed) the controls are disabled
+and the panel says which.  There is no *Apply* button; every change is drawn
+at once.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
@@ -3163,6 +3339,28 @@ says which.  There is no *Apply* button; every change is drawn at once.
 
 Until a control is touched the renderer decides from the data, so an untouched
 panel never overrides what a result would draw on its own.
+
+Open in napari-storm
+--------------------
+
+The embedded point cloud uses napari-storm's renderer only.  napari-storm's
+own dock (filters, channels, colour coding, scenes, image export) is a
+separate thing with its own dataset list, and the **Open in napari-storm**
+button at the top of the render panel loads the selected localization result
+into it; **Plugins → napari plugins → Send current result to → Open in
+napari-storm** does the same.  The dock opens in ImProcess's viewer and
+lists the result as a dataset named after it, with the pixel size, z,
+localization precision and frame numbers of the table, and without asking for
+anything.
+
+The button works with ``napariStormViewer`` off as well: it needs
+napari-storm, not the embedded point cloud.  Without napari-storm it is
+disabled and its tooltip gives the install line.  While the result is open in
+the dock its embedded point cloud is hidden, so the same molecules are not
+drawn twice; closing the endpoint session (**Plugins → napari plugins →
+Endpoint sessions**) or unloading the dataset in napari-storm gives it back.
+How the data gets there, and what a session owns, is described in
+:doc:`improcess-napari-plugins` (worked example 2).
 
 Directory watcher
 =================

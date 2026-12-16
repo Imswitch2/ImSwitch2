@@ -49,6 +49,7 @@ class SmlmRenderWidget(QtWidgets.QWidget):
 
     sigSettingsChanged = QtCore.Signal(object, object)  # (overrides, renderRange)
     sigAppearanceChanged = QtCore.Signal(object)  # (appearance kwargs)
+    sigOpenInNapariStormRequested = QtCore.Signal()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -74,17 +75,45 @@ class SmlmRenderWidget(QtWidgets.QWidget):
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
 
+        # Shares its row with the first heading, so the panel grows by no
+        # row for it.
+        self._openInStorm = QtWidgets.QToolButton()
+        self._openInStorm.setText("Open in napari-storm")
+        self._openInStorm.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+        self._openInStorm.clicked.connect(
+            lambda _checked=False: self.sigOpenInNapariStormRequested.emit()
+        )
+
+        # The render controls sit in a container of their own, so they can be
+        # disabled as a block while the button above them stays usable:
+        # opening a result in napari-storm's dock does not need the embedded
+        # viewer these controls drive.
+        self._controls = QtWidgets.QWidget()
+        controls = QtWidgets.QVBoxLayout(self._controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(_ROW_SPACING)
         # Plain headings instead of group boxes: a group box inside a dock
         # costs a frame and a margin on every side, which is what made the
         # panel tall and wide for so few controls.
-        layout.addWidget(self._heading("Gaussian"))
-        layout.addLayout(self._buildGaussianForm())
-        layout.addLayout(self._buildRangeGrid())
-        layout.addWidget(self._heading("Appearance"))
-        layout.addLayout(self._buildAppearanceForm())
+        self._gaussianHeading = self._heading("Gaussian")
+        top = QtWidgets.QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(self._gaussianHeading, 1)
+        top.addWidget(self._openInStorm, 0, QtCore.Qt.AlignRight)
+        layout.addLayout(top)
+        controls.addLayout(self._buildGaussianForm())
+        controls.addLayout(self._buildRangeGrid())
+        controls.addWidget(self._heading("Appearance"))
+        controls.addLayout(self._buildAppearanceForm())
+        layout.addWidget(self._controls)
+
         layout.addStretch(1)
 
-        self.setEnabled(False)
+        self._controls.setEnabled(False)
+        self._gaussianHeading.setEnabled(False)
+        self.setNapariStormContext(
+            available=False, reason="Select a localization result first."
+        )
 
     # -- construction -----------------------------------------------------
 
@@ -295,7 +324,8 @@ class SmlmRenderWidget(QtWidgets.QWidget):
         ``problem`` says why the selected result is not drawn as a point
         cloud at all; the controls are then disabled and it is shown instead.
         """
-        self.setEnabled(available)
+        self._controls.setEnabled(available)
+        self._gaussianHeading.setEnabled(available)
         if not available:
             self._status.setText(problem or (
                 "No localization result selected. Select one to control how it "
@@ -322,6 +352,23 @@ class SmlmRenderWidget(QtWidgets.QWidget):
             self._applyEnablement()
 
         self._withoutEmitting(shape)
+
+    def controlsEnabled(self) -> bool:
+        """Whether the render controls are live (the button has its own state)."""
+        return self._controls.isEnabled()
+
+    def setNapariStormContext(self, *, available: bool, reason: str = "") -> None:
+        """Enable *Open in napari-storm*, or disable it and say why.
+
+        ``reason`` becomes the tooltip of the disabled button: no result
+        selected, or how to install napari-storm when it is missing.
+        """
+        self._openInStorm.setEnabled(bool(available))
+        self._openInStorm.setToolTip(
+            "Load this result into napari-storm's dock as a dataset (filters, "
+            "channels, scenes and export are napari-storm's own)."
+            if available else str(reason or "Not available.")
+        )
 
     def _applyEnablement(self) -> None:
         """Derive every control's enabled state from the held context."""

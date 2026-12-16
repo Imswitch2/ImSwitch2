@@ -44,13 +44,14 @@ FORMAT_ALIASES = {
     "csv": "csv", "txt": "csv",
     "json": "json",
     "picasso": "picasso", "napari-storm": "picasso",
+    "thunderstorm": "thunderstorm", "thunderstorm-csv": "thunderstorm",
     "imagej": "imagej", "imagej-tiff": "imagej",
 }
 
 #: Suffix a format gets when the caller's path has none that fits.
 DEFAULT_SUFFIX = {
     "tiff": ".ome.tif", "hdf5": ".h5", "zarr": ".ome.zarr", "csv": ".csv",
-    "json": ".json", "picasso": ".hdf5", "imagej": ".tif",
+    "json": ".json", "picasso": ".hdf5", "imagej": ".tif", "thunderstorm": ".csv",
 }
 
 #: Companion carrying the document for containers with no metadata slot.
@@ -78,6 +79,136 @@ def normalize_format(fmt: str | None, path: Path | None = None) -> str:
             if name.endswith("." + suffix):
                 return canonical
     raise UnsupportedSaveFormat("no format given and none recognisable from the path")
+
+
+# --------------------------------------------------------------------------
+# what a save dialog offers
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SaveChoice:
+    """One entry of a save dialog: a label, the format it writes, its suffix.
+
+    The *entry* decides the format, not the suffix of the name typed: two
+    entries may share a suffix (a plain CSV and a ThunderSTORM CSV), and
+    ``.hdf5`` alone does not say whose layout is inside. ``also`` lists the
+    other suffixes a typed name may end in without the default one being
+    appended (``.tif`` for an OME-TIFF).
+    """
+
+    label: str
+    fmt: str
+    suffix: str
+    also: tuple[str, ...] = ()
+
+    @property
+    def suffixes(self) -> tuple[str, ...]:
+        return (self.suffix, *self.also)
+
+    @property
+    def name_filter(self) -> str:
+        """The Qt name filter of this entry, e.g. ``OME-TIFF (*.ome.tif)``."""
+        return f"{self.label} (*{self.suffix})"
+
+    def accepts(self, path) -> bool:
+        """Whether ``path`` already ends in a suffix of this entry."""
+        name = Path(path).name.lower()
+        return any(name.endswith(suffix) for suffix in self.suffixes)
+
+    def with_suffix(self, path) -> Path:
+        """``path``, with the default suffix appended when it has none that fits.
+
+        Appended, never substituted: ``sample.v1`` becomes ``sample.v1.csv``.
+        """
+        path = Path(path)
+        return path if self.accepts(path) else path.with_name(path.name + self.suffix)
+
+
+#: The dialog entry of each canonical format, for a result that does not say
+#: otherwise (:meth:`ProcessingResult.save_choices`).
+FORMAT_CHOICES: dict[str, SaveChoice] = {
+    "tiff": SaveChoice("OME-TIFF", "tiff", ".ome.tif", (".ome.tiff", ".tif", ".tiff")),
+    "hdf5": SaveChoice("HDF5", "hdf5", ".h5", (".hdf5", ".hdf")),
+    "zarr": SaveChoice("OME-Zarr", "zarr", ".ome.zarr", (".zarr",)),
+    "csv": SaveChoice("CSV", "csv", ".csv", (".txt",)),
+    "json": SaveChoice("JSON", "json", ".json"),
+    "imagej": SaveChoice("ImageJ TIFF", "imagej", ".tif", (".tiff",)),
+    "picasso": SaveChoice("Picasso HDF5", "picasso", ".hdf5"),
+    "thunderstorm": SaveChoice("ThunderSTORM CSV", "thunderstorm", ".csv"),
+}
+
+#: What a result with no ``supported_formats`` of its own is offered: the
+#: three image containers, OME-TIFF first because every other program reads it.
+IMAGE_FORMATS = ("tiff", "hdf5", "zarr")
+
+
+def choices_for_formats(formats) -> tuple[SaveChoice, ...]:
+    """The dialog entries for ``formats``, in that order, duplicates dropped."""
+    choices: list[SaveChoice] = []
+    for fmt in formats:
+        canonical = normalize_format(fmt)
+        if all(choice.fmt != canonical for choice in choices):
+            choices.append(FORMAT_CHOICES[canonical])
+    return tuple(choices)
+
+
+def save_choices_for(result) -> tuple[SaveChoice, ...]:
+    """What a save dialog offers for ``result``, the default first.
+
+    A result answers through ``save_choices()``; one that predates it (or is
+    only result-shaped) is offered its ``supported_formats`` in the order it
+    declares them, and the three image containers when it declares none.
+    Never empty, and never a format the result would refuse.
+    """
+    own = getattr(result, "save_choices", None)
+    if callable(own):
+        choices = tuple(own())
+        if choices:
+            return choices
+    formats = tuple(getattr(result, "supported_formats", None) or IMAGE_FORMATS)
+    return choices_for_formats(formats)
+
+
+def dialog_filter(choices) -> str:
+    """The Qt name-filter string listing ``choices``, in order."""
+    return ";;".join(choice.name_filter for choice in choices)
+
+
+def choice_for_filter(choices, selected_filter) -> SaveChoice | None:
+    """The entry whose name filter the dialog reports as selected, if any."""
+    wanted = " ".join(str(selected_filter or "").split())
+    if not wanted:
+        return None
+    for choice in choices:
+        if choice.name_filter == wanted:
+            return choice
+    return None
+
+
+def choice_for_path(choices, path) -> SaveChoice | None:
+    """The entry a typed name points at when the dialog named no filter.
+
+    The first entry (in dialog order) one of whose suffixes the name ends in;
+    ``None`` when no entry fits.
+    """
+    for choice in choices:
+        if choice.accepts(path):
+            return choice
+    return None
+
+
+def resolve_save_target(result, path, selected_filter=None) -> tuple[Path, str]:
+    """``(path, format)`` for a name picked in a save dialog for ``result``.
+
+    The selected filter decides; the suffix of the name is only consulted
+    when the dialog reported no filter this result offers. A name with no
+    suffix that fits gets the entry's default one.
+    """
+    choices = save_choices_for(result)
+    choice = (choice_for_filter(choices, selected_filter)
+              or choice_for_path(choices, path)
+              or choices[0])
+    return choice.with_suffix(path), choice.fmt
 
 
 # --------------------------------------------------------------------------
@@ -559,6 +690,15 @@ __all__ = [
     "COMPANION_SUFFIX",
     "DEFAULT_SUFFIX",
     "FORMAT_ALIASES",
+    "FORMAT_CHOICES",
+    "IMAGE_FORMATS",
+    "SaveChoice",
+    "choice_for_filter",
+    "choice_for_path",
+    "choices_for_formats",
+    "dialog_filter",
+    "resolve_save_target",
+    "save_choices_for",
     "ProvenanceDocument",
     "SaveError",
     "SavePlan",

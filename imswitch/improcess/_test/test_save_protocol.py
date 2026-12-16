@@ -289,7 +289,7 @@ def test_every_type_in_every_format_is_receipted_and_carries_its_graph(key, fmt,
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     suffix = {"tiff": ".ome.tif", "hdf5": ".h5", "zarr": ".ome.zarr", "csv": ".csv",
-              "picasso": ".hdf5", "imagej": ".tif"}[fmt]
+              "picasso": ".hdf5", "imagej": ".tif", "thunderstorm": ".csv"}[fmt]
     target = out_dir / f"{key}{suffix}"
 
     receipt = result.save(target, fmt)

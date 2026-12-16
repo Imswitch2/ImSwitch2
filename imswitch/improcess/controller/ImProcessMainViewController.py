@@ -145,6 +145,13 @@ class ImProcessMainViewController(ImProcessWidgetController):
 
         self._widget.sigSaveReconstruction.connect(lambda: self.fileIOController.saveCurrent('reconstruction'))
         self._widget.sigSaveReconstructionAll.connect(lambda: self.fileIOController.saveAll('reconstruction'))
+        savePicked = getattr(self._widget.reconstructionWidget, 'sigSaveResultRequested', None)
+        if savePicked is not None:
+            # The result list's own "Save result…": the same path, for the
+            # entry that was right-clicked rather than the active one.
+            savePicked.connect(
+                lambda result: self.fileIOController.saveCurrent('reconstruction', result=result)
+            )
         self._widget.sigSaveCoeffs.connect(lambda: self.fileIOController.saveCurrent('coefficients'))
         self._widget.sigSaveCoeffsAll.connect(lambda: self.fileIOController.saveAll('coefficients'))
         self._widget.sigOpenFolderPreferences.connect(self.fileIOController.openFolderPreferences)

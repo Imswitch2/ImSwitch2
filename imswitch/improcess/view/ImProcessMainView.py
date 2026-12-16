@@ -289,17 +289,26 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
         saveReconAction = QtWidgets.QAction(
             improcessIcon('save-reconstruction', self),
-            'Save reconstruction…',
+            'Save result…',
             self,
         )
         saveReconAction.triggered.connect(self.sigSaveReconstruction)
-        saveReconAction.setToolTip('Save the active reconstruction')
-        saveReconAction.setStatusTip('Save the active reconstruction')
+        saveReconAction.setToolTip(
+            'Save the active result in a format that fits its kind '
+            '(an image as OME-TIFF, HDF5 or OME-Zarr; a localization table '
+            'as Picasso HDF5 or CSV)'
+        )
+        saveReconAction.setStatusTip(saveReconAction.toolTip())
         file.addAction(saveReconAction)
         self._shortcutActions['file.save-reconstruction'] = saveReconAction
         self._addFileToolAction('save-reconstruction', saveReconAction)
-        saveReconAllAction = QtWidgets.QAction('Save all reconstructions…', self)
+        saveReconAllAction = QtWidgets.QAction('Save all results…', self)
         saveReconAllAction.triggered.connect(self.sigSaveReconstructionAll)
+        saveReconAllAction.setToolTip(
+            'Save every result in the list into one folder, each in the '
+            'default format of its kind'
+        )
+        saveReconAllAction.setStatusTip(saveReconAllAction.toolTip())
         file.addAction(saveReconAllAction)
         self._shortcutActions['file.save-reconstruction-all'] = saveReconAllAction
         saveCoeffsAction = QtWidgets.QAction('Save coefficients of reconstruction…', self)
