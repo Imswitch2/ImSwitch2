@@ -392,6 +392,23 @@ def test_session_autosave_stem_avoids_duplicating_long_raw_name():
     assert stem.count("13h03m56s") == 1
 
 
+def test_session_autosave_stem_strips_only_a_whole_source_name():
+    from imswitch.improcess.model.session_result_store import SessionResultStore
+
+    class Dataset:
+        primary_path = "/raw/cell.h5"
+        kind = "scan"
+
+    class Result:
+        def __init__(self, name):
+            self.name = name
+
+    stems = {n: SessionResultStore.autosave_stem(Dataset(), Result(n))
+             for n in ("cell.h5 (blur)", "cell (blur)", "cellular analysis")}
+    assert stems["cell.h5 (blur)"] == stems["cell (blur)"] == "cell_blur"
+    assert stems["cellular analysis"] == "cell_cellular_analysis"
+
+
 def test_multiple_saved_results_remain_simple_reconstruction_collection(tmp_path):
     raw_root = tmp_path / "raw"
     results = tmp_path / "results"
