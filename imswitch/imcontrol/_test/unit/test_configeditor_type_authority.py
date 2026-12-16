@@ -224,7 +224,6 @@ class TestMaterialize:
             # The SDK ring depth, declared when the audit made it settable.
             "frameBufferDepth": "int",
             # Reconnect 2.0: the fallback mock is an explicit (here: default) opt-in.
-            "useMockOnFailure": "bool",
         }
         # ``defaults`` is an object with declared members: a field per member.
         assert {f["key"] for f in form["nested"]["defaults"]} == {
@@ -236,6 +235,8 @@ class TestMaterialize:
             "preparation", "ttlActiveLevel",
             # Every device can be declared transient (device-reconnect-2.0 P-2).
             "transient", "connectOnStartup",
+            # One simulation setting for every device (setup format 2).
+            "simulate",
         }
 
     def test_a_union_kind_gets_the_text_box_even_over_a_template_int(self):

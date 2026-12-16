@@ -24,7 +24,7 @@ class _Plain:
 def test_an_unplugged_kinesis_is_a_real_device_that_is_not_connected():
     """P-2 (device-reconnect-2.0.md): no fallback mock. The rotator keeps
     its real mode, shows the error, and refuses commands until reconnected;
-    ``useMockOnFailure: true`` is the explicit opt-in for the old fallback."""
+    ``simulate: onFailure`` is the explicit opt-in for the old fallback."""
     from imswitch.imcontrol.model.devices import DeviceNotConnectedError
     from imswitch.imcontrol.model.managers.rotators.KinesisRotatorManager import (
         KinesisRotatorManager,
@@ -39,7 +39,7 @@ def test_an_unplugged_kinesis_is_a_real_device_that_is_not_connected():
         manager.move_abs(10.0)
 
     fallback = KinesisRotatorManager(
-        SimpleNamespace(managerProperties={'snr': '55000000', 'useMockOnFailure': True}), 'k10')
+        SimpleNamespace(managerProperties={'snr': '55000000'}, simulate='onFailure'), 'k10')
     assert _status(fallback).mode is DeviceRuntimeMode.MOCK
     fallback.move_abs(10.0)              # the mock takes it
 

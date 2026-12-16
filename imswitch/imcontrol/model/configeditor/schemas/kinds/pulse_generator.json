@@ -19,6 +19,19 @@
       "x-imswitch-source": [
         "dataclass:PulseGeneratorInfo.managerProperties: Dict[str, Any]"
       ]
+    },
+    "simulate": {
+      "default": null,
+      "description": "Whether the device runs on its simulation: ``\"off\"``, ``\"onFailure\"`` or ``\"always\"``; ``null`` uses the manager's default. See ``DeviceInfo.simulate``.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:PulseGeneratorInfo.simulate: Optional[str]"
+      ]
     }
   },
   "required": [

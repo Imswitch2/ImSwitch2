@@ -165,6 +165,7 @@ start-up, managers, signal buses, the recording path — see
 
     imcontrol-setups
     setupinfo-reference
+    setup-format
     slmcore-migration
     devices/detectors
     TISCamera

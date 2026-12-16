@@ -24,6 +24,8 @@ from qtpy import QtCore
 
 QTimer = QtCore.QTimer
 
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .PositionerManager import PositionerManager
 
 
@@ -265,8 +267,10 @@ class PIStageManager(PositionerManager, SignalInterface):
     replaceable. A stage that is not there (startup failure, lost USB
     connection) leaves a placeholder at its last known position that REFUSES
     moves with the device's name: the stage is reported as not connected and
-    reconnects from Hardware status. ``managerProperties.useMockOnFailure``
-    (default ``false``) opts in to a reported mock that does move.
+    reconnects from Hardware status. ``simulate`` (device setting):
+    ``"off"`` (default) is that behaviour; ``"onFailure"`` opts in to a
+    reported mock that does move; ``"always"`` runs that mock without
+    touching the USB device (it has no reconnect).
     """
 
     sigJoystickStatusChanged = Signal(bool)
@@ -293,10 +297,9 @@ class PIStageManager(PositionerManager, SignalInterface):
         SignalInterface.__init__(self)
 
         manager_properties = positionerInfo.managerProperties or {}
-        useMock = manager_properties.get("useMockOnFailure", False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ("1", "true", "yes", "on")
-        self._useMockOnFailure = bool(useMock)
+        simulate = simulationOf(positionerInfo)
+        self._configuredMock = simulate == SIMULATE_ALWAYS
+        self._useMockOnFailure = simulate in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS)
         self.runtimeTimeoutMs = self._parseRuntimeTimeoutMs(
             manager_properties.get("runtime_timeout_ms", 500)
         )
@@ -339,6 +342,10 @@ class PIStageManager(PositionerManager, SignalInterface):
         self._lifecycle = _PIStageLifecycle(self)
 
         try:
+            if self._configuredMock:
+                # Simulated by configuration: the mock above, never the USB device.
+                self._setMockActive("PI stage: simulation configured")
+                return
             backend, usb_description = self._buildRealBackend()
         except Exception as exc:
             self.__logger.warning(
@@ -425,6 +432,8 @@ class PIStageManager(PositionerManager, SignalInterface):
 
     def _buildRealBackend(self):
         """Build and fully validate a candidate real backend off to the side."""
+        if self._configuredMock:
+            raise RuntimeError("PI stage is simulated by configuration (simulate: always)")
         usb_description = self._resolve_usb_description(
             {"usb_description": self._configuredUsbDescription}
         )
@@ -505,7 +514,8 @@ class PIStageManager(PositionerManager, SignalInterface):
             return bool(self._backend.is_mock)
 
     def getDeviceLifecycle(self):
-        return self._lifecycle
+        # A simulated stage has no hardware to reconnect.
+        return None if self._configuredMock else self._lifecycle
 
     def _mockFromCurrentState(self, refuse_motion=None):
         return _PIStageMockBackend(

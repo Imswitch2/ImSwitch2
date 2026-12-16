@@ -415,9 +415,13 @@ class _ReconnectableCoolLedTransport(DeviceManagerStatusMixin):
 def _coolled_info(channel, useMockOnFailure=True):
     # The mock is an explicit opt-in (device-failure policy); the tests below
     # that pin a mock transport opt in, test_coolled_*_default_* pin the default.
+    from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+    entry, _ = upgradeDeviceEntry({
+        "managerName": "CoolLEDLaserManager",
+        "managerProperties": {"rs232device": "coolLED", "channel_index": channel,
+                              "useMockOnFailure": useMockOnFailure}})
     return SimpleNamespace(
-        managerProperties={"rs232device": "coolLED", "channel_index": channel,
-                           "useMockOnFailure": useMockOnFailure},
+        managerProperties=entry["managerProperties"], simulate=entry.get("simulate"),
         wavelength=405,
         valueRangeMin=0,
         valueRangeMax=100,
@@ -504,6 +508,23 @@ def test_coolled_missing_rs232_device_is_an_error_unless_opted_in():
                             rs232sManager={})
     mocked = CoolLEDLaserManager(_coolled_info("A"), "405 LED", rs232sManager={})
     assert mocked._isMock is True and mocked.runtimeMode is DeviceRuntimeMode.MOCK
+
+
+def test_coolled_simulate_always_is_a_configured_mock_that_looks_for_no_device():
+    from imswitch.imcontrol.model.managers.lasers.CoolLEDLaserManager import (
+        CoolLEDLaserManager,
+    )
+
+    class _Untouchable(dict):
+        def __getitem__(self, key):
+            raise AssertionError("the rs232 device must not be looked up")
+
+    info = _coolled_info("A")
+    info.simulate = "always"
+    manager = CoolLEDLaserManager(info, "405 LED", rs232sManager=_Untouchable())
+    manager.setEnabled(True)
+    assert manager._isMock is True and manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE
 
 
 def test_failed_coolled_reconnect_keeps_mock_fallback_visible():

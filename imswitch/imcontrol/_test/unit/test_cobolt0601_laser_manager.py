@@ -128,11 +128,19 @@ class FakeLifecycleCobolt:
         self.finalized = True
 
 
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+
 class FakeLaserInfo:
     def __init__(self, ports=('COM1',), useMockOnFailure=None):
-        self.managerProperties = {'digitalPorts': list(ports)}
+        managerProperties = {'digitalPorts': list(ports)}
         if useMockOnFailure is not None:
-            self.managerProperties['useMockOnFailure'] = useMockOnFailure
+            managerProperties['useMockOnFailure'] = useMockOnFailure
+        # The setup loader's upgrade of format 1 keys (useMockOnFailure, ...).
+        entry, _ = upgradeDeviceEntry(
+            {'managerName': 'Cobolt0601LaserManager', 'managerProperties': managerProperties})
+        self.managerProperties = entry['managerProperties']
+        self.simulate = entry.get('simulate')
         self.wavelength = 488
         self.valueRangeMin = 0
         self.valueRangeMax = 100
@@ -456,3 +464,26 @@ def test_a_failed_safe_state_init_still_gives_a_mock_when_the_setup_asks_for_one
     manager = Cobolt0601LaserManager(FakeLaserInfo(useMockOnFailure=True), '488')
 
     assert manager._backendIsMock is True and manager.isUsable
+
+
+@pytest.mark.nohardware
+def test_simulate_always_opens_the_mock_without_touching_the_ports(monkeypatch):
+    import importlib
+
+    base_module = importlib.import_module(
+        'imswitch.imcontrol.model.managers.lasers.LantzLaserManager')
+    mock = FakeLifecycleCobolt('MOCK')
+
+    def real_opener(*_args, **_kwargs):
+        raise AssertionError('the real ports must not be opened')
+
+    monkeypatch.setattr(base_module, 'openLantzLaser', real_opener)
+    monkeypatch.setattr(base_module, 'openMockLantzLaser', lambda *_args: mock)
+    info = FakeLaserInfo()
+    info.simulate = 'always'
+
+    manager = Cobolt0601LaserManager(info, '488')
+
+    assert manager._laser is mock
+    assert manager.runtimeMode.value == 'mock'
+    assert manager.connectionState.value == 'not_applicable'

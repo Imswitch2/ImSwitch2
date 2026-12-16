@@ -630,14 +630,17 @@ def test_the_runner_says_what_a_board_lacks():
     ({}, 'managerProperties.port is required'),
     ({'port': 'COM3'}, 'baudrate and replyTimeoutS are required on a serial port'),
     ({'port': 'COM3', 'baudrate': 115200}, 'replyTimeoutS is required on a serial port'),
-    ({'port': 'simulated'}, 'simulatedBoard is required'),
-    ({'port': 'simulated', 'simulatedBoard': {}}, 'simulatedBoard.gridNs is required'),
-    ({'port': 'simulated', 'simulatedBoard': {'gridNs': 1000, 'triggerIn': True}},
+    ({'simulate': 'always'}, 'simulatedBoard is required'),
+    ({'simulate': 'always', 'simulatedBoard': {}}, 'simulatedBoard.gridNs is required'),
+    ({'simulate': 'always', 'simulatedBoard': {'gridNs': 1000, 'triggerIn': True}},
      'needs its latency'),
 ])
 def test_what_the_engine_needs_is_required(props, message):
+    props = dict(props)
+    simulate = props.pop('simulate', None)
     with pytest.raises(ValueError, match=message):
-        StepProtocolScanEngine(SimpleNamespace(managerProperties=props), name='Board')
+        StepProtocolScanEngine(SimpleNamespace(simulate=simulate, managerProperties=props),
+                               name='Board')
 
 
 def test_a_port_that_does_not_open_leaves_the_engine_unknown(monkeypatch):
@@ -703,3 +706,15 @@ def test_the_serial_link_reassembles_lines_split_by_its_timeout(monkeypatch):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_simulate_always_runs_the_simulated_board_and_opens_no_port(monkeypatch):
+    class Serial:
+        def __init__(self, *a, **k):
+            raise AssertionError('no port may be opened')
+
+    monkeypatch.setitem(sys.modules, 'serial', SimpleNamespace(Serial=Serial))
+    engine = StepProtocolScanEngine(SimpleNamespace(simulate='always', managerProperties={
+        'simulatedBoard': {'gridNs': 1000, 'dacs': {'0': [0, 10]}, 'ttlLines': 2}}),
+        name='Board')
+    assert engine.board is not None

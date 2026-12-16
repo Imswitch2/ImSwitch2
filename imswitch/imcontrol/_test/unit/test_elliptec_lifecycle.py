@@ -64,12 +64,12 @@ def _info(port="COM20", address=0, *, scale="stage", home=False, mock=False):
     # The mock is an explicit opt-in (device-failure policy); the tests that pin
     # a mock pass mock=True, the *_absent_* tests pin the default.
     return SimpleNamespace(
+        simulate="onFailure" if mock else "off",
         managerProperties={
             "port": port,
             "address": address,
             "scale": scale,
             "homeOnInit": home,
-            "useMockOnFailure": mock,
         }
     )
 

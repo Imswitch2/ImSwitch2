@@ -313,3 +313,40 @@ def test_a_read_that_straddles_a_storage_swap_gets_no_geometry():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def _real_nidaq():
+    nidaq = _nidaq()
+    nidaq.isSimulated = False
+    return nidaq
+
+
+def test_point_detectors_simulate_only_when_always_or_the_nidaq_does():
+    """``simulate`` "always" forces the generated samples against a real
+    NI-DAQ; "off" and "onFailure" read the card; a simulated NI-DAQ simulates
+    whatever the setting says."""
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+
+    cases = (('APDManager', APDManager, {'ctrInputLine': 0, 'terminal': '/Dev1/PFI0',
+                                         'deviceName': 'Dev1'}),
+             ('PMTManager', PMTManager, {'analogInputLine': 0, 'deviceName': 'Dev1'}))
+    for managerName, cls, props in cases:
+        for simulate, simulatedNidaq, expected in (
+                (None, False, False), ('off', False, False), ('onFailure', False, False),
+                ('always', False, True), ('off', True, True)):
+            nidaq = _nidaq()
+            nidaq.isSimulated = simulatedNidaq
+            info = DetectorInfo(analogChannel=None, digitalLine=None, managerName=managerName,
+                                managerProperties=dict(props), forAcquisition=True,
+                                simulate=simulate)
+            manager = cls(info, 'D', nidaq)
+            assert manager._simulation_mode is expected, (managerName, simulate, simulatedNidaq)
+            assert (manager.runtimeMode is DeviceRuntimeMode.MOCK) is expected
+
+
+def test_the_old_simulation_mode_key_still_means_always():
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='APDManager',
+                        managerProperties={'ctrInputLine': 0, 'terminal': '/Dev1/PFI0',
+                                           'simulation_mode': True}, forAcquisition=True)
+    assert 'simulation_mode' not in info.managerProperties
+    assert APDManager(info, 'APD', _real_nidaq())._simulation_mode is True

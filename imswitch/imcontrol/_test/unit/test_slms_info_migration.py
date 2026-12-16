@@ -39,4 +39,8 @@ def test_canonical_definition_and_startup_preferences_round_trip():
     assert info.width is None and info.serial_number is None
     saved = setup.to_dict()['slms']['pupil']
     for key, value in device.items():
-        assert saved[key] == value
+        if key != 'managerProperties':
+            assert saved[key] == value
+    # The format 1 ``mockermode`` is now the device's ``simulate`` setting.
+    assert saved['managerProperties'] == {}
+    assert saved['simulate'] == 'always'

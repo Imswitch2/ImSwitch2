@@ -2,6 +2,8 @@ from imswitch.imcommon.model import initLogger
 from ._PiezoconceptZSerialMixin import PiezoconceptZSerialMixin
 from .PositionerManager import PositionerManager
 from imswitch.imcontrol.model.devices.graph import rs232BackedPrimarySpec
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 
 
 class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
@@ -12,6 +14,10 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a stage whose
+    RS232 device is missing unbuilt; ``"onFailure"`` uses a simulated stage
+    then; ``"always"`` uses it without looking for the RS232 device.
     """
 
     def __init__(self, positionerInfo, name, *args, **lowLevelManagers):
@@ -25,28 +31,36 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
         self.__logger = initLogger(self, instanceName=name)
         self._initPiezoconceptSerial(self.__logger)
         using_mock_fallback = False
+        simulate = simulationOf(positionerInfo)
+        configured_mock = simulate == SIMULATE_ALWAYS
         try:
+            if configured_mock:
+                raise LookupError('simulation configured')
             self._rs232Manager = lowLevelManagers['rs232sManager'][
                 positionerInfo.managerProperties['rs232device']
             ]
         except Exception as e:
             # A stage that is not there is absent, never a simulated stage the user
             # could believe has moved: the mock is an explicit opt-in.
-            if not positionerInfo.managerProperties.get('useMockOnFailure', False):
+            if simulate not in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS):
                 raise RuntimeError(
                     f"RS232 device {e} is not available. Define it in rs232devices, "
-                    f"or set useMockOnFailure to true for a simulated stage.") from e
-            self.__logger.warning(
-                f'Failed to initialize rs232sManager, falling back to mock mode: {e}'
-            )
+                    f"or set simulate to \"onFailure\" for a simulated stage.") from e
+            if not configured_mock:
+                self.__logger.warning(
+                    f'Failed to initialize rs232sManager, falling back to mock mode: {e}'
+                )
             from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
             self._rs232Manager = MockRS232Driver(name='mock', settings={'port': 'Mock'})
             using_mock_fallback = True
-            self._setConnectionError(
-                e,
-                summary="Piezoconcept RS232 backend unavailable; mock fallback active",
-                mock_active=True,
-            )
+            if configured_mock:
+                self._setMockActive('Piezoconcept stage: simulation configured')
+            else:
+                self._setConnectionError(
+                    e,
+                    summary="Piezoconcept RS232 backend unavailable; mock fallback active",
+                    mock_active=True,
+                )
         # Try to retrieve range and move to center! The centring at start-up
         # is wanted (maintainer, 2026-12-13): the piezo then has travel in
         # both directions. It is the one move this manager makes by itself.

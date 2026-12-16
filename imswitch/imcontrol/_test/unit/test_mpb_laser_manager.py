@@ -458,3 +458,19 @@ def test_safe_state_before_is_best_effort_and_after_is_verified():
     fake.enabled = True
     errors = manager._lifecycleSafeState(verified=True)
     assert errors and 'safe OFF failed' in errors[0]
+
+
+@pytest.mark.nohardware
+def test_simulate_always_is_a_configured_mock_that_never_touches_the_unit():
+    fake = FakeMPB(mode=1, output=1000, limits=(100, 3100))
+    info = _laser_info()
+    object.__setattr__(info, 'simulate', 'always')
+
+    manager = MPBLaserManager(info, 'MPB775',
+                              rs232sManager=SimpleNamespace(_subManagers={'mpb': fake}))
+
+    manager.setEnabled(True)
+    manager.setValue(100)
+    assert fake.commands == []
+    assert manager._isMock is True and manager.runtimeMode.value == 'mock'
+    assert manager.connectionState.value == 'not_applicable'

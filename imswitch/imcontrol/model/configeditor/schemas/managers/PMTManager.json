@@ -277,14 +277,6 @@
         "code:float()",
         "code:optional(get)"
       ]
-    },
-    "simulation_mode": {
-      "description": "Run the mock voltage source instead of the NI-DAQ analog-input task, even when a DAQ is present.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "title": "PMTManager managerProperties",

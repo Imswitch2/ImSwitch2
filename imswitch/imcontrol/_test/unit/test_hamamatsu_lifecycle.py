@@ -85,7 +85,7 @@ class _LifecycleHost:
         self.clearedFaults.append(detectorName)
 
 
-def _info(camera_id=0, *, width=2048, height=2048):
+def _info(camera_id=0, *, width=2048, height=2048, simulate=None):
     return DetectorInfo(
         analogChannel=None,
         digitalLine=None,
@@ -100,6 +100,7 @@ def _info(camera_id=0, *, width=2048, height=2048):
         },
         forAcquisition=True,
         forFocusLock=False,
+        simulate=simulate,
     )
 
 
@@ -1037,3 +1038,36 @@ def test_a_model_only_selection_keeps_its_own_fallback_and_wording(monkeypatch, 
         assert 'Serial mismatch' not in manager.recordingAttributes
     finally:
         manager.close()
+
+
+def test_hamamatsu_simulate_always_chooses_the_mock_sensor_by_the_kept_index(monkeypatch):
+    """The old index "mock" is the full-size mock sensor, "mock-512" the one
+    sized by the properties; neither touches the real driver."""
+    def _fail(self):
+        raise AssertionError('the real camera must not be opened')
+
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera', _fail)
+    full = HamamatsuManager(_info('mock', width=512, height=512), 'ham')
+    sized = HamamatsuManager(_info('mock-512', width=512, height=512), 'ham')
+    assert tuple(full.fullShape) == (2048, 2048)
+    assert tuple(sized.fullShape) == (512, 512)
+    for manager in (full, sized):
+        assert manager._cameraId in ('mock', 'mock-512')
+        assert manager.runtimeMode.name == 'MOCK'
+        assert manager._configuredForMock
+
+    explicit = _info(0, width=640, height=480, simulate='always')
+    assert tuple(HamamatsuManager(explicit, 'ham').fullShape) == (640, 480)
+
+
+def test_hamamatsu_simulate_off_does_not_become_a_mock(monkeypatch):
+    import pytest
+    from imswitch.imcontrol.model.devices import DeviceNotConnectedError
+
+    def _fail(self):
+        raise RuntimeError('no camera')
+
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera', _fail)
+    info = _info(0, simulate='off')
+    with pytest.raises(DeviceNotConnectedError, match='Hamamatsu camera 0 could not be started'):
+        HamamatsuManager(info, 'ham')

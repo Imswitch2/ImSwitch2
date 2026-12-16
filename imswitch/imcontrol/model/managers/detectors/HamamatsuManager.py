@@ -8,6 +8,10 @@ from imswitch.imcontrol.model.devices import (
     DeviceConnectionState, DeviceRuntimeMode, HardwareDeviceId,
 )
 from imswitch.imcontrol.model.devices.camera_identity import CameraIdentity
+from imswitch.imcontrol.model.devices.status import DeviceNotConnectedError
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, SIMULATE_ON_FAILURE, simulationOf,
+)
 from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
@@ -169,15 +173,22 @@ class HamamatsuManager(DetectorManager):
     Manager properties:
 
     - ``cameraListIndex`` -- the camera's index in the Hamamatsu camera list
-      (list indexing starts at 0); set this to an invalid value, e.g. the
-      string "mock" to load a mocker. Also used as a fallback if identity
-      selection fails.
+      (list indexing starts at 0). Also used as a fallback if identity
+      selection fails. With ``simulate: "always"`` the value ``"mock"``
+      (exactly) gives the mock its full 2048 x 2048 sensor; any other value
+      sizes the mock sensor from the ``hamamatsu`` properties
+      (``image_width`` / ``image_height`` or the ``subarray_*`` extent).
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a camera that cannot be opened is replaced by a mock
+      camera (reported as a fallback) until a reconnect finds it. ``"always"``
+      uses the mock without touching hardware; ``"off"`` raises a
+      device-named error instead of mocking.
     - ``cameraModel`` -- optional DCAM model string (empty disables matching).
     - ``cameraSerialNumber`` -- optional DCAM camera ID/serial string (empty
       disables matching). Both supplied criteria must match a unique camera;
       otherwise log a warning and use cameraListIndex if supplied. At least
       one nonempty selector is required; without a fallback index a failed
-      identity match uses the normal mock-on-failure path. When a configured
+      identity match follows ``simulate`` like any failure to open. When a configured
       serial number is not found and the index camera is opened instead, the
       detector runs with a prominent warning (log, Hardware status) and the
       opened camera's model and serial are recorded in the metadata
@@ -206,6 +217,7 @@ class HamamatsuManager(DetectorManager):
         self.__name = name
 
         self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
+        self._simulate = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         self._cameraSelection = None
         self._inventoryHasIds = False
         self._serialMismatch = False
@@ -930,7 +942,7 @@ class HamamatsuManager(DetectorManager):
 
     @property
     def _configuredForMock(self):
-        return str(self._cameraId).strip().lower().startswith('mock')
+        return self._simulate == SIMULATE_ALWAYS
 
     def _bindDetectorLifecycleHost(self, detectorsManager, detectorName):
         """Bind the acquisition owner after DetectorsManager construction."""
@@ -1253,6 +1265,14 @@ class HamamatsuManager(DetectorManager):
     def _installSharedRecoveryMock(self, replay, error):
         self._currentCameraIdentity = None
         self._cameraSelection = None
+        if self._simulate == SIMULATE_OFF:
+            # No mock stands in for a camera that cannot be reached.
+            self._closeCameraBackend(self._camera)
+            self._camera = None
+            self._deviceRuntimeMode = DeviceRuntimeMode.ABSENT
+            self._setConnectionError(
+                f'{error}; simulate is "off", so no mock camera replaces it')
+            return False
         camera = None
         try:
             camera = self._makeMockCamera()
@@ -1326,6 +1346,8 @@ class HamamatsuManager(DetectorManager):
             self.__logger.warning(f'Hamamatsu hardware reconnect failed: {exc}')
             self._closeCameraBackend(camera)
 
+            if self._simulate == SIMULATE_OFF:
+                raise self._notStartedError(self._cameraId, exc) from exc
             camera = self._makeMockCamera()
             try:
                 self._configureReplacementCamera(camera, **replay)
@@ -1354,35 +1376,43 @@ class HamamatsuManager(DetectorManager):
         )
         return True
 
+    @staticmethod
+    def _notStartedError(cameraId, error):
+        return DeviceNotConnectedError(
+            f'Hamamatsu camera {cameraId} could not be started: {error}. '
+            f'Connect the device, or set its simulate setting to "onFailure" '
+            f'to run on a mock instead.')
+
     def _getCameraObj(self, cameraId):
-        if str(cameraId).lower() == 'mock':
-            # Asked for by name (cameraListIndex "mock"): no real camera to try,
-            # and nothing to warn about.
-            from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
-            camera = MockHamamatsu()
-            self._setMockActive('Mock camera configured')
-            self.__logger.info(f'Initialized mock camera, model: {camera.camera_model}')
+        if self._simulate == SIMULATE_ALWAYS:
+            # Asked for (simulate "always"): no real camera to try, and nothing
+            # to warn about. The value "mock" itself is the full-size mock sensor.
+            if str(cameraId).lower() == 'mock':
+                from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
+                camera = MockHamamatsu()
+                self._setMockActive('Mock camera configured')
+                self.__logger.info(f'Initialized mock camera, model: {camera.camera_model}')
+                return camera
+            camera = self._makeMockCamera()
+            self._setMockActive("Mock camera configured")
+            self.__logger.info(f'Initialized camera, model: {self._cameraModel(camera)}')
             return camera
         try:
-            if str(cameraId).strip().lower().startswith('mock'):
-                raise RuntimeError('Mock camera configured')
             camera = self._makeRealCamera()
             self._startupRealCamera = True
         except Exception as e:
-            if not str(cameraId).strip().lower().startswith('mock'):
-                self.__logger.warning(
-                    f'Failed to initialize Hamamatsu camera {cameraId}, loading mocker: {e}',
-                    exc_info=True
-                )
+            if self._simulate == SIMULATE_OFF:
+                raise self._notStartedError(cameraId, e) from e
+            self.__logger.warning(
+                f'Failed to initialize Hamamatsu camera {cameraId}, loading mocker: {e}',
+                exc_info=True
+            )
             camera = self._makeMockCamera()
-            if str(cameraId).strip().lower().startswith("mock"):
-                self._setMockActive("Mock camera configured")
-            else:
-                self._setConnectionError(
-                    e,
-                    summary="Hamamatsu camera initialization failed; mock fallback active",
-                    mock_active=True,
-                )
+            self._setConnectionError(
+                e,
+                summary="Hamamatsu camera initialization failed; mock fallback active",
+                mock_active=True,
+            )
 
         self.__logger.info(f'Initialized camera, model: {self._cameraModel(camera)}')
         return camera

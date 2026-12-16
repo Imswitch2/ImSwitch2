@@ -176,19 +176,25 @@ DEVICE_RULES: Dict[str, DeviceRule] = {
     'APDManager': DeviceRule(simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),)),
     'AVManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex()),
                             defaultSimulate=SIMULATE_ON_FAILURE),
-    'HamamatsuManager': DeviceRule(simulation=(_mockIndex(),),
-                                   defaultSimulate=SIMULATE_ON_FAILURE),
+    # keep="all": the value "mock" (exactly) is the full-size mock sensor, "mock-512" the
+    # one sized by the camera properties; the manager reads it when simulating.
+    'HamamatsuManager': DeviceRule(
+        simulation=(prefix('cameraListIndex', 'mock', keep='all', caseSensitive=False),),
+        defaultSimulate=SIMULATE_ON_FAILURE),
     'PMTManager': DeviceRule(simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),)),
     'PhotometricsManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex()),
                                       defaultSimulate=SIMULATE_ON_FAILURE),
     'PiCamManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex('cameraHost')),
                                defaultSimulate=SIMULATE_ON_FAILURE),
     'TISManager': DeviceRule(simulation=(_mockIndex(),), defaultSimulate=SIMULATE_ON_FAILURE),
-    'ThorCamTSIManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('cameraSerial')),
-                                    defaultSimulate=SIMULATE_ON_FAILURE),
+    # keep="all": the "MOCK_..." serial is also the mock camera's own serial.
+    'ThorCamTSIManager': DeviceRule(
+        simulation=(_MOCK_ON_FAILURE, _mockPrefix('cameraSerial', keep='all')),
+        defaultSimulate=SIMULATE_ON_FAILURE),
     # lasers
     'AAAOTFLaserManager': _onFailureOnly(),
     'Cobolt0601LaserManager': _onFailureOnly(),
+    'CoboltLaserManager': _onFailureOnly(),
     'Cobolt0601NewLaserManager': DeviceRule(
         simulation=(_MOCK_ON_FAILURE, flag('simulation', true=SIMULATE_ALWAYS))),
     'CoolLEDLaserManager': _onFailureOnly(),

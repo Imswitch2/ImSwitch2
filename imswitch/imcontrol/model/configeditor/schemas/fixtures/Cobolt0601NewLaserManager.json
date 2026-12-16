@@ -10,9 +10,7 @@
       "protocolProfile": "example",
       "scanResumeSettleMs": 1.5,
       "scpiPowerUnit": "example",
-      "simulation": true,
-      "startupControl": "example",
-      "useMockOnFailure": true
+      "startupControl": "example"
     }
   }
 }

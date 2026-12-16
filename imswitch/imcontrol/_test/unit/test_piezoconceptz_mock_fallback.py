@@ -87,7 +87,7 @@ def _manager_with_rs232(managerClass, rs232):
 
 @pytest.mark.parametrize('managerClass', [PiezoconceptZManager, PiezoconceptZManager2])
 def test_a_missing_rs232_device_is_an_error_without_the_opt_in(managerClass):
-    with pytest.raises(RuntimeError, match="'missing-device' is not available.*useMockOnFailure"):
+    with pytest.raises(RuntimeError, match="'missing-device' is not available.*onFailure"):
         managerClass(_positioner_info(), 'Z-piezo', rs232sManager=_MissingRS232Manager())
 
 
@@ -249,3 +249,17 @@ def test_a_relative_move_that_would_leave_the_travel_is_refused():
     manager.setPosition(300, 'Z')                       # the ends are inside
     manager.setPosition(0, 'Z')
     assert rs232.commands == ['MOVRZ +100.0u', 'MOVEZ 300.0u', 'MOVEZ 0.0u']
+
+
+@pytest.mark.parametrize('managerClass', [PiezoconceptZManager, PiezoconceptZManager2])
+def test_simulate_always_is_a_configured_mock_that_never_looks_for_the_rs232_device(managerClass):
+    from imswitch.imcontrol.model.devices import DeviceConnectionState, DeviceRuntimeMode
+
+    info = _positioner_info({'rs232device': 'piezo'})
+    import dataclasses
+    info = dataclasses.replace(info, simulate='always')
+    manager = managerClass(info, 'Z-piezo', rs232sManager=_MissingRS232Manager())
+
+    assert isinstance(manager._rs232Manager, MockRS232Driver)
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE

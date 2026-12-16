@@ -5,8 +5,7 @@
     "managerProperties": {
       "Photometrics": {},
       "cameraListIndex": 1,
-      "cameraPixelSizeUm": null,
-      "useMockOnFailure": true
+      "cameraPixelSizeUm": null
     }
   }
 }

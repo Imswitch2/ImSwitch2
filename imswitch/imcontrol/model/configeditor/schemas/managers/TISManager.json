@@ -6,8 +6,8 @@
       "description": "Index of the camera in the enumerated TIS camera list (0-based).  Set to an invalid value (e.g. ``\"mock\"``) to force the mock fallback.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
-        "code:required",
-        "example:integer"
+        "code:default:integer",
+        "code:optional(get)"
       ]
     },
     "cameraPixelSizeUm": {
@@ -28,7 +28,6 @@
     }
   },
   "required": [
-    "cameraListIndex",
     "tis"
   ],
   "title": "TISManager managerProperties",

@@ -1,4 +1,6 @@
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .LaserManager import LaserManager
 
 
@@ -12,10 +14,12 @@ class ESP32LEDLaserManager(LaserManager):
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
     - ``channel_index`` -- laser channel (A to H)
-    - ``useMockOnFailure`` -- default ``false``: a missing rs232 device is an
-      error naming it, and a board that is not connected leaves the laser
-      not connected (reported, commands refused, reconnectable from Hardware
-      status). ``true`` runs a reported mock that drops commands.
+
+    ``simulate`` (device setting): ``"off"`` (default): a missing rs232 device
+    is an error naming it, and a board that is not connected leaves the laser
+    not connected (reported, commands refused, reconnectable from Hardware
+    status). ``"onFailure"`` runs a reported mock that drops commands then;
+    ``"always"`` runs that mock without looking for the board.
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
@@ -23,12 +27,17 @@ class ESP32LEDLaserManager(LaserManager):
         self.__logger = initLogger(self, instanceName=name)
         self.power = 0
         self.enabled = False
-        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
+        simulate = simulationOf(laserInfo)
         # Only an explicit opt-in mock; not a latch: it is never set by a failure
         # that a reconnect could cure.
         self._isMock = False
+
+        if simulate == SIMULATE_ALWAYS:
+            self._isMock = True
+            self._rs232manager = None
+            self.__channel_index = laserInfo.managerProperties.get('channel_index', 0)
+            self._setMockActive('ESP32 LED: simulation configured')
+            return
 
         try:
             self._rs232manager = lowLevelManagers['rs232sManager'][
@@ -36,10 +45,10 @@ class ESP32LEDLaserManager(LaserManager):
             ]
             self.__channel_index = laserInfo.managerProperties['channel_index']
         except Exception as e:
-            if not useMock:
+            if simulate != SIMULATE_ON_FAILURE:
                 raise RuntimeError(
                     f"ESP32 LED laser {name!r}: RS232 device {e} is not available. "
-                    f"Define it in rs232devices, or set useMockOnFailure to true "
+                    f"Define it in rs232devices, or set simulate to \"onFailure\" "
                     f"for a mock.") from e
             self._isMock = True
             self.__logger.warning(

@@ -4,11 +4,10 @@
     "managerName": "AVManager",
     "managerProperties": {
       "avcam": {},
-      "cameraListIndex": "example",
+      "cameraListIndex": 1,
       "cameraPixelSizeUm": 1.5,
       "mockRandomSeed": 1,
-      "mockSample": {},
-      "useMockOnFailure": true
+      "mockSample": {}
     }
   }
 }

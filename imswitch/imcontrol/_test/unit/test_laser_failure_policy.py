@@ -203,3 +203,49 @@ def test_pymicroscope_laser_mock_is_an_explicit_reported_opt_in(microscope_light
     _Light.fail = False
     assert laser.getDeviceLifecycle().reconnect().success
     assert laser.runtimeMode is DeviceRuntimeMode.REAL    # the mock is replaced
+
+
+# ------------------------------------------------- simulate "always": no hardware
+def _always(managerName, **props):
+    info = _info(managerName, **props)
+    object.__setattr__(info, 'simulate', 'always')
+    return info
+
+
+def test_esp32_led_always_is_a_configured_mock_that_looks_for_no_board():
+    from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
+
+    class _Untouchable(dict):
+        def __getitem__(self, key):
+            raise AssertionError('the rs232 device must not be looked up')
+
+    laser = ESP32LEDLaserManager(_always('ESP32LEDLaserManager', rs232device='b', channel_index=1),
+                                 'LED', rs232sManager=_Untouchable())
+    laser.setEnabled(True)
+    laser.setValue(5)
+    assert laser.runtimeMode is DeviceRuntimeMode.MOCK
+    assert laser.connectionState is DeviceConnectionState.NOT_APPLICABLE
+
+
+def test_pulse_streamer_laser_always_is_a_configured_mock():
+    from imswitch.imcontrol.model.managers.lasers.PulseStreamerLaserManager import (
+        PulseStreamerLaserManager,
+    )
+
+    laser = PulseStreamerLaserManager(_always('PulseStreamerLaserManager'), 'PS')
+    laser.setEnabled(True)
+    laser.setValue(1)
+    assert laser.runtimeMode is DeviceRuntimeMode.MOCK
+    assert laser.connectionState is DeviceConnectionState.NOT_APPLICABLE
+
+
+def test_pymicroscope_laser_always_is_a_configured_mock_and_opens_nothing(microscope_light):
+    _Light.fail = False                                  # it would open, were it tried
+    info = _always('PyMicroscopeLaserManager', pyMicroscopeDriver='vendor.Light',
+                   digitalPorts='COM9')
+    laser = microscope_light.PyMicroscopeLaserManager(info, 'PM')
+    laser.setEnabled(True)
+    laser.setValue(5)
+    assert _Light.instances == []
+    assert laser.runtimeMode is DeviceRuntimeMode.MOCK
+    assert laser.connectionState is DeviceConnectionState.NOT_APPLICABLE

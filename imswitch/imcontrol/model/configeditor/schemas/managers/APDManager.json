@@ -133,14 +133,6 @@
         "docs:integer"
       ]
     },
-    "simulation_mode": {
-      "description": "Run the mock counter instead of the NI-DAQ counter task, even when a DAQ is present.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
-    },
     "terminal": {
       "description": "Physical input terminal on the NI DAQ that the APD pulse train is wired to (e.g. ``\"PFI0\"``).",
       "x-imswitch-kind": "string",

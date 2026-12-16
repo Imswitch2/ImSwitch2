@@ -3,8 +3,7 @@
   "device": {
     "managerName": "PulseStreamerLaserManager",
     "managerProperties": {
-      "calibCsvPath": "example",
-      "useMockOnFailure": true
+      "calibCsvPath": "example"
     }
   }
 }
