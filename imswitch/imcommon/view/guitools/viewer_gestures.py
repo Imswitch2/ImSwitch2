@@ -1,0 +1,165 @@
+"""Right-button gestures on a napari viewer: click, drag, Shift-drag.
+
+Turns the raw mouse events into a :class:`GestureContext` and shows the menu
+of the :class:`ViewerActionRegistry` (or runs the action the user bound
+directly to the gesture). Left button, wheel and the 3D view are untouched.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from qtpy import QtCore, QtGui, QtWidgets
+
+from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.viewer_actions import (
+    LINE, POINT, RECT, GestureContext, ViewerActionRegistry,
+)
+
+#: Screen pixels the pointer may move and still count as a click.
+CLICK_TOLERANCE_PX = 4
+RUBBER_BAND_NAME = 'Right-click gesture'
+_RIGHT = 2
+
+
+def classify(movedPx: float, shift: bool) -> str:
+    """The gesture of a press-move-release of the right button."""
+    if movedPx <= CLICK_TOLERANCE_PX:
+        return POINT
+    return LINE if shift else RECT
+
+
+def topImageLayer(viewer):
+    """The topmost visible 2D-displayable image layer, or None."""
+    for layer in reversed(list(viewer.layers)):
+        if getattr(layer, 'visible', False) and layer.__class__.__name__ == 'Image':
+            return layer
+    return None
+
+
+class ViewerGestureHandler(QtCore.QObject):
+    """Attach to a napari viewer; ``contextExtra()`` supplies the owner's
+    ``extra`` dict (for example the current detector) per gesture."""
+
+    def __init__(self, viewer, registry: ViewerActionRegistry, contextExtra=None, parent=None):
+        super().__init__(parent)
+        self._viewer = viewer
+        self._registry = registry
+        self._contextExtra = contextExtra
+        self._band = None
+        self._logger = initLogger(self)
+        self._attached = False
+        self.attach()
+
+    def attach(self):
+        if not self._attached:
+            self._viewer.mouse_drag_callbacks.append(self._onMouse)
+            self._attached = True
+
+    def detach(self):
+        if self._attached:
+            try:
+                self._viewer.mouse_drag_callbacks.remove(self._onMouse)
+            except ValueError:
+                pass
+            self._attached = False
+        self._removeBand()
+
+    # -- the drag ---------------------------------------------------------
+    def _onMouse(self, viewer, event):
+        if event.type != 'mouse_press' or event.button != _RIGHT:
+            return
+        if getattr(viewer.dims, 'ndisplay', 2) != 2:
+            return  # right-drag belongs to napari's 3D camera
+        start = self._rowCol(event.position)
+        startPos = np.asarray(event.pos, dtype=float)
+        shift = False
+        moved = 0.0
+        end = start
+        yield
+        while event.type == 'mouse_move':
+            moved = max(moved, float(np.hypot(*(np.asarray(event.pos, dtype=float) - startPos))))
+            shift = 'Shift' in event.modifiers
+            end = self._rowCol(event.position)
+            if moved > CLICK_TOLERANCE_PX:
+                self._showBand(classify(moved, shift), start, end)
+            yield
+        self._removeBand()
+        gesture = classify(moved, shift)
+        points = [start] if gesture == POINT else [start, end]
+        context = GestureContext(
+            gesture=gesture, points=points, layer=topImageLayer(viewer), viewer=viewer,
+            extra=dict(self._contextExtra()) if self._contextExtra else {})
+        QtCore.QTimer.singleShot(0, lambda: self._finish(context))
+
+    @staticmethod
+    def _rowCol(position):
+        values = [float(v) for v in position]
+        return (values[-2], values[-1])
+
+    def _finish(self, context: GestureContext):
+        direct = self._registry.directAction(context)
+        if direct is not None:
+            self._run(direct, context)
+            return
+        offered = self._registry.actionsFor(context)
+        if not offered:
+            return
+        menu = self.buildMenu(context, offered)
+        menu.exec_(QtGui.QCursor.pos())
+
+    def buildMenu(self, context, offered=None) -> QtWidgets.QMenu:
+        offered = self._registry.actionsFor(context) if offered is None else offered
+        menu = QtWidgets.QMenu(self._viewer.window._qt_window
+                               if hasattr(self._viewer, 'window') else None)
+        title = {POINT: 'At this point', RECT: 'This rectangle', LINE: 'This line'}[context.gesture]
+        menu.addSection(title) if hasattr(menu, 'addSection') else None
+        lastGroup = None
+        for action, ok, reason in offered:
+            if lastGroup is not None and action.group != lastGroup:
+                menu.addSeparator()
+            lastGroup = action.group
+            entry = menu.addAction(action.label)
+            entry.setEnabled(ok)
+            tip = reason if not ok and reason else action.tooltip
+            if tip:
+                entry.setToolTip(tip)
+                entry.setStatusTip(tip)
+            entry.triggered.connect(
+                lambda _checked=False, a=action: self._run(a, context))
+        menu.setToolTipsVisible(True)
+        return menu
+
+    def _run(self, action, context):
+        if not self._registry.run(action, context):
+            try:
+                self._viewer.status = f'{action.label}: not done (see the log)'
+            except Exception:
+                pass
+
+    # -- the rubber band ----------------------------------------------------
+    def _showBand(self, gesture, start, end):
+        if gesture == LINE:
+            data, shapeType = np.array([start, end]), 'line'
+        else:
+            data = np.array([[start[0], start[1]], [start[0], end[1]],
+                             [end[0], end[1]], [end[0], start[1]]])
+            shapeType = 'rectangle'
+        if self._band is None or self._band not in self._viewer.layers:
+            self._band = self._viewer.add_shapes(
+                [data], shape_type=shapeType, name=RUBBER_BAND_NAME,
+                edge_color='yellow', face_color='transparent', edge_width=2,
+                opacity=0.9)
+            self._band.interactive = False
+        else:
+            self._band.data = []
+            self._band.add([data], shape_type=shapeType)
+        self._band.refresh()
+
+    def _removeBand(self):
+        if self._band is not None:
+            try:
+                if self._band in self._viewer.layers:
+                    self._viewer.layers.remove(self._band)
+            except Exception:
+                pass
+            self._band = None
