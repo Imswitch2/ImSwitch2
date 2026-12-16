@@ -30,7 +30,7 @@ class _GrblBoard:
 
 def _grbl():
     board = _GrblBoard()
-    stage = GRBLStageManager(_info('GRBLStageManager', PHYS_TO_GRBL_FAC=0.1),
+    stage = GRBLStageManager(_info('GRBLStageManager', physToGrblFactor=0.1),
                              'grbl', rs232sManager={'board': SimpleNamespace(_board=board)})
     stage._requireConnected = lambda action: None
     return stage, board
@@ -38,7 +38,7 @@ def _grbl():
 
 def test_an_esp32_absolute_move_sends_the_difference_as_a_relative_move():
     board = MagicMock()
-    stage = ESP32StageManager(_info('ESP32StageManager', PHYS_FACTOR=2),
+    stage = ESP32StageManager(_info('ESP32StageManager', physFactor=2),
                               'esp32', rs232sManager={'board': board})
     stage.move(300, 'X')
     board.reset_mock()

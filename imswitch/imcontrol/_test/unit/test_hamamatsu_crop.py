@@ -83,8 +83,8 @@ def _make_manager(monkeypatch, cameraClass=SnappingFakeCamera):
         digitalLine=None,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': 0,
-            'hamamatsu': {},
+            'index': 0,
+            'cameraSettings': {},
             'cameraPixelSizeUm': 0.15,
         },
         forAcquisition=True,

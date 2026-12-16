@@ -3,13 +3,12 @@
   "device": {
     "managerName": "TeensyPulseManager",
     "managerProperties": {
-      "baud": 1,
+      "baudrate": 1,
       "mockMaxSteps": 1,
       "mockMinPulseUs": 1,
       "mockNChannels": 1,
       "pinMap": {},
-      "port": "example",
-      "useMockOnFailure": true
+      "port": "example"
     }
   }
 }

@@ -16,13 +16,13 @@ def test_dcam_identity_preserves_raw_id_but_imports_only_confirmed_serial(camera
     assert identity.serial_number == serial
     expected = {'cameraModel': 'C13440-20CU'}
     if serial is not None:
-        expected['cameraSerialNumber'] = serial
+        expected['serial'] = serial
     assert identity.config_updates('', '') == expected
 
 
 def test_matching_values_do_not_need_import_and_missing_values_are_not_erased():
     identity = CameraIdentity.from_dcam(0, 'Model A', 'S/N: 00123')
     assert identity.config_updates(' model a ', 's/n: 00123') == {}
-    assert identity.config_updates('Model A', '123') == {'cameraSerialNumber': '00123'}
-    assert identity.config_updates('Model A', 123) == {'cameraSerialNumber': '00123'}
+    assert identity.config_updates('Model A', '123') == {'serial': '00123'}
+    assert identity.config_updates('Model A', 123) == {'serial': '00123'}
     assert CameraIdentity.from_dcam(0, None, 'USB: 1').config_updates('A', '123') == {}

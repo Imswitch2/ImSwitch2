@@ -1212,7 +1212,7 @@ def test_detect_firmware_all_probes_fail_raises():
     m = _build_manager(laser)
     with pytest.raises(DeviceInitializationError) as excinfo:
         m._detect_firmware()
-    assert 'simulation' in str(excinfo.value)
+    assert 'simulate' in str(excinfo.value)
 
 
 def test_init_safe_state_raises_when_master_off_fails():
@@ -1264,11 +1264,18 @@ def test_finalize_closes_the_connection_even_if_safe_off_fails():
 # ---------------------------------------------------------------------------
 
 
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+
 class FakeLaserInfo:
     """Minimal stand-in for the LaserInfo dataclass."""
 
     def __init__(self, **managerProperties):
-        self.managerProperties = managerProperties
+        # The setup loader's upgrade of format 1 keys (useMockOnFailure, ...).
+        entry, _ = upgradeDeviceEntry(
+            {'managerName': 'Cobolt0601NewLaserManager', 'managerProperties': managerProperties})
+        self.managerProperties = entry['managerProperties']
+        self.simulate = entry.get('simulate')
         self.wavelength = 488
         self.valueRangeMin = 0
         self.valueRangeMax = 100
@@ -1276,7 +1283,7 @@ class FakeLaserInfo:
 
 
 def test_simulation_true_uses_mock_without_opening_the_port():
-    info = FakeLaserInfo(digitalPorts=['COM_DOES_NOT_EXIST'], simulation=True)
+    info = FakeLaserInfo(ports=['COM_DOES_NOT_EXIST'], simulation=True)
     m = Cobolt0601NewLaserManager(info, 'simulated')
 
     assert m._simulation is True
@@ -1290,7 +1297,7 @@ def test_simulation_pause_mode_uses_scpi_capable_mock():
     """Pause-mode simulation must not fail just because the mock defaults
     to legacy firmware."""
     info = FakeLaserInfo(
-        digitalPorts=['COM_DOES_NOT_EXIST'],
+        ports=['COM_DOES_NOT_EXIST'],
         simulation=True,
         emissionControl='pause',
     )
@@ -1305,7 +1312,7 @@ def test_simulation_pause_mode_uses_scpi_capable_mock():
 
 def test_simulation_explicit_scpi_profile_uses_scpi_capable_mock():
     info = FakeLaserInfo(
-        digitalPorts=['COM_DOES_NOT_EXIST'],
+        ports=['COM_DOES_NOT_EXIST'],
         simulation=True,
         protocolProfile='cobolt.scpi-compatible',
     )
@@ -1318,7 +1325,7 @@ def test_simulation_explicit_scpi_profile_uses_scpi_capable_mock():
 def test_simulation_explicit_legacy_pause_remains_invalid():
     """Mock adaptation must not hide an explicitly incompatible setup."""
     info = FakeLaserInfo(
-        digitalPorts=['COM_DOES_NOT_EXIST'],
+        ports=['COM_DOES_NOT_EXIST'],
         simulation=True,
         protocolProfile='cobolt.legacy',
         emissionControl='pause',
@@ -1334,7 +1341,7 @@ def test_unavailable_port_leaves_the_laser_absent_by_default():
     would let the user believe light is on (device-failure policy)."""
     from imswitch.imcontrol.model.devices import DeviceNotConnectedError
 
-    info = FakeLaserInfo(digitalPorts=['COM_DOES_NOT_EXIST'])
+    info = FakeLaserInfo(ports=['COM_DOES_NOT_EXIST'])
     m = Cobolt0601NewLaserManager(info, 'absent')
 
     assert m._simulation is False
@@ -1352,7 +1359,7 @@ def test_unavailable_port_leaves_the_laser_absent_by_default():
 
 
 def test_use_mock_on_failure_true_is_the_explicit_opt_in_for_a_mock():
-    info = FakeLaserInfo(digitalPorts=['COM_DOES_NOT_EXIST'], useMockOnFailure=True)
+    info = FakeLaserInfo(ports=['COM_DOES_NOT_EXIST'], useMockOnFailure=True)
     m = Cobolt0601NewLaserManager(info, 'fallback')
 
     assert m._simulation is False
@@ -1374,7 +1381,7 @@ def test_connection_failure_pause_mode_falls_back_to_scpi_capable_mock(
 
     m = Cobolt0601NewLaserManager(
         FakeLaserInfo(
-            digitalPorts=['COM24'],
+            ports=['COM24'],
             emissionControl='pause',
             useMockOnFailure=True,
         ),
@@ -1399,7 +1406,7 @@ def test_connection_open_error_falls_back_to_mock(monkeypatch):
     monkeypatch.setattr(PyCoboltManager, 'Cobolt06', UnavailableCobolt)
 
     m = Cobolt0601NewLaserManager(
-        FakeLaserInfo(digitalPorts=['COM24'], useMockOnFailure=True),
+        FakeLaserInfo(ports=['COM24'], useMockOnFailure=True),
         'unavailable-cobolt'
     )
 
@@ -1410,7 +1417,7 @@ def test_connection_open_error_falls_back_to_mock(monkeypatch):
 
 def test_mock_on_failure_false_is_absent_not_a_startup_error():
     info = FakeLaserInfo(
-        digitalPorts=['COM_DOES_NOT_EXIST'],
+        ports=['COM_DOES_NOT_EXIST'],
         simulation=False,
         useMockOnFailure=False,
     )
@@ -1433,7 +1440,7 @@ def test_shipped_example_setup_declares_simulation():
                if laser['managerName'] == 'Cobolt0601NewLaserManager']
     assert cobolts
     for laser in cobolts:
-        assert laser['managerProperties'].get('simulation') is True
+        assert laser.get('simulate') == 'always'
 
 
 # ---------------------------------------------------------------------------
@@ -1463,7 +1470,7 @@ def _manager_with_factory(monkeypatch, factory, *, name='488', **properties):
 
     monkeypatch.setattr(PyCoboltManager, 'Cobolt06', factory)
     return Cobolt0601NewLaserManager(
-        FakeLaserInfo(digitalPorts=['COM24'], **properties),
+        FakeLaserInfo(ports=['COM24'], **properties),
         name,
     )
 
@@ -1542,7 +1549,7 @@ def test_lifecycle_promotes_startup_mock_fallback_to_real(monkeypatch):
 
 def test_intentional_simulation_does_not_advertise_reconnect():
     m = Cobolt0601NewLaserManager(
-        FakeLaserInfo(digitalPorts=['COM_UNUSED'], simulation=True),
+        FakeLaserInfo(ports=['COM_UNUSED'], simulation=True),
         'simulated-lifecycle',
     )
 

@@ -3,11 +3,10 @@
   "device": {
     "managerName": "PiCamManager",
     "managerProperties": {
-      "cameraHost": "example",
       "cameraPixelSizeUm": null,
       "cameraPort": 1,
-      "picam": {},
-      "useMockOnFailure": true
+      "cameraSettings": {},
+      "host": "example"
     }
   }
 }

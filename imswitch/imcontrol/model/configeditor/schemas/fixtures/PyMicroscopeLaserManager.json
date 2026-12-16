@@ -4,9 +4,8 @@
     "managerName": "PyMicroscopeLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "digitalPorts": "example",
-      "pyMicroscopeDriver": "example",
-      "useMockOnFailure": true
+      "port": "example",
+      "pyMicroscopeDriver": "example"
     }
   }
 }

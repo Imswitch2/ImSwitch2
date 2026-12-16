@@ -72,10 +72,7 @@
       ]
     },
     "mockRandomSeed": {
-      "description": "Seed of the mock source's random generator, for reproducible mock scans.  Also read as ``mock_random_seed``.",
-      "x-imswitch-aliases": [
-        "mock_random_seed"
-      ],
+      "description": "Seed of the mock source's random generator, for reproducible mock scans.",
       "x-imswitch-kind": "integer",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
@@ -127,14 +124,11 @@
       ]
     },
     "mockVoltageMax": {
-      "description": "Upper bound of the mock voltage signal.  Also read as ``mock_voltage_max``.",
+      "description": "Upper bound of the mock voltage signal.",
       "type": [
         "integer",
         "number",
         "string"
-      ],
-      "x-imswitch-aliases": [
-        "mock_voltage_max"
       ],
       "x-imswitch-kind": "number",
       "x-imswitch-source": [
@@ -144,14 +138,11 @@
       ]
     },
     "mockVoltageMean": {
-      "description": "Mean of the mock voltage signal.  Also read as ``mock_voltage_mean``.",
+      "description": "Mean of the mock voltage signal.",
       "type": [
         "integer",
         "number",
         "string"
-      ],
-      "x-imswitch-aliases": [
-        "mock_voltage_mean"
       ],
       "x-imswitch-kind": "number",
       "x-imswitch-source": [
@@ -161,14 +152,11 @@
       ]
     },
     "mockVoltageMin": {
-      "description": "Lower bound of the mock voltage signal.  Also read as ``mock_voltage_min``; swapped with the maximum if given the wrong way round.",
+      "description": "Lower bound of the mock voltage signal; swapped with the maximum if given the wrong way round.",
       "type": [
         "integer",
         "number",
         "string"
-      ],
-      "x-imswitch-aliases": [
-        "mock_voltage_min"
       ],
       "x-imswitch-kind": "number",
       "x-imswitch-source": [
@@ -178,14 +166,11 @@
       ]
     },
     "mockVoltageNoiseStd": {
-      "description": "Standard deviation of the mock signal's noise (clamped at 0).  Also read as ``mock_voltage_noise_std``.",
+      "description": "Standard deviation of the mock signal's noise (clamped at 0).",
       "type": [
         "integer",
         "number",
         "string"
-      ],
-      "x-imswitch-aliases": [
-        "mock_voltage_noise_std"
       ],
       "x-imswitch-kind": "number",
       "x-imswitch-source": [
@@ -194,77 +179,7 @@
         "code:optional(get)"
       ]
     },
-    "mock_random_seed": {
-      "description": "Seed of the mock source's random generator, for reproducible mock scans.  Also read as ``mock_random_seed``.",
-      "x-imswitch-alias-of": "mockRandomSeed",
-      "x-imswitch-kind": "integer",
-      "x-imswitch-nullable": true,
-      "x-imswitch-source": [
-        "code:optional(get)",
-        "docs:integer"
-      ]
-    },
-    "mock_voltage_max": {
-      "description": "Upper bound of the mock voltage signal.  Also read as ``mock_voltage_max``.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
-      "x-imswitch-alias-of": "mockVoltageMax",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:float()",
-        "code:optional(get)"
-      ]
-    },
-    "mock_voltage_mean": {
-      "description": "Mean of the mock voltage signal.  Also read as ``mock_voltage_mean``.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
-      "x-imswitch-alias-of": "mockVoltageMean",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:float()",
-        "code:optional(get)"
-      ]
-    },
-    "mock_voltage_min": {
-      "description": "Lower bound of the mock voltage signal.  Also read as ``mock_voltage_min``; swapped with the maximum if given the wrong way round.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
-      "x-imswitch-alias-of": "mockVoltageMin",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:float()",
-        "code:optional(get)"
-      ]
-    },
-    "mock_voltage_noise_std": {
-      "description": "Standard deviation of the mock signal's noise (clamped at 0).  Also read as ``mock_voltage_noise_std``.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
-      "x-imswitch-alias-of": "mockVoltageNoiseStd",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:float()",
-        "code:optional(get)"
-      ]
-    },
-    "offset_v": {
+    "offsetV": {
       "description": "Voltage offset subtracted from each sample before being treated as signal.",
       "type": [
         "integer",
@@ -275,14 +190,6 @@
       "x-imswitch-source": [
         "code:default:number",
         "code:float()",
-        "code:optional(get)"
-      ]
-    },
-    "simulation_mode": {
-      "description": "Run the mock voltage source instead of the NI-DAQ analog-input task, even when a DAQ is present.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
         "code:optional(get)"
       ]
     }

@@ -3,7 +3,7 @@
   "device": {
     "managerName": "GRBLManager",
     "managerProperties": {
-      "is_home": "example",
+      "homeOnInit": "example",
       "port": "example"
     }
   }

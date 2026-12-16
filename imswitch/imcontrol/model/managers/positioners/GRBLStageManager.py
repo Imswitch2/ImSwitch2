@@ -17,8 +17,8 @@ class GRBLStageManager(PositionerManager):
     Manager properties:
 
     - ``rs232device`` -- name of the defined RS232 communication channel
-    - ``PHYS_TO_GRBL_FAC`` -- optional XY conversion factor (physical µm to GRBL units)
-    - ``PHYS_TO_GRBL_FAC_Z`` -- optional Z conversion factor
+    - ``physToGrblFactor`` -- optional XY conversion factor (physical µm to GRBL units)
+    - ``physToGrblFactorZ`` -- optional Z conversion factor
 
     ``setPosition`` (an absolute move) is sent as a relative move by the
     difference to the tracked position, non-blocking like ``move``.
@@ -31,8 +31,8 @@ class GRBLStageManager(PositionerManager):
         # Per stage, each with its own default: two GRBL stages with
         # different factors must not share (and overwrite) one setting.
         properties = positionerInfo.managerProperties or {}
-        self._physToGrblFac = properties.get('PHYS_TO_GRBL_FAC', PHYS_TO_GRBL_FAC)
-        self._physToGrblFacZ = properties.get('PHYS_TO_GRBL_FAC_Z', PHYS_TO_GRBL_FAC_Z)
+        self._physToGrblFac = properties.get('physToGrblFactor', PHYS_TO_GRBL_FAC)
+        self._physToGrblFacZ = properties.get('physToGrblFactorZ', PHYS_TO_GRBL_FAC_Z)
 
         self._backlash = None
         self.settle_time = 0.5

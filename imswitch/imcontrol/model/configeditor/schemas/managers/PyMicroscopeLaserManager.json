@@ -7,7 +7,7 @@
         "code:optional(in)"
       ]
     },
-    "digitalPorts": {
+    "port": {
       "description": "Connection string forwarded to the driver constructor (e.g. a",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
@@ -20,14 +20,6 @@
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
         "code:default:string",
-        "code:optional(get)"
-      ]
-    },
-    "useMockOnFailure": {
-      "description": "A laser that cannot be opened is left **not connected** (reported,",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
         "code:optional(get)"
       ]
     }

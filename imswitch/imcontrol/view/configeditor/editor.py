@@ -55,6 +55,7 @@ _structured_module = None
 _slm_authoring_module = None
 _improcess_presets_module = None
 _setup_kind_metadata = ()
+_CURRENT_SETUP_FORMAT = 2
 try:
     from imswitch.imcontrol.model.configeditor.catalog import build_catalog
     _MANAGER_CATALOG = build_catalog(include_generated_schemas=True)
@@ -70,6 +71,7 @@ try:
     from imswitch.imcontrol.model.configeditor import improcess_presets as _improcess_presets_module
     from imswitch.imcontrol.model.plugins.setup_metadata import setup_kinds
     _setup_kind_metadata = setup_kinds()
+    from imswitch.imcontrol.model.setup_migration import CURRENT_SETUP_FORMAT as _CURRENT_SETUP_FORMAT
 except ImportError as e:
     # Model package unavailable; fallback implementations will be used
     pass
@@ -524,8 +526,9 @@ def _build_cat_palette() -> tuple:
         if override:
             cat_label[cat] = override
         else:
-            words = cat.replace("_", " ").split()
-            cat_label[cat] = " ".join(w.capitalize() for w in words)
+            # "flipMirrors" reads "Flip Mirrors", not "Flipmirrors".
+            words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", cat).replace("_", " ").split()
+            cat_label[cat] = " ".join(w[:1].upper() + w[1:] for w in words)
     return cat_color, cat_label
 
 
@@ -861,6 +864,8 @@ def _schema_for_manager(manager_name: str) -> dict:
         )
         if _get_category_for_manager(manager_name) == "detectors":
             _offer_colormaps(schema)
+        _offer_simulation(schema, manager_name)
+        _group_connection(schema)
         return schema
     return copy.deepcopy(template) if template else {}
 
@@ -881,6 +886,49 @@ def _offer_colormaps(schema: dict) -> None:
             field["opts"] = [None, *COLORMAP_NAMES]
             field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
             field["default"] = None
+            field["nullable"] = True
+
+
+#: Settings that say which physical device this is and how it is reached
+#: (setup format 2 names); every device shows them on one "Connection" tab.
+CONNECTION_KEYS = frozenset({
+    "port", "ports", "baudrate", "host", "index", "serial", "cameraModel", "rs232device",
+})
+
+
+def _group_connection(schema: dict) -> None:
+    """Move the device's identity and transport settings to the Connection tab."""
+    for field in schema.get("props", []):
+        if field.get("key") in CONNECTION_KEYS:
+            field["grp"] = "Connection"
+
+
+def _offer_simulation(schema: dict, manager_name: str) -> None:
+    """Make ``simulate`` a drop-down whose empty choice names the manager's default.
+
+    Leaving it out (``null``) means the manager's own default, which differs
+    (cameras fall back to their simulation, the rest do not), so the empty
+    choice says which one it is. Only managers with a rule in
+    ``setup_migration.DEVICE_RULES`` that has a simulation part read it.
+    """
+    try:
+        from imswitch.imcontrol.model.setup_migration import SIMULATE_VALUES, ruleFor
+    except ImportError:
+        return
+    rule = ruleFor(manager_name)
+    if rule is None or not rule.simulation:
+        # This manager does not read ``simulate``: offering it would promise
+        # a simulation that is not there. A value a file holds is kept as is.
+        schema["top"] = [f for f in schema.get("top", []) if f.get("key") != "simulate"]
+        return
+    default = rule.defaultSimulate
+    for field in schema.get("top", []):
+        if field.get("key") == "simulate":
+            field["type"] = "select"
+            field["opts"] = [None, *SIMULATE_VALUES]
+            field["option_labels"] = {"None": f"default ({default})"}
+            if field.get("default") not in SIMULATE_VALUES:
+                field["default"] = None
             field["nullable"] = True
 
 
@@ -1045,6 +1093,19 @@ def _confirm_improcess_preset_replace(parent, title: str) -> bool:
         QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
     )
     return answer == QMessageBox.Yes
+
+
+def _confirm_format_upgrade_save(parent, file_name: str, backup_name: str,
+                                  from_format: int, to_format: int) -> bool:
+    """Ask before an upgraded file is written over its original; the default is Save."""
+    answer = QMessageBox.question(
+        parent, "Save in the new setup format",
+        f"{file_name} was written in setup format {from_format}. Saving writes it in "
+        f"format {to_format}; the original is kept as {backup_name}.\n\n"
+        f"ImSwitch2 0.4.0 and earlier cannot read format {to_format}. Save?",
+        QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Save,
+    )
+    return answer == QMessageBox.Save
 
 
 def _schema_fields(schema: dict) -> dict:
@@ -1418,6 +1479,20 @@ class FlowLayout(QLayout):
             )
         return parent.spacing()
 
+    @staticmethod
+    def _item_size(item: QLayoutItem) -> QSize:
+        """The item's size hint, tall enough for its wrapped text.
+
+        A device card has a fixed width and word-wrapped labels. Its plain
+        size hint is worked out for an unconstrained label width, so a summary
+        that wraps to a third line was given the height of two and drawn
+        through the line above it. Asking the item for its height at its own
+        width gives every line room."""
+        size = item.sizeHint()
+        if item.hasHeightForWidth():
+            size.setHeight(max(size.height(), item.heightForWidth(size.width())))
+        return size
+
     def _do_layout(self, rect: QRect, test_only: bool) -> int:
         left, top, right, bottom = self.getContentsMargins()
         effective_rect = rect.adjusted(left, top, -right, -bottom)
@@ -1426,22 +1501,22 @@ class FlowLayout(QLayout):
         line_height = 0
 
         for item in self._item_list:
-            widget = item.widget()
             space_x = self._horizontal_spacing()
             space_y = self._vertical_spacing()
+            size = self._item_size(item)
 
-            next_x = x + item.sizeHint().width() + space_x
+            next_x = x + size.width() + space_x
             if next_x - space_x > effective_rect.right() and line_height > 0:
                 x = effective_rect.x()
                 y = y + line_height + space_y
-                next_x = x + item.sizeHint().width() + space_x
+                next_x = x + size.width() + space_x
                 line_height = 0
 
             if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), item.sizeHint()))
+                item.setGeometry(QRect(QPoint(x, y), size))
 
             x = next_x
-            line_height = max(line_height, item.sizeHint().height())
+            line_height = max(line_height, size.height())
 
         return y + line_height - rect.y() + bottom
 
@@ -1816,7 +1891,7 @@ class DeviceCanvas(QScrollArea):
         hlay.addStretch()
 
         if category_schema:
-            settings_btn = QPushButton("⚙ Settings", icon=instrumentIcon('settings'))
+            settings_btn = QPushButton("Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
             settings_btn.setToolTip(
@@ -1827,7 +1902,7 @@ class DeviceCanvas(QScrollArea):
             )
             hlay.addWidget(settings_btn)
 
-        add_btn = QPushButton("＋ Add", icon=instrumentIcon('add'))
+        add_btn = QPushButton("Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(22)
         add_btn.setStyleSheet(f"""
             QPushButton {{
@@ -3121,10 +3196,11 @@ class PropertyEditor(QWidget):
             grp = f["grp"]
             groups.setdefault(grp, []).append((section, f))
 
-        # Ensure "Basic" is first, "Advanced" is last
+        # "Basic" first, then "Connection", "Advanced" last
         ordered_groups = sorted(groups.keys(),
                                 key=lambda g: (0 if g == "Basic" else
-                                               2 if g == "Advanced" else 1))
+                                               1 if g == "Connection" else
+                                               3 if g == "Advanced" else 2))
 
         for grp in ordered_groups:
             scroll = QScrollArea()
@@ -3175,7 +3251,7 @@ class PropertyEditor(QWidget):
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
 
-            if (grp == "Basic" and mgr == "HamamatsuManager"
+            if (grp == "Connection" and mgr == "HamamatsuManager"
                     and self._cat == "detectors" and self._runtime_identity_provider is not None):
                 self._add_detected_identity_row(form)
             scroll.setWidget(inner)
@@ -3229,7 +3305,7 @@ class PropertyEditor(QWidget):
         layout.addWidget(self._identity_import_btn)
         form.addRow(panel)
         self._identity_panel = panel
-        for key in ("cameraModel", "cameraSerialNumber", "cameraListIndex"):
+        for key in ("cameraModel", "serial", "index"):
             field = self._field_widgets.get(("props", key))
             if field is not None:
                 field.sig_edited.connect(self._refresh_detected_identity)
@@ -3242,11 +3318,11 @@ class PropertyEditor(QWidget):
         if (self._identity_panel is None or self._runtime_identity_provider is None
                 or self._mgr_combo.currentData() != "HamamatsuManager"):
             return None, {}
-        index = self._field_widgets.get(("props", "cameraListIndex"))
+        index = self._field_widgets.get(("props", "index"))
         if index is not None and str(index.get_value()).strip().lower().startswith("mock"):
             return None, {}
         model = self._field_widgets.get(("props", "cameraModel"))
-        serial = self._field_widgets.get(("props", "cameraSerialNumber"))
+        serial = self._field_widgets.get(("props", "serial"))
         if model is None or serial is None or not self._enabled:
             return None, {}
         identity = self._runtime_identity_provider(self._cat, self._name, self._setup)
@@ -3488,8 +3564,8 @@ class PropertyEditor(QWidget):
         manager_schema = _plugin_schema_for_manager(mgr) or {}
         if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
             if not any(v is not None and str(v).strip() for v in (
-                props.get("cameraListIndex"), props.get("cameraModel"),
-                props.get("cameraSerialNumber"),
+                props.get("index"), props.get("cameraModel"),
+                props.get("serial"),
             )):
                 warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):
@@ -3732,7 +3808,7 @@ class PropertyEditor(QWidget):
 
         unconfigured = [k for k in system_keys if k not in configured]
         if unconfigured:
-            add_sys_btn = QPushButton("＋ Add System Section…", icon=instrumentIcon('add'))
+            add_sys_btn = QPushButton("Add System Section…", icon=instrumentIcon('add'))
             add_sys_btn.setFixedHeight(26)
             add_sys_btn.setStyleSheet(
                 f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3762,7 +3838,7 @@ class PropertyEditor(QWidget):
             self._sections_lay.addWidget(btn)
 
         # Always show ＋ Add custom for free-form keys
-        add_extra_btn = QPushButton("＋ Add Custom Section…", icon=instrumentIcon('add'))
+        add_extra_btn = QPushButton("Add Custom Section…", icon=instrumentIcon('add'))
         add_extra_btn.setFixedHeight(26)
         add_extra_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -5592,7 +5668,7 @@ class LeftPanel(QWidget):
         tmpl_lbl.setTextFormat(Qt.RichText)
         tmpl_hdr.addWidget(tmpl_lbl)
         tmpl_hdr.addStretch()
-        new_cat_btn = QPushButton("＋ Category", icon=instrumentIcon('add'))
+        new_cat_btn = QPushButton("Category", icon=instrumentIcon('add'))
         new_cat_btn.setFixedHeight(20)
         new_cat_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         new_cat_btn.setToolTip("Create a new user template category")
@@ -6138,6 +6214,8 @@ class ValidationPanel(QFrame):
         notes: list = []
         
         for diag in diagnostics:
+            if getattr(diag, "code", None) in _HIDDEN_DIAGNOSTIC_CODES:
+                continue
             msg = _diagnostic_message_to_html(diag)
 
             if diag.severity == "error":
@@ -6184,6 +6262,15 @@ class ValidationPanel(QFrame):
             "(model import failed)</span>"
         )
         self._text.setStyleSheet("font-size:8pt;")
+
+
+#: Diagnostics the validation panel leaves out. ``manager.legacy-fallback``
+#: means only that a manager is built into ImSwitch rather than registered by
+#: a plugin -- true of every built-in device, so the panel filled up with one
+#: note per device ("Manager 'APDManager' resolved via legacy fallback") and
+#: the real warnings scrolled out of view. The command-line validator still
+#: reports it.
+_HIDDEN_DIAGNOSTIC_CODES = frozenset({"manager.legacy-fallback"})
 
 
 # =============================================================================
@@ -6393,6 +6480,28 @@ class MainWindow(QMainWindow):
         bl.addLayout(active_row)
 
         root_lay.addWidget(self._active_banner)
+
+        # Shown while the open file is an older setup format, upgraded in memory.
+        self._format_upgrade = None
+        self._upgrade_banner = QFrame()
+        self._upgrade_banner.setObjectName("formatUpgradeBar")
+        self._upgrade_banner.setStyleSheet(
+            "QFrame#formatUpgradeBar { background:rgba(217, 140, 43, 0.14); "
+            "border-bottom:1px solid #D98C2B; }"
+        )
+        upgrade_row = QHBoxLayout(self._upgrade_banner)
+        upgrade_row.setContentsMargins(10, 4, 10, 4)
+        upgrade_row.setSpacing(6)
+        self._upgrade_lbl = QLabel()
+        self._upgrade_lbl.setTextFormat(Qt.RichText)
+        self._upgrade_lbl.setWordWrap(True)
+        upgrade_row.addWidget(self._upgrade_lbl, 1)
+        self._upgrade_save_btn = QPushButton("Save in new format")
+        self._upgrade_save_btn.setFixedHeight(22)
+        self._upgrade_save_btn.clicked.connect(self._save_file)
+        upgrade_row.addWidget(self._upgrade_save_btn)
+        self._upgrade_banner.setVisible(False)
+        root_lay.addWidget(self._upgrade_banner)
 
         splitter = QSplitter(Qt.Horizontal)
         root_lay.addWidget(splitter, 1)
@@ -6883,9 +6992,11 @@ class MainWindow(QMainWindow):
     def _new_file(self):
         if not self._confirm_discard():
             return
-        self._data = {cat: {} for cat in DEVICE_CATS}
+        self._data = {"setupFormat": _CURRENT_SETUP_FORMAT}
+        self._data.update({cat: {} for cat in DEVICE_CATS})
         self._data["availableWidgets"] = []
         self._path = ""
+        self._set_format_upgrade(None)
         self._set_modified(False)
         self._refresh_canvas()
         self._activate_pane("primary")
@@ -6930,7 +7041,19 @@ class MainWindow(QMainWindow):
             else:
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
+            upgrade = None
+            if _io_module is not None and isinstance(self._data, dict):
+                upgraded, changes, from_format = _io_module.upgrade_for_editing(self._data)
+                # Nothing renamed: the file reads the same in both formats
+                # (0.4.0 ignores the added ``setupFormat``), so no question.
+                if from_format < _CURRENT_SETUP_FORMAT and changes:
+                    with open(path, "rb") as fh:
+                        original = fh.read()
+                    upgrade = {"path": path, "from": from_format, "changes": changes,
+                               "original": original}
+                    self._data = upgraded
             self._path = path
+            self._set_format_upgrade(upgrade)
             self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
@@ -7207,7 +7330,16 @@ class MainWindow(QMainWindow):
             and not self._confirm_compare_changes("saving the main config here")
         ):
             return
+        upgrade = state.get("_format_upgrade")
+        backup = None
+        if upgrade and LeftPanel._same_path(path, upgrade["path"]) and _io_module is not None:
+            backup = _io_module.format_backup_path(path, upgrade["from"])
+            if not _confirm_format_upgrade_save(self, Path(path).name, backup.name,
+                                                upgrade["from"], _CURRENT_SETUP_FORMAT):
+                return
         try:
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             # Delegate transform to shared helper when available
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._data)
@@ -7233,11 +7365,37 @@ class MainWindow(QMainWindow):
             if left is not None:
                 left.select_config_path(path)
             self._note_saved(path)
+            if upgrade:
+                self._set_format_upgrade(None)
             if compare_mode:
                 self._refresh_compare_choices(auto_load=True)
-            self._status.setText(f"Saved: {path}")
+            if backup is not None:
+                self._status.setText(f"Saved: {path} (setup format {_CURRENT_SETUP_FORMAT}; "
+                                     f"the original is kept as {backup.name})")
+            else:
+                self._status.setText(f"Saved: {path}")
         except Exception as e:
             QMessageBox.critical(self, "Save Error", str(e))
+
+    def _set_format_upgrade(self, upgrade) -> None:
+        """Remember (or forget) that the open file was upgraded from an older format."""
+        self._format_upgrade = upgrade
+        banner = self.__dict__.get("_upgrade_banner")
+        if banner is None:
+            return
+        if upgrade:
+            n = len(upgrade["changes"])
+            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"]).name
+                      if _io_module is not None else "")
+            what = f"{n} setting{'s' if n != 1 else ''} renamed or moved" if n else "nothing to rename"
+            self._upgrade_lbl.setText(
+                f"<b>Setup format {upgrade['from']}.</b> Shown converted to format "
+                f"{_CURRENT_SETUP_FORMAT} ({what}); the file is unchanged until you save. "
+                f"Saving keeps the original as <b>{backup}</b>. "
+                f"ImSwitch2 0.4.0 cannot read format {_CURRENT_SETUP_FORMAT}."
+            )
+            self._upgrade_lbl.setToolTip("\n".join(str(c) for c in upgrade["changes"][:40]))
+        banner.setVisible(bool(upgrade))
 
     def _confirm_discard(self) -> bool:
         if not self._modified:
@@ -8272,6 +8430,7 @@ _DARK_STYLESHEET = """
             background-color: #0D2031;
         }
         QCheckBox::indicator:checked {
+            image: url("@symbols/apply.svg");
             background-color: #375B79;
             border: 1px solid #375B79;
         }
@@ -8320,6 +8479,21 @@ _DARK_STYLESHEET = """
             margin: 3px 0;
         }
     """
+
+
+def _with_symbols(sheet: str) -> str:
+    """``sheet`` with ``@symbols`` pointing at the shipped icon folder.
+
+    A styled ``QCheckBox::indicator`` loses Qt's own tick, so the ticked state
+    needs an image: without it a ticked box differs from an empty one only by
+    a slightly lighter fill, and "Enabled" or "For Acquisition" read as off.
+    ImControl's skin (``midnight.qss``) uses the same ``apply.svg``."""
+    from imswitch.imcommon.model import dirtools
+    symbols = (Path(dirtools.DataFileDirs.Root) / 'icons').as_posix()
+    return sheet.replace('@symbols', symbols)
+
+
+_DARK_STYLESHEET = _with_symbols(_DARK_STYLESHEET)
 
 
 # Put in front of _DARK_STYLESHEET when the editor themes its own window inside

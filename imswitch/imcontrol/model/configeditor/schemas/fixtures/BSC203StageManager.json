@@ -3,7 +3,7 @@
   "device": {
     "managerName": "BSC203StageManager",
     "managerProperties": {
-      "home": true,
+      "homeOnInit": true,
       "invertJogAxes": [],
       "port": "example",
       "travelRangeUm": 1

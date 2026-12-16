@@ -13,6 +13,17 @@ libraries.  Four managers have no card here yet:
 ``SQUIDStageManager``: an absolute move (``setPosition``) is sent as a
 non-blocking relative move by the difference to the tracked position.
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``. A stage is never silently simulated, so a move cannot be believed to have happened.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`; to wrap a driver from another project see
 :doc:`/how-to/port-from-third-party`.
@@ -81,8 +92,8 @@ Choosing between Piezoconcept variants
 Piezoconcept Z-piezo over RS-232 using the identical command set
 (``MOVRZ`` / ``MOVEZ`` / ``GET_Z``) and identical reply parsing.  The
 only behavioural differences in the source are at construction time:
-``PiezoconceptZManager2`` reads an additional ``range_um``
-``managerProperty`` and centers the stage to ``range_um // 2`` on
+``PiezoconceptZManager2`` reads an additional ``rangeUm``
+``managerProperty`` and centers the stage to ``rangeUm // 2`` on
 startup; ``PiezoconceptZManager`` does not.  ``PiezoconceptZManager2``'s
 docstring describes it as "Adapted to new Firmware as of 2026."
 
@@ -102,7 +113,7 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
             "managerName": "BSC203StageManager",
             "managerProperties": {
                 "port": "COM9",
-                "home": false,
+                "homeOnInit": false,
                 "travelRangeUm": 8000
             },
             "axes": ["X", "Y", "Z"],
@@ -125,7 +136,7 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
      - str
      - ``"COM9"``
      - Serial port of the BSC203 controller.
-   * - ``home``
+   * - ``homeOnInit``
      - bool
      - ``false``
      - When ``true``, perform an APT homing operation on startup.  Homing parks each axis at its end-stop (position 0).
@@ -307,9 +318,9 @@ rotator.
             "managerName": "KDC101PositionerManager",
             "managerProperties": {
                 "port": "COM15",
-                "posConvFac": 1919.6418578623391,
-                "velConvFac": 1.0,
-                "accConvFac": 1.0,
+                "countsPerUnit": 1919.6418578623391,
+                "velocityCountsPerUnit": 1.0,
+                "accelerationCountsPerUnit": 1.0,
                 "positionUnit": "deg",
                 "homeOnInit": false
             },
@@ -335,15 +346,15 @@ rotator.
      - str
      - **required**
      - Serial port for the KDC101 controller.
-   * - ``posConvFac``
+   * - ``countsPerUnit``
      - float
      - **required**
      - Encoder counts per ImSwitch position unit.
-   * - ``velConvFac``
+   * - ``velocityCountsPerUnit``
      - float
      - **required**
      - Encoder velocity conversion factor.
-   * - ``accConvFac``
+   * - ``accelerationCountsPerUnit``
      - float
      - **required**
      - Encoder acceleration conversion factor.
@@ -403,7 +414,7 @@ plugin's class instead of this one, and a warning in the log says so; see
         "MLS203": {
             "managerName": "KinesisStageManager",
             "managerProperties": {
-                "snr": "12345678",
+                "serial": "12345678",
                 "scale": "MLS203",
                 "isRackSystem": true,
                 "homeOnInit": false,
@@ -425,7 +436,7 @@ plugin's class instead of this one, and a warning in the log says so; see
      - Type
      - Default
      - Meaning
-   * - ``snr``
+   * - ``serial``
      - str
      - **required**
      - Kinesis serial number of the device.
@@ -441,10 +452,6 @@ plugin's class instead of this one, and a warning in the log says so; see
      - bool
      - ``false``
      - If true, home both axes during construction.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).
    * - ``driverUnitsPerPositionUnit``
      - float
      - ``1.0``
@@ -452,11 +459,6 @@ plugin's class instead of this one, and a warning in the log says so; see
        accepted/reported by the pylablib driver. Keep at ``1.0`` when pylablib
        recognizes the stage scale. Set only when pylablib falls back to raw
        internal units.
-   * - ``unitsPerUm``
-     - float
-     - ``1.0``
-     - **Deprecated** spelling of ``driverUnitsPerPositionUnit``; still read
-       when the new key is absent, with a warning at startup.
 
 **PositionerInfo fields used**
 
@@ -621,12 +623,6 @@ Marzhauser XY stage driven over RS-232.
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required (subscripted, no default).
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -812,8 +808,8 @@ optional analog joystick (e.g. C-819.20).
             "managerName": "PIStageManager",
             "managerProperties": {
                 "device": "C-663.11",
-                "usb_description": null,
-                "runtime_timeout_ms": 500
+                "usbDescription": null,
+                "runtimeTimeoutMs": 500
             },
             "axes": ["X", "Y"],
             "forPositioning": true,
@@ -837,26 +833,18 @@ optional analog joystick (e.g. C-819.20).
      - **required**
      - PI controller model identifier (e.g. ``"C-663.11"``).  If
        missing the manager raises ``ValueError``.
-   * - ``usb_description``
+   * - ``usbDescription``
      - str or null
      - *(none — auto-detected)*
      - Optional explicit USB description string.  If omitted the
        manager calls ``EnumerateUSB`` and picks the first device
        whose description matches ``device`` (or its prefix before
        the dot).
-   * - ``runtime_timeout_ms``
+   * - ``runtimeTimeoutMs``
      - int
      - ``500``
      - Positive runtime command timeout in milliseconds, applied to both
        daisy-chain axes after PI startup completes.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - A stage that cannot be opened (or loses its USB link) is reported
-       **not connected**: it keeps its last known position, moves are refused
-       with the stage's name, and a reconnect from Hardware status brings the
-       real stage back without moving it. ``true`` runs a reported mock that
-       does move.
 
 **PositionerInfo fields used**
 
@@ -927,12 +915,6 @@ Piezoconcept Z-piezo over RS-232 (original firmware).
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -980,7 +962,7 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
             "managerName": "PiezoconceptZManager2",
             "managerProperties": {
                 "rs232device": "PiezoCOM",
-                "range_um": 300
+                "rangeUm": 300
             },
             "axes": ["Z"],
             "forPositioning": true,
@@ -1001,13 +983,7 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
-   * - ``range_um``
+   * - ``rangeUm``
      - number
      - Total travel range in µm.  Required for the auto-centering
        step on init; if missing or if the centering write fails the
@@ -1017,7 +993,7 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
 
 * ``axes`` — must have length 1 (otherwise ``RuntimeError``).
 * ``managerProperties['rs232device']`` and
-  ``managerProperties['range_um']``.
+  ``managerProperties['rangeUm']``.
 
 **Axes**
 
@@ -1079,12 +1055,6 @@ that exposes a ``_squid`` attribute with ``move_x_usteps`` /
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -1138,8 +1108,8 @@ ctypes wrapper.
         "SmarACT": {
             "managerName": "SmarACTPositionerManager",
             "managerProperties": {
-                "holdTime": 60000,
-                "axis_lookup_table": { "X": 0, "Y": 2, "Z": 1 }
+                "holdTimeMs": 60000,
+                "axisLookupTable": { "X": 0, "Y": 2, "Z": 1 }
             },
             "axes": ["X", "Y", "Z"],
             "forPositioning": true,
@@ -1158,12 +1128,12 @@ ctypes wrapper.
      - Type
      - Default
      - Meaning
-   * - ``holdTime``
+   * - ``holdTimeMs``
      - int
      - ``60000``
      - Closed-loop hold time in milliseconds after each move, passed
        as the ``holdTime`` argument to ``SA_GotoPositionAbsolute_S``.
-   * - ``axis_lookup_table``
+   * - ``axisLookupTable``
      - dict[str, int]
      - ``{"X": 0, "Y": 2, "Z": 1}``
      - Mapping from axis label to MCS channel index.
@@ -1174,7 +1144,7 @@ defaults shown above.
 
 **PositionerInfo fields used**
 
-* ``managerProperties`` — for ``holdTime`` and ``axis_lookup_table``.
+* ``managerProperties`` — for ``holdTimeMs`` and ``axisLookupTable``.
 * The class hard-codes initial positions to ``{'X': 0, 'Y': 0, 'Z': 0}``
   rather than deriving them from ``positionerInfo.axes``.
 

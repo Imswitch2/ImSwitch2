@@ -97,20 +97,30 @@ def test_every_teensypulse_key_is_read_from_managerproperties():
               'useMockOnFailure': False, 'mockNChannels': 5, 'mockMinPulseUs': 7,
               'mockMaxSteps': 11}
     assert set(values) == set(TeensyPulseInfo.__dataclass_fields__)
-    assert teensy_info('g', values) == TeensyPulseInfo(**values)
+    # the entry spells the section's ``baud`` as ``baudrate`` (setup format 2)
+    entry = {('baudrate' if k == 'baud' else k): v for k, v in values.items()}
+    assert teensy_info('g', entry) == TeensyPulseInfo(**values)
     assert teensy_info('g', {}) == TeensyPulseInfo()
 
 
 def test_a_key_the_teensy_does_not_take_is_refused_by_name():
     with pytest.raises(ValueError, match='g: TeensyPulseManager does not take managerProperties '
-                                         'baudrate; it takes port, baud'):
-        teensy_info('g', {'baudrate': 9600})
+                                         'baud; it takes port, baudrate'):
+        teensy_info('g', {'baud': 9600})
 
 
 def test_a_pulse_streamer_entry_gives_its_address():
     streamer = PulseStreamerManager(PulseGeneratorInfo('PulseStreamerManager',
+                                                       {'host': '192.0.2.7'}), 'ps')
+    assert streamer._PulseStreamerManager__ipAddress == '192.0.2.7'
+
+
+def test_old_pulse_generator_keys_are_upgraded_before_the_managers_read_them():
+    streamer = PulseStreamerManager(PulseGeneratorInfo('PulseStreamerManager',
                                                        {'ipAddress': '192.0.2.7'}), 'ps')
     assert streamer._PulseStreamerManager__ipAddress == '192.0.2.7'
+    info = PulseGeneratorInfo('TeensyPulseManager', {'port': 'COM3', 'baud': 9600})
+    assert teensy_info('g', info.managerProperties).baud == 9600
 
 
 # --- consumers name the generator they drive ---------------------------------------

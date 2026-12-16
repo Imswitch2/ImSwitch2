@@ -43,9 +43,10 @@ def test_it_is_the_sted_mock_plus_one_mock_slm_and_its_panel():
     assert list(data['slms']) == [SLM]
     slm = data['slms'][SLM]
     assert slm['managerName'] == 'HamamatsuSLMdviManager'
-    assert slm['managerProperties'] == {'mockermode': True}
+    assert slm['managerProperties'] == {}
+    assert slm['simulate'] == 'always'
     # The new format only: nothing the SLMCore migration would have to convert.
-    assert set(slm) == {'managerName', 'managerProperties', 'monitorIdx',
+    assert set(slm) == {'managerName', 'managerProperties', 'simulate', 'monitorIdx',
                         'definition', 'startup_preferences'}
     assert slm['definition']['identity']['serial_number'].startswith('MOCK')
 

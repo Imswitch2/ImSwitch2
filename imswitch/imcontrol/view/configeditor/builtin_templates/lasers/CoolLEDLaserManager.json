@@ -11,6 +11,6 @@
   ],
   "props": [
     {"key": "rs232device",   "label": "RS232 Device", "default": "coolLED", "req": true, "grp": "Basic", "tip": "",            "opts": []},
-    {"key": "channel_index", "label": "LED Channel",  "type": "select", "default": "A",       "req": true, "grp": "Basic", "tip": "",            "opts": ["A","B","C","D","E","F","G","H"]}
+    {"key": "channel", "label": "LED Channel",  "type": "select", "default": "A",       "req": true, "grp": "Basic", "tip": "",            "opts": ["A","B","C","D","E","F","G","H"]}
   ]
 }

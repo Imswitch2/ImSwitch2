@@ -55,7 +55,7 @@ expert_widget_module = importlib.import_module(
     'imswitch.imcontrol.view.widgets.ScanWidgetExpert')
 
 CAMERA = {'managerName': 'HamamatsuManager',
-          'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {
+          'managerProperties': {'index': 'mock', 'cameraSettings': {
               'trigger_source': 2, 'subarray_hsize': 32, 'subarray_vsize': 32}},
           'digitalLine': 'Dev1/port0/line7', 'analogChannel': None, 'forAcquisition': True}
 

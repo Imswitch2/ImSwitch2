@@ -4773,8 +4773,8 @@ def test_hdf5_streaming_swmr_readable(tmp_path):
         digitalLine=3,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'readout_speed': 3,
                 'trigger_global_exposure': 5,
                 'trigger_active': 2,

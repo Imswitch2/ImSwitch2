@@ -134,3 +134,20 @@ def test_continuous_stop_requires_confirmation_before_releasing_hold(motor):
     stopped = _Ximc(movingFor=0)
     stopped.lib.command_sstp = lambda _device: 0
     motor(stopped).stop_cont_rot()
+
+
+def test_the_manager_with_simulate_always_never_loads_the_library(monkeypatch):
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+    from imswitch.imcontrol.model.managers.rotators.StandaRotatorManager import (
+        StandaRotatorManager)
+
+    def hardware(*args, **kwargs):
+        raise AssertionError('the hardware must not be touched')
+    monkeypatch.setattr(StandaRotatorManager, '_getMotorObj', hardware)
+    info = SimpleNamespace(simulate='always', managerProperties={
+        'index': 0, 'ximcLibLocation': None, 'stepsPerTurn': 400,
+        'microstepsPerStep': 256})
+
+    manager = StandaRotatorManager(info, 'R')
+
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK

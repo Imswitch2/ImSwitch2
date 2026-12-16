@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "Fiji-like image processing",
     "// description": "ImProcess as a stand-alone image viewer and processor in the style of Fiji and ImageJ. It starts with menus and toolbars only: every dock stays hidden until you open it or data is shown, and processing tools register when you first use them. No hardware is needed.",
 

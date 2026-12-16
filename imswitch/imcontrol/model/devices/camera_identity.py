@@ -49,5 +49,5 @@ class CameraIdentity:
             updates['cameraModel'] = self.model
         if self.serial_number and (not isinstance(serial, str) or
                                    _serial_key(serial) != _serial_key(self.serial_number)):
-            updates['cameraSerialNumber'] = self.serial_number
+            updates['serial'] = self.serial_number
         return updates

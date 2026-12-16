@@ -75,7 +75,7 @@ class TestConfigEditorSchemaDefaults:
         
         # Check props fields
         props = result["managerProperties"]
-        assert props["cameraListIndex"] == ""  # no implicit fallback for identity-only selection
+        assert props["index"] == ""  # no implicit fallback for identity-only selection
         # A default the template states as a value keeps its kind. These used
         # to come out as the strings "0" and "False"; display_transform.py had
         # grown parsers to absorb exactly that, which is how the quirk survived
@@ -86,8 +86,8 @@ class TestConfigEditorSchemaDefaults:
         assert props["displayFlipY"] is False
         
         # Check nested dict
-        assert "hamamatsu" in props
-        hamamatsu = props["hamamatsu"]
+        assert "cameraSettings" in props
+        hamamatsu = props["cameraSettings"]
         assert hamamatsu["readout_speed"] == 3
         assert hamamatsu["trigger_active"] == 1
         assert hamamatsu["trigger_mode"] == 1

@@ -11,6 +11,16 @@ from imswitch.imcontrol.model.devices.status import (
     DeviceConnectionState, DeviceFailureKind, DeviceNotConnectedError, DeviceRuntimeMode,
 )
 from imswitch.imcontrol.model.managers.slms import HamamatsuSLMusbManager as usb_module
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+
+def _slm_info(serial_number, managerProperties):
+    """An SLM entry as the setup loader hands it on: format 1 keys
+    (useMockOnFailure, mockermode) upgraded to ``simulate``."""
+    entry, _ = upgradeDeviceEntry({"managerName": "HamamatsuSLMusbManager",
+                                   "managerProperties": managerProperties})
+    return SimpleNamespace(serial_number=serial_number, managerProperties=entry["managerProperties"],
+                           simulate=entry.get("simulate"), width=2, height=2, pixelSize=9.2)
 
 
 class _Fn:
@@ -66,8 +76,7 @@ class FakeUsbDll:
 def make_manager(monkeypatch, fake_dll, **properties):
     monkeypatch.setattr(usb_module.ctypes, "CDLL", lambda _: fake_dll)
     props = {"dll": "fake.dll", **properties}
-    info = SimpleNamespace(serial_number="SERIAL", managerProperties=props,
-                           width=2, height=2, pixelSize=9.2)
+    info = _slm_info("SERIAL", props)
     return usb_module.HamamatsuSLMusbManager(info, "USB A")
 
 
@@ -87,7 +96,7 @@ def test_dll_path_is_independent_of_launch_directory(monkeypatch, tmp_path, over
     base_dir = tmp_path / "vendor" if override else module_path.parents[2] / "interfaces"
     properties = {"dll": "vendor/driver.dll"}
     if override:
-        properties["dll_base_directory"] = str(base_dir)
+        properties["dllBaseDirectory"] = str(base_dir)
     dll = FakeUsbDll(serials=("SERIAL",))
     loaded = []
 
@@ -96,8 +105,7 @@ def test_dll_path_is_independent_of_launch_directory(monkeypatch, tmp_path, over
         return dll
 
     monkeypatch.setattr(fresh_module.ctypes, "CDLL", load)
-    info = SimpleNamespace(serial_number="SERIAL", managerProperties=properties,
-                           width=2, height=2, pixelSize=9.2)
+    info = _slm_info("SERIAL", properties)
     manager = fresh_module.HamamatsuSLMusbManager(info, "USB A")
     assert loaded == [base_dir / "vendor" / "driver.dll"]
     assert manager.connect_to_device()[0]
@@ -134,8 +142,7 @@ def test_no_fallback_preserves_disconnected_error(monkeypatch):
 
 def test_mock_config_needs_no_serial_or_dll(monkeypatch):
     monkeypatch.setattr(usb_module.ctypes, "CDLL", lambda _: pytest.fail("Should not load DLL"))
-    info = SimpleNamespace(serial_number=None, managerProperties={"mockermode": True},
-                           width=2, height=2, pixelSize=9.2)
+    info = _slm_info(None, {"mockermode": True})
     manager = usb_module.HamamatsuSLMusbManager(info, "USB A")
     assert manager.connect_to_device()[0]
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
@@ -190,8 +197,7 @@ def test_missing_dll_fallback_can_reconnect_when_dll_appears(monkeypatch):
             raise OSError("DLL missing")
         return dll
     monkeypatch.setattr(usb_module.ctypes, "CDLL", load)
-    info = SimpleNamespace(serial_number="SERIAL", managerProperties={"dll": "fake.dll", "useMockOnFailure": True},
-                           width=2, height=2, pixelSize=9.2)
+    info = _slm_info("SERIAL", {"dll": "fake.dll", "useMockOnFailure": True})
     manager = usb_module.HamamatsuSLMusbManager(info, "USB A")
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     available[0] = True
@@ -342,8 +348,7 @@ def test_failed_reconnect_does_not_close_another_slm_handle(monkeypatch):
     dll = FakeUsbDll(serials=('SERIAL', 'OTHER'))
     primary = make_manager(monkeypatch, dll)
     assert primary.connect_to_device()[0]
-    info = SimpleNamespace(serial_number='MISSING', managerProperties={'dll': 'fake.dll'},
-                           width=2, height=2, pixelSize=9.2)
+    info = _slm_info('MISSING', {'dll': 'fake.dll'})
     other = usb_module.HamamatsuSLMusbManager(info, 'USB B')
     try:
         assert not other.getDeviceLifecycle().reconnect().success

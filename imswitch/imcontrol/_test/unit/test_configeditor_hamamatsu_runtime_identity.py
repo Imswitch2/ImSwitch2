@@ -16,7 +16,7 @@ def _window(tmp_path, monkeypatch, *, hosted=True, selectors=None):
     other = setup_dir / 'other.json'
     data = {'detectors': {'Green': {
         'managerName': 'HamamatsuManager', 'forAcquisition': True,
-        'managerProperties': {'cameraListIndex': 0, 'hamamatsu': {},
+        'managerProperties': {'index': 0, 'cameraSettings': {},
                               'cameraPixelSizeUm': .15, **(selectors or {})},
     }}, 'availableWidgets': []}
     for path in (running, other):
@@ -49,20 +49,20 @@ def test_import_is_staged_then_applied_and_saved(qapp, tmp_path, monkeypatch):
     pixel._w.setText('0.123')
     pixel._w.textEdited.emit('0.123')
     form._identity_import_btn.click()
-    assert _field(window, 'cameraSerialNumber').get_value() == '001234'
+    assert _field(window, 'serial').get_value() == '001234'
     assert _field(window, 'cameraModel').get_value() == 'C13440-20CU'
-    assert _field(window, 'cameraListIndex').get_value() == 0
+    assert _field(window, 'index').get_value() == 0
     assert not form._identity_import_btn.isEnabled()
-    assert 'cameraSerialNumber' not in window._data['detectors']['Green']['managerProperties']
-    assert 'cameraSerialNumber' not in running.read_text()
+    assert 'serial' not in window._data['detectors']['Green']['managerProperties']
+    assert 'serial' not in running.read_text()
     form._do_apply()
     assert window._modified
-    assert 'cameraSerialNumber' not in running.read_text()
+    assert 'serial' not in running.read_text()
     window._save_file()
     props = json.loads(running.read_text())['detectors']['Green']['managerProperties']
-    assert props['cameraSerialNumber'] == '001234'
+    assert props['serial'] == '001234'
     assert props['cameraModel'] == 'C13440-20CU'
-    assert props['cameraListIndex'] == 0
+    assert props['index'] == 0
     assert props['cameraPixelSizeUm'] == .123
     assert str(running.resolve()) in window.saved_files()
 
@@ -90,15 +90,15 @@ def test_standalone_has_no_import_action(qapp, tmp_path, monkeypatch):
 
 def test_overwrite_confirmation_and_disconnected_camera(qapp, tmp_path, monkeypatch):
     window, _, _, identities = _window(tmp_path, monkeypatch, selectors={
-        'cameraModel': 'wrong', 'cameraSerialNumber': 1234,
+        'cameraModel': 'wrong', 'serial': 1234,
     })
     form = window._editor
     monkeypatch.setattr(editor.QMessageBox, 'question', lambda *a, **k: editor.QMessageBox.No)
     form._identity_import_btn.click()
-    assert _field(window, 'cameraSerialNumber').get_value() == 1234
+    assert _field(window, 'serial').get_value() == 1234
     monkeypatch.setattr(editor.QMessageBox, 'question', lambda *a, **k: editor.QMessageBox.Yes)
     form._identity_import_btn.click()
-    assert _field(window, 'cameraSerialNumber').get_value() == '001234'
+    assert _field(window, 'serial').get_value() == '001234'
     identities.clear()
     form._refresh_detected_identity()
     assert form._identity_panel.isHidden()
@@ -113,7 +113,7 @@ def test_stale_identity_is_not_imported_after_confirmation(qapp, tmp_path, monke
     monkeypatch.setattr(editor.QMessageBox, 'question', disconnect)
     window._editor._identity_import_btn.click()
     assert _field(window, 'cameraModel').get_value() == 'wrong'
-    assert not _field(window, 'cameraSerialNumber').is_touched()
+    assert not _field(window, 'serial').is_touched()
 
 
 def test_reusing_renamed_device_name_does_not_import_old_identity(qapp, tmp_path, monkeypatch):

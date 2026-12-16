@@ -102,6 +102,26 @@
         "dataclass:DeviceInfo.preparation: Optional[Union[str, Dict[str, float]]]"
       ]
     },
+    "simulate": {
+      "default": null,
+      "description": "Whether the device runs on its simulation instead of the hardware: ``\"off\"`` (the hardware or nothing: a device that cannot be reached is shown as not connected), ``\"onFailure\"`` (the hardware, and the simulation when it cannot be reached, reported as such) or ``\"always\"`` (the simulation; no hardware is touched). ``null`` uses the manager's default, which is ``\"off\"`` except where the manager's documentation says otherwise. Setup format 1 spelled this per manager (``useMockOnFailure``, ``simulation``, a ``MOCK_`` serial, ...); those are read and converted (``setup_migration``).",
+      "enum": [
+        "off",
+        "onFailure",
+        "always",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-group": "Basic",
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DeviceInfo.simulate: Optional[str]"
+      ]
+    },
     "transient": {
       "default": false,
       "description": "Declared but not required at startup: left absent (not an error, no mock) until connected from the Hardware status window or a script. For devices that are plugged in only when needed.",

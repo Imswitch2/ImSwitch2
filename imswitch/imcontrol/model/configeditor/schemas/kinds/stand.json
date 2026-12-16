@@ -30,6 +30,26 @@
       "x-imswitch-source": [
         "dataclass:MicroscopeStandInfo.rs232device: str"
       ]
+    },
+    "simulate": {
+      "default": null,
+      "description": "Whether the device runs on its simulation: ``\"off\"``, ``\"onFailure\"`` or ``\"always\"``; ``null`` uses the manager's default. See ``DeviceInfo.simulate``.",
+      "enum": [
+        "off",
+        "onFailure",
+        "always",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-group": "Basic",
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:MicroscopeStandInfo.simulate: Optional[str]"
+      ]
     }
   },
   "required": [

@@ -18,8 +18,8 @@ from imswitch.imcontrol.model.managers.detectors.PhotometricsManager import (
 def _make_manager():
     info = DetectorInfo(
         analogChannel=None, digitalLine=None, managerName='PhotometricsManager',
-        managerProperties={'cameraListIndex': 'mock'},
-        forAcquisition=True, forFocusLock=False,
+        managerProperties={'index': 0},
+        forAcquisition=True, forFocusLock=False, simulate='always',
     )
     return PhotometricsManager(info, 'Prime')
 
@@ -68,3 +68,16 @@ def test_externally_triggered_frames_arrive_only_on_a_trigger():
     assert len(mgr.getChunk()) == 1
     assert mgr.getChunk() == []
     mgr.stopAcquisition()
+
+
+def test_simulate_always_takes_the_mock_without_touching_pyvcam(monkeypatch):
+    opened = []
+    monkeypatch.setattr(PhotometricsManager, '_getCameraObj',
+                        lambda self, cameraId: opened.append(cameraId))
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='PhotometricsManager',
+                        managerProperties={}, forAcquisition=True, forFocusLock=False,
+                        simulate='always')
+    mgr = PhotometricsManager(info, 'Prime')
+    assert opened == []
+    assert mgr.model == 'Mock Photometrics camera'
+    assert mgr.runtimeMode.name == 'MOCK'

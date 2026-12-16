@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "General image analysis",
     "// description": "View-only display with the common analysis tools: drift correction, projections, segmentation, PSF resolution, colocalization, FRC and multicolor strip alignment, with their panels and the ROI tools open. For looking at and measuring existing HDF5, Zarr or TIFF acquisitions, without hardware.",
 

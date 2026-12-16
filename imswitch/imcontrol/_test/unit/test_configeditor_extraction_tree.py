@@ -81,8 +81,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 67 with main's instruments: the four instrument managers read
     # self._managerProperties, which their base binds from the InstrumentInfo,
     # so all four list their keys.
-    assert report.reads_any == 67
-    assert report.with_keys == 67
+    # 66 since setup format 2: the device-level simulate setting replaced
+    # useMockOnFailure, the only property StandaRotatorManager-like managers read.
+    assert report.reads_any == 66
+    assert report.with_keys == 66
     # Nine of the spellings are APD/PMT snake_case aliases of camelCase
     # properties and fold into one property each.
     # 218 before the merge with the acquisition-layout branch: the removed
@@ -132,8 +134,11 @@ def test_the_coverage_the_plan_is_built_on(report):
     # On dev, with main's Hamamatsu camera identity (#107): cameraModel and cameraSerialNumber.
     # 293 with the virtual microscope: the AVManager's mockSample and
     # mockRandomSeed (a mock camera images it).
-    assert report.keys == 291
-    assert report.alias_spellings == 10
+    # 262 with setup format 2: one device-level simulate replaced the per-manager
+    # useMockOnFailure, simulation, simulation_mode and mockermode reads, and
+    # the mock-only camera index of the AV, PiCam and Photometrics cameras.
+    assert report.keys == 261  # 262 before KinesisStageManager's deprecated unitsPerUm spelling was dropped (setup format 2)
+    assert report.alias_spellings == 1  # only the Swabian click_role -> photon_input; 10 before the APD/PMT snake_case aliases and unitsPerUm were dropped
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
     # device-reconnection rebase: CoolLED and MPB read rs232device unguarded
@@ -142,10 +147,13 @@ def test_the_coverage_the_plan_is_built_on(report):
     # RS232-backed laser. 62 with Lifetime 2.0: SwabianTimeTagger's three
     # channels are read only without a timeTagger block, so the schema no
     # longer requires them. 64 with main's instruments: PM100/PAX serial.
-    assert report.required == 63, ("60 under the guard-aware rule, RS232Manager's port and "
+    # 58 with setup format 2: an address is not needed by a simulated device,
+    # so the AV, Photometrics and TIS camera index, the PiCam host and the
+    # KDC101 port are read only when the hardware is opened.
+    assert report.required == 58, ("60 under the guard-aware rule, RS232Manager's port and "
                                    "recv_termination, the step-board positioner's "
                                    "conversionFactor, CoolLED/MPB rs232device, PM100/PAX "
-                                   "serial, minus the three Swabian channels")
+                                   "serial, minus the three Swabian channels, minus five addresses a simulation does not need")
     # +7 simulated step, +2 pulse-generator, +4 step-protocol engine properties,
     # +3 step-board positioner and laser properties, +9 pulse generators' and
     # the pulse-generator laser's; -2 CoolLED/MPB rs232device, now required;
@@ -161,7 +169,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
     # 230: the AVManager's mockSample and mockRandomSeed.
-    assert report.optional == 228
+    assert report.optional == 203  # 204 before the deprecated KinesisStage unitsPerUm key was dropped; 228 before setup format 2 removed the per-manager simulation switches
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -216,7 +224,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 206: the two calibrationId rows. 208: Marzhauser velocity/acceleration.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
     # 212: the AVManager's mockSample and mockRandomSeed rows.
-    assert (report.docs_agree, report.docs_documented) == (210, 210)
+    # 184 with setup format 2: the per-manager simulation switches left the cards.
+    assert (report.docs_agree, report.docs_documented) == (183, 183)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -235,7 +244,7 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # 136: the Swabian detector's measurement, read through str().
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 139
+    assert report.typed_by_code == 116  # 139 before simulate replaced the per-manager switches
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys
@@ -291,26 +300,32 @@ def test_aaaotf_guarded_reads_are_optional_and_nothing_is_constrained(extraction
 
 
 def test_thorcam_camera_serial_is_nullable_and_typed_by_the_examples(extractions):
-    spec = extractions["ThorCamTSIManager"].properties["cameraSerial"]
+    spec = extractions["ThorCamTSIManager"].properties["serial"]
     assert spec.nullable is True
     assert spec.kind == ex.KIND_STRING
     assert spec.kind_source == ["example:string"]
     assert spec.constraint is None
 
 
-def test_apd_alias_spellings_fold_into_their_camel_case_property(extractions):
+def test_apd_has_no_snake_case_aliases_any_more(extractions):
     props = extractions["APDManager"].properties
     assert "mock_random_seed" not in props
-    assert props["mockRandomSeed"].aliases == ("mock_random_seed",)
-    assert props["mockPhotonCountMean"].aliases == ("mock_photon_count_mean",)
+    assert props["mockRandomSeed"].aliases == ()
+    assert props["mockPhotonCountMean"].aliases == ()
     assert props["mockPhotonCountMean"].kind == ex.KIND_NUMBER
+
+
+def test_the_swabian_click_role_alias_folds_into_photon_input(extractions):
+    props = extractions["SwabianTimeTaggerManager"].properties
+    assert "click_role" not in props
+    assert props["photon_input"].aliases == ("click_role",)
 
 
 def test_cobolt_inherits_its_reads_from_the_lantz_base(extractions):
     manager = extractions["Cobolt0601LaserManager"]
     assert manager.classes[0] == "Cobolt0601LaserManager"
     assert "LantzLaserManager" in manager.classes
-    assert "digitalPorts" in manager.properties
+    assert "ports" in manager.properties
 
 
 def test_detectors_inherit_camera_pixel_size_through_a_module_function(extractions):
@@ -328,8 +343,8 @@ def test_thorlabs_mff_reads_through_its_key_helper(extractions):
     assert all(read.via == "helper:_read_info" for read in props["serial_number"].reads)
 
 
-def test_thorcam_defaults_carry_their_sub_keys(extractions):
-    spec = extractions["ThorCamTSIManager"].properties["defaults"]
+def test_thorcam_camera_settings_carry_their_sub_keys(extractions):
+    spec = extractions["ThorCamTSIManager"].properties["cameraSettings"]
     assert spec.constraint == {"type": "object"}
     assert {"exposure_us", "gain", "operation_mode"} <= set(spec.sub_properties)
 
@@ -337,7 +352,7 @@ def test_thorcam_defaults_carry_their_sub_keys(extractions):
 def test_pistage_usb_description_is_optional(extractions):
     # Read directly at construction since the reconnect rework (it is kept
     # for re-resolving the USB device on reconnect), with .get(): optional.
-    spec = extractions["PIStageManager"].properties["usb_description"]
+    spec = extractions["PIStageManager"].properties["usbDescription"]
     assert spec.required == "optional"
     assert spec.reads[0].via == "literal"
 
@@ -357,13 +372,13 @@ def test_rs232_manager_is_open_because_the_driver_takes_the_whole_dict():
 
 def test_hamamatsu_vendor_dict_is_an_object_with_no_sub_keys(extractions):
     props = extractions["HamamatsuManager"].properties
-    assert props["hamamatsu"].constraint == {"type": "object"}
-    assert not any(key.startswith("hamamatsu.") for key in props)
+    assert props["cameraSettings"].constraint == {"type": "object"}
+    assert not any(key.startswith("cameraSettings.") for key in props)
 
 
 def test_camera_list_index_is_optional_in_code(extractions):
     """The optional blank default is a string; the override keeps the union widget."""
-    spec = extractions["HamamatsuManager"].properties["cameraListIndex"]
+    spec = extractions["HamamatsuManager"].properties["index"]
     assert spec.required == ex.OPTIONAL
     assert spec.kind == ex.KIND_STRING
     assert spec.constraint is None

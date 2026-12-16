@@ -15,15 +15,19 @@ from imswitch.imcontrol.model.devices.status import (
     DeviceFailureKind,
     DeviceRuntimeMode,
 )
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
 from imswitch.imcontrol.model.managers.slms.HamamatsuSLMdviManager import (
     HamamatsuSLMdviManager,
 )
 
 
 def _slmInfo(monitorIdx, **managerProperties):
+    entry, _ = upgradeDeviceEntry({'managerName': 'HamamatsuSLMdviManager',
+                                   'managerProperties': managerProperties})
     return SimpleNamespace(width=64, height=48, pixelSize=0.0125,
                            monitorIdx=monitorIdx,
-                           managerProperties=managerProperties)
+                           managerProperties=entry['managerProperties'],
+                           simulate=entry.get('simulate'))
 
 
 @pytest.fixture

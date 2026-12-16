@@ -20,8 +20,8 @@ silently.
 | `float_nine_decimals.json` | floats the old 4-decimal spin box rounded |
 | `strings_under_string_kind.json` | the strings `"null"`, `""` and `"5"` under string-kind keys |
 | `string_under_int_kind.json` | a string where the manager prefers an integer |
-| `union_key_each_kind.json` | Hamamatsu `cameraListIndex` as an integer and as a string |
-| `alias_each_spelling_and_both.json` | APD `mockPhotonCountMean` under each spelling and under both |
+| `union_key_each_kind.json` | Hamamatsu `index` as an integer and as a string |
+| `alias_each_spelling_and_both.json` | Swabian `photon_input` (older spelling `click_role`) under each spelling and under both |
 | `vendor_dict.json` | pass-through dicts with keys no schema lists, nested and top-level |
 | `mock_scanner_without_conversion_factor.json` | a scanning mock positioner with no properties at all |
 | `stale_select_string.json` | a `"9600"` written by the old editor into a numeric select |

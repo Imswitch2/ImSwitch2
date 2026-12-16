@@ -2,6 +2,7 @@ import numpy as np
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ON_FAILURE, simulationOf
 from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberParameter, DetectorListParameter
 
 
@@ -9,16 +10,19 @@ class AVManager(DetectorManager):
     """ The no-hardware camera: serves synthetic frames from ``MockCameraTIS``.
 
     No video driver is bundled -- the Allied Vision interface this manager once
-    wrapped was removed upstream in 2022 -- so every ``cameraListIndex`` loads
+    wrapped was removed upstream in 2022 -- so every ``index`` loads
     the mock. It is what the shipped no-hardware setups and tests use, and it
     says so in its model name, so a recording made from it cannot be mistaken
     for one from a real camera.
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Allied Vision camera list (list
-      indexing starts at 0); set this string to an invalid value, e.g. the
-      string "mock" to load a mocker
+    - ``index`` -- the camera's index in the Allied Vision camera list (list
+      indexing starts at 0). Default: 0.
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a detector needs its sensor size when it is built, so
+      a camera that cannot be opened is replaced by the mock until a
+      reconnect finds it. ``"always"`` uses the mock without trying.
     - ``av`` -- dictionary of Allied Vision camera properties
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
@@ -36,16 +40,14 @@ class AVManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        cameraId = detectorInfo.managerProperties['cameraListIndex']
+        cameraId = detectorInfo.managerProperties.get('index', 0)
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
             label=f'Allied Vision camera {cameraId}',
-            configured_mock=str(cameraId).strip().lower().startswith('mock'),
-            # A detector needs its sensor size at construction: an absent
-            # camera keeps a mock until a reconnect replaces it.
-            use_mock_on_failure=bool(
-                detectorInfo.managerProperties.get('useMockOnFailure', True)),
+            # A detector needs its sensor size at construction: by default an
+            # absent camera keeps a mock until a reconnect replaces it.
+            simulate=simulationOf(detectorInfo, SIMULATE_ON_FAILURE),
         )
         self._requireBackend()
 
@@ -53,7 +55,7 @@ class AVManager(DetectorManager):
         self._running = False
         
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['avcam'].items():
+        for propertyName, propertyValue in detectorInfo.managerProperties['cameraSettings'].items():
             self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),
@@ -246,12 +248,7 @@ class AVManager(DetectorManager):
         return MockCameraTIS()
 
     def _getAVObj(self, cameraId):
-        """Open the real camera (or the mock for ``cameraListIndex: mock``);
-        raises when it cannot be opened."""
-        if str(cameraId).strip().lower().startswith('mock'):
-            camera = self._getMockAVObj()
-            self.__logger.info(f'Initialized mock camera, model: {camera.model}')
-            return camera
+        """Open the real camera; raises when it cannot be opened."""
         from imswitch.imcontrol.model.interfaces.avcamera import CameraAV
         self.__logger.debug(f'Trying to initialize Allied Vision camera {cameraId}')
         camera = CameraAV(cameraId)

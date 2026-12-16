@@ -43,8 +43,8 @@ def _minimal_simulated_setup():
                 'digitalLine': None,
                 'managerName': 'HamamatsuManager',
                 'managerProperties': {
-                    'cameraListIndex': 'mock',
-                    'hamamatsu': {'trigger_source': 2},
+                    'index': 'mock',
+                    'cameraSettings': {'trigger_source': 2},
                 },
                 'forAcquisition': True,
             },
@@ -117,8 +117,8 @@ def test_hamamatsu_manager_exposes_mock_trigger_protocol():
         analogChannel=None,
         digitalLine=None,
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'trigger_source': 2,
                 'subarray_hsize': 32,
                 'subarray_vsize': 32,
@@ -148,8 +148,8 @@ def test_simulated_nidaq_triggers_hamamatsu_manager_mock_frames():
         analogChannel=None,
         digitalLine=None,
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'trigger_source': 2,
                 'subarray_hsize': 64,
                 'subarray_vsize': 64,

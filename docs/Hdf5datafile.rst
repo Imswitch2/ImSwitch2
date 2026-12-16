@@ -149,10 +149,10 @@ Detectors
     DCAM driver reports it: ``Detector:<DetectorName>:Camera serial`` (the
     camera ID, e.g. ``S/N: 002``; empty when the driver reports none, and
     ``mock`` for a simulated camera) and ``Camera list index``. When the setup
-    names a ``cameraSerialNumber`` it adds ``Configured serial`` and
+    names a ``serial`` it adds ``Configured serial`` and
     ``Serial mismatch`` (boolean), which is ``True`` when the opened camera is
     not the configured one, i.e. ImSwitch fell back to the camera at
-    ``cameraListIndex`` (see :doc:`devices/detectors`). Check it before
+    ``index`` (see :doc:`devices/detectors`). Check it before
     trusting which physical camera produced a file.
 
 Lasers

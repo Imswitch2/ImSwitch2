@@ -4,15 +4,13 @@
     "managerName": "Cobolt0601NewLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "digitalPorts": [],
       "emissionControl": "example",
       "modulationPowerMw": 1.5,
+      "ports": [],
       "protocolProfile": "example",
       "scanResumeSettleMs": 1.5,
       "scpiPowerUnit": "example",
-      "simulation": true,
-      "startupControl": "example",
-      "useMockOnFailure": true
+      "startupControl": "example"
     }
   }
 }

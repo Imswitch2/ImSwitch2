@@ -6,8 +6,7 @@
       "address": 1,
       "homeOnInit": true,
       "port": "example",
-      "scale": "example",
-      "useMockOnFailure": true
+      "scale": "example"
     }
   }
 }

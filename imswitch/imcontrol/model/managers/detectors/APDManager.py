@@ -27,6 +27,9 @@ from ._read_ahead import (
     simulated_finish_timeout_s,
 )
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, simulationOf,
+)
 from ._mock_optics import (
     LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
@@ -113,6 +116,11 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
       is connected
     - ``ctrInputLine`` -- the counter that the physical input terminal is
       connected to
+    - ``simulate`` (device setting, beside ``managerName``) -- default ``"off"``.
+      ``"always"`` generates the detected samples instead of reading the
+      counter input, even against a real NI-DAQ (bench testing). Whatever the
+      setting, the detector simulates when the NI-DAQ itself is simulated:
+      there is no counter-input task to read then.
     """
 
     def __init__(self, detectorInfo, name, nidaqManager, **_lowLevelManagers):
@@ -143,24 +151,15 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
             self._channel = f'{device_name}/ctr{self._channel}'  # for backwards compatibility
         self._terminal = manager_props["terminal"]
         self._mock_photon_count_mean = float(
-            manager_props.get(
-                "mockPhotonCountMean",
-                manager_props.get("mock_photon_count_mean", 800.0),
-            )
+            manager_props.get("mockPhotonCountMean", 800.0)
         )
         self._mock_photon_count_max = max(
             1,
             int(
-                manager_props.get(
-                    "mockPhotonCountMax",
-                    manager_props.get("mock_photon_count_max", 5000),
-                )
+                manager_props.get("mockPhotonCountMax", 5000)
             ),
         )
-        self._mock_random_seed = manager_props.get(
-            "mockRandomSeed",
-            manager_props.get("mock_random_seed", None),
-        )
+        self._mock_random_seed = manager_props.get("mockRandomSeed", None)
         self._warned_mock_count_clip = False
         # A synthetic sample imaged from the scan waveforms (simulation only).
         self._mock_block = manager_props.get("mockSample")
@@ -219,10 +218,10 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         # Generate detected samples instead of reading the NI-DAQ counter input.
         # Forced on whenever the NI-DAQ itself is simulating: with no hardware
         # the counter-input task is None, so reading it would crash
-        # (startInputTask -> None.start()). An explicit config flag can also turn
+        # (startInputTask -> None.start()). The device's ``simulate: "always"`` can also turn
         # it on against a real NI-DAQ for bench testing.
         self._simulation_mode = bool(
-            manager_props.get("simulation_mode", False)
+            simulationOf(detectorInfo, SIMULATE_OFF) == SIMULATE_ALWAYS
             or getattr(nidaqManager, 'isSimulated', False)
         )
         if self._mock_sample is not None and self._simulation_mode:

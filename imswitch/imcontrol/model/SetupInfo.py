@@ -7,6 +7,24 @@ from typing import Any, Dict, List, Optional, Union
 from dataclasses_json import dataclass_json, Undefined, CatchAll
 
 
+def _upgradeEntryInPlace(info):
+    """Format 1 names, from a file or from a setup made in code, become
+    format 2 when a device entry is made, so its manager reads one set of
+    names (``setup_migration.upgradeDeviceEntry``; silent here, the file
+    loader reports the changes)."""
+    from imswitch.imcontrol.model import setup_migration
+    hasSimulate = hasattr(info, 'simulate')
+    entry = {'managerName': info.managerName,
+             'managerProperties': info.managerProperties}
+    if hasSimulate:
+        entry['simulate'] = info.simulate
+    upgraded, changes = setup_migration.upgradeDeviceEntry(entry)
+    if changes:
+        object.__setattr__(info, 'managerProperties', upgraded['managerProperties'])
+        if hasSimulate:
+            object.__setattr__(info, 'simulate', upgraded.get('simulate'))
+
+
 @dataclass(frozen=True, kw_only=True)
 class DeviceInfo:
     managerName: str
@@ -45,6 +63,20 @@ class DeviceInfo:
     connectOnStartup: bool = False
     """ For a transient device: still try to connect at startup; a failure
     leaves it absent with the error shown, never in mock. """
+
+    simulate: Optional[str] = None
+    """ Whether the device runs on its simulation instead of the hardware:
+    ``"off"`` (the hardware or nothing: a device that cannot be reached is
+    shown as not connected), ``"onFailure"`` (the hardware, and the
+    simulation when it cannot be reached, reported as such) or ``"always"``
+    (the simulation; no hardware is touched). ``null`` uses the manager's
+    default, which is ``"off"`` except where the manager's documentation
+    says otherwise. Setup format 1 spelled this per manager
+    (``useMockOnFailure``, ``simulation``, a ``MOCK_`` serial, ...); those
+    are read and converted (``setup_migration``). """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
     def ttlLevel(self, on: bool) -> bool:
         """ The electrical level for logical ``on``/off on the digital line.
@@ -91,6 +123,7 @@ class RotatorInfo(DeviceInfo):
     """Stable position IDs mapped to labels and calibrated angles; null means no named positions."""
 
     def __post_init__(self):
+        super().__post_init__()
         validateRotatorPositions(self.namedPositions, self.positionToleranceDeg)
 
 
@@ -246,6 +279,9 @@ class RS232Info:
 
     managerProperties: Dict[str, Any]
     """ Properties to be read by the RS232 manager. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -727,6 +763,14 @@ class ScanEngineInfo:
     engine's trigger input is wired to. It then follows that engine step by
     step in a program that uses its devices (a pulse at every step). """
 
+    simulate: Optional[str] = None
+    """ Whether the device runs on its simulation: ``"off"``, ``"onFailure"``
+    or ``"always"``; ``null`` uses the manager's default. See
+    ``DeviceInfo.simulate``. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
+
 
 @dataclass(frozen=True)
 class PulseGeneratorInfo:
@@ -737,6 +781,14 @@ class PulseGeneratorInfo:
     managerProperties: Dict[str, Any] = field(default_factory=dict)
     """ Properties to be read by the generator's manager (its port or
     address, and what it needs to connect). """
+
+    simulate: Optional[str] = None
+    """ Whether the device runs on its simulation: ``"off"``, ``"onFailure"``
+    or ``"always"``; ``null`` uses the manager's default. See
+    ``DeviceInfo.simulate``. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
 
 @dataclass(frozen=True)
@@ -749,6 +801,14 @@ class MicroscopeStandInfo:
 
     managerProperties: Optional[dict]
     """ Dict with microscope stand-specific info such as available cubes"""
+
+    simulate: Optional[str] = None
+    """ Whether the device runs on its simulation: ``"off"``, ``"onFailure"``
+    or ``"always"``; ``null`` uses the manager's default. See
+    ``DeviceInfo.simulate``. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
 
 @dataclass(frozen=True)
@@ -1400,6 +1460,11 @@ class SetupInfo:
     switching with ``SmartMicroscopyModeService``. Maps ``workflowName -> bool``.
     ``False`` or an absent workflow keeps the legacy path so labs can opt in and
     roll back without changing code. """
+
+    setupFormat: Optional[int] = None
+    """ The format the setup file is written in. A file that leaves it out is
+    format 1 (ImSwitch2 0.4.0 and earlier) and is upgraded when it is loaded
+    (``setup_migration``); after loading this is always the current format. """
 
     _catchAll: CatchAll = None
 

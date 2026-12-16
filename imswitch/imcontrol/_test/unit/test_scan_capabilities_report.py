@@ -200,6 +200,7 @@ def test_a_device_on_no_engine_takes_part_in_no_scan():
 
 
 def _unplugged(setup):
+    setup['scanEngines']['aux'].pop('simulate', None)
     setup['scanEngines']['aux']['managerProperties'] = {
         'port': '/dev/imswitch-no-such-port', 'baudrate': 115200, 'replyTimeoutS': 0.1}
 

@@ -16,9 +16,11 @@ from imswitch.imcontrol.model.devices.lifecycle import (
 from imswitch.imcontrol.model.devices.status import (
     DeviceFailureKind, DeviceManagerStatusMixin, DeviceNotConnectedError, DeviceRuntimeMode,
 )
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 
 # NOTE: dll is expected to be in "imswitch/imcontrol/model/interfaces" 
-# But it can be override by providing "dll_base_directory" in the config file under "managerProperties"
+# But it can be override by providing "dllBaseDirectory" in the config file under "managerProperties"
 _dll_base_directory = Path(__file__).resolve().parents[2] / "interfaces"
 
 # Open_Dev enumerates all SLMs through the same vendor DLL. A Hardware Status
@@ -29,9 +31,10 @@ _usb_handle_owners = weakref.WeakValueDictionary()
 class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
     """Manager for communication with Hamamatsu SLM with USB connection.
 
-    ``managerProperties.useMockOnFailure`` (default ``false``): DLL, USB
+    ``simulate`` (device setting), default ``"off"``: DLL, USB
     connection and upload failures are reported as disconnected/error.
-    ``true`` enables a reported mock fallback. The failed real upload still
+    ``"onFailure"`` enables a reported mock fallback; ``"always"`` is a
+    configured mock that needs no serial number, DLL or device. The failed real upload still
     raises. Both Hardware Status and the SLM panel can retry real hardware;
     connecting at manager level never uploads a pattern.
     """
@@ -43,7 +46,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
         self.__logger = initLogger(self)
         self.serial_number = ((getattr(slmInfo, "definition", None) or {}).get("identity", {})
                               .get("serial_number", slmInfo.serial_number))
-        if self.serial_number is None and not (slmInfo.managerProperties or {}).get("mockermode", False):
+        simulate = simulationOf(slmInfo)
+        if self.serial_number is None and simulate != SIMULATE_ALWAYS:
             raise ValueError(f"SLM serial number not provided for {slmName}, needed for USB connection!")
         
         self.slmName = slmName
@@ -53,14 +57,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
         self.height = int(geometry.get("height", slmInfo.height))
         self.pixel_size = float(geometry.get("pixel_size_um", slmInfo.pixelSize))
 
-        self.mockermode = False
-        self._useMockOnFailure = False
-        if slmInfo.managerProperties is not None:
-            self.mockermode = slmInfo.managerProperties.get("mockermode", False)
-            useMock = slmInfo.managerProperties.get("useMockOnFailure", False)
-            if isinstance(useMock, str):
-                useMock = useMock.strip().lower() in ("1", "true", "yes", "on")
-            self._useMockOnFailure = bool(useMock)
+        self.mockermode = simulate == SIMULATE_ALWAYS
+        self._useMockOnFailure = simulate == SIMULATE_ON_FAILURE
         
         self._configured_mock = self.mockermode
         self._statusListeners = []
@@ -108,8 +106,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
     def _loadDll(self):
         """Load the vendor DLL and declare its prototypes (raises on failure)."""
         properties = self.slmInfo.managerProperties
-        if properties is not None and properties.get("dll_base_directory") is not None:
-            baseDir = properties.get("dll_base_directory")
+        if properties is not None and properties.get("dllBaseDirectory") is not None:
+            baseDir = properties.get("dllBaseDirectory")
         else:
             baseDir = _dll_base_directory
 

@@ -45,12 +45,12 @@ def _reset_shared_buses():
 
 def _info(mock=False):
     return SimpleNamespace(
+        simulate="onFailure" if mock else "off",
         managerProperties={
             "port": "COM20",
             "address": 0,
             "scale": "stage",
             "homeOnInit": False,
-            "useMockOnFailure": mock,
         }
     )
 
@@ -90,7 +90,7 @@ def test_a_mock_port_is_a_configured_mock_not_a_failure(monkeypatch):
         lambda port, scale: (_ for _ in ()).throw(OSError("no such port")),
     )
     info = _info()
-    info.managerProperties["port"] = "MOCK_COM20"
+    info.simulate = "always"            # a "MOCK_COM20" port, as upgraded
 
     manager = ElliptecRotatorManager(info, "HWP")
 
@@ -99,3 +99,24 @@ def test_a_mock_port_is_a_configured_mock_not_a_failure(monkeypatch):
     assert manager.isUsable
     manager.move_abs(12.0)                       # moves virtually, as configured
     assert manager.position == 12.0
+
+
+def test_simulate_always_never_opens_the_port_and_shares_one_simulated_bus(monkeypatch):
+    def hardware(port, scale):
+        raise AssertionError(f'{port} must not be opened')
+    monkeypatch.setattr(elliptecbus, "_open_elliptec_stage", hardware)
+
+    def rotator(name, address):
+        info = _info()
+        info.simulate = "always"
+        info.managerProperties["address"] = address
+        return ElliptecRotatorManager(info, name)
+
+    first, second = rotator("QWP", 0), rotator("HWP", 1)
+
+    assert first._bus is second._bus                      # sharing as with MOCK_ ports
+    assert first.runtimeMode is DeviceRuntimeMode.MOCK
+    assert first.connectionState is DeviceConnectionState.NOT_APPLICABLE
+    first.move_abs(30.0)
+    assert first.position == 30.0 and second.position == 0.0
+    assert first._bus.reconnect().succeeded(0) is False   # still no hardware

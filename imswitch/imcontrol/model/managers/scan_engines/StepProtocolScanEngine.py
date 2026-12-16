@@ -26,16 +26,22 @@ wired to one by its ``analogChannel`` or ``digitalLine``.
 
 ``managerProperties``:
 
-- ``port`` (required): the board's serial port, or ``"simulated"`` for the
-  simulated board (``step_board.SimulatedStepBoard``);
+- ``port`` (required unless ``simulate`` is ``"always"``): the board's
+  serial port;
 - ``baudrate``, ``replyTimeoutS`` (required for a serial port): the link's
   rate, and how long a command waits for its answer;
-- ``simulatedBoard`` (required for ``"simulated"``): what the simulated board
+- ``simulatedBoard`` (required when ``simulate`` is ``"always"``): what the
+  simulated board (``step_board.SimulatedStepBoard``)
   declares -- ``gridNs`` (required), ``dacs`` (``{index: [minV, maxV]}``),
   ``ttlLines``, ``maxSteps``, ``triggerIn``, ``triggerLatencyTicks``,
   ``triggerMinTicks``, ``clockPpm``, ``dacBits`` (``{index: bits}``),
   ``aliveTicks``, and ``actualTriggerLatencyTicks`` when it has a trigger
   input whose latency it does not declare.
+
+``simulate`` (device setting): ``"always"`` runs the simulated board and
+opens no port. ``"off"`` (the default) and ``"onFailure"`` use the serial
+port; the engine has no mock to fall back to, so a board that does not
+answer is reported unreachable either way.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from imswitch.imcontrol.model.scan_program.engine import (
     AnalogOut, EngineCapabilities, FeatureVerdict, IMPOSSIBLE, NATIVE, UNKNOWN,
     ScanEngineRefused,
@@ -186,13 +193,14 @@ class StepProtocolScanEngine(StepEngineBase):
         self._transport = transport
         if transport is None:
             port = props.get('port')
-            if not port:
+            simulated = simulationOf(engineInfo) == SIMULATE_ALWAYS
+            if not port and not simulated:
                 raise ValueError(f'{name}: managerProperties.port is required (a serial port, '
-                                 f'or "{SIMULATED}").')
-            if port == SIMULATED:
+                                 f'or simulate "always" with a simulatedBoard).')
+            if simulated:
                 if 'simulatedBoard' not in props:
-                    raise ValueError(f'{name}: managerProperties.simulatedBoard is required on '
-                                     'the simulated port (what the board declares).')
+                    raise ValueError(f'{name}: managerProperties.simulatedBoard is required '
+                                     'when simulate is "always" (what the board declares).')
                 self._transport = SimulatedTransport(simulated_board(props['simulatedBoard']))
             else:
                 baudrate, replyTimeout = props.get('baudrate'), props.get('replyTimeoutS')

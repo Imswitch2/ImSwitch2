@@ -3,15 +3,15 @@
   "device": {
     "managerName": "HamamatsuManager",
     "managerProperties": {
-      "cameraListIndex": 0,
       "cameraModel": "example",
       "cameraPixelSizeUm": 1.5,
-      "cameraSerialNumber": "example",
-      "hamamatsu": {},
+      "cameraSettings": {},
+      "index": 0,
       "mockRandomSeed": 1,
       "mockSample": {
         "modality": "example"
-      }
+      },
+      "serial": "example"
     }
   }
 }

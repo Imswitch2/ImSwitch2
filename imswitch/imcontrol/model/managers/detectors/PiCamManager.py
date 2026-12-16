@@ -2,6 +2,7 @@ import numpy as np
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ON_FAILURE, simulationOf
 from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberParameter
 
 
@@ -11,10 +12,14 @@ class PiCamManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Allied Vision camera list (list
-      indexing starts at 0); set this string to an invalid value, e.g. the
-      string "mock" to load a mocker
-    - ``picamera`` -- dictionary of Allied Vision camera properties
+    - ``host`` -- the host name or address of the camera
+    - ``cameraPort`` -- the port of the camera
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a detector needs its sensor size when it is built, so a
+      camera that cannot be reached is replaced by the mock until a reconnect
+      finds it. ``"always"`` uses the mock without trying; ``"off"`` raises a
+      device-named error instead.
+    - ``cameraSettings`` -- dictionary of camera properties
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
@@ -24,17 +29,15 @@ class PiCamManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        host = detectorInfo.managerProperties['cameraHost']
+        host = detectorInfo.managerProperties.get('host', '')
         port = detectorInfo.managerProperties['cameraPort']
         self._installBackend(
             lambda: self._getPiCamObj(host, port),
             self._getMockPiCamObj,
             label=f'Pi camera {host}',
-            configured_mock=str(host).strip().lower().startswith('mock'),
-            # A detector needs its sensor size at construction: an absent
-            # camera keeps a mock until a reconnect replaces it.
-            use_mock_on_failure=bool(
-                detectorInfo.managerProperties.get('useMockOnFailure', True)),
+            # A detector needs its sensor size at construction: by default an
+            # absent camera keeps a mock until a reconnect replaces it.
+            simulate=simulationOf(detectorInfo, SIMULATE_ON_FAILURE),
         )
         self._requireBackend()
 
@@ -42,7 +45,7 @@ class PiCamManager(DetectorManager):
         self._running = False
         self._adjustingParameters = False
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['picam'].items():
+        for propertyName, propertyValue in detectorInfo.managerProperties['cameraSettings'].items():
             self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),
@@ -177,12 +180,7 @@ class PiCamManager(DetectorManager):
         return MockCameraTIS()
 
     def _getPiCamObj(self, host, port):
-        """Open the real camera (or the mock for a ``mock`` host); raises
-        when it cannot be reached."""
-        if str(host).strip().lower().startswith('mock'):
-            camera = self._getMockPiCamObj()
-            self.__logger.info(f'Initialized mock camera, model: {camera.model}')
-            return camera
+        """Open the real camera; raises when it cannot be reached."""
         from imswitch.imcontrol.model.interfaces.picamera import CameraPiCam
         self.__logger.debug(f'Trying to initialize PiCamera {host}')
         camera = CameraPiCam(host, port)

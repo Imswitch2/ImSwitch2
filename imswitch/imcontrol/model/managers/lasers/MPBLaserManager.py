@@ -5,6 +5,8 @@ import time
 import numpy as np
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .LaserManager import LaserManager
 from imswitch.imcontrol.model.devices.graph import rs232BackedPrimarySpec
 from imswitch.imcontrol.model.devices.status import DeviceNotConnectedError, DeviceRuntimeMode
@@ -32,6 +34,11 @@ class MPBLaserManager(LaserManager):
     The ramp profile is deliberately configured per setup because the correct
     timing is device/firmware dependent. Existing setups use a conservative
     two-second, twenty-step profile until vendor-specific values are supplied.
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a unit that does
+    not answer not connected, with the error shown; ``"onFailure"`` runs a
+    reported mock then, after a best-effort OFF; ``"always"`` runs the mock
+    without touching the unit.
     """
 
     def __init__(self, laserInfo, name, **kwargs):
@@ -61,14 +68,18 @@ class MPBLaserManager(LaserManager):
         )
         # P-2 (device-reconnect-2.0.md): a unit that does not answer is left
         # not connected, with the error shown; a mock only on explicit request.
-        self._use_mock_on_failure = _as_bool(
-            properties.get('useMockOnFailure', False)
-        )
+        simulate = simulationOf(laserInfo)
+        self._use_mock_on_failure = simulate in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS)
 
         self._rs232Name = properties['rs232device']
         try:
-            self._rs232manager = kwargs['rs232sManager']._subManagers[self._rs232Name]
-            self._initialiseHardware()
+            if simulate == SIMULATE_ALWAYS:
+                # The configured mock: the unit is not touched, not even to
+                # darken it.
+                self._setMockActive('MPB laser: simulation configured')
+            else:
+                self._rs232manager = kwargs['rs232sManager']._subManagers[self._rs232Name]
+                self._initialiseHardware()
         except Exception as exc:
             # Initialization is the recovery path after a crashed ImSwitch
             # process. Never enter mock fallback without first making an
@@ -107,7 +118,7 @@ class MPBLaserManager(LaserManager):
         startup and again after the port was reconnected."""
         self._initialised = False
         # The exchange talks to a real port: a mock installed by an earlier
-        # failure (useMockOnFailure) must not swallow it. The except path
+        # failure (simulate "onFailure") must not swallow it. The except path
         # below restores the mock if the exchange fails again.
         self._deviceRuntimeMode = DeviceRuntimeMode.REAL
         # Recovery comes before identity/diagnostic queries so a laser left
