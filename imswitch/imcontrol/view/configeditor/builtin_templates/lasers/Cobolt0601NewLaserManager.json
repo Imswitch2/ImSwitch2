@@ -8,7 +8,7 @@
     {"key": "valueRangeMin",  "label": "Min Value",       "default": 0.0,    "req": true,  "grp": "Basic", "tip": "", "opts": []},
     {"key": "valueRangeMax",  "label": "Max Value",       "default": 200.0,  "req": true,  "grp": "Basic", "tip": "", "opts": []},
     {"key": "valueRangeStep", "label": "Step",            "default": 1.0,    "req": true,  "grp": "Basic", "tip": "", "opts": []},
-    {"key": "simulate", "label": "Simulate", "type": "select", "default": "onFailure", "req": false, "grp": "Basic", "tip": "off: a missing laser is not connected. onFailure: MockCobolt06 if the configured port cannot be opened. always: MockCobolt06, no port opened.", "opts": ["off", "onFailure", "always"]}
+    {"key": "simulate", "label": "Simulate", "default": "onFailure", "req": false, "grp": "Basic", "tip": "off: a missing laser is not connected. onFailure: MockCobolt06 if the configured port cannot be opened. always: MockCobolt06, no port opened."}
   ],
   "props": [
     {"key": "ports",       "label": "COM Port(s)",       "type": "text",   "default": "COM4",   "req": true,  "grp": "Basic",    "tip": "Comma-sep: COM4,COM5", "opts": []},

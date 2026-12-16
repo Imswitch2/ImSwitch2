@@ -60,3 +60,40 @@ def prepare_for_save(data: dict) -> dict:
             del result["disabledDevices"]
     
     return result
+
+
+def upgrade_for_editing(data: dict) -> tuple:
+    """``data`` in the current setup format, and what the upgrade did.
+
+    Returns ``(upgraded, changes, from_format)``: ``changes`` is the list of
+    ``setup_migration.SetupChange`` (empty when nothing was renamed), and
+    ``from_format`` the format the file was written in. A file already in
+    the current (or a newer) format comes back unchanged. Devices the editor
+    keeps under ``disabledDevices`` are upgraded like the active ones, so
+    enabling one later gives a format 2 entry. ``data`` is not modified.
+    """
+    from imswitch.imcontrol.model import setup_migration as sm
+
+    from_format = sm.setupFormatOf(data)
+    upgraded, changes = sm.upgradeSetupData(data)
+    if from_format >= sm.CURRENT_SETUP_FORMAT:
+        return upgraded, [], from_format
+    # The format first, where a reader of the file looks for it.
+    upgraded = {sm.FORMAT_KEY: upgraded.pop(sm.FORMAT_KEY), **upgraded}
+    disabled = upgraded.get("disabledDevices")
+    if isinstance(disabled, dict):
+        for category, devices in disabled.items():
+            if not isinstance(devices, dict):
+                continue
+            for name, entry in list(devices.items()):
+                if isinstance(entry, dict):
+                    devices[name], entry_changes = sm.upgradeDeviceEntry(entry)
+                    changes.extend(sm.SetupChange(("disabledDevices", category, str(name)), old, new)
+                                   for old, new in entry_changes)
+    return upgraded, changes, from_format
+
+
+def format_backup_path(path: str, from_format: int) -> Path:
+    """Where the original of an upgraded file is kept: ``<name>.v<format>.json``."""
+    p = Path(path)
+    return p.with_name(f"{p.stem}.v{from_format}{p.suffix or '.json'}")

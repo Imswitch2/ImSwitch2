@@ -55,6 +55,7 @@ _structured_module = None
 _slm_authoring_module = None
 _improcess_presets_module = None
 _setup_kind_metadata = ()
+_CURRENT_SETUP_FORMAT = 2
 try:
     from imswitch.imcontrol.model.configeditor.catalog import build_catalog
     _MANAGER_CATALOG = build_catalog(include_generated_schemas=True)
@@ -70,6 +71,7 @@ try:
     from imswitch.imcontrol.model.configeditor import improcess_presets as _improcess_presets_module
     from imswitch.imcontrol.model.plugins.setup_metadata import setup_kinds
     _setup_kind_metadata = setup_kinds()
+    from imswitch.imcontrol.model.setup_migration import CURRENT_SETUP_FORMAT as _CURRENT_SETUP_FORMAT
 except ImportError as e:
     # Model package unavailable; fallback implementations will be used
     pass
@@ -861,6 +863,8 @@ def _schema_for_manager(manager_name: str) -> dict:
         )
         if _get_category_for_manager(manager_name) == "detectors":
             _offer_colormaps(schema)
+        _offer_simulation(schema, manager_name)
+        _group_connection(schema)
         return schema
     return copy.deepcopy(template) if template else {}
 
@@ -881,6 +885,49 @@ def _offer_colormaps(schema: dict) -> None:
             field["opts"] = [None, *COLORMAP_NAMES]
             field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
             field["default"] = None
+            field["nullable"] = True
+
+
+#: Settings that say which physical device this is and how it is reached
+#: (setup format 2 names); every device shows them on one "Connection" tab.
+CONNECTION_KEYS = frozenset({
+    "port", "ports", "baudrate", "host", "index", "serial", "cameraModel", "rs232device",
+})
+
+
+def _group_connection(schema: dict) -> None:
+    """Move the device's identity and transport settings to the Connection tab."""
+    for field in schema.get("props", []):
+        if field.get("key") in CONNECTION_KEYS:
+            field["grp"] = "Connection"
+
+
+def _offer_simulation(schema: dict, manager_name: str) -> None:
+    """Make ``simulate`` a drop-down whose empty choice names the manager's default.
+
+    Leaving it out (``null``) means the manager's own default, which differs
+    (cameras fall back to their simulation, the rest do not), so the empty
+    choice says which one it is. Only managers with a rule in
+    ``setup_migration.DEVICE_RULES`` that has a simulation part read it.
+    """
+    try:
+        from imswitch.imcontrol.model.setup_migration import SIMULATE_VALUES, ruleFor
+    except ImportError:
+        return
+    rule = ruleFor(manager_name)
+    if rule is None or not rule.simulation:
+        # This manager does not read ``simulate``: offering it would promise
+        # a simulation that is not there. A value a file holds is kept as is.
+        schema["top"] = [f for f in schema.get("top", []) if f.get("key") != "simulate"]
+        return
+    default = rule.defaultSimulate
+    for field in schema.get("top", []):
+        if field.get("key") == "simulate":
+            field["type"] = "select"
+            field["opts"] = [None, *SIMULATE_VALUES]
+            field["option_labels"] = {"None": f"default ({default})"}
+            if field.get("default") not in SIMULATE_VALUES:
+                field["default"] = None
             field["nullable"] = True
 
 
@@ -1045,6 +1092,19 @@ def _confirm_improcess_preset_replace(parent, title: str) -> bool:
         QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
     )
     return answer == QMessageBox.Yes
+
+
+def _confirm_format_upgrade_save(parent, file_name: str, backup_name: str,
+                                  from_format: int, to_format: int) -> bool:
+    """Ask before an upgraded file is written over its original; the default is Save."""
+    answer = QMessageBox.question(
+        parent, "Save in the new setup format",
+        f"{file_name} was written in setup format {from_format}. Saving writes it in "
+        f"format {to_format}; the original is kept as {backup_name}.\n\n"
+        f"ImSwitch2 0.4.0 and earlier cannot read format {to_format}. Save?",
+        QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Save,
+    )
+    return answer == QMessageBox.Save
 
 
 def _schema_fields(schema: dict) -> dict:
@@ -3135,10 +3195,11 @@ class PropertyEditor(QWidget):
             grp = f["grp"]
             groups.setdefault(grp, []).append((section, f))
 
-        # Ensure "Basic" is first, "Advanced" is last
+        # "Basic" first, then "Connection", "Advanced" last
         ordered_groups = sorted(groups.keys(),
                                 key=lambda g: (0 if g == "Basic" else
-                                               2 if g == "Advanced" else 1))
+                                               1 if g == "Connection" else
+                                               3 if g == "Advanced" else 2))
 
         for grp in ordered_groups:
             scroll = QScrollArea()
@@ -3189,7 +3250,7 @@ class PropertyEditor(QWidget):
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
 
-            if (grp == "Basic" and mgr == "HamamatsuManager"
+            if (grp == "Connection" and mgr == "HamamatsuManager"
                     and self._cat == "detectors" and self._runtime_identity_provider is not None):
                 self._add_detected_identity_row(form)
             scroll.setWidget(inner)
@@ -6419,6 +6480,28 @@ class MainWindow(QMainWindow):
 
         root_lay.addWidget(self._active_banner)
 
+        # Shown while the open file is an older setup format, upgraded in memory.
+        self._format_upgrade = None
+        self._upgrade_banner = QFrame()
+        self._upgrade_banner.setObjectName("formatUpgradeBar")
+        self._upgrade_banner.setStyleSheet(
+            "QFrame#formatUpgradeBar { background:rgba(217, 140, 43, 0.14); "
+            "border-bottom:1px solid #D98C2B; }"
+        )
+        upgrade_row = QHBoxLayout(self._upgrade_banner)
+        upgrade_row.setContentsMargins(10, 4, 10, 4)
+        upgrade_row.setSpacing(6)
+        self._upgrade_lbl = QLabel()
+        self._upgrade_lbl.setTextFormat(Qt.RichText)
+        self._upgrade_lbl.setWordWrap(True)
+        upgrade_row.addWidget(self._upgrade_lbl, 1)
+        self._upgrade_save_btn = QPushButton("Save in new format")
+        self._upgrade_save_btn.setFixedHeight(22)
+        self._upgrade_save_btn.clicked.connect(self._save_file)
+        upgrade_row.addWidget(self._upgrade_save_btn)
+        self._upgrade_banner.setVisible(False)
+        root_lay.addWidget(self._upgrade_banner)
+
         splitter = QSplitter(Qt.Horizontal)
         root_lay.addWidget(splitter, 1)
 
@@ -6908,9 +6991,11 @@ class MainWindow(QMainWindow):
     def _new_file(self):
         if not self._confirm_discard():
             return
-        self._data = {cat: {} for cat in DEVICE_CATS}
+        self._data = {"setupFormat": _CURRENT_SETUP_FORMAT}
+        self._data.update({cat: {} for cat in DEVICE_CATS})
         self._data["availableWidgets"] = []
         self._path = ""
+        self._set_format_upgrade(None)
         self._set_modified(False)
         self._refresh_canvas()
         self._activate_pane("primary")
@@ -6955,7 +7040,19 @@ class MainWindow(QMainWindow):
             else:
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
+            upgrade = None
+            if _io_module is not None and isinstance(self._data, dict):
+                upgraded, changes, from_format = _io_module.upgrade_for_editing(self._data)
+                # Nothing renamed: the file reads the same in both formats
+                # (0.4.0 ignores the added ``setupFormat``), so no question.
+                if from_format < _CURRENT_SETUP_FORMAT and changes:
+                    with open(path, "rb") as fh:
+                        original = fh.read()
+                    upgrade = {"path": path, "from": from_format, "changes": changes,
+                               "original": original}
+                    self._data = upgraded
             self._path = path
+            self._set_format_upgrade(upgrade)
             self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
@@ -7232,7 +7329,16 @@ class MainWindow(QMainWindow):
             and not self._confirm_compare_changes("saving the main config here")
         ):
             return
+        upgrade = state.get("_format_upgrade")
+        backup = None
+        if upgrade and LeftPanel._same_path(path, upgrade["path"]) and _io_module is not None:
+            backup = _io_module.format_backup_path(path, upgrade["from"])
+            if not _confirm_format_upgrade_save(self, Path(path).name, backup.name,
+                                                upgrade["from"], _CURRENT_SETUP_FORMAT):
+                return
         try:
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             # Delegate transform to shared helper when available
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._data)
@@ -7258,11 +7364,37 @@ class MainWindow(QMainWindow):
             if left is not None:
                 left.select_config_path(path)
             self._note_saved(path)
+            if upgrade:
+                self._set_format_upgrade(None)
             if compare_mode:
                 self._refresh_compare_choices(auto_load=True)
-            self._status.setText(f"Saved: {path}")
+            if backup is not None:
+                self._status.setText(f"Saved: {path} (setup format {_CURRENT_SETUP_FORMAT}; "
+                                     f"the original is kept as {backup.name})")
+            else:
+                self._status.setText(f"Saved: {path}")
         except Exception as e:
             QMessageBox.critical(self, "Save Error", str(e))
+
+    def _set_format_upgrade(self, upgrade) -> None:
+        """Remember (or forget) that the open file was upgraded from an older format."""
+        self._format_upgrade = upgrade
+        banner = self.__dict__.get("_upgrade_banner")
+        if banner is None:
+            return
+        if upgrade:
+            n = len(upgrade["changes"])
+            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"]).name
+                      if _io_module is not None else "")
+            what = f"{n} setting{'s' if n != 1 else ''} renamed or moved" if n else "nothing to rename"
+            self._upgrade_lbl.setText(
+                f"<b>Setup format {upgrade['from']}.</b> Shown converted to format "
+                f"{_CURRENT_SETUP_FORMAT} ({what}); the file is unchanged until you save. "
+                f"Saving keeps the original as <b>{backup}</b>. "
+                f"ImSwitch2 0.4.0 cannot read format {_CURRENT_SETUP_FORMAT}."
+            )
+            self._upgrade_lbl.setToolTip("\n".join(str(c) for c in upgrade["changes"][:40]))
+        banner.setVisible(bool(upgrade))
 
     def _confirm_discard(self) -> bool:
         if not self._modified:

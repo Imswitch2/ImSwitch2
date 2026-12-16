@@ -3,7 +3,7 @@
   "category": "slms",
   "top": [
     {"key": "monitorIdx", "label": "Monitor Index", "default": 2, "req": true, "grp": "Hardware", "tip": "Display/monitor index used by the ImSwitch DVI hardware manager.", "opts": []},
-    {"key": "simulate", "label": "Simulate", "type": "select", "default": "off", "req": false, "grp": "Basic", "tip": "always: run the DVI manager without uploading to physical hardware. off and onFailure: the display.", "opts": ["off", "onFailure", "always"]}
+    {"key": "simulate", "label": "Simulate", "default": "off", "req": false, "grp": "Basic", "tip": "always: run the DVI manager without uploading to physical hardware. off and onFailure: the display."}
   ],
   "props": [
   ]

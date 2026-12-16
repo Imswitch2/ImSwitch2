@@ -198,3 +198,8 @@ def test_the_format_page_lists_every_rename():
     for name, rule in sm.DEVICE_RULES.items():
         for old, new in rule.renames.items():
             assert f'``{old}`` → ``{new}``' in page, (name, old, new)
+
+
+def test_the_editor_offers_exactly_the_simulate_values():
+    from imswitch.imcontrol.model.configeditor import kinds
+    assert kinds.FIELD_CHOICES['simulate'] == sm.SIMULATE_VALUES

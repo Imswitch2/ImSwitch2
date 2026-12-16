@@ -57,7 +57,7 @@ the backend `scanWidgetType`. The API exists only for the widgets a setup loads.
 - New managers open hardware with `_installBackend(open_real, make_mock, ...)` ->
   `BackendHolder`: configured mock; transient (absent until connected); real;
   on failure an *absent* backend (`DeviceNotConnectedError` on every use) or,
-  only with `useMockOnFailure`, a mock with the error recorded. Declare the
+  only with `simulate: "onFailure"` (`simulationOf`), a mock with the error recorded. Declare the
   backend attribute with `backend_attribute` so a reconnect needs no bookkeeping.
 - Panels grey out rows with `device_usable` / `not_connected_reason`.
 - `DeviceSupervisor` (`supervisor.py`): read-only device graph and status.
