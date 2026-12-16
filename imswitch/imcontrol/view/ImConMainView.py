@@ -179,6 +179,7 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenRecordingFolder = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
     sigOpenAddPanel = QtCore.Signal()
+    sigDetectorOverlayToggled = QtCore.Signal(bool)
     # Emitted on show/hide (i.e. module tab switches in the multi-module
     # window) so the ShortcutManager only keeps the visible module's set live.
     sigModuleVisibilityChanged = QtCore.Signal(bool)
@@ -220,6 +221,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         # Menu bar. Each menu answers one question:
         #   File        -- what goes into, or comes back out of, saved files
         #   Hardware    -- which microscope this is, and how it is described
+        #   Transforms  -- where each detector's pixels are in the sample
         #   View        -- how the panels are arranged
         #   Shortcuts   -- the key bindings
         #   Preferences -- settings of this computer, kept in
@@ -228,10 +230,11 @@ class ImConMainView(QtWidgets.QMainWindow):
         menuBar = self.menuBar()
         file = menuBar.addMenu('&File')
         hardware = menuBar.addMenu('&Hardware')
+        transforms = menuBar.addMenu('&Transforms')
         view = menuBar.addMenu('&View')
         self.shortcutsMenu = menuBar.addMenu('&Shortcuts')
         preferences = menuBar.addMenu('&Preferences')
-        for menu in (file, hardware, view, preferences):
+        for menu in (file, hardware, transforms, view, preferences):
             menu.setToolTipsVisible(True)
 
         self.sessionNotesAction = QtWidgets.QAction('Session notes…', self)
@@ -354,6 +357,33 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.calibrationRunAction.triggered.connect(self.showCalibrationRun)
         hardware.addAction(self.calibrationRunAction)
+
+        # Never stops start-up: without the window the entry is disabled.
+        try:
+            from .widgets.PlacementWidget import PlacementWidget
+            self.placementWidget = self.factory.createWidget(PlacementWidget)
+            self.placementWidget.hide()
+        except Exception as e:  # noqa: BLE001
+            self.__logger.warning(f'The Detector placement window could not be built: {e}')
+            self.placementWidget = None
+        self.placementAction = QtWidgets.QAction('Detector placement…', self)
+        self.placementAction.setToolTip(
+            'Which detector is the reference and which calibration places each'
+            ' other detector in the sample')
+        self.placementAction.triggered.connect(self.showPlacement)
+        self.placementAction.setEnabled(self.placementWidget is not None)
+        transforms.addAction(self.placementAction)
+        self.detectorOverlayAction = QtWidgets.QAction('Overlay detectors on the reference', self)
+        self.detectorOverlayAction.setCheckable(True)
+        self.detectorOverlayAction.setToolTip(
+            'Draw every placed detector\'s live image over the reference detector\'s')
+        self.detectorOverlayAction.toggled.connect(self.sigDetectorOverlayToggled)
+        transforms.addAction(self.detectorOverlayAction)
+        self.transformCalibrationAction = QtWidgets.QAction('Transform calibration panel', self)
+        self.transformCalibrationAction.triggered.connect(self.showTransformCalibration)
+        transforms.addAction(self.transformCalibrationAction)
+        transforms.aboutToShow.connect(self._refreshTransformsMenu)
+        self._refreshTransformsMenu()
 
         # Add Configure Shortcuts action to Shortcuts menu
         self.configureShortcutsAction = QtWidgets.QAction('Configure Shortcuts…', self)
@@ -786,6 +816,33 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.calibrationRunWidget.show()
         self.calibrationRunWidget.raise_()
         self.calibrationRunWidget.activateWindow()
+
+    def showPlacement(self):
+        """Show and raise the Detector placement window."""
+        if self.placementWidget is None:
+            return
+        self.placementWidget.sigRefreshRequested.emit()
+        self.placementWidget.show()
+        self.placementWidget.raise_()
+        self.placementWidget.activateWindow()
+
+    def setDetectorOverlayChecked(self, checked):
+        """Follow the overlay's state without announcing it again."""
+        blocked = self.detectorOverlayAction.blockSignals(True)
+        self.detectorOverlayAction.setChecked(bool(checked))
+        self.detectorOverlayAction.blockSignals(blocked)
+
+    def showTransformCalibration(self):
+        """Show and raise the Transform Calibration panel, if the setup has it."""
+        panel_docks.showPanel(self, 'TransformCalibration')
+
+    def _refreshTransformsMenu(self):
+        # Panels can be added while running, so ask each time the menu opens.
+        has = 'TransformCalibration' in self.docks
+        self.transformCalibrationAction.setEnabled(has)
+        self.transformCalibrationAction.setToolTip(
+            'Show the Transform Calibration panel' if has else
+            'This setup has no Transform Calibration panel. View > Add panel… adds it.')
 
     def showPickSetupDialogBlocking(self):
         result = self.pickSetupDialog.exec_()
