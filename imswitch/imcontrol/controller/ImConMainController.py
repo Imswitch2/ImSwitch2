@@ -76,6 +76,7 @@ class ImConMainController(MainController):
         self.__mainView.sigOpenSessionNotes.connect(self.openSessionNotes)
         self.__mainView.sigOpenConfigEditor.connect(self.openConfigEditor)
         self.__mainView.sigOpenScanCapabilities.connect(self.openScanCapabilities)
+        self.__mainView.sigOpenDeviceStore.connect(self.openDeviceStore)
         self.__mainView.sigOpenMemoryLimits.connect(self.openMemoryLimits)
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
@@ -1085,6 +1086,20 @@ class ImConMainController(MainController):
         if not proceed:
             return
         self._restartAfterShutdown(setupChosen=setupChosen)
+
+    def openDeviceStore(self):
+        """ Show the device store (Hardware > Install device packages…). One
+        dialog, not modal: an installation runs beside the microscope. """
+        dialog = getattr(self, '_deviceStoreDialog', None)
+        if dialog is None:
+            from imswitch.imcontrol.view.DeviceStoreDialog import DeviceStoreDialog
+            dialog = DeviceStoreDialog(self.__mainView, restart=self._restartAfterShutdown)
+            self._deviceStoreDialog = dialog
+        else:
+            dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _restartAfterShutdown(self, setupChosen=False):
         """ Close the application, then come back up.
