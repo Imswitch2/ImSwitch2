@@ -94,6 +94,10 @@ class ViewerAction:
     group: str = ''
     owner: Any = None
     tooltip: str = ''
+    #: Optional sub-entries: ``children(context)`` returns ``[(label, callable)]``
+    #: (or ``(label, callable, tooltip)``); the menu shows a submenu and calls
+    #: ``callable(context)`` for the chosen one. ``run`` is then unused.
+    children: Optional[Callable[[GestureContext], Sequence[Tuple]]] = None
 
 
 def _asEnabled(result) -> Tuple[bool, str]:

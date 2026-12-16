@@ -118,9 +118,12 @@ class ViewerGestureHandler(QtCore.QObject):
             if lastGroup is not None and action.group != lastGroup:
                 menu.addSeparator()
             lastGroup = action.group
+            tip = reason if not ok and reason else action.tooltip
+            if action.children is not None:
+                self._addSubmenu(menu, action, context, ok, tip)
+                continue
             entry = menu.addAction(action.label)
             entry.setEnabled(ok)
-            tip = reason if not ok and reason else action.tooltip
             if tip:
                 entry.setToolTip(tip)
                 entry.setStatusTip(tip)
@@ -128,6 +131,35 @@ class ViewerGestureHandler(QtCore.QObject):
                 lambda _checked=False, a=action: self._run(a, context))
         menu.setToolTipsVisible(True)
         return menu
+
+    def _addSubmenu(self, menu, action, context, ok, tip):
+        try:
+            children = list(action.children(context)) if ok else []
+        except Exception as err:  # a faulty child list must not break the menu
+            self._logger.warning(f'{action.actionId}: children failed: {err}')
+            children = []
+        sub = menu.addMenu(action.label)
+        sub.setToolTipsVisible(True)
+        sub.menuAction().setEnabled(ok and bool(children))
+        if tip:
+            sub.menuAction().setToolTip(tip)
+        for child in children:
+            label, call = child[0], child[1]
+            entry = sub.addAction(label)
+            if len(child) > 2 and child[2]:
+                entry.setToolTip(child[2])
+            entry.triggered.connect(
+                lambda _checked=False, c=call, a=action: self._runChild(a, c, context))
+
+    def _runChild(self, action, call, context):
+        try:
+            call(context)
+        except Exception as err:
+            self._logger.error(f'{action.actionId} failed: {err}', exc_info=True)
+            try:
+                self._viewer.status = f'{action.label}: not done (see the log)'
+            except Exception:
+                pass
 
     def _run(self, action, context):
         if not self._registry.run(action, context):
