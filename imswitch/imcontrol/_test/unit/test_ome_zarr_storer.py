@@ -285,3 +285,22 @@ def test_readers_do_not_take_the_collection_group_for_a_detector(detman, tmp_pat
     plain.create_group('OME')
     assert not is_ome_collection_group(plain, 'OME')
     assert data_group_names(plain) == ['OME']
+
+
+def test_a_store_above_the_image_cap_stops_rewriting_the_xml_and_warns_once(
+        detman, tmp_path, monkeypatch, caplog):
+    """Every rewrite reads and merges the whole document on the writer
+    thread; past the cap the series and per-image metadata keep growing."""
+    monkeypatch.setattr(ZarrStorer, 'OME_XML_MAX_IMAGES', 2)
+    path = str(tmp_path / 'lapse.zarr')
+    with caplog.at_level('WARNING'):
+        for _ in range(4):
+            storer = _stream(_lapse_storer(detman, path), path, ('Cam',),
+                             shared_lapse=True)
+            storer.finalizeStream({'Cam': 2}, {'Cam': path}, None, SaveMode.Disk)
+
+    assert _collection(path)[1]['series'] == [f'scan{i}/Cam' for i in range(4)]
+    assert _ome_xml(path).count('<Image ') == 2
+    capped = [r for r in caplog.records if 'is no longer updated' in r.getMessage()]
+    assert len(capped) == 1
+    assert 'ome' in dict(zarr.open(path, mode='r')['scan3']['Cam'].attrs)

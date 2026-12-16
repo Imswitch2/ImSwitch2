@@ -405,6 +405,13 @@ being recorded, an aborted timepoint and a recording whose finalisation
 failed are not listed.  When an image of the store has no OME metadata the
 store has no ``METADATA.ome.xml``.
 
+``METADATA.ome.xml`` is rewritten, whole, whenever an image is added (0.09 s
+at 500 images, 0.43 s at 2000, on the writer thread of the recording).  So
+that a long single-file lapse is not slowed down, a store of more than 200
+images (``ZarrStorer.OME_XML_MAX_IMAGES``) stops rewriting it: the document
+keeps the first 200 images, one warning is logged, and ``OME/ome.series`` and
+the ``ome`` attributes of every image group keep being written.
+
 Stores recorded before this layout have ``ome.series`` on the root as a
 list of ``{"path": ...}`` objects and no ``OME`` group.  They are read as
 before (ImSwitch2 never read that list), and are not rewritten.

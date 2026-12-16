@@ -890,6 +890,11 @@ class ZarrStorer(Storer):
     #: The group of a bioformats2raw collection that lists its images.
     _OME_GROUP = 'OME'
     _OME_XML_NAME = 'METADATA.ome.xml'
+    #: Above this many images in one store ``METADATA.ome.xml`` is no longer
+    #: rewritten (each rewrite reads, merges and writes the whole document on
+    #: the writer thread: 0.09 s at 500 images, 0.43 s at 2000). The series
+    #: list and the per-image ``ome`` attributes keep growing.
+    OME_XML_MAX_IMAGES = 200
 
     def _register_root_series(self, root: Any, path: str) -> None:
         """List the image group at ``path`` in the store's collection metadata.
@@ -962,6 +967,16 @@ class ZarrStorer(Storer):
             folder = os.path.join(storePath, self._OME_GROUP)
             if not os.path.isdir(folder):
                 return      # not a directory store: there is no file to write
+            if len(series) > self.OME_XML_MAX_IMAGES:
+                if len(series) - len(added) <= self.OME_XML_MAX_IMAGES:
+                    # the image that crossed the cap: warn once per store
+                    logger.warning(
+                        f'Zarr: {storePath} holds more than '
+                        f'{self.OME_XML_MAX_IMAGES} images; '
+                        f'{self._OME_XML_NAME} is no longer updated (it lists '
+                        f'the first images only). The series list and the '
+                        f'metadata of every image group are still written.')
+                return
             target = os.path.join(folder, self._OME_XML_NAME)
 
             documents: List[str] = []
