@@ -9,7 +9,7 @@
       "x-imswitch-ref-category": "rs232devices",
       "x-imswitch-source": [
         "code:optional(get)",
-        "example:string"
+        "docs:string"
       ],
       "x-imswitch-widget": "ref"
     },

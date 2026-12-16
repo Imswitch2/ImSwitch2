@@ -81,17 +81,34 @@ def axis_index_from_label(label: str, axis_labels: list[str], ndim: int) -> int:
 
 
 def _project(data: np.ndarray, *, axis: int, mode: ProjectionMode) -> np.ndarray:
-    finite_data = np.asarray(data, dtype=np.float64)
+    """The projection, without first copying the stack to float64.
+
+    That copy was four times a 16-bit stack only to take its maximum. Integer
+    data holds no NaN, so the plain reductions apply; a maximum keeps the
+    type of the data (a uint16 stack gives a uint16 image). Mean, sum, median
+    and standard deviation are float64 as before, accumulated in float64
+    rather than converted beforehand.
+    """
+    data = np.asarray(data)
+    floating = np.issubdtype(data.dtype, np.floating)
+    if not floating and not np.issubdtype(data.dtype, np.integer) \
+            and data.dtype != np.bool_:
+        data = np.asarray(data, dtype=np.float64)      # complex, object: as before
+        floating = True
     if mode == "max":
-        return np.nanmax(finite_data, axis=axis)
+        return np.nanmax(data, axis=axis) if floating else np.max(data, axis=axis)
     if mode == "mean":
-        return np.nanmean(finite_data, axis=axis)
+        reduce = np.nanmean if floating else np.mean
+        return reduce(data, axis=axis, dtype=np.float64)
     if mode == "sum":
-        return np.nansum(finite_data, axis=axis)
+        reduce = np.nansum if floating else np.sum
+        return reduce(data, axis=axis, dtype=np.float64)
     if mode == "median":
-        return np.nanmedian(finite_data, axis=axis)
+        reduce = np.nanmedian if floating else np.median
+        return np.asarray(reduce(data, axis=axis), dtype=np.float64)
     if mode == "std":
-        return np.nanstd(finite_data, axis=axis)
+        reduce = np.nanstd if floating else np.std
+        return reduce(data, axis=axis, dtype=np.float64)
     raise ValueError(f"Unsupported projection mode: {mode!r}")
 
 
