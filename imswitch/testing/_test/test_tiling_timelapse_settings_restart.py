@@ -39,3 +39,26 @@ def test_tiling_and_timelapse_settings_survive_a_restart(tmp_path):
     assert (r['step'], r['settle'], r['saveTiles']) == (42.0, 300.0, True)
     assert r['orientation'] == [True, False, True]
     assert (r['timepoints'], r['interval'], r['frames']) == (7, 12.5, 3)
+
+
+FIRST_VIEW = '''
+from imswitch.imcommon.model import getWidgetStatePersistence
+names = api.imcontrol.getSelectedDetectors()
+api.imcontrol.setDetectorSelected(names[-1], False)
+c = rig.controllers['imcontrol'].controllers
+rig.settle(0.5)
+rig.report(before=names, left=api.imcontrol.getSelectedDetectors(),
+           saved=getWidgetStatePersistence().saveAllWidgetStates('default'))
+'''
+
+SECOND_VIEW = '''
+rig.settle(1)
+rig.report(now=api.imcontrol.getSelectedDetectors())
+'''
+
+
+def test_a_detector_left_out_under_acquire_with_stays_out_after_a_restart(tmp_path):
+    first = story(FIRST_VIEW, tmp_path, setup='simple_mock_setup.json', modules=['imcontrol'])
+    assert len(first['before']) > 1 and len(first['left']) == len(first['before']) - 1
+    second = story(SECOND_VIEW, tmp_path, setup='simple_mock_setup.json', modules=['imcontrol'])
+    assert second['now'] == first['left']
