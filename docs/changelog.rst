@@ -15,6 +15,11 @@ v0.4.1 (Unreleased)
 - **ImProcess annotations: text has no frame.** A text annotation was drawn inside a faint outline that showed at some zoom levels and not at others, and that grew away from the text when zooming in because the text kept its screen size. The outline is gone (napari outlines the text only while it is selected or under the mouse with the Select tool), and text and scale-bar labels now keep their size against the image at any zoom, as in the exported figure.
 - **ImProcess annotations: a thin line no longer vanishes from the view.** A line, arrow shaft or outline thinner than one screen pixel (0.25 pt on an image fitted to the window) was not drawn at all; it is now drawn one pixel wide until zooming in shows its own width. The export is unchanged.
 
+**Bug Fixes**
+
+- **Profile: the Gaussian fit works on profiles in micrometres.** Its starting width was a sixth of the profile but never less than 1, which assumed pixels: on an image with a pixel size the start was many times too wide, and about one fit in five to ten of a narrow peak ended on the baseline or reported *fit failed* (24 of 100 simulated peaks at 1 nm per sample, 10 of 100 at 20 nm, none in pixels). The start is now taken from the stretch of the profile above half height.
+- **Profile: a profile pushed to the Graph keeps what its fit found.** The pushed plot carried the fitted curve but not its parameters, so the Graph's *Push to table* reported the curve's minimum and maximum only. The fit's numbers now travel with the plot, named per curve when several are plotted.
+
 v0.4.0 (2026-12-14)
 ===================
 

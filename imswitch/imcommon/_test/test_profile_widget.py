@@ -547,3 +547,36 @@ def test_leaving_a_fit_takes_its_curve_and_numbers_away(wave_profile):
     assert widget._last_fit_curves == []
     assert widget.fitSummary.text() == ""
     assert not any(key.startswith("fit_") for key in widget._buildOutputRecords()[0])
+
+
+def test_a_pushed_plot_carries_what_the_fit_found(wave_profile):
+    """The Graph's Push to table reads a plot's parameters from its metadata."""
+    widget = wave_profile
+    widget.setCustomFit("a*sin(b*x+c)+d")
+    _replot(widget)
+
+    metadata = widget.buildPlotPayload().metadata
+
+    assert abs(metadata["fit_b"]) == pytest.approx(0.31, rel=1e-3)
+    assert metadata["fit_model"] == "a*sin(b*x+c)+d"
+
+    _choose_fit(widget, "none")
+    _replot(widget)
+    assert not any("fit_" in key for key in widget.buildPlotPayload().metadata)
+
+
+def test_fits_of_several_curves_are_told_apart_in_a_pushed_plot(qapp):
+    viewer = _viewer(("A", _wave(), {}), ("B", _wave() * 2.0, {}))
+    widget = ProfileWidget(viewer)
+    try:
+        _choose_layer(widget, "__all__")
+        widget.setCustomFit("a*sin(b*x+c)+d")
+        _replot(widget)
+
+        metadata = widget.buildPlotPayload().metadata
+
+        assert len(widget._last_payload) == 2
+        assert metadata["A fit_d"] == pytest.approx(200.0, rel=0.01)
+        assert metadata["B fit_d"] == pytest.approx(400.0, rel=0.01)
+    finally:
+        widget.deleteLater()
