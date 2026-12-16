@@ -394,7 +394,12 @@ The image groups keep their detector names; ``series`` lists their paths
 as strings, which is what tells a reader not to look for ``0``, ``1``, ....
 A single-file lapse lists ``scan0/Camera``, ``scan1/Camera``, ..., and each
 timepoint adds its image to the document.  ``OME`` is not a detector:
-ImSwitch2's readers leave it out when they list a store.  The collection
+ImSwitch2's readers leave it out when they list a store.  An ImSwitch2 0.4.0
+install does not know the group and sees a second detector in a new store:
+*Load settings from Zarr* offers a pick dialog with ``[<detector>, OME]``,
+reading the attributes without naming a dataset and bead calibration refuse
+("holds 2 detectors (..., OME); name the one to use"), while 0.4.0 ImProcess lists
+the right datasets.  On 0.4.0 name the detector.  The collection
 metadata is written when an image is complete, so a store that is still
 being recorded, an aborted timepoint and a recording whose finalisation
 failed are not listed.  When an image of the store has no OME metadata the
