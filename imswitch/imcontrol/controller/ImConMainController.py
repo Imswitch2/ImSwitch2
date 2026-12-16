@@ -887,12 +887,15 @@ class ImConMainController(MainController):
             dialog.setStatus(str(e))
             return
 
-        recording = RecordingOptions(
-            outputFolder=folder,
-            includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
-        )
         try:
             options, _ = configfiletools.loadOptions()
+            # The dialog edits two fields; the section's other fields (the
+            # legacy-metadata switch) stay as the options file has them.
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                outputFolder=folder,
+                includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
+            )
             configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
         except Exception as e:
             self.__logger.error(f'Could not save the recordings folder: {e}', exc_info=True)
