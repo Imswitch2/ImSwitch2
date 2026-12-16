@@ -348,6 +348,28 @@ def test_moving_and_deleting_in_napari_updates_the_model(synced):
     assert annotations.find(text_id) is not None
 
 
+def test_resizing_a_text_box_changes_its_font_size_and_moving_it_does_not(synced):
+    viewer, sync, annotations = synced
+    layer = sync.items_layer
+    text = annotations.items[0]
+    data = list(layer.data)
+    data[0] = data[0] + np.array([0.5, 0.25])
+    layer.data = data
+    assert text.style.font_size_pt == 12.0
+    centre = np.asarray(layer.data[0]).mean(axis=0)
+    data = list(layer.data)
+    data[0] = centre + (data[0] - centre) * 1.5
+    layer.data = data
+    assert text.style.font_size_pt == 18.0
+    assert text.points[0] == pytest.approx(tuple(centre))
+    data = list(layer.data)
+    data[0] = centre + (data[0] - centre) * 100.0
+    layer.data = data
+    assert text.style.font_size_pt == 72.0  # the panel's largest
+    sync.undo()
+    assert annotations.find(text.id).style.font_size_pt == 18.0
+
+
 def test_resizing_a_scale_bar_changes_its_length(synced):
     viewer, sync, annotations = synced
     layer = sync.items_layer

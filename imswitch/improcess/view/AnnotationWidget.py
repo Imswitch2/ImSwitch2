@@ -36,6 +36,8 @@ from imswitch.improcess.model.annotations import (
     ELLIPSE,
     LINE,
     MAX_ARROW_HEAD_PT,
+    MAX_FONT_SIZE_PT,
+    MIN_FONT_SIZE_PT,
     POLYLINE,
     RECTANGLE,
     MAX_SCALEBAR_THICKNESS_PT,
@@ -55,8 +57,6 @@ from imswitch.improcess.view.toolbar_tools import FlowLayout, iconToolButton, to
 PANEL_WIDTH_PX = 340
 MIN_LINE_WIDTH_PT = 0.25
 MAX_LINE_WIDTH_PT = 20.0
-MIN_FONT_PT = 4.0
-MAX_FONT_PT = 72.0
 #: Sizes are typed to a hundredth of a point (0.25 pt is a common hairline).
 STYLE_DECIMALS = 2
 LINE_WIDTH_STEP_PT = 0.25
@@ -198,7 +198,7 @@ class AnnotationWidget(QtWidgets.QWidget):
             MIN_SCALEBAR_THICKNESS_PT, MAX_SCALEBAR_THICKNESS_PT,
             self.sync.default_scalebar_thickness_pt, " pt",
             "Thickness of a scale bar in the exported figure (selected bar and next ones)")
-        self.fontSpin = _spin(MIN_FONT_PT, MAX_FONT_PT, style.font_size_pt, " pt",
+        self.fontSpin = _spin(MIN_FONT_SIZE_PT, MAX_FONT_SIZE_PT, style.font_size_pt, " pt",
                               "Font size in the exported figure", step=FONT_STEP_PT)
         self.fillCheck = QtWidgets.QCheckBox("Fill")
         self.fillCheck.setToolTip("Fill rectangles, ellipses and closed shapes")
