@@ -3586,7 +3586,10 @@ def test_zarr_streaming_multi_detector_single_file(tmp_path) -> None:
     )
 
     root = zarr.open(store_path, mode='r')
-    assert sorted(root.keys()) == sorted(detectorNames)
+    # Beside the detector groups: the collection's ``OME`` group, which
+    # lists them as the store's images.
+    assert sorted(root.keys()) == sorted([*detectorNames, 'OME'])
+    assert root['OME'].attrs['ome']['series'] == list(detectorNames)
     for index, name in enumerate(detectorNames):
         dataset = root[name]['data']
         assert dataset.shape == frames[name].shape
@@ -3630,7 +3633,8 @@ def test_zarr_streaming_per_detector_files(tmp_path) -> None:
 
     for name in detectorNames:
         root = zarr.open(fileDests[name], mode='r')
-        assert list(root.keys()) == [name]
+        assert sorted(root.keys()) == sorted([name, 'OME'])
+        assert root['OME'].attrs['ome']['series'] == [name]
         np.testing.assert_array_equal(root[name]['data'][:], frames[name])
 
 

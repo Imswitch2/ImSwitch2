@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -585,7 +586,12 @@ def _zarr_children(node: Any, path: str, context: _WalkContext, depth: int) -> l
         return children
 
     try:
-        keys = sorted(node.keys())
+        with warnings.catch_warnings():
+            # The ``OME`` group of a collection holds ``METADATA.ome.xml``,
+            # a plain file zarr warns about when it lists the group.
+            warnings.filterwarnings(
+                "ignore", message=".*not recognized as a component of a Zarr hierarchy.*")
+            keys = sorted(node.keys())
     except Exception as exc:
         children.append(_error_node("Could not list members", exc, _join(path, "!error")))
         return children

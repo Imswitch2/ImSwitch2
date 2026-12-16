@@ -16,6 +16,7 @@ from imswitch.imcommon.model import (
     shutdownState,
 )
 from imswitch.imcommon.framework import Thread
+from imswitch.imcommon.model.zarr_compat import data_group_names
 from .server.ImSwitchServer import ImSwitchServer
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.model.resources import get_resource_registry
@@ -631,7 +632,7 @@ class ImConMainController(MainController):
             return
         try:
             root = zarr.open(folderPath, mode='r')
-            datasetToLoad = self._pickDatasetToLoad(folderPath, list(root.keys()))
+            datasetToLoad = self._pickDatasetToLoad(folderPath, data_group_names(root))
             if datasetToLoad is None:
                 return
             attrs = SharedAttributes.fromZarrStore(root, datasetToLoad)
