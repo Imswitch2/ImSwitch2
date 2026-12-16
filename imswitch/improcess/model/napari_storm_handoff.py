@@ -80,8 +80,11 @@ def supports_in_memory(dock_or_class) -> bool:
     return callable(getattr(dock_or_class, IN_MEMORY_METHOD, None))
 
 
-def ensure_dock(viewer, widget_name: str = WIDGET_NAME, cls=None):
+def ensure_dock(viewer, widget_name: str | None = WIDGET_NAME, cls=None):
     """The napari-storm dock of ``viewer``, opened if it is not there yet.
+
+    ``cls`` is :func:`dock_class`'s answer when the caller has it; without
+    it only the viewer is asked.
 
     A dock its reader hook made is registered under the viewer and found by
     ``get_instance``; one from the plugin menu may not be (napari can hand
@@ -89,7 +92,6 @@ def ensure_dock(viewer, widget_name: str = WIDGET_NAME, cls=None):
     the existing one instead of building another. It does not show a dock
     the user closed, so that is done here.
     """
-    cls = cls if cls is not None else dock_class()
     finder = getattr(cls, "get_instance", None)
     if callable(finder):
         try:

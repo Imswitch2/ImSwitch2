@@ -471,7 +471,7 @@ class NapariEndpointController(QtCore.QObject):
 
     def _openStormFile(self, session, viewer, path) -> None:
         endpoint = session.endpoint
-        dock = self._storm.ensure_dock(viewer, endpoint.widget_name)
+        dock = self._storm.ensure_dock(viewer, endpoint.widget_name, self._storm.dock_class())
         datasets = self._loadIntoStorm(session, dock, lambda: self._storm.add_from_file(dock, path))
         # napari-storm records the path on the dataset and reads the file
         # again when a scene that contains it is reopened, so the pair stays
