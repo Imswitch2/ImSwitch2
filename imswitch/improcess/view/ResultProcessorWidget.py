@@ -217,6 +217,13 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         runStateChanged = getattr(self.paramWidget, "sigRunStateChanged", None)
         if callable(getattr(runStateChanged, "connect", None)):
             runStateChanged.connect(self.refreshRunState)
+        # A parameter widget with a button of its own for one stage of the
+        # run (COMET's "Detect" fiducials) asks for that run through the
+        # panel, so it goes the way every run goes: off the GUI thread,
+        # with Cancel. Opt-in.
+        stageRunRequested = getattr(self.paramWidget, "sigStageRunRequested", None)
+        if callable(getattr(stageRunRequested, "connect", None)):
+            stageRunRequested.connect(self._run)
 
         if napariViewer is not None:
             self.setNapariViewer(napariViewer)
@@ -494,7 +501,9 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         self.progressLabel.setVisible(show_progress)
         if show_progress:
             self.progressBar.setRange(0, 0)
-            self.progressLabel.setText("Preparing inference…")
+            self.progressLabel.setText(
+                getattr(self.processor, "progress_start_text", None) or "Preparing inference…"
+            )
 
     def setProgressEvent(self, event) -> None:
         """Display the active worker's structured progress event."""
@@ -509,7 +518,11 @@ class ResultProcessorWidget(QtWidgets.QWidget):
             # handles very large stacks without overflow.
             self.progressBar.setRange(0, 1000)
             self.progressBar.setValue(min(1000, max(0, round(1000 * event.completed / total))))
-        if stage == "inference":
+        text = getattr(event, "text", None)
+        if text:
+            # The processor's own sentence (COMET: step, kernel width, ETA).
+            self.progressLabel.setText(str(text))
+        elif stage == "inference":
             parts = []
             for label, field, total_field in (
                 ("Frame", "frame_index", "frame_total"),
@@ -804,6 +817,17 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         if not ok:
             self.setStatusText(reason)
             return
+        # A parameter widget may hold the run back (COMET over its memory
+        # budget asks first). Opt-in; a widget that fails to answer does not
+        # block the run.
+        confirm = getattr(self.paramWidget, "confirm_run", None)
+        if callable(confirm):
+            try:
+                confirmed = bool(confirm())
+            except Exception:
+                confirmed = True
+            if not confirmed:
+                return
         # Running for real replaces the preview with the result itself.
         self._removePreview()
         self.sigRunRequested.emit(inputs, self.parameterValues())

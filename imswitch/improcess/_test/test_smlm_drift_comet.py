@@ -41,6 +41,22 @@ def qapp():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def roomy_machine(monkeypatch):
+    """A machine with memory to spare, so no test depends on the one it runs on."""
+    from imswitch.improcess.analysis import smlm_comet
+
+    monkeypatch.setattr(smlm_comet, "system_memory", lambda: (64 * 10**9, 10**9))
+
+
+def _small_machine(monkeypatch, physical_gb=1.0, resident_gb=0.2):
+    from imswitch.improcess.analysis import smlm_comet
+
+    monkeypatch.setattr(
+        smlm_comet, "system_memory", lambda: (int(physical_gb * 1e9), int(resident_gb * 1e9))
+    )
+
+
 def _drifting_cloud(n_frames=40, drift_per_frame=(4.0, -3.0, 0.0), seed=0, with_z=False):
     """A fixed emitter pattern re-observed every frame under linear drift."""
     rng = np.random.default_rng(seed)
@@ -86,7 +102,8 @@ def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234):
         sigma_accepted_nm = TARGET_SIGMA_NM
         auto_downsampled = False
         timings_s = {"pairs": 0.1, "optimization": 0.2}
-        knot_frames = np.arange(8)
+        knot_frames = np.linspace(2.0, n_frames - 3.0, 8)
+        knot_drift_nm = np.zeros((8, 3))
         segmentation = None
 
     def comet_run_kd(dataset, **kwargs):
@@ -108,7 +125,7 @@ def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234):
             progress("apply", {"n_locs": len(dataset)})
         drift = np.zeros((n_frames, 4))
         drift[:, 3] = np.arange(n_frames)
-        return drift, dataset, Details()
+        return drift, Details()
 
     fake = types.ModuleType("comet")
     fake.comet_run_kd = comet_run_kd
@@ -138,7 +155,11 @@ def test_the_panel_defaults_to_500_localizations_per_window():
     assert defaults["window_size"] == 500
     # The former advanced group is gone from the contract; the two settings a
     # script may still want are accepted without being offered.
-    assert set(defaults) == {"window_mode", "window_size", "max_drift_nm", "backend", "stage"}
+    assert set(defaults) == {
+        "window_mode", "window_size", "max_drift_nm", "backend", "stage",
+        "input_mode", "group_radius_nm", "group_dark_frames", "keep_percent",
+        "exclude_discs_nm", "allow_over_budget",
+    }
     assert defaults["stage"] == "run"
     assert SmlmCometDriftProcessor.param_keys() == set(defaults) | {"max_locs_per_window", "seed"}
 
