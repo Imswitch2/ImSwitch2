@@ -187,6 +187,42 @@ Rotators, flip mirrors and the pulse generator
       programmed by the scan when it runs; its channel map is in the
       inventory below)
 
+SLMs, focus lock and setup modes
+    Written by the panels when their state changes, so a recording holds the
+    state at its start. A panel that is not in the setup writes nothing.
+    Mappings and unknown values (``None``) are stored as JSON text prefixed
+    with ``__imswitch_json__:`` in HDF5, which ImSwitch2's readers decode;
+    Zarr stores them natively; OME-TIFF holds mappings as plain JSON text and leaves an unknown value
+    out.
+
+    * ``SLM:<SLMName>:ControlMode`` — ``editor`` or ``fast_config``
+      (shared by all SLMs of the panel)
+    * ``SLM:<SLMName>:ConfigName`` and ``:ConfigPath`` — the loaded SLM
+      configuration file, ``None`` when none is loaded
+    * ``SLM:<SLMName>:FocalLengths`` — mapping section -> lens focal length
+      in mm, for sections whose focal length is exposed to ImSwitch
+    * ``SLM:<SLMName>:ObservationPlane`` — the measurement plane selected in
+      the panel
+    * ``SLM:<SLMName>:Patterns`` — mapping section -> what the section
+      displays: ``patterns`` (the group's ``active`` switch and the
+      switched-on patterns with their parameters), ``cgh`` (``active``,
+      ``target`` and the target's ``params``), ``aberrations`` (``active``
+      and, while on, the terms) and ``corrections``. ``None`` in Fast Config,
+      where a compiled frame is displayed that the editable state does not
+      describe; ``ConfigName`` identifies it. A ``:`` in an SLM name is
+      written as ``_``.
+    * ``FocusLock:State`` — ``unlocked``, ``locked``, ``holding``,
+      ``paused``, ``relocking``, ``suspended``, ``lost``, ``reacquiring``
+      or ``reacquire-failed``
+    * ``FocusLock:Locked`` — True only while the loop is correcting
+      (``State`` is ``locked``)
+    * ``FocusLock:SetPoint`` and ``:SetPointUnit`` — the loop's set point
+      on the focus camera in ``px``; ``None`` while no lock is held
+    * ``SetupMode:LastApplied`` — mapping mode group -> name of the mode
+      last applied cleanly in that group; empty when none. It is "last
+      applied", not "active": a control changed by hand afterwards does not
+      clear it.
+
 Recording and scanning
     All parameters from the Recording and Scan panels: pulse scheme,
     stage positions, step sizes, recording mode, frame count.

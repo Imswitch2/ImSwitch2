@@ -7,8 +7,6 @@ Unreleased
 
 **New Features**
 
-- **Recordings: every file says what took part in it.** A file's metadata is a copy of the whole shared attribute table: all lasers, also the ones that were off, all detectors, also the ones not in the file, and the scan settings, also for a camera snap. Each HDF5, Zarr and OME-TIFF file now also carries one block, ``Participants:json`` (schema ``imswitch.recording-participants/1``): the file's detector, the lasers that were enabled at the start (also at zero power) or that the scan fires, every positioner's start position and whether the scan moves it, whether a scan took part, and the SLM, focus lock and setup mode attributes. A laser that is not listed did not take part; where the attributes do not tell which lasers a scan fires, the block says unknown instead of guessing. Nothing is removed: all existing attributes are written as before, and readers of older files are unaffected. Setting ``recording.writeLegacyMetadata`` to ``false`` in ``imcontrol_options.json`` (default ``true``) leaves out the other detectors' ``Detector:*`` attributes, the ``Laser:*`` attributes of lasers that did not take part and unset ``Rec:*`` attributes; ``ScanStage:*`` and ``ScanTTL:*`` are never shortened. See :ref:`recording-participants`. Simulated only.
-
 **Bug Fixes**
 
 - **ImProcess: an image window shows no slider for an axis with one position.** A z stack recorded to HDF5 or Zarr is stored as one frame, ``(1, Z, Y, X)``, and opened with a *T* slider that read 1/1 above the *Z* slider. Such an axis keeps its place in the result and its label, but has no slider row and is not listed in the status line; a live result gets its *T* slider when its second timepoint arrives. The napari view already hid such sliders.

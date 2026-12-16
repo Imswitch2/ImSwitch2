@@ -33,6 +33,64 @@ from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_ga
 
 OBSERVATION_ITEM = "slm/observation_plane"
 
+# Keys under which each SLM is saved with every recording (shared attributes):
+# SLM:<setup key>:<attr>.
+_attrCategory = "SLM"
+_controlModeAttr = "ControlMode"
+_configNameAttr = "ConfigName"
+_configPathAttr = "ConfigPath"
+_focalLengthsAttr = "FocalLengths"
+_observationPlaneAttr = "ObservationPlane"
+_patternsAttr = "Patterns"
+# A drag in the panel changes the frame many times a second; the record
+# follows once the burst is over.
+_RECORDING_STATE_DELAY_MS = 250
+
+
+def section_pattern_record(state: Mapping) -> dict:
+    """What one SLM section displays, from ``SLMSectionState.to_dict()``.
+
+    Only what takes part: the phase patterns that are switched on, each with
+    its parameters, the selected hologram target, the aberration terms while
+    their group is on, and the correction switches. ``active`` is the
+    switch of the whole group, kept beside the items because a pattern that is
+    on inside a group that is off is not displayed.
+    """
+    if not isinstance(state, Mapping):
+        raise TypeError("SLM section state is not a mapping")
+    record = {}
+    patterns = state.get("patterns")
+    if isinstance(patterns, Mapping):
+        items = {}
+        for name, item in (patterns.get("items") or {}).items():
+            params = dict((item or {}).get("params") or {})
+            if params.pop("active", False):
+                items[str(name)] = params
+        record["patterns"] = {"active": bool(patterns.get("active")), "items": items}
+    cgh = state.get("cgh")
+    if isinstance(cgh, Mapping):
+        target = cgh.get("selected_target")
+        entry = {"active": bool(cgh.get("active")),
+                 "target": None if target is None else str(target)}
+        if target is not None:
+            entry["params"] = dict(
+                ((cgh.get("items") or {}).get(target) or {}).get("params") or {})
+        record["cgh"] = entry
+    aberrations = state.get("aberrations")
+    if isinstance(aberrations, Mapping):
+        # Aberration items have no switch of their own: the group's counts.
+        record["aberrations"] = {
+            "active": bool(aberrations.get("active")),
+            "items": {str(name): dict((item or {}).get("params") or {})
+                      for name, item in (aberrations.get("items") or {}).items()}
+            if aberrations.get("active") else {},
+        }
+    corrections = state.get("corrections")
+    if isinstance(corrections, Mapping):
+        record["corrections"] = {str(name): value for name, value in corrections.items()
+                                 if isinstance(value, (bool, int, float, str))}
+    return record
+
 
 class SLMsController(StatefulComponentMixin,ImConWidgetController):
     """Thin ImSwitch adapter around reusable slmcore SLM application control."""
@@ -81,6 +139,15 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         )
         # One public subscription point for Setup Modes and future alignment tools.
         self.slm_host_bridge = SLMHostBridge(self._slm_qt_group, parent=self._widget)
+        self._recordingStateTimer = None
+        try:
+            from qtpy import QtCore
+            self._recordingStateTimer = QtCore.QTimer(self._widget)
+            self._recordingStateTimer.setSingleShot(True)
+            self._recordingStateTimer.timeout.connect(self._publishRecordingState)
+            self.slm_host_bridge.sigStateChanged.connect(self._onSlmStateChangedForRecording)
+        except Exception:  # noqa: BLE001 - metadata must not break the panel
+            self._debugRecording("SLM state is not followed for recordings")
         self._slm_workspace_coordinator = SLMWorkspaceCoordinator(
             self._slm_qt_group,
             self._workspace,
@@ -110,6 +177,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             ) from error
         if self._slm_display_names:
             getWidgetStatePersistence().register("SLMs",self)
+        self._publishRecordingState()
 
     # ------------------------------------------------------------------
     # Scripting API
@@ -228,6 +296,93 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         except Exception:
             self.__logger.debug("SLM measurement plane unavailable", exc_info=True)
         return state
+
+    # ------------------------------------------------------------------
+    # State saved with recordings
+    # ------------------------------------------------------------------
+
+    def _debugRecording(self, message: str) -> None:
+        try:
+            self.__logger.debug(message, exc_info=True)
+        except Exception:  # a controller built without its constructor (tests)
+            pass
+
+    def _onSlmStateChangedForRecording(self, event) -> None:
+        if getattr(event, "kind", None) in ("upload_failed", "parameter_error"):
+            return
+        timer = self.__dict__.get("_recordingStateTimer")
+        if timer is None:
+            self._publishRecordingState()
+        elif not timer.isActive():
+            # Coalesce a burst without postponing the record indefinitely.
+            timer.start(_RECORDING_STATE_DELAY_MS)
+
+    def _recordedPatterns(self, slm_key: str):
+        """Displayed patterns per section, or None when they are not known.
+
+        Fast Config shows a compiled frame; the editable state does not
+        describe it, so nothing is claimed there (the configuration names it).
+        """
+        try:
+            session = self._slm_qt_session(slm_key)
+            if not session.editor_writes_allowed:
+                return None
+            runtime = session.runtime
+            sections = {}
+            for address in self.slm_host_bridge.section_addresses():
+                if address.slm_key != slm_key:
+                    continue
+                sections[str(address.section_key)] = section_pattern_record(
+                    runtime.get_section_state_copy(address.section_key).to_dict())
+            return sections
+        except Exception:
+            self._debugRecording("SLM patterns unavailable for recordings")
+            return None
+
+    def _recordingState(self) -> dict:
+        state = self.getComponentState()
+        record = {}
+        for slm_key, entry in (state.get("slms") or {}).items():
+            name = str(slm_key).replace(":", "_")  # ":" separates key segments
+            values = {
+                _controlModeAttr: state.get("controlMode"),
+                _configNameAttr: entry.get("configName"),
+                _configPathAttr: (None if entry.get("configPath") is None
+                                  else str(entry["configPath"])),
+                _focalLengthsAttr: {str(section): float(value) for section, value
+                                    in (entry.get("focalLengths") or {}).items()},
+                _observationPlaneAttr: state.get("observationPlane"),
+                _patternsAttr: self._recordedPatterns(slm_key),
+            }
+            for attr, value in values.items():
+                record[(_attrCategory, name, attr)] = value
+        return record
+
+    def _publishRecordingState(self) -> None:
+        """Record each SLM with every recording (``SLM:<setup key>:...``).
+
+        Runs on the SLM Qt owner thread (bridge signals, construction), as
+        SLMCore's host API requires. Reads only; nothing listens for the keys,
+        so writing them never uploads a frame. Best effort: a value that
+        cannot be read or stored is left out and the panel goes on.
+        """
+        try:
+            sharedAttrs = getattr(self.__dict__.get("_commChannel"), "sharedAttrs", None)
+            if sharedAttrs is None or self.__dict__.get("slm_host_bridge") is None:
+                return
+            record = self._recordingState()
+        except Exception:
+            self._debugRecording("SLM state unavailable for recordings")
+            return
+        published = self.__dict__.setdefault("_publishedRecordingState", {})
+        for key, value in record.items():
+            if key in published and published[key] == value:
+                continue
+            try:
+                sharedAttrs[key] = copy.deepcopy(value)
+                published[key] = value
+            except Exception:
+                self._debugRecording(f"Could not publish {key}")
 
     @staticmethod
     def _normalizeFocal(value):
@@ -866,6 +1021,12 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         if getattr(self, "_sessions_disposed", False):
             return
         self._sessions_disposed = True
+        timer = self.__dict__.get("_recordingStateTimer")
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
         bridge = getattr(self, "slm_host_bridge", None)
         if bridge is not None:
             bridge.dispose()
