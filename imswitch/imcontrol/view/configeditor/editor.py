@@ -124,6 +124,18 @@ _CATEGORY_REGISTRY = (
 )
 
 
+def _write_json_atomically(path, data) -> None:
+    """Write ``data`` as the JSON file ``path``: the text is produced first and
+    replaces the file in one step, so a value that cannot be written, a full
+    disk or a crash leaves the existing config as it was (``open(path, "w")``
+    emptied it before the first byte was written). The folder must exist."""
+    from imswitch.imcontrol.model import setup_patch
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    if not os.path.isdir(os.path.dirname(os.path.abspath(path))):
+        raise FileNotFoundError(f"The folder of {path} does not exist.")
+    setup_patch.writeTextAtomically(str(path), text)
+
+
 def _imcontrol_dir() -> Path:
     """Return the ``imswitch/imcontrol`` directory this editor is part of.
 
@@ -6867,8 +6879,7 @@ class MainWindow(QMainWindow):
                 data_to_write = copy.deepcopy(self._compare_data)
                 if "others" in data_to_write and not data_to_write["others"]:
                     del data_to_write["others"]
-            with open(self._compare_path, "w", encoding="utf-8") as fh:
-                json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
+            _write_json_atomically(self._compare_path, data_to_write)
             self._compare_modified = False
             self._compare_pane.set_modified(False)
             self._note_saved(self._compare_path)
@@ -7215,8 +7226,7 @@ class MainWindow(QMainWindow):
                 # Strip empty "others" dict to keep saved JSON clean
                 if "others" in data_to_write and not data_to_write["others"]:
                     del data_to_write["others"]
-            with open(path, "w", encoding="utf-8") as fh:
-                json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
+            _write_json_atomically(path, data_to_write)
             if (state.get("_runtime_setup_path") and self._is_running_setup(path)
                     and self._runtime_documents.get("primary") is not self._data):
                 self._runtime_invalid_names.update(self._data.get("detectors", {}))
