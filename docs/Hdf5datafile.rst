@@ -27,6 +27,10 @@ A snap (single shot, no streaming) lays out as follows:
     <name>.zarr/                 # Zarr: one store for all snapped detectors
         @timestamp
         @rec_mode = "snap"
+        @ome                     # Zarr: {version, bioformats2raw.layout: 3}
+        OME/                     # Zarr: the list of images, see "OME metadata"
+            @ome                 # {version, series: ["<detectorName>", ...]}
+            METADATA.ome.xml     # OME-XML, one Image per series entry
         <detectorName>/
             @ome_xml             # HDF5: OME-XML of the image
             @ome                 # Zarr: OME-NGFF 0.5 multiscales metadata
@@ -48,11 +52,28 @@ Key properties:
   dtype the detector declares; frames of another dtype are cast, with a
   warning logged once per detector.
 * **There is always a leading frame axis.**  A single 2-D frame is stored
-  as ``(1, Y, X)``.  The leading axis is named from the OME metadata:
-  ``T`` for a time series or a single frame, ``Z`` for a z-stack scan.
-  Point-detector recordings that keep their line-step planes have an extra
-  ``C`` axis, ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes
-  ``axes`` only when OME metadata is available.
+  as ``(1, Y, X)``.  The axes are named from the OME metadata.  The
+  leading axis is ``T`` for a time series, for a single frame, and for the
+  frames a camera takes at the positions of a scan; it is ``Z`` only for a
+  stack of at most one frame per Z plane of the scan.  A scan-driven
+  detector (APD, PMT) delivers a 3D scan as one frame that holds the
+  volume, stored as ``(1, Z, Y, X)`` with axes ``TZYX``: its ``T`` has one
+  position and is the frame axis, not a time.  Point-detector recordings
+  that keep their line-step planes have an extra ``C`` axis,
+  ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes ``axes`` only when
+  OME metadata is available.
+* **Time increment.**  The OME-XML carries ``TimeIncrement`` only when
+  ``T`` is a time series with a known interval: the frame interval the
+  camera declares, or the lapse interval of a camera timelapse.  It is
+  left out for a one-frame ``T``, for the frames of a scan and for a
+  camera that declares no interval.  OME-Zarr needs a scale for every
+  axis, so there such a ``T`` has scale 1 and the detector group has the
+  attribute ``time_interval_known`` = ``false``.  ImProcess keeps this
+  when it saves a result again: a ``T`` scale of 1 that comes from a file
+  stating no interval is written without ``TimeIncrement`` and without
+  ``time_increment_s`` (HDF5), and with ``time_interval_known`` =
+  ``false`` in Zarr.  A foreign OME-Zarr without the attribute is taken
+  at its word (one second).
 * **Pixel size.**  HDF5's ``element_size_um`` takes the calibrated sizes
   from the OME metadata, including the scan Z step of a z-stack.  Zarr's
   ``element_size_um`` is the detector's static pixel size; OME-Zarr readers
@@ -176,6 +197,51 @@ Rotators, flip mirrors and the pulse generator
       programmed by the scan when it runs; its channel map is in the
       inventory below)
 
+SLMs, focus lock and setup modes
+    Written by the panels when their state changes, so a recording holds the
+    state at its start. A panel that is not in the setup writes nothing.
+    Mappings and unknown values (``None``) are stored as JSON text prefixed
+    with ``__imswitch_json__:`` in HDF5, which ImSwitch2's readers decode;
+    Zarr stores them natively; OME-TIFF holds mappings as plain JSON text and leaves an unknown value
+    out.
+
+    * ``SLM:<SLMName>:ControlMode`` — ``editor`` or ``fast_config``
+      (shared by all SLMs of the panel)
+    * ``SLM:<SLMName>:ConfigName`` and ``:ConfigPath`` — the loaded SLM
+      configuration file, ``None`` when none is loaded
+    * ``SLM:<SLMName>:FocalLengths`` — mapping section -> lens focal length
+      in mm, for sections whose focal length is exposed to ImSwitch
+    * ``SLM:<SLMName>:ObservationPlane`` — the measurement plane selected in
+      the panel
+    * ``SLM:<SLMName>:Patterns`` — mapping section -> what the section
+      displays: ``patterns`` (the group's ``active`` switch and the
+      switched-on patterns with their parameters), ``cgh`` (``active``,
+      ``target`` and the target's ``params``), ``aberrations`` (``active``
+      and, while on, the terms) and ``corrections``. ``None`` in Fast Config,
+      where a compiled frame is displayed that the editable state does not
+      describe; ``ConfigName`` identifies it. A ``:`` in an SLM name is
+      written as ``_``.
+
+      A change on the SLM panel is in these keys on the next turn of the
+      event loop, so a recording started after the change holds it. While
+      changes keep coming (dragging a parameter) the keys are updated at
+      most every 250 ms: a recording started in the middle of a drag can
+      hold a state up to 250 ms older than the frame on the SLM. If the
+      panel's change notification cannot be connected at start-up, no
+      ``SLM:*`` key is written at all and the log has one warning: a state
+      that could not be kept current is not claimed.
+    * ``FocusLock:State`` — ``unlocked``, ``locked``, ``holding``,
+      ``paused``, ``relocking``, ``suspended``, ``lost``, ``reacquiring``
+      or ``reacquire-failed``
+    * ``FocusLock:Locked`` — True only while the loop is correcting
+      (``State`` is ``locked``)
+    * ``FocusLock:SetPoint`` and ``:SetPointUnit`` — the loop's set point
+      on the focus camera in ``px``; ``None`` while no lock is held
+    * ``SetupMode:LastApplied`` — mapping mode group -> name of the mode
+      last applied cleanly in that group; empty when none. It is "last
+      applied", not "active": a control changed by hand afterwards does not
+      clear it.
+
 Recording and scanning
     All parameters from the Recording and Scan panels: pulse scheme,
     stage positions, step sizes, recording mode, frame count.
@@ -236,6 +302,249 @@ Acquisition and notes
 Values HDF5 cannot store natively (a dict, a ragged list) are saved as
 JSON text prefixed with ``__imswitch_json__:``; ImSwitch2's readers decode
 them back.
+
+.. _recording-ome-metadata:
+
+OME metadata: what the standard fields hold
+===========================================
+
+Every format carries an OME-XML document for each image: an OME-TIFF in
+its image description, HDF5 in the ``ome_xml`` attribute of the detector
+group, a Zarr store in ``OME/METADATA.ome.xml``.  The three hold the same
+typed fields, so a reader that knows OME but not ImSwitch finds them:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - OME field
+     - Content
+   * - ``Image/@Name``
+     - The detector name (before: ``Image0``).  In an OME-TIFF this is also
+       the series name, and so the dataset name ImProcess shows.
+   * - ``Image/AcquisitionDate``
+     - ``acquisition:start_time`` of the recording; for a snap, the time it
+       was saved.
+   * - ``Pixels``
+     - Sizes, ``PhysicalSizeX/Y/Z`` and, for a time series with a known
+       interval, ``TimeIncrement`` (as before).
+   * - ``Instrument/Detector``
+     - The file's detector, with ``Model`` from ``Detector:<name>:Model``
+       (else from the setup inventory).
+   * - ``Instrument/Laser``
+     - One per beam of the participants block
+       (:ref:`recording-participants`), in the order of the block, with
+       ``Wavelength`` in nm where the setup declares one.  A gated laser and
+       its ``powerDevice`` are one beam: the power device is the ``Laser``
+       (with the gate's wavelength when it declares none) and the gate is
+       not listed, as OME's ``Laser`` has no name to carry it; the block
+       still lists both.  A laser that did not take part is not listed; a
+       file without the block lists none.  OME's ``Laser`` has no name: the
+       n-th ``Laser`` is the n-th beam of the block.
+   * - ``Image/InstrumentRef``, ``Channel/DetectorSettings``
+     - References to the instrument and the detector.
+   * - ``Channel/LightSourceSettings``
+     - A reference to the laser, **only when exactly one beam took part**.
+       OME allows one light source per channel, so with several lasers none
+       is picked; they are all in the ``Instrument``.
+   * - ``Plane/@PositionX/Y/Z``
+     - Only for tiles saved with a stage position (as before).
+
+Nothing is guessed.  There is no ``Objective``: the setup file has no
+field that declares one.  There are no per-plane times or exposure times.
+Laser powers, the pulse scheme and everything else stay ImSwitch
+attributes.
+
+**What stays in the ImSwitch map annotation.**  OME has no typed place for
+most of what a recording knows, so one ``MapAnnotation`` (namespace
+``https://imswitch.readthedocs.io/ome/annotations``) carries it as
+key/value text, unchanged:
+
+* in an OME-TIFF, every attribute of the file (``Laser:*``,
+  ``Detector:*``, ``ScanStage:*``, ``setup:*``, ``Participants:*``,
+  ``AcquisitionLayout:*``, ``recording:*``, ...): the annotation is the
+  only place a TIFF has for them;
+* in the OME-XML of HDF5 and Zarr, only the acquisition layout, the
+  recording outcome, the notes and the setup and replay provenance.  The
+  attribute tree described above is the complete record there, and
+  attributes added to a finished Zarr item later (the outcome of a stopped
+  lapse) are not copied into ``METADATA.ome.xml``.
+
+**HDF5.**  The ``ome_xml`` attribute describes the HDF5 dataset: its
+``Pixels`` holds ``MetadataOnly`` (no ``TiffData`` block) and its
+``Creator`` is ``ImSwitch2 <version>``.  HDF5 has no OME container
+standard, so no reader finds it by itself.
+
+**Zarr.**  A store is an OME-Zarr 0.5 collection in the specification's
+transitional *bioformats2raw* layout, so a standard reader finds its
+images:
+
+.. code-block:: text
+
+    <name>.zarr/
+        zarr.json            # attributes.ome = {"version": "0.5",
+                             #                   "bioformats2raw.layout": 3}
+        OME/
+            zarr.json        # attributes.ome = {"version": "0.5",
+                             #                   "series": ["Camera", "APD"]}
+            METADATA.ome.xml # one OME-XML Image per series entry, same order
+        Camera/              # an OME-Zarr 0.5 image (attributes.ome.multiscales)
+            data
+        APD/
+            data
+
+The image groups keep their detector names; ``series`` lists their paths
+as strings, which is what tells a reader not to look for ``0``, ``1``, ....
+A single-file lapse lists ``scan0/Camera``, ``scan1/Camera``, ..., and each
+timepoint adds its image to the document.  ``OME`` is not a detector,
+and a detector must not be named ``OME`` (in any letter case): recording it to
+Zarr is refused when the recording opens, with a message naming the detector
+(HDF5 and OME-TIFF are not affected; a single-file lapse is, as its images
+live under ``scanN/``, not affected either).  ImSwitch2's readers leave it out when they list a store.  An ImSwitch2 0.4.0
+install does not know the group and sees a second detector in a new store:
+*Load settings from Zarr* offers a pick dialog with ``[<detector>, OME]``,
+reading the attributes without naming a dataset and bead calibration refuse
+("holds 2 detectors (..., OME); name the one to use"), while 0.4.0 ImProcess lists
+the right datasets.  On 0.4.0 name the detector.  The collection
+metadata is written when an image is complete, so a store that is still
+being recorded, an aborted timepoint and a recording whose finalisation
+failed are not listed.  When an image of the store has no OME metadata the
+store has no ``METADATA.ome.xml``.
+
+``METADATA.ome.xml`` is rewritten, whole, whenever an image is added (0.09 s
+at 500 images, 0.43 s at 2000, on the writer thread of the recording).  So
+that a long single-file lapse is not slowed down, a store of more than 200
+images (``ZarrStorer.OME_XML_MAX_IMAGES``) stops rewriting it: the document
+keeps the first 200 images, one warning is logged, and ``OME/ome.series`` and
+the ``ome`` attributes of every image group keep being written.
+
+Stores recorded before this layout have ``ome.series`` on the root as a
+list of ``{"path": ...}`` objects and no ``OME`` group.  They are read as
+before (ImSwitch2 never read that list), and are not rewritten.
+
+The ``ome_xml`` that ImProcess writes into its own HDF5 *result* files is
+not changed by this and still carries a ``TiffData`` block.
+
+Simulated only; not yet tried on a rig.
+
+.. _recording-participants:
+
+Participants: what took part in a file
+======================================
+
+The metadata of a file is a copy of the whole shared attribute table: every
+laser (also the ones that were off), every detector (also the ones that are
+not in the file) and the scan panel's settings (also for a camera snap).
+Each file therefore also says, in one block, what took part in it:
+
+* ``Participants:schema`` = ``imswitch.recording-participants/1``
+* ``Participants:json``: plain JSON text (no ``__imswitch_json__:`` prefix)
+
+In HDF5 and Zarr both are attributes of the ``metadata/Participants`` group
+of the detector; in an OME-TIFF they are two entries of the ImSwitch
+``MapAnnotation``.  An example, shortened, for a point detector under a
+scan of X and Y that fires one laser:
+
+.. code-block:: json
+
+   {"schema": "imswitch.recording-participants/1",
+    "detector": "APD",
+    "rec_mode": "ScanOnce",
+    "lasers": [
+      {"name": "488 (EXC)", "enabled": false, "fired_by_scan": true,
+       "value": 1.5, "scan_value": 1.5, "scan_power_control": "direct",
+       "scan_value_follows_live": true, "units": "V"}],
+    "positioners": [
+      {"name": "X", "axis": "X", "position": 0, "scanned": true},
+      {"name": "Z", "axis": "Z", "position": 0, "scanned": false}],
+    "scan": {"took_part": true, "fired_devices": ["488 (EXC)"],
+             "gated_without_power": [],
+             "scanned_positioners": ["X", "Y"]},
+    "state": {}}
+
+``detector``
+    The detector whose frames the file holds.
+``lasers``
+    A laser is listed when it was enabled at the start of the recording
+    (also at zero power) or when the scan fires it; **a laser that is not
+    listed did not take part**.  One exception keeps a default scan, which
+    gates every laser, from listing them all: a laser the scan gates is
+    left out, and named in ``scan.gated_without_power``, when all of these
+    hold at the start of the recording: it is not enabled (``Enabled`` is
+    false, not merely missing); its ``ScanPowerControl`` is
+    present in the recording's attributes and is ``direct`` (only the
+    Advanced scan publishes it; absent means unknown and the laser stays
+    listed); its ``ScanValue`` is the number 0 and its ``Value`` is the
+    number 0 (the two powers a scan can apply); it has no ``power_device``
+    and is not the power device of a laser the scan fires.  Anything else
+    stays listed: an enabled laser, ``ao`` control, a laser without these
+    attributes (a binary laser), a value that is not a number, a non-zero
+    value.  ``value`` is the Live power set in the Laser
+    panel and ``scan_value`` the Scan power, where the laser publishes one
+    (the same number while ``scan_value_follows_live`` is ``true``).  Which
+    of the two a scan applies follows the Laser panel's power mode, which is
+    not recorded: ``scan_value`` with separate Live and Scan powers,
+    ``value`` with coupled powers.  ``scan_power_control`` is ``direct``
+    when that setpoint is the scan's power and ``ao`` when an analog
+    waveform sets it per line step (then neither number is the scan's
+    power); a laser without power control and a gate with a
+    ``power_device`` have no such field.  ``fired_by_scan`` is ``null`` when a scan ran but its pulse scheme
+    is not in the attributes (the TriggerScope sequence scans): the laser is
+    then listed and marked unknown rather than guessed.  A line step that is
+    enabled without pulse windows counts as fired, since it is played as "on
+    for the whole line".  A device is not fired when, with the pulse
+    programme on (``ScanTTL:advanced_mode``), every one of its enabled line
+    steps has pulse windows and each window lacks a start or an end: the
+    TTL designer skips such windows and the line stays low.  Windows of
+    numbers always count as fired.
+    Where the setup gives a gated laser a ``powerDevice`` (a digital line
+    that gates, an AOTF channel that holds the power), the power device of
+    every laser the scan fires is listed too: its entry has ``power_for``
+    with the gates it serves, and the gate's entry names it as
+    ``power_device``.  The power device has no line of its own, so its
+    ``fired_by_scan`` is ``false`` and it is not in ``scan.fired_devices``.
+``positioners``
+    Every positioner axis with its position at the start of the recording;
+    ``scanned`` says whether the scan moves it, ``unit`` is present where the
+    positioner declares one.
+``scan``
+    ``took_part`` is ``false`` for a snap or a camera recording, whatever the
+    scan panel holds; then there is nothing else in it.  For a scan,
+    ``fired_devices`` and ``scanned_positioners`` (``null`` when unknown),
+    and ``gated_without_power``: the lasers the scan gates that are left
+    out of ``lasers`` by the exception above.  ``fired_devices`` means light:
+    a gate line that was driven for such a laser is named only under
+    ``gated_without_power``.  The exception applies where the scheme states
+    the laser power (Base and Advanced pulse schemes).  An Expert program
+    (``ScanStage:scan_program``) can set a laser's level itself, so every laser
+    its timeline drives with a ``ttl``, ``level`` or ``offset`` event is
+    listed and fired, and a laser it does not drive and that was off is not.
+``state``
+    The ``SLM:*``, ``FocusLock:*`` and ``SetupMode:*`` attributes, under
+    their full names.
+
+The block is taken when the file's attributes are: at the start of a
+recording, and for every timepoint of a lapse.  Read it with
+``imswitch.imcontrol.model.recording_participants.decode_participants``,
+which takes the attributes as ``SharedAttributes.fromHDF5File`` /
+``fromZarrStore`` return them and gives ``None`` for a file without the
+block.
+
+**Leaving out what did not take part.**  The block is added to the
+attributes; nothing else changes unless ``recording.writeLegacyMetadata`` is
+set to ``false`` in ``imcontrol_options.json`` (default ``true``; it has no
+dialog).  A file then leaves out the ``Detector:*`` attributes of other
+detectors, the ``Laser:<name>:*`` attributes of lasers that are not in the
+block and the ``Rec:*`` attributes that are unset (``null``).  The
+``ScanStage:*`` and ``ScanTTL:*`` attributes always keep their full device
+lists, and everything else stays: replay and ImProcess read them.  Replay,
+bead calibration and the ImProcess metadata summary read ``Laser:*`` and
+``Detector:*`` of every device, so keep the default until those read the
+block.
+
+The block is not written by the Tiling panel or Live reconstruction when
+the shared attributes could not be read at all (nothing can then be said
+about who took part).  Simulated only; not yet tried on a rig.
 
 Recording attributes
 ====================

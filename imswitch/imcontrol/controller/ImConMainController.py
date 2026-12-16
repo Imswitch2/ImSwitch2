@@ -16,6 +16,7 @@ from imswitch.imcommon.model import (
     shutdownState,
 )
 from imswitch.imcommon.framework import Thread
+from imswitch.imcommon.model.zarr_compat import data_group_names
 from .server.ImSwitchServer import ImSwitchServer
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.model.resources import get_resource_registry
@@ -632,7 +633,7 @@ class ImConMainController(MainController):
             return
         try:
             root = zarr.open(folderPath, mode='r')
-            datasetToLoad = self._pickDatasetToLoad(folderPath, list(root.keys()))
+            datasetToLoad = self._pickDatasetToLoad(folderPath, data_group_names(root))
             if datasetToLoad is None:
                 return
             attrs = SharedAttributes.fromZarrStore(root, datasetToLoad)
@@ -888,12 +889,15 @@ class ImConMainController(MainController):
             dialog.setStatus(str(e))
             return
 
-        recording = RecordingOptions(
-            outputFolder=folder,
-            includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
-        )
         try:
             options, _ = configfiletools.loadOptions()
+            # The dialog edits two fields; the section's other fields (the
+            # legacy-metadata switch) stay as the options file has them.
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                outputFolder=folder,
+                includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
+            )
             configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
         except Exception as e:
             self.__logger.error(f'Could not save the recordings folder: {e}', exc_info=True)

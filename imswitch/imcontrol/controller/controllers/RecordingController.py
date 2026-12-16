@@ -29,6 +29,9 @@ from imswitch.imcontrol.model.stop_coordinator import (
 )
 from imswitch.imcommon.model import initLogger
 from ._acquisition_layout_source import with_lapse_partition
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 
 # Poll interval used to wait out a still-finalizing recording before starting
 # the next timelapse timepoint (see nextLapse). Small so a Freq=0 lapse advances
@@ -550,8 +553,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         detectorNames = list(detectorNames) if named else self.getDetectorNamesToCapture()
         savename = os.path.join(folder, self.getFileName()) + '_snap'
 
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
-                 for detectorName in detectorNames}
+        attrs = RecordingController._recordingAttrsFor(
+            self, detectorNames, recMode='Snap')
         
         images = self._master.recordingManager.snap(detectorNames,
                                                     savename,
@@ -567,14 +570,55 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return False
         self.updateRecAttrs(isSnapping=True)
         detectorNames = self.getDetectorNamesToCapture()
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
-                 for detectorName in detectorNames}
+        attrs = RecordingController._recordingAttrsFor(
+            self, detectorNames, recMode='Snap')
 
         return self._master.recordingManager.snap(detectorNames,
                                            "",
                                            SaveMode(4), # for Numpy
                                            "",
                                            attrs)
+
+    def _recordingAttrsFor(self, detectorNames, extra=None, recMode=None):
+        """ The attributes each detector's file starts from: the shared
+        attribute table as it is now, ``extra`` on top, and the participants
+        block that says what took part in that file (see
+        ``imswitch.imcontrol.model.recording_participants``). ``recMode`` is
+        'Snap' for a snap; left out it is the panel's recording mode.
+
+        Called unbound (``RecordingController._recordingAttrsFor(self, ...)``)
+        so the light test doubles of this controller work with it. """
+        shared = self._commChannel.sharedAttrs.getHDF5Attributes()
+        if recMode is None:
+            recMode = getattr(self.__dict__.get('recMode'), 'name', None)
+            if not isinstance(recMode, str):
+                recMode = None
+        master = self.__dict__.get('_master')
+        detectors = getattr(master, 'detectorsManager', None)
+        units = {}
+        try:
+            for name, manager in getattr(master, 'positionersManager', None) or ():
+                unit = getattr(manager, 'positionUnit', None)
+                if isinstance(unit, str) and unit:
+                    units[name] = unit
+        except Exception:
+            units = {}
+        options = getattr(self.__dict__.get('_widget'), '_options', None)
+        powerDevices = laser_power_devices(self.__dict__.get('_setupInfo'))
+
+        attrs = {}
+        for detectorName in detectorNames:
+            try:
+                scanDriven = getattr(detectors[detectorName], 'isScanDriven', False) is True
+            except Exception:
+                scanDriven = False
+            attrs[detectorName] = recording_attrs_for(
+                shared, detectorName, rec_mode=recMode,
+                is_scan_driven=scanDriven, options=options,
+                positioner_units=units, power_devices=powerDevices,
+                extra=extra,
+            )
+        return attrs
 
     def snapImagePrev(self, *args):
         """ Snap an already taken image and save it to a file. """
@@ -591,7 +635,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         time.sleep(0.01)
 
         savename = os.path.join(folder, self.getFileName()) + '_snap_' + suffix
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()}
+        attrs = RecordingController._recordingAttrsFor(
+            self, [detectorName], recMode='Snap')
 
         self._master.recordingManager.snapImagePrev(detectorName,
                                                     savename,
@@ -827,13 +872,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     'savename': self.savename,
                     'saveMode': saveMode,
                     'saveFormat': saveFormat,
-                    'attrs': {
-                        detectorName: {
-                            **self._commChannel.sharedAttrs.getHDF5Attributes(),
-                            **dict(getattr(request, 'extraAttrs', None) or {}),
-                        }
-                        for detectorName in detectorsBeingCaptured
-                    },
+                    'attrs': RecordingController._recordingAttrsFor(
+                        self, detectorsBeingCaptured,
+                        extra=dict(getattr(request, 'extraAttrs', None) or {}),
+                    ),
                     'singleMultiDetectorFile': (
                         len(detectorsBeingCaptured) > 1
                         and self._widget.getMultiDetectorSingleFile()
@@ -1367,13 +1409,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # Camera-lapse attrs are rebuilt for every point, so the gate's
             # attributes merged here cannot leak into the next point.
             extra = dict(self.__dict__.get('_positionedAttributes') or {})
-            self.recordingArgs['attrs'] = {
-                detectorName: {
-                    **self._commChannel.sharedAttrs.getHDF5Attributes(),
-                    **extra,
-                }
-                for detectorName in self.recordingArgs['detectorNames']
-            }
+            self.recordingArgs['attrs'] = RecordingController._recordingAttrsFor(
+                self, self.recordingArgs['detectorNames'], extra=extra,
+            )
             cameraRequest = self.__dict__.get('_seriesRequest')
             if cameraRequest is not None and cameraRequest.kind != 'camera':
                 cameraRequest = None
@@ -1576,11 +1614,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # Every timepoint records the settings it was acquired with
             # (lasers, positions, detector parameters), as the camera lapse
             # does; a snapshot from the first point would mislabel the rest.
-            self.recordingArgs['attrs'] = {
-                detectorName:
-                    self._commChannel.sharedAttrs.getHDF5Attributes()
-                for detectorName in self.recordingArgs['detectorNames']
-            }
+            self.recordingArgs['attrs'] = RecordingController._recordingAttrsFor(
+                self, self.recordingArgs['detectorNames'],
+            )
             # What this point's attributes start from; a positioned point
             # adds its own on top (_applyPositionedAttributes).
             self._lapseBaseAttrs = None

@@ -16,6 +16,10 @@ from imswitch.imcontrol.model.workflows.smart_mode_workflow import (
 from ..basecontrollers import ImConWidgetController
 from ..setup_mode_bindings import scopeCaptureOptions
 
+# Key under which the applied presets are saved with every recording.
+_attrCategory = 'SetupMode'
+_lastAppliedAttr = 'LastApplied'
+
 
 class SetupModesController(ImConWidgetController):
     """UI controller for the compact setup modes widget."""
@@ -211,6 +215,8 @@ class SetupModesController(ImConWidgetController):
         self._clearShortcuts()
 
     def refreshModes(self, selectedName=None):
+        # Every change of the applied presets ends in a refresh of the panel.
+        self._publishLastAppliedModes()
         if self._setupModeController is None:
             self._widget.setBackendAvailable(False)
             self._widget.setModes([])
@@ -1303,6 +1309,28 @@ class SetupModesController(ImConWidgetController):
             self._logger.error(traceback.format_exc())
             return {}
 
+    def _publishLastAppliedModes(self):
+        """Record the cleanly applied preset of each group with every recording
+        (``SetupMode:LastApplied``, group id -> preset name; empty when none).
+
+        "Last applied", not "active": a control changed by hand after the
+        apply does not clear the marker. Nothing listens for the key."""
+        try:
+            sharedAttrs = getattr(self.__dict__.get('_commChannel'), 'sharedAttrs', None)
+            if sharedAttrs is None:
+                return
+            applied = {str(groupId): str(name)
+                       for groupId, name in self._activeModeMapping().items() if name}
+            if self.__dict__.get('_publishedLastAppliedModes') == applied:
+                return
+            sharedAttrs[(_attrCategory, _lastAppliedAttr)] = dict(applied)
+            self._publishedLastAppliedModes = applied
+        except Exception:  # noqa: BLE001 - metadata must not break the panel
+            try:
+                self._logger.debug('Could not publish the applied setup modes', exc_info=True)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _activeModeMapping(self):
         if not hasattr(self, '_activeModeNames'):
             self._activeModeNames = {}
@@ -1331,6 +1359,7 @@ class SetupModesController(ImConWidgetController):
             self._activeModeName = modeName
         elif self._activeModeName == modeName:
             self._activeModeName = None
+        self._publishLastAppliedModes()
 
     def _clearActiveMode(self, modeName):
         if not hasattr(self, '_activeModeNames'):
@@ -1340,6 +1369,7 @@ class SetupModesController(ImConWidgetController):
                 self._activeModeNames.pop(groupId, None)
                 if groupId == 'general':
                     self._activeModeName = None
+        self._publishLastAppliedModes()
 
     def _clearSelectedMode(self, modeName):
         for groupId, selectedName in list(getattr(self, '_selectedModeNames', {}).items()):
@@ -1362,6 +1392,7 @@ class SetupModesController(ImConWidgetController):
         if getattr(self, '_activeModeName', None) == oldName:
             self._activeModeName = newName
             self._activeModeNames.setdefault('general', newName)
+        self._publishLastAppliedModes()
 
     def _groupLabel(self, groupId):
         if self._setupModeController is None:

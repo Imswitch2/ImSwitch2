@@ -63,6 +63,9 @@ from imswitch.imcontrol.view.widgets.TilingWidget import (
     TiltCalibrationDetailsDialog,
 )
 from imswitch.imcontrol.view.widgets.ManualTiltDialog import ManualTiltDialog
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 from ..basecontrollers import ImConWidgetController
 from .._fresh_frame import grab_fresh_frame
 
@@ -2731,7 +2734,7 @@ class TilingController(ImConWidgetController):
         savename = str(Path(folder) / name)
         # The acquisition settings a snap carries (laser powers, scan and
         # detector settings), with the tile's own identity winning a clash.
-        attrs = {detectorName: {**(sharedAttrs or {}),
+        attrs = {detectorName: {**self._tileParticipantAttrs(sharedAttrs, detectorName),
                                 **self._tileAttrs(gx, gy, stage_xy)}
                  for detectorName in images}
         try:
@@ -3009,6 +3012,24 @@ class TilingController(ImConWidgetController):
     def _canvasOriginStage(self) -> Optional[Tuple[float, float]]:
         """Stage position of canvas pixel (0, 0), for the mosaic's metadata."""
         return self._canvasPixelToStage(0, 0)
+
+    def _tileParticipantAttrs(self, sharedAttrs, detectorName) -> dict:
+        """The tile's settings snapshot with the participants block of this
+        detector's file. A tile without a snapshot gets no block: nothing was
+        read, so nothing can be said about who took part."""
+        if not sharedAttrs:
+            return {}
+        try:
+            detector = self._master.detectorsManager[detectorName]
+            scanDriven = getattr(detector, 'isScanDriven', False) is True
+        except Exception:
+            scanDriven = False
+        return recording_attrs_for(
+            sharedAttrs, detectorName, rec_mode='Snap',
+            is_scan_driven=scanDriven,
+            options=getattr(self.__dict__.get('_widget'), '_options', None),
+            power_devices=laser_power_devices(self.__dict__.get('_setupInfo')),
+        )
 
     def _sharedAttrsSnapshot(self) -> dict:
         """The shared acquisition attributes, in the key format a snap uses.

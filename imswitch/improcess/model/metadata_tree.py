@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -50,6 +51,10 @@ class MetadataLimits:
 
 
 DEFAULT_LIMITS = MetadataLimits()
+
+#: Prefix ImSwitch puts before a value HDF5 cannot hold natively (a dict, a
+#: ragged list, ``None``), JSON-encoded behind it (``imcommon.model.SharedAttributes``).
+_JSON_ATTR_PREFIX = "__imswitch_json__:"
 
 
 @dataclass(frozen=True)
@@ -585,7 +590,12 @@ def _zarr_children(node: Any, path: str, context: _WalkContext, depth: int) -> l
         return children
 
     try:
-        keys = sorted(node.keys())
+        with warnings.catch_warnings():
+            # The ``OME`` group of a collection holds ``METADATA.ome.xml``,
+            # a plain file zarr warns about when it lists the group.
+            warnings.filterwarnings(
+                "ignore", message=".*not recognized as a component of a Zarr hierarchy.*")
+            keys = sorted(node.keys())
     except Exception as exc:
         children.append(_error_node("Could not list members", exc, _join(path, "!error")))
         return children
@@ -598,7 +608,43 @@ def _zarr_children(node: Any, path: str, context: _WalkContext, depth: int) -> l
         children.append(_zarr_member_node(node, str(key), path, context, depth))
     if hidden:
         children.append(_more_node(path, hidden))
+    children.extend(_zarr_text_files(node, path, context, depth))
     return children
+
+
+#: Text files a Zarr group may hold next to its members (the OME collection's
+#: ``OME/METADATA.ome.xml``). Zarr lists only arrays and groups, so they are
+#: read from the directory of a local store.
+_ZARR_TEXT_SUFFIXES = (".xml", ".json")
+_ZARR_RESERVED_FILES = frozenset({"zarr.json", ".zattrs", ".zgroup", ".zarray", ".zmetadata"})
+_ZARR_TEXT_FILE_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _zarr_text_files(group: Any, path: str, context: _WalkContext, depth: int) -> list[MetadataNode]:
+    root = getattr(getattr(group, "store", None), "root", None)
+    if root is None:
+        return []
+    try:
+        directory = Path(str(root)) / str(getattr(group, "path", "") or "")
+        files = sorted(entry for entry in directory.iterdir()
+                       if entry.is_file() and entry.name not in _ZARR_RESERVED_FILES
+                       and entry.suffix.lower() in _ZARR_TEXT_SUFFIXES)
+    except Exception:
+        return []
+    nodes: list[MetadataNode] = []
+    for entry in files[: context.limits.max_children]:
+        if not context.take():
+            nodes.append(_budget_limit_node(path, context.limits))
+            break
+        try:
+            if entry.stat().st_size > _ZARR_TEXT_FILE_MAX_BYTES:
+                raise ValueError(f"file is larger than {_ZARR_TEXT_FILE_MAX_BYTES // 1024} kB")
+            text = entry.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            nodes.append(_error_node(entry.name, exc, _join(path, entry.name)))
+            continue
+        nodes.append(_attribute_node(entry.name, text, path, context, depth + 1))
+    return nodes
 
 
 def _zarr_member_node(
@@ -927,6 +973,8 @@ def _expandable_sequence(value: Any) -> Any:
 def _parse_embedded_document(text: str) -> Any:
     """Parse a string attribute that actually carries JSON or XML."""
     stripped = text.strip()
+    if stripped.startswith(_JSON_ATTR_PREFIX):
+        stripped = stripped[len(_JSON_ATTR_PREFIX):].strip()    # how HDF5 stores a dict
     if len(stripped) < 2:
         return None
     if stripped[0] in "{[":
