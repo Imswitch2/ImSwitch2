@@ -709,7 +709,7 @@ class SmlmCometDriftProcessor(Processor):
         if estimate is not None:
             print(f"Estimated pairs within {settings.max_drift_nm:g} nm: {estimate.pairs:,}")
             if memory is not None:
-                print(memory.describe().capitalize())
+                print(_sentence(memory.describe()))
             if estimate.huge:
                 warning = pair_warning(estimate.pairs)
                 print(f"Warning: {warning}")
@@ -728,6 +728,14 @@ class SmlmCometDriftProcessor(Processor):
             raise ProcessorInputError(over_budget_message(memory, settings.keep_percent))
         estimated_pairs = None if estimate is None else estimate.pairs
 
+        def comet_progress(stage, info=None):
+            # COMET's "apply" is about the rows it estimated from; the
+            # correction that counts is ours, of every row, reported below.
+            if stage == "apply":
+                checkpoint()
+            else:
+                progress(stage, info)
+
         # What is not passed is COMET's own default: the initial kernel width
         # (max drift / 3), boxcar_width 1 (no smoothing), cubic interpolation.
         _drift, details = comet.comet_run_kd(
@@ -739,7 +747,7 @@ class SmlmCometDriftProcessor(Processor):
             max_locs_per_segment=settings.max_locs_per_window,
             mode=mode,
             return_details=True,
-            progress=progress,
+            progress=comet_progress,
             random_state=settings.seed,
         )
 
@@ -843,6 +851,11 @@ class SmlmCometDriftProcessor(Processor):
         )
 
 
+def _sentence(text: str) -> str:
+    """``text`` with its first letter raised and the rest left alone (``GB`` stays)."""
+    return text[:1].upper() + text[1:]
+
+
 def describe_input(info: dict, settings: _Settings) -> str:
     """One line: what of the table the drift is estimated from."""
     parts = []
@@ -863,7 +876,7 @@ def describe_input(info: dict, settings: _Settings) -> str:
 
 def over_budget_message(memory: MemoryEstimate, keep_percent: float = 100.0) -> str:
     """Why a run was refused for memory, and the ways out."""
-    text = memory.describe().capitalize()
+    text = _sentence(memory.describe())
     suggestion = memory.suggested_keep_percent(keep_percent)
     return (
         f"{text}. Lower 'Keep localizations' (about {suggestion} % should fit), reduce "
@@ -1257,7 +1270,7 @@ class CometParamWidget(QtWidgets.QWidget):
         self.memoryLabel.setVisible(memory is not None)
         if memory is None:
             return
-        text = memory.describe().capitalize() + "."
+        text = _sentence(memory.describe()) + "."
         if not memory.fits:
             suggestion = memory.suggested_keep_percent(self.keepSlider.value())
             text += (
@@ -1279,7 +1292,7 @@ class CometParamWidget(QtWidgets.QWidget):
         if memory is None or memory.fits or self._overBudgetAccepted:
             return True
         if self.ask(
-            f"{memory.describe().capitalize()}.\n\nRun anyway? ImSwitch2 could be "
+            f"{_sentence(memory.describe())}.\n\nRun anyway? ImSwitch2 could be "
             "stopped by the system if memory runs out."
         ):
             self._overBudgetAccepted = True
