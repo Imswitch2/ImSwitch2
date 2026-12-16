@@ -826,7 +826,10 @@ class ImConMainController(MainController):
         """Open the keyboard shortcut editor dialog."""
         from imswitch.imcontrol.view.widgets.ShortcutEditorDialog import ShortcutEditorDialog
         
-        dialog = ShortcutEditorDialog(self.__mainView, self.__shortcutManager, self.__setupInfo)
+        actions = getattr(self, 'viewerActions', None)
+        registry = getattr(actions, 'registry', None)
+        dialog = ShortcutEditorDialog(self.__mainView, self.__shortcutManager, self.__setupInfo,
+                                      viewerActionRegistry=registry)
         dialog.exec_()
 
     def openSessionNotes(self):
