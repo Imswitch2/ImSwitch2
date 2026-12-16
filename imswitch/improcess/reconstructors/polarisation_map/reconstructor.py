@@ -337,7 +337,7 @@ def _choose_instrument(run: MeasurementRunFile, requested: Optional[str]) -> str
 class PolarisationMapResult(PointsTableResult):
     """Target table + Poincaré layers; saves as CSV, HDF5 or the JSON export."""
 
-    supported_formats = ('json', 'csv', 'hdf5')
+    supported_formats = ('json', 'csv', 'hdf5', 'zarr')
 
     run: MeasurementRunFile
     instrument: str
