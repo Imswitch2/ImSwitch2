@@ -133,6 +133,9 @@ class ImProcess:
                 data = dataObj.data_source if dataObj.sourceLoaded else None
                 if data is None and dataObj.dataLoaded:
                     data = dataObj.data
+                # A lazily opened source (every HDF5/Zarr recording, kept in memory
+                # or not) is a VirtualImageSource that wraps the array.
+                data = getattr(data, 'array', data)
                 entry['shape'] = None if data is None else [int(n) for n in data.shape]
                 entry['axes'] = _strings(dataObj.axis_labels)
                 entry['scales'] = _floats(dataObj.axis_scales)
@@ -151,7 +154,12 @@ class ImProcess:
     def memoryRecordings(self):
         """Names of ImControl's recordings kept in memory that ImProcess can
         open (``moduleCommChannel.memoryRecordings``)."""
-        return self._gui(lambda: list(self._private.memoryRecordings().keys()))
+        return self._gui(lambda: [name for name, _item in self._private.memoryRecordings()])
+
+    def setMemoryRecordingPolicy(self, policy):
+        """The Multidata dock's "In-memory recordings" setting: ``'list'``,
+        ``'current'`` or ``'reconstruct'``, chosen as the user does."""
+        self._gui(lambda: self._private.setMemoryRecordingPolicy(policy))
 
     # -- reconstruction -----------------------------------------------------
 
@@ -184,7 +192,7 @@ class ImProcess:
     def results(self):
         """The results list, in its order: one ``dict`` per entry with
         ``name`` (as listed), ``kind``, ``type``, ``shape``, ``axes``,
-        ``scales``, ``unit``, ``dtype``, ``current`` and, for localizations,
+        ``scales``, ``unit``, ``dtype``, ``current`` and, for localization results,
         ``count`` and ``columns``."""
         def listed():
             current = self._private.resultList().getActiveResult()
@@ -285,6 +293,11 @@ class ImProcess:
     def processorStatus(self, toolId):
         """The status line of a processor panel."""
         return self._gui(lambda: self._panel(toolId).statusLabel.text())
+
+    def renderPanel(self):
+        """The SMLM render panel, when the setup's processing block asks for it
+        (``smlmRenderPanel``): ``{'enabled', 'status', 'mode'}`` or None."""
+        return self._gui(lambda: self._private.renderPanel())
 
     # -- the viewer ---------------------------------------------------------
 
@@ -432,7 +445,7 @@ def _describe(name, result, current=False):
         'unit': _text(getattr(result, 'scale_unit', None)),
         'current': bool(current),
     }
-    if entry['kind'] == 'localizations':
+    if entry['kind'] in ('localization', 'localizations'):
         columns = _table(result, None)
         entry['columns'] = sorted(columns)
         entry['count'] = int(len(next(iter(columns.values())))) if columns else 0
@@ -559,6 +572,15 @@ class _Private:
     def resultList(self):
         return self._mainView.reconstructionController
 
+    # 8b. The SMLM render panel is ``view.smlmRenderWidget`` (public name); its
+    #     status line and mode combo are ``_status`` / ``_mode``.
+    def renderPanel(self):
+        widget = getattr(self._view, 'smlmRenderWidget', None)
+        if widget is None:
+            return None
+        return {'enabled': bool(widget.isEnabled()), 'status': widget._status.text(),
+                'mode': widget._mode.currentText()}
+
     # 9. "Is anything still running" has no single answer: a worker
     #    reconstruction (public ``isReconstructionRunning``), the shared
     #    processing queue (``_shared_processing_queue_busy``), the current
@@ -599,6 +621,15 @@ class _Private:
     #     channel name-mangled.
     def memoryRecordings(self):
         return self._main._ImProcessMainController__moduleCommChannel.memoryRecordings
+
+    # 11b. The policy combo is ``view.multiDataFrame.memoryPolicyCombo``; its
+    #      changed signal is what the dock's controller listens to.
+    def setMemoryRecordingPolicy(self, policy):
+        combo = self._view.multiDataFrame.memoryPolicyCombo
+        index = combo.findData(policy)
+        if index < 0:
+            raise ValueError(f'no such in-memory policy {policy!r}')
+        combo.setCurrentIndex(index)
 
     # 12. Workflows: ``workflowController`` is public, "is a run going" is
     #     ``_thread``.
