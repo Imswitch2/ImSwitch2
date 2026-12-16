@@ -607,8 +607,11 @@ def typed_ome_fields(
     - the detector's model is ``Detector:<name>:Model``, else the model the
       setup inventory holds for it;
     - the lasers are those of the participants block, in its order, each with
-      the wavelength the setup inventory declares for it. Without the block
-      nobody said which lasers took part, so none is listed;
+      the wavelength the setup inventory declares for it. A gated laser and
+      its power device (``power_device`` / ``power_for`` in the block) are one
+      beam and make one ``Laser``: the power device, with the gate's
+      wavelength when it declares none. Without the block nobody said which
+      lasers took part, so none is listed;
     - no objective: the setup file has no field for one.
     """
     attrs = attrs or {}
@@ -622,15 +625,30 @@ def typed_ome_fields(
                  .get('model'))
     model = str(model).strip() if model is not None and str(model).strip() else None
 
+    entries = [entry for entry in (participants or {}).get('lasers') or []
+               if isinstance(entry, dict) and entry.get('name')]
+    listed = {str(entry['name']) for entry in entries}
+    # A gated laser and its power device are one beam: the power device is
+    # the light source, the gate is dropped (OME's ``Laser`` has no name or
+    # description to carry it). The gate's wavelength stands in when the
+    # power device declares none.
+    gateOf: Dict[str, str] = {}
+    for entry in entries:
+        device = entry.get('power_device')
+        if device and str(device) in listed and str(device) != str(entry['name']):
+            gateOf[str(device)] = str(entry['name'])
+
     lasers: List[OmeLaser] = []
     known = _mapping(inventory.get('lasers'))
-    for entry in (participants or {}).get('lasers') or []:
-        name = entry.get('name') if isinstance(entry, dict) else None
-        if not name:
-            continue
-        lasers.append(OmeLaser(
-            str(name),
-            _positive_number(_mapping(known.get(str(name))).get('wavelength'))))
+    for entry in entries:
+        name = str(entry['name'])
+        if entry.get('power_device') and str(entry['power_device']) in listed:
+            continue        # the gate: its power device is the light source
+        wavelength = _positive_number(_mapping(known.get(name)).get('wavelength'))
+        if wavelength is None and name in gateOf:
+            wavelength = _positive_number(
+                _mapping(known.get(gateOf[name])).get('wavelength'))
+        lasers.append(OmeLaser(name, wavelength))
 
     took_part = participants is not None or model is not None
     return {

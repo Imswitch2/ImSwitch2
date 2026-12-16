@@ -332,16 +332,19 @@ typed fields, so a reader that knows OME but not ImSwitch finds them:
      - The file's detector, with ``Model`` from ``Detector:<name>:Model``
        (else from the setup inventory).
    * - ``Instrument/Laser``
-     - One per laser of the participants block
+     - One per beam of the participants block
        (:ref:`recording-participants`), in the order of the block, with
-       ``Wavelength`` in nm where the setup declares one.  A laser that did
-       not take part is not listed; a file without the block lists none.
-       OME's ``Laser`` has no name: the n-th ``Laser`` is the n-th laser of
-       the block.
+       ``Wavelength`` in nm where the setup declares one.  A gated laser and
+       its ``powerDevice`` are one beam: the power device is the ``Laser``
+       (with the gate's wavelength when it declares none) and the gate is
+       not listed, as OME's ``Laser`` has no name to carry it; the block
+       still lists both.  A laser that did not take part is not listed; a
+       file without the block lists none.  OME's ``Laser`` has no name: the
+       n-th ``Laser`` is the n-th beam of the block.
    * - ``Image/InstrumentRef``, ``Channel/DetectorSettings``
      - References to the instrument and the detector.
    * - ``Channel/LightSourceSettings``
-     - A reference to the laser, **only when exactly one laser took part**.
+     - A reference to the laser, **only when exactly one beam took part**.
        OME allows one light source per channel, so with several lasers none
        is picked; they are all in the ``Instrument``.
    * - ``Plane/@PositionX/Y/Z``

@@ -102,6 +102,40 @@ def test_only_the_lasers_of_the_participants_block_are_listed_in_its_order():
         OmeLaser('561', 561.5), OmeLaser('488', 488.0))
 
 
+def _gated_participants():
+    return {'schema': 'imswitch.recording-participants/1', 'detector': 'APD',
+            'lasers': [
+                {'name': '488', 'enabled': True, 'power_device': 'AOTF'},
+                {'name': 'AOTF', 'enabled': True, 'power_for': ['488']}]}
+
+
+def test_a_gated_laser_and_its_power_device_are_one_laser_the_power_device():
+    attrs = _attrs(**{'setup:inventory': json.dumps({
+        'lasers': {'488': {'wavelength': 488}, 'AOTF': {'wavelength': None}}})})
+    fields = typed_ome_fields('APD', attrs, _gated_participants())
+    assert fields['instrument'].lasers == (OmeLaser('AOTF', 488.0),)
+
+    attrs = _attrs(**{'setup:inventory': json.dumps({
+        'lasers': {'488': {'wavelength': 488}, 'AOTF': {'wavelength': 490}}})})
+    assert typed_ome_fields('APD', attrs, _gated_participants())[
+        'instrument'].lasers == (OmeLaser('AOTF', 490.0),)
+
+
+def test_a_gate_whose_power_device_is_not_listed_stays_a_laser():
+    block = _gated_participants()
+    block['lasers'] = block['lasers'][:1]
+    assert typed_ome_fields('APD', _attrs(), block)['instrument'].lasers == (
+        OmeLaser('488', 488.0),)
+
+
+def test_a_gated_beam_alone_gets_light_source_settings():
+    fields = typed_ome_fields('APD', _attrs(), _gated_participants())
+    xml = build_ome_xml(_meta(fields), (3, 4, 5), container=CONTAINER_HDF5)
+    root = _root(xml)
+    assert len(root.findall('.//ome:Laser', NS)) == 1
+    assert len(root.findall('.//ome:LightSourceSettings', NS)) == 1
+
+
 def test_a_laser_without_a_declared_wavelength_is_listed_without_one():
     fields = typed_ome_fields('APD', _attrs(), _participants('LED', 'unknown'))
     assert fields['instrument'].lasers == (
