@@ -19,6 +19,13 @@ def _requireFinite(what, value):
         raise ValueError(f'{what} must be a finite number, got {value!r}')
 
 
+def _isPositiveFinite(value) -> bool:
+    try:
+        return math.isfinite(float(value)) and float(value) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 class PositionerController(ImConWidgetController, StatefulComponentMixin):
     """ Linked to PositionerWidget."""
 
@@ -928,7 +935,10 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
         self.setSpeed(positionerName=positionerName, speed=speed)
 
     def setSpeed(self, positionerName, speed=(1000,1000,1000)):
-        self._master.positionersManager[positionerName].setSpeed(speed)
+        manager = self._master.positionersManager[positionerName]
+        if not hasattr(manager, 'setSpeed'):
+            raise RuntimeError(f'The positioner {positionerName!r} does not support setting its speed.')
+        manager.setSpeed(speed)
         
     def updatePosition(self, positionerName, axis):
         pManager = self._master.positionersManager[positionerName]
@@ -1107,7 +1117,10 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
     @APIExport(runOnUIThread=True)
     def setPositionerStepSize(self, positionerName: str, stepSize: float) -> None:
         """ Sets the step size of every axis of the specified positioner to
-        the specified number of micrometers. """
+        the specified number of micrometers. Raises ValueError for a step that
+        is not a positive, finite number. """
+        if not _isPositiveFinite(stepSize):
+            raise ValueError(f'The step size must be a positive number, not {stepSize!r}.')
         for axis in self._master.positionersManager[positionerName].axes:
             self._widget.setStepSize(positionerName, axis, stepSize)
 
@@ -1124,7 +1137,8 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setPositionerSpeed(self, positionerName: str, speed: float) -> None:
-        """ Moves the specified positioner axis to the specified position. """
+        """ Sets the speed of the specified positioner. Raises RuntimeError
+        when that positioner cannot set its speed. """
         self.setSpeed(positionerName, speed)
 
     @APIExport(runOnUIThread=True)

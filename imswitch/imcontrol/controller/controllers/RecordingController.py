@@ -5221,6 +5221,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         else:
             if isinstance(detectorName, str):
                 detectorName = [detectorName]
+            known = set(self._master.detectorsManager.getAllDeviceNames())
+            unknown = [name for name in detectorName if name not in known]
+            if unknown:
+                raise ValueError(f'Unknown detector(s) {unknown}; this setup has {sorted(known)}.')
             self._widget.setDetectorMode(-3)
             self._widget.setSelectedSpecificDetectors(detectorName)
             self._widget.setMultiDetectorSingleFile(multiDetectorSingleFile)
@@ -5237,7 +5241,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setRecFolder(self, folderPath: str) -> None:
-        """ Sets the folder to save recordings into. """
+        """ Sets the folder to save recordings into. Raises ValueError for an
+        empty path. """
+        if not str(folderPath or '').strip():
+            raise ValueError('The recording folder must not be empty.')
         self._widget.setRecFolder(folderPath)
     
     @APIExport(runOnUIThread=True)

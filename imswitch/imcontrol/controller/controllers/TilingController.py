@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Optional, Tuple
 import json
+import math
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
@@ -3948,7 +3949,10 @@ class TilingController(ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def addTarget(self, x_um: float, y_um: float, enabled: bool = True,
                   source: str = 'imported') -> int:
-        """Append a target at a stage position and return its id."""
+        """Append a target at a stage position and return its id. Raises
+        ValueError for a position that is not a finite number."""
+        if not (math.isfinite(float(x_um)) and math.isfinite(float(y_um))):
+            raise ValueError(f'The target position must be finite, not ({x_um!r}, {y_um!r}).')
         target = self._targets.add(**self._targetKwargs(
             {'stage_xy': (x_um, y_um), 'enabled': enabled, 'source': source}
         ))
