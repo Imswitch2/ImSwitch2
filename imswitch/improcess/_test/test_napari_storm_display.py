@@ -336,3 +336,107 @@ def test_the_call_sequence_is_one_the_real_renderer_accepts():
     adapter.hide()
     adapter.retain_only([])
     adapter.close_all()
+
+
+# -- handing a result over to napari-storm's own dock ------------------------
+
+
+def _visibility(display, result):
+    """The last visibility sent for ``result``'s dataset."""
+    dataset_id = display._datasets[id(result)].dataset_id
+    sent = [call[2] for call in display.renderer.calls
+            if call[0] == "visible" and call[1] == dataset_id and call[2] is not None]
+    return sent[-1] if sent else None
+
+
+def test_a_suppressed_result_is_hidden_but_not_closed(display):
+    result = _result()
+    assert display.show(result)
+
+    display.set_suppressed(result, True)
+
+    assert display.is_suppressed(result)
+    assert _visibility(display, result) is False
+    assert display.renderer.closed_ids == []             # settings and GPU resources kept
+
+
+def test_selecting_a_suppressed_result_draws_nothing_and_still_counts_as_shown(display):
+    result = _result()
+    display.show(result)
+    display.set_suppressed(result, True)
+    before = len(display.renderer.calls)
+
+    # True: the caller must not put the histogram preview up either, the
+    # dock is drawing these molecules on this canvas.
+    assert display.show(result) is True
+
+    assert _visibility(display, result) is False
+    assert not any(call[0] == "open" for call in display.renderer.calls[before:])
+
+
+def test_a_result_suppressed_before_it_was_ever_drawn_is_not_opened(display):
+    result = _result()
+    display.set_suppressed(result, True)
+
+    assert display.show(result) is True
+    assert display.renderer.open_ids == []
+
+
+def test_lifting_the_suppression_gives_the_point_cloud_back_on_the_next_show(display):
+    result = _result()
+    display.show(result)
+    display.set_suppressed(result, True)
+
+    display.set_suppressed(result, False)
+    assert not display.is_suppressed(result)
+    assert display.show(result)
+
+    assert _visibility(display, result) is True
+    assert len(display.renderer.open_ids) == 1           # revealed, not reopened
+
+
+def test_suppressing_one_result_leaves_the_others_alone(display):
+    held, other = _result("held"), _result("other")
+    display.show(held)
+    display.set_suppressed(held, True)
+
+    assert display.show(other)
+
+    assert _visibility(display, other) is not False      # freshly opened: visible by default
+    assert _visibility(display, held) is False
+    assert not display.is_suppressed(other)
+
+
+def test_a_removed_result_takes_its_suppression_with_it(display):
+    result = _result()
+    display.show(result)
+    display.set_suppressed(result, True)
+
+    display.retain_only([])
+
+    assert display._suppressed == {}
+
+
+def test_the_viewer_controller_redraws_the_selection_when_its_cloud_is_handed_over(display):
+    from imswitch.improcess.controller.ReconstructionViewController import (
+        ReconstructionViewController,
+    )
+
+    current, other = _result("current"), _result("other")
+    redraws = []
+    controller = ReconstructionViewController.__new__(ReconstructionViewController)
+    controller._widget = SimpleNamespace(
+        napariStormDisplay=display, getCurrentItemData=lambda: current
+    )
+    controller.setImgSlice = lambda *args, **kwargs: redraws.append(1)
+
+    assert controller.setPointCloudSuppressed(current, True) is True
+    assert display.is_suppressed(current) and len(redraws) == 1
+    assert controller.setPointCloudSuppressed(other, True) is True       # not selected: no redraw
+    assert len(redraws) == 1
+    assert controller.setPointCloudSuppressed(current, False) is True
+    assert not display.is_suppressed(current) and len(redraws) == 2
+
+    # Without the point-cloud viewer nothing is drawn twice, so nothing changes.
+    controller._widget = SimpleNamespace(napariStormDisplay=None, getCurrentItemData=lambda: current)
+    assert controller.setPointCloudSuppressed(current, True) is False

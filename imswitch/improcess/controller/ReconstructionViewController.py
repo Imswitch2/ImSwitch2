@@ -384,6 +384,26 @@ class ReconstructionViewController(ImProcessWidgetController):
             )
         return display.problem
 
+    def setPointCloudSuppressed(self, result, suppressed: bool) -> bool:
+        """Hide (or give back) the embedded point cloud of ``result``.
+
+        For a napari-storm endpoint session, whose dock draws the same
+        localizations on this canvas. Returns whether there was an embedded
+        cloud to act on; without the point-cloud viewer nothing is drawn
+        twice and nothing changes.
+        """
+        display = self._napariStormDisplay()
+        if display is None or result is None:
+            return False
+        display.set_suppressed(result, bool(suppressed))
+        try:
+            if self._widget.getCurrentItemData() is result:
+                # Redraw the selection: hidden now, or back on the canvas.
+                self.setImgSlice()
+        except Exception as exc:  # noqa: BLE001 - display only
+            self._logger.debug("Could not refresh after a point-cloud handover: %s", exc)
+        return True
+
     def _napariStormDisplay(self):
         """The point-cloud backend, if there is one and it can draw.
 
