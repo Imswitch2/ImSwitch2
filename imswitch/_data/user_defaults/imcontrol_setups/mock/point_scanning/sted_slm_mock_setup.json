@@ -1,4 +1,5 @@
 {
+  "setupFormat": 2,
   "__comment__": "Hardware-free STED with a spatial light modulator: sted_mock_setup.json (galvos, an APD and a 775 nm donut on the 'vimentin' virtual sample; see that file's comment for the STED physics) plus one simulated SLM and the SLMs panel. The SLM is a Hamamatsu DVI SLM in mock mode (managerProperties.mockermode): no display is opened and no pattern leaves the computer, but the panel is the real one, so patterns, aberration corrections, saved configurations, Fast Config and the Setup Modes bindings can be tried and scripted (api.imcontrol.getSLMNames(), loadSLMConfig(...)). The SLMs panel needs SLMCore: pip install \"slmcore-microscopy[qt]==0.2.0\" (part of the hardware extra); without it the panel reports that and the rest of the setup runs. The definition is that of a 1272 x 1024 pixel, 12.5 um pitch LCOS panel split into two sections side by side, as a STED beam path with a donut and a top-hat half uses it. Not simulated: the virtual STED microscope does not look at the SLM. Its donut comes from the STED model (mockSample), so changing the mask does not change the image.",
   "detectors": {
     "APD": {
@@ -112,8 +113,8 @@
   "slms": {
     "STED SLM": {
       "managerName": "HamamatsuSLMdviManager",
+      "simulate": "always",
       "managerProperties": {
-        "mockermode": true
       },
       "monitorIdx": 1,
       "definition": {

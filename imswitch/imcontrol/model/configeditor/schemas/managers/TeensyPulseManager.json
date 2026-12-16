@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "baud": {
+    "baudrate": {
       "description": "Baud rate.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [

@@ -31,7 +31,9 @@ def teensy_info(name, props) -> TeensyPulseInfo:
     """A ``pulseGenerators`` entry's ``managerProperties`` as the
     ``teensyPulse`` section they mirror: the same keys and defaults, and a
     key it does not have refused by name."""
-    known = [f.name for f in dataclasses.fields(TeensyPulseInfo)]
+    # The section's ``baud`` is the entry's ``baudrate`` (setup format 2).
+    known = ['baudrate' if f.name == 'baud' else f.name
+             for f in dataclasses.fields(TeensyPulseInfo)]
     unknown = sorted(set(props) - set(known))
     if unknown:
         raise ValueError(f'{name}: TeensyPulseManager does not take managerProperties '
@@ -40,7 +42,7 @@ def teensy_info(name, props) -> TeensyPulseInfo:
     default = TeensyPulseInfo()
     return TeensyPulseInfo(
         port=props.get('port', default.port),
-        baud=props.get('baud', default.baud),
+        baud=props.get('baudrate', default.baud),
         pinMap=props.get('pinMap', default.pinMap),
         # The device's simulate setting replaces this key (setup format 2);
         # the manager maps it onto the field.

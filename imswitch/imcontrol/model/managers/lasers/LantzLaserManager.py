@@ -14,7 +14,7 @@ class LantzLaserManager(LaserManager):
 
     Manager properties:
 
-    - ``digitalPorts`` -- a string array containing the COM ports to connect
+    - ``ports`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``
 
     ``simulate`` (device setting): ``"off"`` (default): a laser that cannot be
@@ -27,7 +27,7 @@ class LantzLaserManager(LaserManager):
                  **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        self._ports = normalise_ports(laserInfo.managerProperties['digitalPorts'])
+        self._ports = normalise_ports(laserInfo.managerProperties['ports'])
         self._driver = driver
 
         # Open linked lasers atomically. A failed real port makes the complete

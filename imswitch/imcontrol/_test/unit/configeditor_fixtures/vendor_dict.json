@@ -6,8 +6,8 @@
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "HamamatsuManager",
         "managerProperties": {
-          "cameraListIndex": 0,
-          "hamamatsu": {"readout_speed": 3, "vendor_only_flag": true, "vendor_table": [1, 2.5, "x", null]},
+          "index": 0,
+          "cameraSettings": {"readout_speed": 3, "vendor_only_flag": true, "vendor_table": [1, 2.5, "x", null]},
           "extraDict": {"a": {"b": null, "c": [1, 2]}, "d": "5"}
         },
         "vendorTop": {"nested": {"deep": 1.0}}

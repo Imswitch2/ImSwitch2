@@ -2,12 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "PHYS_FACTOR": {
-      "x-imswitch-source": [
-        "code:optional(get)"
-      ]
-    },
-    "SPEED": {
+    "physFactor": {
       "x-imswitch-source": [
         "code:optional(get)"
       ]
@@ -20,6 +15,11 @@
         "code:required"
       ],
       "x-imswitch-widget": "ref"
+    },
+    "speed": {
+      "x-imswitch-source": [
+        "code:optional(get)"
+      ]
     }
   },
   "required": [

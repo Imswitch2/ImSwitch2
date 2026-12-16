@@ -133,7 +133,7 @@ from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
 
 class FakeLaserInfo:
     def __init__(self, ports=('COM1',), useMockOnFailure=None):
-        managerProperties = {'digitalPorts': list(ports)}
+        managerProperties = {'ports': list(ports)}
         if useMockOnFailure is not None:
             managerProperties['useMockOnFailure'] = useMockOnFailure
         # The setup loader's upgrade of format 1 keys (useMockOnFailure, ...).

@@ -301,7 +301,7 @@ class PIStageManager(PositionerManager, SignalInterface):
         self._configuredMock = simulate == SIMULATE_ALWAYS
         self._useMockOnFailure = simulate in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS)
         self.runtimeTimeoutMs = self._parseRuntimeTimeoutMs(
-            manager_properties.get("runtime_timeout_ms", 500)
+            manager_properties.get("runtimeTimeoutMs", 500)
         )
         self._backendLock = threading.RLock()
         # Compatibility alias for code/tests that used the old lock name.
@@ -316,7 +316,7 @@ class PIStageManager(PositionerManager, SignalInterface):
         # Keep the configured model stable. Historically ``device`` was set to
         # None on failure, conflating configuration with runtime availability.
         self.device = self._deviceModel
-        self._configuredUsbDescription = manager_properties.get("usb_description")
+        self._configuredUsbDescription = manager_properties.get("usbDescription")
         self.usb_description = self._configuredUsbDescription
 
         self.rangeMin = 0.0
@@ -371,11 +371,11 @@ class PIStageManager(PositionerManager, SignalInterface):
             timeout = int(value)
         except (TypeError, ValueError) as exc:
             raise ValueError(
-                "PIStageManager managerProperties.runtime_timeout_ms must be a positive integer."
+                "PIStageManager managerProperties.runtimeTimeoutMs must be a positive integer."
             ) from exc
         if timeout <= 0:
             raise ValueError(
-                "PIStageManager managerProperties.runtime_timeout_ms must be a positive integer."
+                "PIStageManager managerProperties.runtimeTimeoutMs must be a positive integer."
             )
         return timeout
 
@@ -383,7 +383,7 @@ class PIStageManager(PositionerManager, SignalInterface):
         configured_usb_description = self._configuredUsbDescription
         if manager_properties is not None:
             configured_usb_description = manager_properties.get(
-                "usb_description", configured_usb_description
+                "usbDescription", configured_usb_description
             )
 
         if configured_usb_description:
@@ -435,7 +435,7 @@ class PIStageManager(PositionerManager, SignalInterface):
         if self._configuredMock:
             raise RuntimeError("PI stage is simulated by configuration (simulate: always)")
         usb_description = self._resolve_usb_description(
-            {"usb_description": self._configuredUsbDescription}
+            {"usbDescription": self._configuredUsbDescription}
         )
         if usb_description is None:
             raise _PIStageDeviceNotFoundError("No PI USB device selected")

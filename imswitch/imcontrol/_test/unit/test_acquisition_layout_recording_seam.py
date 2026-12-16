@@ -98,8 +98,8 @@ CAMERA_JSON = {
     'digitalLine': None,
     'managerName': 'HamamatsuManager',
     'managerProperties': {
-        'cameraListIndex': 'mock',
-        'hamamatsu': {
+        'index': 'mock',
+        'cameraSettings': {
             'trigger_source': 2,
             'subarray_hsize': CAMERA_SIZE,
             'subarray_vsize': CAMERA_SIZE,

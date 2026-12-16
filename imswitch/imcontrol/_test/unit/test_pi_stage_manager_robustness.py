@@ -130,11 +130,11 @@ def fake_pi(monkeypatch):
     return _FakeGCSDevice
 
 
-def _info(runtime_timeout_ms=None, useMockOnFailure=False):
+def _info(runtimeTimeoutMs=None, useMockOnFailure=False):
     props = {'device': 'C-663.11'}
     simulate = None
-    if runtime_timeout_ms is not None:
-        props['runtime_timeout_ms'] = runtime_timeout_ms
+    if runtimeTimeoutMs is not None:
+        props['runtimeTimeoutMs'] = runtimeTimeoutMs
     if useMockOnFailure:
         # The mock is an explicit opt-in (device-failure policy); the tests
         # that pin a mock use it, the *_absent_* tests pin the default.
@@ -174,7 +174,7 @@ def test_runtime_timeout_is_configurable(fake_pi):
 
 
 def test_runtime_timeout_must_be_positive_integer(fake_pi):
-    with pytest.raises(ValueError, match='runtime_timeout_ms'):
+    with pytest.raises(ValueError, match='runtimeTimeoutMs'):
         PIStageManager(_info(0), 'PI')
 
 

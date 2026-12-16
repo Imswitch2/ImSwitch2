@@ -9,8 +9,8 @@ class ESP32StageManager(PositionerManager):
     Manager properties:
 
     - ``rs232device`` -- name of the defined RS232/ESP32 communication channel
-    - ``SPEED`` -- optional motor speed (default 1000)
-    - ``PHYS_FACTOR`` -- optional steps-per-unit conversion factor (default 1)
+    - ``speed`` -- optional motor speed (default 1000)
+    - ``physFactor`` -- optional steps-per-unit conversion factor (default 1)
 
     ``setPosition`` (an absolute move) is sent as a relative move by the
     difference to the tracked position, non-blocking like ``move``.
@@ -27,8 +27,8 @@ class ESP32StageManager(PositionerManager):
         self._rs232manager = lowLevelManagers['rs232sManager'][
             positionerInfo.managerProperties['rs232device']
         ]
-        self.SPEED = positionerInfo.managerProperties.get('SPEED', self.SPEED)
-        self.PHYS_FACTOR = positionerInfo.managerProperties.get('PHYS_FACTOR', self.PHYS_FACTOR)
+        self.SPEED = positionerInfo.managerProperties.get('speed', self.SPEED)
+        self.PHYS_FACTOR = positionerInfo.managerProperties.get('physFactor', self.PHYS_FACTOR)
 
     def move(self, value, axis):
         if axis == 'X':

@@ -3,9 +3,9 @@
   "device": {
     "managerName": "ESP32StageManager",
     "managerProperties": {
-      "PHYS_FACTOR": "example",
-      "SPEED": "example",
-      "rs232device": "example"
+      "physFactor": "example",
+      "rs232device": "example",
+      "speed": "example"
     }
   }
 }

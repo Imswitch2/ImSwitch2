@@ -10,14 +10,14 @@ class AVManager(DetectorManager):
     """ The no-hardware camera: serves synthetic frames from ``MockCameraTIS``.
 
     No video driver is bundled -- the Allied Vision interface this manager once
-    wrapped was removed upstream in 2022 -- so every ``cameraListIndex`` loads
+    wrapped was removed upstream in 2022 -- so every ``index`` loads
     the mock. It is what the shipped no-hardware setups and tests use, and it
     says so in its model name, so a recording made from it cannot be mistaken
     for one from a real camera.
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Allied Vision camera list (list
+    - ``index`` -- the camera's index in the Allied Vision camera list (list
       indexing starts at 0). Default: 0.
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a detector needs its sensor size when it is built, so
@@ -40,7 +40,7 @@ class AVManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        cameraId = detectorInfo.managerProperties.get('cameraListIndex', 0)
+        cameraId = detectorInfo.managerProperties.get('index', 0)
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
@@ -55,7 +55,7 @@ class AVManager(DetectorManager):
         self._running = False
         
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['avcam'].items():
+        for propertyName, propertyValue in detectorInfo.managerProperties['cameraSettings'].items():
             self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),

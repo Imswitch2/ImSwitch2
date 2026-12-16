@@ -4,8 +4,7 @@
     "managerName": "ThorCamTSIManager",
     "managerProperties": {
       "cameraPixelSizeUm": 1.5,
-      "cameraSerial": "example",
-      "defaults": {
+      "cameraSettings": {
         "exposure_us": 1,
         "frame_rate": 1,
         "gain": 1,
@@ -14,7 +13,8 @@
       },
       "dllLocation": "example",
       "flushFrameLimit": 1,
-      "frameBufferDepth": 1
+      "frameBufferDepth": 1,
+      "serial": "example"
     }
   }
 }

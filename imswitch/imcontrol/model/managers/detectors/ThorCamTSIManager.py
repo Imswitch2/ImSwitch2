@@ -15,7 +15,7 @@ class ThorCamTSIManager(DetectorManager):
     
     Manager properties:
     
-    - ``cameraSerial`` -- camera serial number (str or null). If null, opens
+    - ``serial`` -- camera serial number (str or null). If null, opens
       the first available camera. The mock camera takes this as its own serial.
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a detector needs its sensor size when it is built, so a
@@ -28,7 +28,7 @@ class ThorCamTSIManager(DetectorManager):
       magnification. Used by downstream modules such as tiling and stitching.
       Exposed at runtime as the ``'Camera pixel size'`` detector parameter.
       Default: 0.15 µm.
-    - ``defaults`` -- dict of default values:
+    - ``cameraSettings`` -- dict of default values:
         - ``exposure_us``: exposure time in microseconds (default: 50000)
         - ``gain``: camera gain (default: 0)
         - ``operation_mode``: 'Software', 'Hardware', or 'Bulb' (default: 'Software');
@@ -43,12 +43,12 @@ class ThorCamTSIManager(DetectorManager):
         
         # Extract manager properties
         props = detectorInfo.managerProperties
-        serial = props.get('cameraSerial', None)
+        serial = props.get('serial', None)
         dll_location = props.get('dllLocation', 'dlls/64_lib')
-        defaults = props.get('defaults', {})
+        defaults = props.get('cameraSettings', {})
         if not isinstance(defaults, dict):
             raise ValueError(
-                f"Detector '{name}': managerProperties.defaults must be an "
+                f"Detector '{name}': managerProperties.cameraSettings must be an "
                 f"object such as {{\"exposure_us\": 50000, \"gain\": 0}}, "
                 f"not {type(defaults).__name__} {defaults!r}."
             )

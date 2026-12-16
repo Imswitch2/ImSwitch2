@@ -13,7 +13,7 @@ class _FakeRS232Info:
         if host:
             self.managerProperties['host'] = host
         if serialport:
-            self.managerProperties['serialport'] = serialport
+            self.managerProperties['port'] = serialport
         if identity:
             self.managerProperties['identity'] = identity
 

@@ -143,7 +143,7 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
         "myRotator": {
             "managerName": "StandaRotatorManager",
             "managerProperties": {
-                "motorListIndex": 0,
+                "index": 0,
                 "ximcLibLocation": "C:/Program Files/XIMC/ximc",
                 "stepsPerTurn": 200,
                 "microstepsPerStep": 256
@@ -160,7 +160,7 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
    * - Field
      - Type
      - Meaning
-   * - ``motorListIndex``
+   * - ``index``
      - int
      - Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.
    * - ``ximcLibLocation``
@@ -205,8 +205,8 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
         "K10CR1": {
             "managerName": "KinesisRotatorManager",
             "managerProperties": {
-                "snr": "55000194",
-                "unitsPerDegree": 136533.33,
+                "serial": "55000194",
+                "countsPerDeg": 136533.33,
                 "homeOnInit": false
             }
         }
@@ -222,11 +222,11 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
      - Type
      - Default
      - Meaning
-   * - ``snr``
+   * - ``serial``
      - str
      - **required**
      - Kinesis serial number printed on the device (e.g. ``"55000194"``).
-   * - ``unitsPerDegree``
+   * - ``countsPerDeg``
      - float
      - ``136533.33``
      - Encoder counts per degree.  Override only if your firmware revision drifts from the stock K10CR1 value.

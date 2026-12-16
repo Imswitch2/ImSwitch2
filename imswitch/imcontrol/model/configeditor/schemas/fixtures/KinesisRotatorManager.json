@@ -3,9 +3,9 @@
   "device": {
     "managerName": "KinesisRotatorManager",
     "managerProperties": {
+      "countsPerDeg": 1.5,
       "homeOnInit": true,
-      "snr": "example",
-      "unitsPerDegree": 1.5
+      "serial": "example"
     }
   }
 }

@@ -37,8 +37,8 @@ def _make_manager(**kwargs):
         **kwargs: override managerProperties (e.g. defaults={'operation_mode': 'Hardware'})
     """
     props = {
-        'cameraSerial': 'MOCK_TSI',
-        'defaults': kwargs.get('defaults', {}),
+        'serial': 'MOCK_TSI',
+        'cameraSettings': kwargs.get('defaults', {}),
     }
     info = DetectorInfo(
         analogChannel=None,
@@ -244,7 +244,7 @@ def test_the_ring_depth_is_a_manager_property():
 
     info = DetectorInfo(
         analogChannel=None, digitalLine=None, managerName='ThorCamTSIManager',
-        managerProperties={'cameraSerial': 'MOCK_TSI', 'frameBufferDepth': 8},
+        managerProperties={'serial': 'MOCK_TSI', 'frameBufferDepth': 8},
         forAcquisition=True, forFocusLock=False,
     )
     mgr = ThorCamTSIManager(info, 'ThorCam')
@@ -370,7 +370,7 @@ def test_simulate_always_takes_the_mock_without_opening_the_sdk(monkeypatch):
 
     monkeypatch.setattr(ThorTSICamera, '__init__', _fail)
     info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='ThorCamTSIManager',
-                        managerProperties={'cameraSerial': 'REAL123'}, forAcquisition=True,
+                        managerProperties={'serial': 'REAL123'}, forAcquisition=True,
                         forFocusLock=False, simulate='always')
     manager = ThorCamTSIManager(info, 'ThorCam')
     assert isinstance(manager._camera, MockThorTSICamera)

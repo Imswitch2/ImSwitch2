@@ -7,7 +7,7 @@
         "code:optional(in)"
       ]
     },
-    "channel_index": {
+    "channel": {
       "description": "ESP32 laser channel index.  The default ``0`` only applies to the",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [

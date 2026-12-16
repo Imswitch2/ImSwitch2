@@ -201,11 +201,11 @@ class _AnsweringRS232:
         return None
 
 
-def _piezo2(range_um=300):
+def _piezo2(rangeUm=300):
     rs232 = _AnsweringRS232()
     properties = {'rs232device': 'piezo'}
-    if range_um is not None:
-        properties['range_um'] = range_um
+    if rangeUm is not None:
+        properties['rangeUm'] = rangeUm
     manager = PiezoconceptZManager2(
         _positioner_info(properties), 'Z-piezo', rs232sManager={'piezo': rs232})
     return manager, rs232
@@ -214,21 +214,21 @@ def _piezo2(range_um=300):
 def test_the_stage_goes_to_the_middle_of_its_range_once_at_start_up():
     # Wanted, not an accident: centred, the piezo has travel both ways. This
     # pins it so that it is not removed as a "nothing moves at start-up" fix.
-    manager, rs232 = _piezo2(range_um=300)
+    manager, rs232 = _piezo2(rangeUm=300)
 
     assert rs232.commands == ['MOVEZ 150.0u']
     assert manager._position['Z'] == 150
 
 
 def test_without_a_range_the_stage_is_not_moved_at_start_up():
-    manager, rs232 = _piezo2(range_um=None)
+    manager, rs232 = _piezo2(rangeUm=None)
 
     assert rs232.commands == []
 
 
 @pytest.mark.parametrize('target', [-0.5, 300.5, float('nan')])
 def test_an_absolute_target_outside_the_travel_is_refused_and_nothing_is_sent(target):
-    manager, rs232 = _piezo2(range_um=300)
+    manager, rs232 = _piezo2(rangeUm=300)
     rs232.commands.clear()
 
     manager.setPosition(target, 'Z')
@@ -238,7 +238,7 @@ def test_an_absolute_target_outside_the_travel_is_refused_and_nothing_is_sent(ta
 
 
 def test_a_relative_move_that_would_leave_the_travel_is_refused():
-    manager, rs232 = _piezo2(range_um=300)
+    manager, rs232 = _piezo2(rangeUm=300)
     rs232.commands.clear()
 
     manager.move(200, 'Z')                              # 150 + 200 > 300

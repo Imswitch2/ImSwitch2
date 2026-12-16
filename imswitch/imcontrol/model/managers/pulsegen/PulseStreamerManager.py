@@ -42,7 +42,8 @@ class PulseStreamerManager(PulseGeneratorManager):
     Setup file ``pulseStreamer`` block, or a ``pulseGenerators`` entry's
     ``managerProperties``:
 
-    - ``ipAddress`` — IP address of the streamer on the network.
+    - ``host`` — IP address of the streamer on the network (the legacy
+      ``pulseStreamer`` block calls it ``ipAddress``).
     """
 
     def __init__(self, setupInfo, name=None, **lowLevelManagers):
@@ -56,7 +57,7 @@ class PulseStreamerManager(PulseGeneratorManager):
 
         self.__logger = initLogger(self, instanceName=name)
         props = getattr(setupInfo, 'managerProperties', None)
-        self.__ipAddress = (props.get('ipAddress') if props is not None
+        self.__ipAddress = (props.get('host') if props is not None
                             else setupInfo.pulseStreamer.ipAddress)
 
         self.__digitalChannels: List[int] = []

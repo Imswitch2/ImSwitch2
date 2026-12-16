@@ -160,30 +160,20 @@ class TestValidation:
     @pytest.mark.parametrize("manager_name", ["HamamatsuManager", "hamamatsu.orca"])
     def test_a_registered_manager_and_its_alias_are_validated(self, registry, manager_name):
         """The narrowing comes from the reviewed override, not from the rules."""
-        bad = _setup("detectors", "cam", manager_name, {"cameraListIndex": {"a": 1}, "hamamatsu": {}})
-        assert any("cameraListIndex" in d.message for d in _codes(validate_setup_data(bad, registry), "manager.schema"))
-        ok = _setup("detectors", "cam", manager_name, {"cameraListIndex": "x", "hamamatsu": {}})
+        bad = _setup("detectors", "cam", manager_name, {"index": {"a": 1}, "cameraSettings": {}})
+        assert any("index" in d.message for d in _codes(validate_setup_data(bad, registry), "manager.schema"))
+        ok = _setup("detectors", "cam", manager_name, {"index": "x", "cameraSettings": {}})
         assert _codes(validate_setup_data(ok, registry), "manager.schema") == []
 
-    def test_an_alias_spelling_is_validated_too(self, registry):
-        """The snake_case spelling carries the same constraint as the camelCase one.
-
-        float() proves integer-or-number-or-string, so "lots" is the manager's
-        to reject at runtime; an object is what the schema itself rejects."""
-        bad = _setup("detectors", "apd", "APDManager", {"mock_photon_count_mean": {"a": 1}})
-        assert any("mock_photon_count_mean" in d.message for d in _codes(validate_setup_data(bad, registry), "manager.schema"))
-        ok = _setup("detectors", "apd", "APDManager", {"mock_photon_count_mean": "800"})
-        # APDManager has required keys this minimal device omits; only the
-        # alias spelling's own verdict is under test here.
-        assert not any("mock_photon_count_mean" in d.message
-                       for d in _codes(validate_setup_data(ok, registry), "manager.schema"))
-
     def test_both_spellings_present_is_a_conflict(self, registry):
-        both = _setup("detectors", "apd", "APDManager", {"mockPhotonCountMean": 400.0, "mock_photon_count_mean": 800.0})
+        """Setup format 2 removed the APD/PMT snake_case aliases; the time tagger's
+        ``click_role`` (older spelling of ``photon_input``) is the alias left."""
+        both = _setup("detectors", "flim", "SwabianTimeTaggerManager",
+                      {"photon_input": "photons", "click_role": "photons"})
         [conflict] = _codes(validate_setup_data(both, registry), "manager.alias-conflict")
-        assert "reads 'mockPhotonCountMean'" in conflict.message
-        assert conflict.path[-1] == "mockPhotonCountMean"
-        one = _setup("detectors", "apd", "APDManager", {"mock_photon_count_mean": 800.0})
+        assert "reads 'photon_input'" in conflict.message
+        assert conflict.path[-1] == "photon_input"
+        one = _setup("detectors", "flim", "SwabianTimeTaggerManager", {"click_role": "photons"})
         assert _codes(validate_setup_data(one, registry), "manager.alias-conflict") == []
 
     def test_every_shipped_setup_validates_cleanly(self, registry):

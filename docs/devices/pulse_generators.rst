@@ -43,7 +43,7 @@ setup can have several generators and a generator joins by its plugin.
         },
         "streamer": {
             "managerName": "PulseStreamerManager",
-            "managerProperties": {"ipAddress": "192.168.1.100"}
+            "managerProperties": {"host": "192.168.1.100"}
         }
     },
     "scanEngines": {
@@ -84,7 +84,7 @@ does not take is refused by name.
    * - ``port``
      - str or null
      - Serial port, e.g. ``COM7`` or ``/dev/ttyACM0``.
-   * - ``baud``
+   * - ``baudrate``
      - int
      - Baud rate.
    * - ``pinMap``
@@ -119,6 +119,6 @@ all: the ``pulseStreamer`` section has no effect.
    * - Field
      - Type
      - Meaning
-   * - ``ipAddress``
+   * - ``host``
      - str or null
      - IP address of the Pulse Streamer on the network.

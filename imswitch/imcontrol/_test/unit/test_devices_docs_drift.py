@@ -105,4 +105,4 @@ def test_managers_without_a_card_are_exactly_the_known_ones(cards):
 
 
 def test_piezoconcept_variants_have_separate_cards(cards):
-    assert "range_um" in cards["PiezoconceptZManager2"] and "range_um" not in cards["PiezoconceptZManager"]
+    assert "rangeUm" in cards["PiezoconceptZManager2"] and "rangeUm" not in cards["PiezoconceptZManager"]

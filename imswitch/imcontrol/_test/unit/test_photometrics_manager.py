@@ -18,8 +18,8 @@ from imswitch.imcontrol.model.managers.detectors.PhotometricsManager import (
 def _make_manager():
     info = DetectorInfo(
         analogChannel=None, digitalLine=None, managerName='PhotometricsManager',
-        managerProperties={'cameraListIndex': 'mock'},
-        forAcquisition=True, forFocusLock=False,
+        managerProperties={'index': 0},
+        forAcquisition=True, forFocusLock=False, simulate='always',
     )
     return PhotometricsManager(info, 'Prime')
 

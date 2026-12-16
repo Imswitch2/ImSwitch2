@@ -100,7 +100,8 @@ def shipped_improcess_presets(directory: Path | str | None = None) -> list[Prese
             continue
         if not isinstance(data, dict):
             continue
-        keys = {k for k in data if not str(k).startswith(_NON_CONFIG_PREFIXES)}
+        # ``setupFormat`` says how to read the file, it configures nothing.
+        keys = {k for k in data if not str(k).startswith(_NON_CONFIG_PREFIXES)} - {"setupFormat"}
         block = data.get(PRESET_SECTION)
         if keys != {PRESET_SECTION} or not isinstance(block, dict):
             continue

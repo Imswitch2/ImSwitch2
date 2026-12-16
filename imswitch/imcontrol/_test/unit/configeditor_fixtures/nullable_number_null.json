@@ -13,7 +13,7 @@
       "cam": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "ThorCamTSIManager",
-        "managerProperties": {"cameraSerial": null, "cameraPixelSizeUm": null}
+        "managerProperties": {"serial": null, "cameraPixelSizeUm": null}
       }
     }
   }

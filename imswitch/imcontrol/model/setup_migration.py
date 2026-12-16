@@ -171,57 +171,101 @@ def _mockIndex(key='cameraListIndex'):
     return prefix(key, 'mock', keep='none', caseSensitive=False)
 
 
+_CAMERA = {'cameraListIndex': 'index'}
+
+# Kept on purpose: ``conversionFactor`` (the same name on every analog positioner and
+# read by ~30 scan/stage modules) and the Swabian time tagger's snake_case block (one
+# consistent sub-format shared with the lifetime pipeline and tutorial scripts).
 DEVICE_RULES: Dict[str, DeviceRule] = {
     # detectors
-    'APDManager': DeviceRule(simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),)),
+    'APDManager': DeviceRule(
+        simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),),
+        renames={'mock_photon_count_max': 'mockPhotonCountMax',
+                 'mock_photon_count_mean': 'mockPhotonCountMean',
+                 'mock_random_seed': 'mockRandomSeed'}),
     'AVManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex()),
+                            renames={**_CAMERA, 'avcam': 'cameraSettings'},
                             defaultSimulate=SIMULATE_ON_FAILURE),
-    # keep="all": the value "mock" (exactly) is the full-size mock sensor, "mock-512" the
-    # one sized by the camera properties; the manager reads it when simulating.
     'HamamatsuManager': DeviceRule(
         simulation=(prefix('cameraListIndex', 'mock', keep='all', caseSensitive=False),),
+        renames={**_CAMERA, 'cameraSerialNumber': 'serial', 'hamamatsu': 'cameraSettings'},
         defaultSimulate=SIMULATE_ON_FAILURE),
-    'PMTManager': DeviceRule(simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),)),
+    'PMTManager': DeviceRule(
+        simulation=(flag('simulation_mode', true=SIMULATE_ALWAYS),),
+        renames={'mock_random_seed': 'mockRandomSeed', 'mock_voltage_max': 'mockVoltageMax',
+                 'mock_voltage_mean': 'mockVoltageMean', 'mock_voltage_min': 'mockVoltageMin',
+                 'mock_voltage_noise_std': 'mockVoltageNoiseStd', 'offset_v': 'offsetV'}),
     'PhotometricsManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex()),
+                                      renames={**_CAMERA, 'Photometrics': 'cameraSettings'},
                                       defaultSimulate=SIMULATE_ON_FAILURE),
     'PiCamManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex('cameraHost')),
+                               renames={'cameraHost': 'host', 'picam': 'cameraSettings'},
                                defaultSimulate=SIMULATE_ON_FAILURE),
-    'TISManager': DeviceRule(simulation=(_mockIndex(),), defaultSimulate=SIMULATE_ON_FAILURE),
-    # keep="all": the "MOCK_..." serial is also the mock camera's own serial.
+    'TISManager': DeviceRule(simulation=(_mockIndex(),),
+                             renames={**_CAMERA, 'tis': 'cameraSettings'},
+                             defaultSimulate=SIMULATE_ON_FAILURE),
     'ThorCamTSIManager': DeviceRule(
         simulation=(_MOCK_ON_FAILURE, _mockPrefix('cameraSerial', keep='all')),
+        renames={'cameraSerial': 'serial', 'defaults': 'cameraSettings'},
         defaultSimulate=SIMULATE_ON_FAILURE),
     # lasers
     'AAAOTFLaserManager': _onFailureOnly(),
-    'Cobolt0601LaserManager': _onFailureOnly(),
-    'CoboltLaserManager': _onFailureOnly(),
+    'Cobolt0601LaserManager': _onFailureOnly(renames={'digitalPorts': 'ports'}),
+    'CoboltLaserManager': _onFailureOnly(renames={'digitalPorts': 'ports'}),
     'Cobolt0601NewLaserManager': DeviceRule(
-        simulation=(_MOCK_ON_FAILURE, flag('simulation', true=SIMULATE_ALWAYS))),
-    'CoolLEDLaserManager': _onFailureOnly(),
-    'ESP32LEDLaserManager': _onFailureOnly(),
-    'LantzLaserManager': _onFailureOnly(),
+        simulation=(_MOCK_ON_FAILURE, flag('simulation', true=SIMULATE_ALWAYS)),
+        renames={'digitalPorts': 'ports'}),
+    'CoolLEDLaserManager': _onFailureOnly(renames={'channel_index': 'channel'}),
+    'ESP32LEDLaserManager': _onFailureOnly(renames={'channel_index': 'channel'}),
+    'ESP32LEDMatrixManager': DeviceRule(renames={'n_leds': 'nLeds'}),
+    'LantzLaserManager': _onFailureOnly(renames={'digitalPorts': 'ports'}),
     'MPBLaserManager': _onFailureOnly(),
     'PulseStreamerLaserManager': _onFailureOnly(),
-    'PyMicroscopeLaserManager': _onFailureOnly(),
+    'PyMicroscopeLaserManager': _onFailureOnly(renames={'digitalPorts': 'port'}),
     # positioners
-    'KDC101PositionerManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('port'))),
-    'KinesisStageManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('snr'))),
+    'BSC203StageManager': DeviceRule(renames={'home': 'homeOnInit'}),
+    'ESP32StageManager': DeviceRule(renames={'PHYS_FACTOR': 'physFactor', 'SPEED': 'speed'}),
+    'GRBLStageManager': DeviceRule(renames={'PHYS_TO_GRBL_FAC': 'physToGrblFactor',
+                                            'PHYS_TO_GRBL_FAC_Z': 'physToGrblFactorZ'}),
+    'KDC101PositionerManager': DeviceRule(
+        simulation=(_MOCK_ON_FAILURE, _mockPrefix('port')),
+        renames={'posConvFac': 'countsPerUnit', 'velConvFac': 'velocityCountsPerUnit',
+                 'accConvFac': 'accelerationCountsPerUnit', 'unit': 'positionUnit'}),
+    'KinesisStageManager': DeviceRule(
+        simulation=(_MOCK_ON_FAILURE, _mockPrefix('snr')),
+        renames={'snr': 'serial', 'unitsPerUm': 'driverUnitsPerPositionUnit'}),
     'MHXYStageManager': _onFailureOnly(),
-    'PIStageManager': _onFailureOnly(),
+    'PIStageManager': _onFailureOnly(renames={'runtime_timeout_ms': 'runtimeTimeoutMs',
+                                              'usb_description': 'usbDescription'}),
     'PiezoconceptZManager': _onFailureOnly(),
-    'PiezoconceptZManager2': _onFailureOnly(),
+    'PiezoconceptZManager2': _onFailureOnly(renames={'range_um': 'rangeUm'}),
     'SQUIDStageManager': _onFailureOnly(),
+    'SerialDacZManager': DeviceRule(renames={
+        'clamp_voltage': 'clampVoltage', 'command_timeout': 'commandTimeoutS',
+        'dac_command': 'dacCommand', 'initial_position': 'initialPosition',
+        'max_voltage': 'maxVolt', 'min_voltage': 'minVolt', 'offset_voltage': 'offsetVolt',
+        'safe_voltage_on_close': 'safeVoltOnClose', 'volts_per_um': 'voltsPerUm',
+        'timeout': 'timeoutS'}),
+    'SmarACTPositionerManager': DeviceRule(renames={'axis_lookup_table': 'axisLookupTable',
+                                                    'holdTime': 'holdTimeMs'}),
     # rotators
     'ElliptecRotatorManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('port'))),
-    'KinesisRotatorManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('snr'))),
-    'StandaRotatorManager': _onFailureOnly(),
+    'KinesisRotatorManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockPrefix('snr')),
+                                        renames={'snr': 'serial', 'unitsPerDegree': 'countsPerDeg'}),
+    'StandaRotatorManager': _onFailureOnly(renames={'motorListIndex': 'index'}),
     # SLMs
     'HamamatsuSLMdviManager': DeviceRule(simulation=(flag('mockermode', true=SIMULATE_ALWAYS),)),
     'HamamatsuSLMusbManager': DeviceRule(
-        simulation=(_MOCK_ON_FAILURE, flag('mockermode', true=SIMULATE_ALWAYS))),
+        simulation=(_MOCK_ON_FAILURE, flag('mockermode', true=SIMULATE_ALWAYS)),
+        renames={'dll_base_directory': 'dllBaseDirectory'}),
+    # low-level serial managers (rs232devices)
+    'ESP32Manager': DeviceRule(renames={'serialport': 'port'}),
+    'GRBLManager': DeviceRule(renames={'is_home': 'homeOnInit'}),
+    'SQUIDManager': DeviceRule(renames={'serialport': 'port'}),
     # stands, pulse generators, scan engines
     'LeicaDMIStandManager': _onFailureOnly(),
-    'TeensyPulseManager': _onFailureOnly(),
+    'PulseStreamerManager': DeviceRule(renames={'ipAddress': 'host'}),
+    'TeensyPulseManager': _onFailureOnly(renames={'baud': 'baudrate'}),
     'StepProtocolScanEngine': DeviceRule(
         simulation=(prefix('port', 'simulated', keep='none', caseSensitive=False),)),
 }

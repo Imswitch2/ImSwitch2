@@ -4,7 +4,7 @@
     "managerName": "CoolLEDLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "channel_index": "example",
+      "channel": "example",
       "rs232device": "example"
     }
   }

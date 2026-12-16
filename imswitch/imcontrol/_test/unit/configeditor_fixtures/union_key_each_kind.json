@@ -5,12 +5,12 @@
       "orca": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "HamamatsuManager",
-        "managerProperties": {"cameraListIndex": 0, "hamamatsu": {"readout_speed": 3, "trigger_source": 1}}
+        "managerProperties": {"index": 0, "cameraSettings": {"readout_speed": 3, "trigger_source": 1}}
       },
       "mock": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "HamamatsuManager",
-        "managerProperties": {"cameraListIndex": "mock", "hamamatsu": {}}
+        "managerProperties": {"index": "mock", "cameraSettings": {}}
       }
     }
   }

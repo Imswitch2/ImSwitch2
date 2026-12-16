@@ -365,9 +365,9 @@ reconstructed.
 
 - No silent fallback. A real device that fails to open becomes *absent*
   (`DeviceNotConnectedError` on use, shown in Hardware status) unless the setup
-  opts into a mock (`useMockOnFailure`); either way the failure is recorded with
-  `_setConnectionError`. Mock is selected explicitly per device (per-manager
-  property, e.g. `cameraListIndex: "mock"` for `AVManager`) or `nidaq.simulation: true`.
+  opts into a mock (`"simulate": "onFailure"`); either way the failure is recorded with
+  `_setConnectionError`. Mock is selected explicitly per device with the device-level
+  `"simulate": "always"` (setup format 2, `docs/setup-format.rst`) or `nidaq.simulation: true`.
   A missing `nidaqmx` is a degraded real state, not simulation (`docs/mock-infrastructure.rst`).
 - Run without hardware: `python -m imswitch`, pick a shipped mock setup
   (`example_mock.json`, `example_no_hardware.json`, `*mock_scan*.json`).

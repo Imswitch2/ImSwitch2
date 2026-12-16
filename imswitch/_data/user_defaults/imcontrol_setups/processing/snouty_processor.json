@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "SNOUTY / OPM light-sheet",
     "// description": "Process SNOUTY, OPM and MS-RESOLFT light-sheet acquisitions: deskew or the fast projection preview, and three-color strip alignment (registration, then applying it), with the analysis panels and ROI tools open. View-only stays available. No hardware is needed.",
 

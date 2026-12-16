@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Camera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 },
@@ -26,15 +27,13 @@
         "Mock XY Stage": {
             "analogChannel": null,
             "digitalLine": null,
-            "managerName": "KinesisStageManager",
+            "managerName": "MHXYStageManager",
+            "simulate": "onFailure",
             "managerProperties": {
-                "snr": "MOCK_MLS203",
-                "homeOnInit": false
+                "rs232device": ""
             },
             "axes": ["X", "Y"],
-            "forPositioning": true,
-            "forScanning": false,
-            "resetOnClose": false
+            "forPositioning": true
         }
     },
     "rs232devices": {},

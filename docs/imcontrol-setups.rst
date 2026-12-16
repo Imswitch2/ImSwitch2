@@ -486,7 +486,7 @@ Minimal example: a single Cobolt 06-01 laser on COM11:
            "Cobolt405nm": {
                "managerName": "Cobolt0601LaserManager",
                "managerProperties": {
-                   "digitalPorts": ["COM11"]
+                   "ports": ["COM11"]
                },
                "valueRangeMin": 0,
                "valueRangeMax": 200,
@@ -498,7 +498,7 @@ Minimal example: a single Cobolt 06-01 laser on COM11:
        ]
    }
 
-``digitalPorts`` is a property specific to ``Cobolt0601LaserManager``
+``ports`` is a property specific to ``Cobolt0601LaserManager``
 — each manager defines its own keys.
 
 

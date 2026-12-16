@@ -13,7 +13,7 @@ class ESP32LEDLaserManager(LaserManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
-    - ``channel_index`` -- laser channel (A to H)
+    - ``channel`` -- laser channel (A to H)
 
     ``simulate`` (device setting): ``"off"`` (default): a missing rs232 device
     is an error naming it, and a board that is not connected leaves the laser
@@ -35,7 +35,7 @@ class ESP32LEDLaserManager(LaserManager):
         if simulate == SIMULATE_ALWAYS:
             self._isMock = True
             self._rs232manager = None
-            self.__channel_index = laserInfo.managerProperties.get('channel_index', 0)
+            self.__channel_index = laserInfo.managerProperties.get('channel', 0)
             self._setMockActive('ESP32 LED: simulation configured')
             return
 
@@ -43,7 +43,7 @@ class ESP32LEDLaserManager(LaserManager):
             self._rs232manager = lowLevelManagers['rs232sManager'][
                 laserInfo.managerProperties['rs232device']
             ]
-            self.__channel_index = laserInfo.managerProperties['channel_index']
+            self.__channel_index = laserInfo.managerProperties['channel']
         except Exception as e:
             if simulate != SIMULATE_ON_FAILURE:
                 raise RuntimeError(
@@ -60,7 +60,7 @@ class ESP32LEDLaserManager(LaserManager):
                 summary="ESP32 LED initialization failed; mock fallback active",
                 mock_active=True,
             )
-            self.__channel_index = laserInfo.managerProperties.get('channel_index', 0)
+            self.__channel_index = laserInfo.managerProperties.get('channel', 0)
 
     # Transport hooks (DeviceLifecycleService): the board was reopened and
     # reset, so its output is off. The laser must agree, or the next power

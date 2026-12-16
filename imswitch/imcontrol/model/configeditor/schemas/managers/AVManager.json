@@ -2,7 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "avcam": {
+    "cameraPixelSizeUm": {
+      "x-imswitch-kind": "number",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "example:number"
+      ]
+    },
+    "cameraSettings": {
       "description": "Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup; the mock accepts and ignores them.",
       "type": "object",
       "x-imswitch-kind": "object",
@@ -12,20 +20,12 @@
         "example:object"
       ]
     },
-    "cameraListIndex": {
+    "index": {
       "description": "Accepted for compatibility (default ``0``); no Allied Vision driver is bundled, so every value opens the mock. Format 1 files wrote ``\"mock\"`` here; that is read as ``\"simulate\": \"always\"``.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:default:integer",
         "code:optional(get)"
-      ]
-    },
-    "cameraPixelSizeUm": {
-      "x-imswitch-kind": "number",
-      "x-imswitch-nullable": true,
-      "x-imswitch-source": [
-        "code:optional(get)",
-        "example:number"
       ]
     },
     "mockRandomSeed": {
@@ -48,7 +48,7 @@
     }
   },
   "required": [
-    "avcam"
+    "cameraSettings"
   ],
   "title": "AVManager managerProperties",
   "type": "object",

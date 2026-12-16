@@ -58,7 +58,7 @@ def _record(tmp_path, beforeScan=None):
     _ensure_qcore_app()
     setup = _minimal_simulated_setup({'Camera': {
         'analogChannel': None, 'digitalLine': None, 'managerName': 'HamamatsuManager',
-        'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {
+        'managerProperties': {'index': 'mock', 'cameraSettings': {
             'trigger_source': 2, 'subarray_hsize': 32, 'subarray_vsize': 32}},
         'forAcquisition': True}})
     nidaq = NidaqManager(setup)

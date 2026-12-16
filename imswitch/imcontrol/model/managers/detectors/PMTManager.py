@@ -133,12 +133,12 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
         if isinstance(self._channel, int):
             self._channel = f"{device_name}/ai{self._channel}"
 
-        self._offset_v = float(manager_props.get("offset_v", 0.0))
+        self._offset_v = float(manager_props.get("offsetV", 0.0))
         self._mock_voltage_min = float(
-            manager_props.get("mockVoltageMin", manager_props.get("mock_voltage_min", -5.0))
+            manager_props.get("mockVoltageMin", -5.0)
         )
         self._mock_voltage_max = float(
-            manager_props.get("mockVoltageMax", manager_props.get("mock_voltage_max", 5.0))
+            manager_props.get("mockVoltageMax", 5.0)
         )
         if self._mock_voltage_min > self._mock_voltage_max:
             self._mock_voltage_min, self._mock_voltage_max = (
@@ -146,21 +146,15 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
                 self._mock_voltage_min,
             )
         self._mock_voltage_mean = float(
-            manager_props.get("mockVoltageMean", manager_props.get("mock_voltage_mean", 0.0))
+            manager_props.get("mockVoltageMean", 0.0)
         )
         self._mock_voltage_noise_std = max(
             0.0,
             float(
-                manager_props.get(
-                    "mockVoltageNoiseStd",
-                    manager_props.get("mock_voltage_noise_std", 0.5),
-                )
+                manager_props.get("mockVoltageNoiseStd", 0.5)
             ),
         )
-        self._mock_random_seed = manager_props.get(
-            "mockRandomSeed",
-            manager_props.get("mock_random_seed", None),
-        )
+        self._mock_random_seed = manager_props.get("mockRandomSeed", None)
         # A synthetic sample imaged from the scan waveforms (simulation only),
         # as for the APD: photons under the beam, each adding
         # ``signalVolts / photonsPerSample`` to the noise.

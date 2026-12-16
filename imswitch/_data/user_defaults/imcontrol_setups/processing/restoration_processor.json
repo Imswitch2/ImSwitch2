@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "Deconvolution and clean-up",
     "// description": "Restore widefield or confocal images: Richardson-Lucy deconvolution with a theoretical PSF, background subtraction, spatial filters and drift correction, then check the result with projections, line profiles and an FRC resolution estimate. No hardware is needed.",
 

@@ -10,16 +10,7 @@
         "example:number"
       ]
     },
-    "cameraSerial": {
-      "description": "Camera serial number.  If ``null`` the SDK opens the first available camera.  Any value starting with ``\"MOCK_\"`` forces the mock fallback for headless testing.",
-      "x-imswitch-kind": "string",
-      "x-imswitch-nullable": true,
-      "x-imswitch-source": [
-        "code:optional(get)",
-        "example:string"
-      ]
-    },
-    "defaults": {
+    "cameraSettings": {
       "additionalProperties": true,
       "description": "Optional sub-dict of default parameter values; see below.",
       "properties": {
@@ -100,6 +91,15 @@
       "x-imswitch-source": [
         "code:int()",
         "code:optional(get)"
+      ]
+    },
+    "serial": {
+      "description": "Camera serial number.  If ``null`` the SDK opens the first available camera.  Any value starting with ``\"MOCK_\"`` forces the mock fallback for headless testing.",
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "example:string"
       ]
     }
   },

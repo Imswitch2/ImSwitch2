@@ -2,14 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "cameraHost": {
-      "description": "Hostname / IP address of the Pi-camera bridge server.",
-      "x-imswitch-kind": "string",
-      "x-imswitch-source": [
-        "code:default:string",
-        "code:optional(get)"
-      ]
-    },
     "cameraPixelSizeUm": {
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
@@ -24,7 +16,7 @@
         "docs:integer"
       ]
     },
-    "picam": {
+    "cameraSettings": {
       "description": "Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup.",
       "type": "object",
       "x-imswitch-kind": "object",
@@ -33,11 +25,19 @@
         "code:required",
         "docs:object"
       ]
+    },
+    "host": {
+      "description": "Hostname / IP address of the Pi-camera bridge server.",
+      "x-imswitch-kind": "string",
+      "x-imswitch-source": [
+        "code:default:string",
+        "code:optional(get)"
+      ]
     }
   },
   "required": [
     "cameraPort",
-    "picam"
+    "cameraSettings"
   ],
   "title": "PiCamManager managerProperties",
   "type": "object",

@@ -62,7 +62,7 @@ class Cobolt0601LaserManager(LantzLaserManager):
 
     Manager properties:
 
-    - ``digitalPorts`` -- a string array containing the COM ports to connect
+    - ``ports`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``
 
     ``simulate`` (device setting): ``"off"`` (default) leaves a laser that

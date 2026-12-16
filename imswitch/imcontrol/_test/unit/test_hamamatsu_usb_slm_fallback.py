@@ -96,7 +96,7 @@ def test_dll_path_is_independent_of_launch_directory(monkeypatch, tmp_path, over
     base_dir = tmp_path / "vendor" if override else module_path.parents[2] / "interfaces"
     properties = {"dll": "vendor/driver.dll"}
     if override:
-        properties["dll_base_directory"] = str(base_dir)
+        properties["dllBaseDirectory"] = str(base_dir)
     dll = FakeUsbDll(serials=("SERIAL",))
     loaded = []
 

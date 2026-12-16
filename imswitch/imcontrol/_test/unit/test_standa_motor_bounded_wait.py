@@ -145,7 +145,7 @@ def test_the_manager_with_simulate_always_never_loads_the_library(monkeypatch):
         raise AssertionError('the hardware must not be touched')
     monkeypatch.setattr(StandaRotatorManager, '_getMotorObj', hardware)
     info = SimpleNamespace(simulate='always', managerProperties={
-        'motorListIndex': 0, 'ximcLibLocation': None, 'stepsPerTurn': 400,
+        'index': 0, 'ximcLibLocation': None, 'stepsPerTurn': 400,
         'microstepsPerStep': 256})
 
     manager = StandaRotatorManager(info, 'R')

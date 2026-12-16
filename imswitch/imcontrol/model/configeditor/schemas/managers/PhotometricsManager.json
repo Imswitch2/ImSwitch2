@@ -2,7 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "Photometrics": {
+    "cameraPixelSizeUm": {
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)"
+      ]
+    },
+    "cameraSettings": {
       "description": "Dictionary of detector-parameter names (e.g. ``\"Set exposure time\"``) → values applied via ``setParameter`` after the camera is opened.  If the key is absent no defaults are pushed.",
       "type": "object",
       "x-imswitch-kind": "object",
@@ -12,17 +18,11 @@
         "docs:object"
       ]
     },
-    "cameraListIndex": {
+    "index": {
       "description": "Index of the camera in the PVCAM enumeration (read but not used to address the device — the manager opens the first detected camera).",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:default:integer",
-        "code:optional(get)"
-      ]
-    },
-    "cameraPixelSizeUm": {
-      "x-imswitch-nullable": true,
-      "x-imswitch-source": [
         "code:optional(get)"
       ]
     }

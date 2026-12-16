@@ -172,11 +172,11 @@ class HamamatsuManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Hamamatsu camera list
+    - ``index`` -- the camera's index in the Hamamatsu camera list
       (list indexing starts at 0). Also used as a fallback if identity
       selection fails. With ``simulate: "always"`` the value ``"mock"``
       (exactly) gives the mock its full 2048 x 2048 sensor; any other value
-      sizes the mock sensor from the ``hamamatsu`` properties
+      sizes the mock sensor from the ``cameraSettings`` properties
       (``image_width`` / ``image_height`` or the ``subarray_*`` extent).
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a camera that cannot be opened is replaced by a mock
@@ -184,9 +184,9 @@ class HamamatsuManager(DetectorManager):
       uses the mock without touching hardware; ``"off"`` raises a
       device-named error instead of mocking.
     - ``cameraModel`` -- optional DCAM model string (empty disables matching).
-    - ``cameraSerialNumber`` -- optional DCAM camera ID/serial string (empty
+    - ``serial`` -- optional DCAM camera ID/serial string (empty
       disables matching). Both supplied criteria must match a unique camera;
-      otherwise log a warning and use cameraListIndex if supplied. At least
+      otherwise log a warning and use index if supplied. At least
       one nonempty selector is required; without a fallback index a failed
       identity match follows ``simulate`` like any failure to open. When a configured
       serial number is not found and the index camera is opened instead, the
@@ -194,7 +194,7 @@ class HamamatsuManager(DetectorManager):
       opened camera's model and serial are recorded in the metadata
       (``Detector:<name>:Camera serial``, ``Configured serial``,
       ``Serial mismatch``).
-    - ``hamamatsu`` -- dictionary of DCAM API properties to pass to the driver
+    - ``cameraSettings`` -- dictionary of DCAM API properties to pass to the driver
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
@@ -216,7 +216,7 @@ class HamamatsuManager(DetectorManager):
         self.__logger = initLogger(self, instanceName=name)
         self.__name = name
 
-        self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
+        self._cameraId = detectorInfo.managerProperties.get('index', '')
         self._simulate = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         self._cameraSelection = None
         self._inventoryHasIds = False
@@ -228,11 +228,11 @@ class HamamatsuManager(DetectorManager):
         self._cameraAccessCount = 0
         self._startupRealCamera = False
         self._cameraModelSelector = detectorInfo.managerProperties.get('cameraModel', '')
-        self._cameraSerialSelector = detectorInfo.managerProperties.get('cameraSerialNumber', '')
+        self._cameraSerialSelector = detectorInfo.managerProperties.get('serial', '')
         # Iterated with .items() so config-editor extraction sees the vendor
         # dict as an object (a plain dict(...) copy hides that).
         self._startupCameraProperties = dict(
-            detectorInfo.managerProperties['hamamatsu'].items()
+            detectorInfo.managerProperties['cameraSettings'].items()
         )
         self._mockSensorShape = self._configuredMockSensorShape(
             self._startupCameraProperties
@@ -1045,7 +1045,7 @@ class HamamatsuManager(DetectorManager):
                 if not has_index:
                     raise RuntimeError(
                         f'Hamamatsu identity selection failed: {exc}; '
-                        'no fallback cameraListIndex configured.'
+                        'no fallback index configured.'
                     ) from exc
                 method = 'Camera list index (fallback)'
                 warning = f'Identity selection failed: {exc}'
@@ -1053,7 +1053,7 @@ class HamamatsuManager(DetectorManager):
                     # A configured serial gets its own, fuller warning once the
                     # camera is open and its real identity is known.
                     self.__logger.warning(
-                        f'{warning}; falling back to configured cameraListIndex={index!r}. '
+                        f'{warning}; falling back to configured index={index!r}. '
                         'Verify the physical camera assignment before acquisition.'
                     )
             else:
@@ -1061,10 +1061,10 @@ class HamamatsuManager(DetectorManager):
                           'Model' if model else 'Serial number')
                 self.__logger.info(
                     f'Hamamatsu identity matched DCAM index {index} '
-                    f'(configured cameraListIndex={self._cameraId!r})'
+                    f'(configured index={self._cameraId!r})'
                 )
         elif not has_index:
-            raise ValueError('Configure at least one of cameraListIndex, cameraModel or cameraSerialNumber.')
+            raise ValueError('Configure at least one of index, cameraModel or serial.')
         # A union text field may save a newly typed index as a numeric string.
         # Keep the configuration untouched; only normalize the value for DCAM.
         if isinstance(index, str) and index.strip().lstrip('+-').isdigit():
@@ -1134,7 +1134,7 @@ class HamamatsuManager(DetectorManager):
             f'serial {opened or "not reported by the driver"} (as the driver reports them). '
             f'Frames from this camera are recorded under the name {self.__name!r}, '
             'although it may not be the physical camera the setup describes. '
-            'Check the camera power and cable, or correct cameraSerialNumber in the setup '
+            'Check the camera power and cable, or correct serial in the setup '
             '(scripts/diagnostics/hamamatsu_cam_order.py lists the connected cameras).'
         )
 

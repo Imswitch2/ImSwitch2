@@ -211,7 +211,7 @@ class CoolLEDLaserManager(LaserManager):
     Manager properties:
 
     - ``rs232device`` -- configured RS232 communication resource
-    - ``channel_index`` -- laser channel (A to H)
+    - ``channel`` -- laser channel (A to H)
 
     ``simulate`` (device setting): ``"off"`` (default): a controller whose
     serial port did not open is reported as not connected, its commands are
@@ -230,12 +230,12 @@ class CoolLEDLaserManager(LaserManager):
         if simulate == SIMULATE_ALWAYS:
             # The configured mock: the controller is not looked for.
             self._setMockActive('CoolLED: simulation configured')
-            self.__channel_index = laserInfo.managerProperties.get('channel_index', 'A')
+            self.__channel_index = laserInfo.managerProperties.get('channel', 'A')
             self.__digital_mod = False
         else:
             try:
                 self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
-                self.__channel_index = laserInfo.managerProperties['channel_index']
+                self.__channel_index = laserInfo.managerProperties['channel']
                 self.__digital_mod = False
             except Exception as exc:
                 if not self._useMockOnFailure:
@@ -252,7 +252,7 @@ class CoolLEDLaserManager(LaserManager):
                     summary="CoolLED initialization failed; mock fallback active",
                     mock_active=True,
                 )
-                self.__channel_index = laserInfo.managerProperties.get('channel_index', 'A')
+                self.__channel_index = laserInfo.managerProperties.get('channel', 'A')
                 self.__digital_mod = False
 
         frequencyRange = (

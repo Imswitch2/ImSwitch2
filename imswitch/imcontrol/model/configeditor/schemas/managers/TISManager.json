@@ -2,21 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "cameraListIndex": {
-      "description": "Index of the camera in the enumerated TIS camera list (0-based).  Set to an invalid value (e.g. ``\"mock\"``) to force the mock fallback.",
-      "x-imswitch-kind": "integer",
-      "x-imswitch-source": [
-        "code:default:integer",
-        "code:optional(get)"
-      ]
-    },
     "cameraPixelSizeUm": {
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
         "code:optional(get)"
       ]
     },
-    "tis": {
+    "cameraSettings": {
       "description": "Camera properties. ``image_width`` and ``image_height`` (pixels) set the full-chip size the manager reports. ``exposure``, ``gain`` and ``brightness`` are accepted but not applied at startup: the camera keeps its own settings, the detector parameters show what it reports, and edits there (exposure in ms, gain/brightness in device units) are written to the camera.",
       "type": "object",
       "x-imswitch-kind": "object",
@@ -25,10 +17,18 @@
         "code:required",
         "example:object"
       ]
+    },
+    "index": {
+      "description": "Index of the camera in the enumerated TIS camera list (0-based).  Set to an invalid value (e.g. ``\"mock\"``) to force the mock fallback.",
+      "x-imswitch-kind": "integer",
+      "x-imswitch-source": [
+        "code:default:integer",
+        "code:optional(get)"
+      ]
     }
   },
   "required": [
-    "tis"
+    "cameraSettings"
   ],
   "title": "TISManager managerProperties",
   "type": "object",

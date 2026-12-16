@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "range_um": {
+    "rangeUm": {
       "description": "Total travel range in µm.  Required for the auto-centering",
       "x-imswitch-kind": "number",
       "x-imswitch-source": [

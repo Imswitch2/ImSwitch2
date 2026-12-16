@@ -7,8 +7,7 @@
       "homeOnInit": true,
       "isRackSystem": true,
       "scale": "example",
-      "snr": "example",
-      "unitsPerUm": 1.5
+      "serial": "example"
     }
   }
 }

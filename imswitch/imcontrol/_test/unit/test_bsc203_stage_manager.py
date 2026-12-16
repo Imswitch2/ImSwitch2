@@ -93,7 +93,7 @@ def _make_manager(monkeypatch, *, home=False, properties=None):
         lambda self, port, home: FakeBSC(serial_port=port, home=home),
     )
 
-    props = {'home': home}
+    props = {'homeOnInit': home}
     if properties:
         props.update(properties)
     info = PositionerInfo(

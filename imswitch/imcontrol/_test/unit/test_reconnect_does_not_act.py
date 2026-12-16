@@ -47,7 +47,7 @@ def grbl(monkeypatch):
         from imswitch.imcontrol.model.managers.rs232.GRBLManager import GRBLManager
 
         board = GRBLManager(
-            SimpleNamespace(managerProperties={"port": "COM1", "is_home": is_home}), "board")
+            SimpleNamespace(managerProperties={"port": "COM1", "homeOnInit": is_home}), "board")
         info = PositionerInfo(managerName="GRBLStageManager", axes=["X", "Y", "Z"],
                               forPositioning=True, managerProperties={"rs232device": "board"})
         stage = GRBLStageManager(info, "stage", rs232sManager={"board": board})

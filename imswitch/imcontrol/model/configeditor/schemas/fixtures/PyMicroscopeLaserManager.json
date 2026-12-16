@@ -4,7 +4,7 @@
     "managerName": "PyMicroscopeLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "digitalPorts": "example",
+      "port": "example",
       "pyMicroscopeDriver": "example"
     }
   }

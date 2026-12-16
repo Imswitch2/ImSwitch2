@@ -13,7 +13,7 @@ class KinesisStageManager(PositionerManager):
     Implements continuous jogging for interactive positioning.
     
     Manager properties:
-        - snr (str, required): Device serial number.
+        - serial (str, required): Device serial number.
         - scale (str, default "MLS203"): Stage scale identifier.
         - isRackSystem (bool, default True): Whether the device is rack-mounted.
         - homeOnInit (bool, default False): If True, home both axes on init.
@@ -25,7 +25,7 @@ class KinesisStageManager(PositionerManager):
 
     ``simulate`` (device setting): ``"off"`` (default) leaves a stage that
     cannot be opened not connected; ``"onFailure"`` runs a reported mock
-    then; ``"always"`` runs the mock without touching the hardware (``snr``
+    then; ``"always"`` runs the mock without touching the hardware (``serial``
     is then only a label).
     """
 
@@ -38,7 +38,7 @@ class KinesisStageManager(PositionerManager):
         if positionerInfo is None:
             return
 
-        self._snr = positionerInfo.managerProperties['snr']
+        self._snr = positionerInfo.managerProperties['serial']
         self._scale = positionerInfo.managerProperties.get('scale', 'MLS203')
         self._is_rack_system = positionerInfo.managerProperties.get('isRackSystem', True)
         home_on_init = positionerInfo.managerProperties.get('homeOnInit', False)
@@ -154,18 +154,10 @@ class KinesisStageManager(PositionerManager):
 
     def _read_driver_units_per_position_unit(self, manager_properties: dict) -> float:
         """Return the configured raw-driver scaling factor."""
-        value = manager_properties.get(
-            'driverUnitsPerPositionUnit',
-            manager_properties.get('unitsPerUm', 1.0),
-        )
+        value = manager_properties.get('driverUnitsPerPositionUnit', 1.0)
         scale = float(value)
         if scale == 0:
             raise ValueError('driverUnitsPerPositionUnit must be non-zero.')
-        if 'unitsPerUm' in manager_properties:
-            self.__logger.warning(
-                'KinesisStageManager manager property "unitsPerUm" is deprecated; '
-                'use "driverUnitsPerPositionUnit" instead.'
-            )
         return scale
 
     #: The driver, read from the backend holder: a reconnect replaces it.

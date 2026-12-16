@@ -103,7 +103,7 @@ def _av(monkeypatch, *, opens, useMockOnFailure=True):
 
     monkeypatch.setattr(AVManager, "_getAVObj", getAVObj)
     info = DetectorInfo(managerName="AVManager", forAcquisition=True, managerProperties={
-        "cameraListIndex": 7, "avcam": {}, "useMockOnFailure": useMockOnFailure})
+        "index": 7, "cameraSettings": {}, "useMockOnFailure": useMockOnFailure})
     return AVManager(info, "Cam"), state
 
 
@@ -194,7 +194,7 @@ def _kinesis(name="Stage", **props):
     from imswitch.imcontrol.model.managers.positioners.KinesisStageManager import KinesisStageManager
 
     info = PositionerInfo(managerName="KinesisStageManager", axes=["X", "Y"], forPositioning=True,
-                          managerProperties={"snr": "REAL_NOT_THERE", **props})
+                          managerProperties={"serial": "REAL_NOT_THERE", **props})
     return KinesisStageManager(info, name)
 
 

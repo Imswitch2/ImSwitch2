@@ -32,14 +32,14 @@ def _entry(manager, **props):
     ('PiezoconceptZManager', {'rs232device': 'p', 'useMockOnFailure': True}, 'onFailure', {'rs232device': 'p'}),
     ('PiezoconceptZManager', {'rs232device': 'p', 'useMockOnFailure': False}, 'off', {'rs232device': 'p'}),
     ('PiezoconceptZManager', {'rs232device': 'p', 'useMockOnFailure': 'false'}, 'off', {'rs232device': 'p'}),
-    ('Cobolt0601NewLaserManager', {'digitalPorts': ['COM4'], 'simulation': True}, 'always', {'digitalPorts': ['COM4']}),
+    ('Cobolt0601NewLaserManager', {'digitalPorts': ['COM4'], 'simulation': True}, 'always', {'ports': ['COM4']}),
     ('Cobolt0601NewLaserManager', {'simulation': True, 'useMockOnFailure': False}, 'always', {}),
     ('APDManager', {'simulation_mode': True}, 'always', {}),
     ('HamamatsuSLMdviManager', {'mockermode': True}, 'always', {}),
     ('KDC101PositionerManager', {'port': 'MOCK_COM15'}, 'always', {'port': 'COM15'}),
-    ('KinesisStageManager', {'snr': 'MOCK_MLS203'}, 'always', {'snr': 'MLS203'}),
-    ('AVManager', {'cameraListIndex': 'mock', 'avcam': {}}, 'always', {'avcam': {}}),
-    ('PiCamManager', {'cameraHost': 'mock-host', 'picam': {}}, 'always', {'picam': {}}),
+    ('KinesisStageManager', {'snr': 'MOCK_MLS203'}, 'always', {'serial': 'MLS203'}),
+    ('AVManager', {'cameraListIndex': 'mock', 'avcam': {}}, 'always', {'cameraSettings': {}}),
+    ('PiCamManager', {'cameraHost': 'mock-host', 'picam': {}}, 'always', {'cameraSettings': {}}),
     ('StepProtocolScanEngine', {'port': 'simulated', 'simulatedBoard': {}}, 'always', {'simulatedBoard': {}}),
 ])
 def test_each_format_1_switch_means_one_simulate_value(manager, props, expected, left):
@@ -51,7 +51,7 @@ def test_each_format_1_switch_means_one_simulate_value(manager, props, expected,
 
 def test_a_device_without_a_switch_keeps_the_manager_default():
     upgraded, changes = sm.upgradeDeviceEntry(_entry('AVManager', cameraListIndex=0, avcam={}))
-    assert 'simulate' not in upgraded and changes == []
+    assert 'simulate' not in upgraded  # the key renames are changes; no simulate is derived
     assert sm.ruleFor('AVManager').defaultSimulate == 'onFailure'
     assert sm.ruleFor('PiezoconceptZManager').defaultSimulate == 'off'
 
@@ -174,7 +174,9 @@ def _managerModule(name):
     return None
 
 
-@pytest.mark.parametrize('name', sorted(n for n in sm.DEVICE_RULES if (SCHEMAS / f'{n}.json').exists()))
+@pytest.mark.parametrize('name', sorted(
+    n for n, rule in sm.DEVICE_RULES.items()
+    if rule.simulation and (SCHEMAS / f'{n}.json').exists()))
 def test_every_manager_with_a_rule_reads_simulate(name):
     module = _managerModule(name)
     if module is None:
@@ -189,3 +191,10 @@ def test_every_manager_with_a_rule_reads_simulate(name):
 def test_every_rule_names_a_known_manager():
     known = {p.stem for p in SCHEMAS.glob('*.json')} | {'LeicaDMIStandManager'}
     assert set(sm.DEVICE_RULES) - known == set()
+
+
+def test_the_format_page_lists_every_rename():
+    page = (Path(__file__).resolve().parents[4] / 'docs' / 'setup-format.rst').read_text(encoding='utf-8')
+    for name, rule in sm.DEVICE_RULES.items():
+        for old, new in rule.renames.items():
+            assert f'``{old}`` → ``{new}``' in page, (name, old, new)

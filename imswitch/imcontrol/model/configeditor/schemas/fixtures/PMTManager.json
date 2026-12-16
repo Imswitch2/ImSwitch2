@@ -18,7 +18,7 @@
       "mockVoltageMean": 1.5,
       "mockVoltageMin": 1.5,
       "mockVoltageNoiseStd": 1.5,
-      "offset_v": 1.5
+      "offsetV": 1.5
     }
   }
 }

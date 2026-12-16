@@ -3,9 +3,9 @@
   "device": {
     "managerName": "AVManager",
     "managerProperties": {
-      "avcam": {},
-      "cameraListIndex": 1,
       "cameraPixelSizeUm": 1.5,
+      "cameraSettings": {},
+      "index": 1,
       "mockRandomSeed": 1,
       "mockSample": {}
     }

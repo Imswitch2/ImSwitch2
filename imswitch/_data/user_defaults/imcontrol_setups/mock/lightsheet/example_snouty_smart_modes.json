@@ -1,14 +1,15 @@
 {
+    "setupFormat": 2,
     "// description": "CI fixture for the migrated Snouty smart-microscopy setup (Phase 4): a mock flip-mirror beam path, a fast detector, the KDC rotation stage as a normal positioner, and the Positioner/SetupModes/FlipMirror widgets. It deliberately omits SetupStatus and contains no real hardware, so it boots in CI. Role-to-setup-mode mappings are declared under smartMicroscopyModes.",
     "detectors": {
         "WidefieldCamera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 }
@@ -20,10 +21,10 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 }
@@ -58,11 +59,12 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "KDC101PositionerManager",
+            "simulate": "always",
             "managerProperties": {
-                "port": "MOCK_COM15",
-                "posConvFac": 1919.64,
-                "velConvFac": 42941.66,
-                "accConvFac": 14.66,
+                "port": "COM15",
+                "countsPerUnit": 1919.64,
+                "velocityCountsPerUnit": 42941.66,
+                "accelerationCountsPerUnit": 14.66,
                 "positionUnit": "deg",
                 "homeOnInit": false
             },

@@ -12,14 +12,14 @@ class PiCamManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraHost`` -- the host name or address of the camera
+    - ``host`` -- the host name or address of the camera
     - ``cameraPort`` -- the port of the camera
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a detector needs its sensor size when it is built, so a
       camera that cannot be reached is replaced by the mock until a reconnect
       finds it. ``"always"`` uses the mock without trying; ``"off"`` raises a
       device-named error instead.
-    - ``picamera`` -- dictionary of Allied Vision camera properties
+    - ``cameraSettings`` -- dictionary of camera properties
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
@@ -29,7 +29,7 @@ class PiCamManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        host = detectorInfo.managerProperties.get('cameraHost', '')
+        host = detectorInfo.managerProperties.get('host', '')
         port = detectorInfo.managerProperties['cameraPort']
         self._installBackend(
             lambda: self._getPiCamObj(host, port),
@@ -45,7 +45,7 @@ class PiCamManager(DetectorManager):
         self._running = False
         self._adjustingParameters = False
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['picam'].items():
+        for propertyName, propertyValue in detectorInfo.managerProperties['cameraSettings'].items():
             self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),

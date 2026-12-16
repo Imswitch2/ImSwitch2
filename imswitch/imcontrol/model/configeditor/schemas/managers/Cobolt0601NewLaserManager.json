@@ -7,14 +7,6 @@
         "code:optional(in)"
       ]
     },
-    "digitalPorts": {
-      "description": "COM ports to connect to.  Only the first port is used (the",
-      "x-imswitch-kind": "array",
-      "x-imswitch-source": [
-        "code:required",
-        "example:array"
-      ]
-    },
     "emissionControl": {
       "description": "``\"master\"`` uses ``l0``/``l1`` and is the default fail-safe off path.",
       "x-imswitch-kind": "string",
@@ -35,6 +27,14 @@
         "code:default:number",
         "code:float()",
         "code:optional(get)"
+      ]
+    },
+    "ports": {
+      "description": "COM ports to connect to.  Only the first port is used (the",
+      "x-imswitch-kind": "array",
+      "x-imswitch-source": [
+        "code:required",
+        "example:array"
       ]
     },
     "protocolProfile": {
@@ -78,7 +78,7 @@
     }
   },
   "required": [
-    "digitalPorts"
+    "ports"
   ],
   "title": "Cobolt0601NewLaserManager managerProperties",
   "type": "object",

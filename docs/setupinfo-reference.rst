@@ -108,9 +108,9 @@ Each detector takes:
            "analogChannel": null,
            "digitalLine": null,
            "managerName": "AVManager",
+           "simulate": "always",
            "managerProperties": {
-               "cameraListIndex": "mock",
-               "avcam": {
+               "cameraSettings": {
                    "exposure": 100,
                    "gain": 1
                }
@@ -210,7 +210,7 @@ AOM with its own analog channel and digital line, for instance.
            "digitalLine": 3,
            "managerName": "Cobolt0601LaserManager",
            "managerProperties": {
-               "digitalPorts": ["COM11"]
+               "ports": ["COM11"]
            },
            "valueRangeMin": 0,
            "valueRangeMax": 200,
@@ -304,7 +304,7 @@ managers).  Required by the ``Rotator`` and ``RotationScan`` panels.
        "HWP": {
            "managerName": "StandaRotatorManager",
            "managerProperties": {
-               "motorListIndex": 0,
+               "index": 0,
                "ximcLibLocation": "T:\\RedSTED\\Standa\\Standa\\ximc-2.13.6\\ximc",
                "stepsPerTurn": 200,
                "microstepsPerStep": 255
@@ -1746,7 +1746,7 @@ pulseStreamer
    **No runtime effect.**  ``MasterController`` does not build a
    ``PulseStreamerManager`` from this section; a Pulse Streamer is a
    `pulseGenerators`_ entry (``"managerName": "PulseStreamerManager"``,
-   ``"managerProperties": {"ipAddress": ...}``).  This field remains so that
+   ``"managerProperties": {"host": ...}``).  This field remains so that
    old configs still load.
 
 Optional :class:`PulseStreamerInfo` object.

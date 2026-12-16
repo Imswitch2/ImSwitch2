@@ -119,7 +119,7 @@ def test_the_stripped_drift_stays_gone():
     swabian = json.loads((TEMPLATES / "detectors" / "SwabianTimeTaggerManager.json").read_text(encoding="utf-8"))
     assert "accumulate_mode" not in {f["key"] for f in swabian["props"]}, "a runtime parameter, not a property"
     hamamatsu = json.loads((TEMPLATES / "detectors" / "HamamatsuManager.json").read_text(encoding="utf-8"))
-    [index] = [f for f in hamamatsu["props"] if f["key"] == "cameraListIndex"]
+    [index] = [f for f in hamamatsu["props"] if f["key"] == "index"]
     assert "type" not in index, "the schema's union decides: a text box that holds 0 and \"mock\""
     aotf = json.loads((TEMPLATES / "lasers" / "AAAOTFLaserManager.json").read_text(encoding="utf-8"))
     [device] = [f for f in aotf["props"] if f["key"] == "rs232device"]
