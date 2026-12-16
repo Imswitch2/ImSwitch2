@@ -3851,7 +3851,7 @@ class WriterThread(threading.Thread):
                  recordingManager, *, recordingGeneration=None,
                  recordingMode=_ome.MODE_TIMELAPSE, scanDims=None,
                  scanDrivenDetectors=None, publicPaths=None,
-                 publishHdf5OnFinalize=False):
+                 publishHdf5OnFinalize=False, plannedFrames=None):
         # Normal shutdown still joins with a deadline and reports a failure.
         # The daemon fail-safe prevents an uninterruptible storage-backend call
         # from keeping the whole application process alive forever.
@@ -3874,6 +3874,9 @@ class WriterThread(threading.Thread):
         self._recordingMode = recordingMode
         self._scanDims = scanDims
         self._scanDrivenDetectors = dict(scanDrivenDetectors or {})
+        # Frames planned per detector, where the mode plans a count: the
+        # file's axes were named from it, so the locator names them from it.
+        self._plannedFrames = dict(plannedFrames or {})
         
         # Bounded queue for backpressure (put() blocks when full)
         # Unbounded as a container; the real bound is WRITER_QUEUE_MAX_BYTES,
@@ -4046,19 +4049,37 @@ class WriterThread(threading.Thread):
             raise self._write_exception
 
     @staticmethod
-    def _logical_axes(mode, n_frames, scan_dims, logical_rank, scan_driven):
-        """Name the dimensions the acquisition produced, not writer wrappers."""
+    def _logical_axes(mode, n_frames, scan_dims, logical_rank, scan_driven,
+                      planned_frames=None):
+        """Name the dimensions the acquisition produced, not writer wrappers.
+
+        ``planned_frames`` is the frame count the recording planned for this
+        detector, where it planned one. The file's own axes were named from
+        it before a frame arrived (``startRecording`` builds the storer's
+        ``OmeImageMeta`` with ``max(2, planned)``), so the frame axis is
+        named from the same number here: a camera scan stopped after 4 of
+        2000 frames is the ``T`` stream the file says, not a ``Z`` stack of
+        4 planes. Without a plan the frames written decide, as before.
+        """
         if logical_rank < 2:
             raise ValueError(
                 f'A recorded image needs at least Y/X, got rank {logical_rank}'
             )
+        target_leading = logical_rank - 2
+        naming_frames = (n_frames if planned_frames is None
+                         else max(2, int(planned_frames)))
         base = ''.join(
             axis.upper()
             for axis in _ome.axes_for_recording(
-                mode, n_frames, scan_dims, scan_driven=scan_driven)
+                mode, naming_frames, scan_dims, scan_driven=scan_driven)
         )
-        target_leading = logical_rank - 2
         leading = list(base[:-2])
+        if (planned_frames is not None and n_frames <= 1 and leading
+                and (not scan_driven or leading == ['T'])):
+            # The plan names a frame axis that a payload of one frame does
+            # not have (its wrapper is named by the caller). A scan-driven
+            # detector's Z is inside its frame and stays.
+            leading = leading[1:]
         # A scan-driven detector returns one assembled raw frame. Extra axes in
         # that frame are channels first, then Z. For an actual sequence of
         # assembled frames, the writer's outer dimension is logical time.
@@ -4164,6 +4185,8 @@ class WriterThread(threading.Thread):
                 self._scanDims,
                 len(logical_shape),
                 self._scanDrivenDetectors.get(detectorName, False),
+                planned_frames=(getattr(self, '_plannedFrames', None)
+                                or {}).get(detectorName),
             )
             # The layout, where it names every axis, rather than the guess:
             # the manifest of a tiling run takes these for each payload, and
@@ -5218,6 +5241,7 @@ class RecordingWorker(Worker):
                 detectorName: self._isScanDrivenDetector(detectorName)
                 for detectorName in self.detectorNames
             },
+            plannedFrames=expected_frames,
         )
         self._writerThread = writerThread
         writerThread.start()

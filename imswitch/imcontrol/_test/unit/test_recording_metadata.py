@@ -112,6 +112,86 @@ def test_a_scan_driven_volume_and_a_stack_of_one_frame_per_plane_stay_z():
     assert WriterThread._logical_axes(MODE_SCAN, 5, (1, 1, 5), 3, False) == 'ZYX'
 
 
+# --- the file and its payload locator name the axes from the same plan -----------
+
+def _file_and_locator_axes(planned, written, scan_dims, frame_shape, scan_driven=False):
+    """The axes a streamed file is given at the start (as ``startRecording``
+    builds them, from the planned count) and those of its final locator."""
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    meta = build_ome_image_meta(
+        'Det', MODE_SCAN, max(2, planned), scan_dims=scan_dims,
+        pixel_size_yx_um=(0.1, 0.1), scan_driven=scan_driven)
+    stored_shape = (written, *frame_shape)
+    writer = WriterThread.__new__(WriterThread)
+    writer._attrs = {'Det': {}}
+    writer._currentFrames = {'Det': written}
+    writer._recordingMode = MODE_SCAN
+    writer._scanDims = scan_dims
+    writer._scanDrivenDetectors = {'Det': scan_driven}
+    writer._plannedFrames = {'Det': planned}
+    writer._filePaths = writer._publicPaths = {'Det': 'rec_Det.h5'}
+    info = SimpleNamespace(stored_shape=stored_shape, frame_axis_stored=True,
+                           group='Det')
+    locator = writer._final_payload_locators({'Det': info})['Det']
+    return meta.padded_to(len(stored_shape)).axes_string, locator
+
+
+def test_a_camera_scan_stopped_early_is_described_the_same_in_the_file_and_in_its_locator():
+    # 20 x 20 x 5 positions planned, stopped after 4 frames: 4 <= 5 planes,
+    # which the frames written alone would read as a Z stack.
+    file_axes, locator = _file_and_locator_axes(2000, 4, (20, 20, 5), (8, 8))
+
+    assert file_axes == 'TYX'
+    assert (locator.axes, locator.stored_axes) == ('TYX', 'TYX')
+
+
+def test_a_camera_z_stack_stopped_early_stays_a_z_stack_in_both():
+    file_axes, locator = _file_and_locator_axes(5, 3, (1, 1, 5), (8, 8))
+
+    assert file_axes == 'ZYX'
+    assert (locator.axes, locator.stored_axes) == ('ZYX', 'ZYX')
+
+
+def test_the_plan_not_the_frames_that_arrived_names_the_frame_axis():
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    # A camera z-stack of 5 planes that got one trigger too many: still Z.
+    assert WriterThread._logical_axes(
+        MODE_SCAN, 6, (1, 1, 5), 3, False, planned_frames=5) == 'ZYX'
+    # Without a plan the frames written decide, as before.
+    assert WriterThread._logical_axes(MODE_SCAN, 6, (1, 1, 5), 3, False) == 'TYX'
+    assert WriterThread._logical_axes(MODE_SCAN, 4, (20, 20, 5), 3, False) == 'ZYX'
+
+
+def test_a_scan_driven_volume_is_described_the_same_whatever_was_planned():
+    file_axes, locator = _file_and_locator_axes(
+        1, 1, (20, 20, 5), (5, 20, 20), scan_driven=True)
+
+    assert file_axes == 'TZYX'
+    assert (locator.axes, locator.stored_axes) == ('ZYX', 'TZYX')
+
+
+def test_one_frame_of_a_planned_stream_is_a_plane_inside_the_writers_wrapper():
+    # The wrapper is always named T (readers index it by that letter), so
+    # for a one-frame Z stack the file says ZYX and the locator TYX: the one
+    # case the two still differ in, and one that used to raise.
+    file_axes, locator = _file_and_locator_axes(2000, 1, (20, 20, 5), (8, 8))
+    assert file_axes == 'TYX'
+    assert (locator.axes, locator.stored_axes) == ('YX', 'TYX')
+
+    file_axes, locator = _file_and_locator_axes(5, 1, (1, 1, 5), (8, 8))
+    assert file_axes == 'ZYX'
+    assert (locator.axes, locator.stored_axes) == ('YX', 'TYX')
+
+    # A scan-driven frame of line-step planes: its extra axis is C, as before.
+    file_axes, locator = _file_and_locator_axes(
+        1, 1, (20, 20, 1), (2, 20, 20), scan_driven=True)
+    assert file_axes == 'TCYX'
+    assert (locator.axes, locator.stored_axes) == ('CYX', 'TCYX')
+
+
 # --- the time increment is written only when it is known ------------------------
 
 def test_a_single_scan_does_not_claim_a_time_increment():
