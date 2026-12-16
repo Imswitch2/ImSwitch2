@@ -85,6 +85,20 @@ def test_the_field_follows_the_stage():
     assert _shift(here, moved) == [-8, 15]
 
 
+@pytest.mark.parametrize('block', [{'preset': 'cells'}, {'image': 'tubulin'}])
+def test_a_focus_drive_far_from_focus_gives_a_dim_blur_not_an_error(block):
+    """The Autofocus panel's default sweep takes Z 50 µm from focus. The blur
+    is then wider than the specimen, whose coarse grid shrank to one row and
+    made every frame raise IndexError."""
+    camera = _camera(dict(block))
+    focused = camera.expected((64, 64), FrameState(stage_um=(0.0, 0.0, 0.0)))
+    for z in (5.0, 50.0, -50.0, 500.0):
+        far = camera.expected((64, 64), FrameState(stage_um=(0.0, 0.0, z)))
+        assert far.shape == (64, 64) and np.isfinite(far).all()
+        assert far.max() < focused.max()
+        assert np.ptp(far) < np.ptp(focused)
+
+
 def test_the_lasers_light_the_stains_they_excite():
     camera = _camera({'preset': 'cells', 'fluorophore': 'AF488',
                       'excitation': {'488': {'wavelengthNm': 488}, '640': {'wavelengthNm': 640}}})
