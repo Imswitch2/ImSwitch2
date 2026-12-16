@@ -15,7 +15,7 @@ from imswitch.improcess.analysis.smlm_import import (
     sniff_localization_format,
 )
 from imswitch.imcommon.model.measurement_run import MeasurementRunFile, is_measurement_run_file
-from imswitch.improcess.model import result_io
+from imswitch.improcess.model import save_protocol
 from imswitch.improcess.model import DataObj
 from imswitch.improcess.model.dataset_sources import (
     LOCALIZATIONS_SPEC,
@@ -1261,11 +1261,16 @@ class FileIOController(ImProcessWidgetController):
         """ Saves the reconstructed image or coefficients from the current
         result to a user-specified destination. """
 
-        # Coefficients are a MoNaLISA-specific TIFF; a reconstruction can go
-        # into any container the shared writer supports, and the chosen
+        # Coefficients are a MoNaLISA-specific TIFF. A result is offered the
+        # formats it can be written in -- the image containers for an image;
+        # CSV, HDF5 and Zarr for a table, a curve or points -- and the chosen
         # filter's suffix is what decides which.
+        reconObj = self._main.reconstructionController.getActiveResult()
+        if dataType == 'reconstruction' and reconObj is None:
+            self._logger.error('There is no result to save')
+            return
         nameFilter = (
-            result_io.file_dialog_filter() if dataType == 'reconstruction'
+            save_protocol.dialog_filter(reconObj) if dataType == 'reconstruction'
             else '*.tiff'
         )
         filePath = guitools.askForFilePath(self._widget,
@@ -1274,7 +1279,6 @@ class FileIOController(ImProcessWidgetController):
                                            nameFilter=nameFilter, isSaving=True)
 
         if filePath:
-            reconObj = self._main.reconstructionController.getActiveResult()
             if dataType == 'reconstruction':
                 self.saveReconstruction(reconObj, filePath)
             elif dataType == 'coefficients':
@@ -1297,19 +1301,36 @@ class FileIOController(ImProcessWidgetController):
 
         if dirPath:
             for name, reconObj in self._main.reconstructionController.getAllResults():
+                # A TIFF for an image, as before; a result that is not an
+                # image (a curve, a table, points) in the container that
+                # holds all of it.
+                suffix = '.tiff'
+                if dataType == 'reconstruction':
+                    try:
+                        fmt = save_protocol.format_for_result(reconObj, 'tiff')
+                    except save_protocol.UnsupportedSaveFormat as error:
+                        self._logger.error(f'Skipping {name}: {error}')
+                        continue
+                    if fmt != 'tiff':
+                        suffix = save_protocol.save_suffix(reconObj, fmt)
                 # Avoid overwriting
-                filePath = os.path.join(dirPath, f'{name}.{dataType}.tiff')
+                filePath = os.path.join(dirPath, f'{name}.{dataType}{suffix}')
                 filePathNew = filePath
                 numExisting = 0
                 while os.path.exists(filePathNew):
                     numExisting += 1
-                    pathWithoutExt, pathExt = os.path.splitext(filePath)
-                    filePathNew = f'{pathWithoutExt}_{numExisting}{pathExt}'
+                    pathWithoutExt = filePath[:-len(suffix)]
+                    filePathNew = f'{pathWithoutExt}_{numExisting}{suffix}'
                 filePath = filePathNew
 
                 # Save
                 if dataType == 'reconstruction':
-                    self.saveReconstruction(reconObj, filePath)
+                    try:
+                        self.saveReconstruction(reconObj, filePath)
+                    except Exception as error:
+                        # One result that cannot be written must not stop
+                        # the rest of "save all".
+                        self._logger.error(f'Could not save {name}: {error}', exc_info=True)
                 elif dataType == 'coefficients':
                     if getattr(reconObj, 'getCoeffs', lambda: None)() is None:
                         self._logger.error(
@@ -1328,9 +1349,8 @@ class FileIOController(ImProcessWidgetController):
         #
         # The user picked this path in a dialog, so overwriting it is what
         # they asked for; the staged protocol still writes atomically.
-        receipt = reconObj.save(
-            Path(filePath), result_io.format_for_path(filePath), overwrite=True
-        )
+        path, fmt = save_protocol.path_for_dialog(reconObj, filePath)
+        receipt = reconObj.save(path, fmt, overwrite=True)
         if hasattr(self._commChannel, "sigResultSaved"):
             self._commChannel.sigResultSaved.emit(reconObj, receipt)
         files = getattr(receipt, "files", None)

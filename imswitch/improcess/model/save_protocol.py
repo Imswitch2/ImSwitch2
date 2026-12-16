@@ -80,6 +80,136 @@ def normalize_format(fmt: str | None, path: Path | None = None) -> str:
     raise UnsupportedSaveFormat("no format given and none recognisable from the path")
 
 
+#: What a save dialog calls each format, in the order it offers them.
+FORMAT_LABELS = (
+    ("tiff", "OME-TIFF"), ("hdf5", "HDF5"), ("zarr", "Zarr"), ("csv", "CSV"),
+    ("json", "JSON"), ("picasso", "Picasso HDF5"), ("imagej", "ImageJ TIFF"),
+)
+
+#: Formats one file dialog cannot tell from another by the name typed into
+#: it, with the suffix each is recognised by there.
+_DIALOG_SUFFIX = {"picasso": ".picasso.hdf5", "imagej": ".imagej.tif"}
+
+
+def supported_formats(result) -> tuple[str, ...]:
+    """Canonical ids of the formats ``result`` saves in, in its own order."""
+    return tuple(normalize_format(f) for f in getattr(result, "supported_formats", ()) or ())
+
+
+def is_image_result(result) -> bool:
+    """Whether ``result`` is written as an image (it can be a TIFF)."""
+    return "tiff" in supported_formats(result)
+
+
+def save_suffix(result, fmt: str) -> str:
+    """The suffix a file of ``result`` in ``fmt`` gets.
+
+    ``.ome.zarr`` promises an OME-NGFF image, so a table or a set of points
+    in Zarr is a plain ``.zarr``.
+    """
+    if fmt == "zarr" and not is_image_result(result):
+        return ".zarr"
+    return DEFAULT_SUFFIX[fmt]
+
+
+def format_for_result(result, wanted: str | None = None,
+                      among: tuple[str, ...] | None = None) -> str:
+    """The format to save ``result`` in when ``wanted`` is only a preference.
+
+    ``wanted`` when the result supports it. Otherwise the nearest thing that
+    keeps everything: HDF5 or Zarr (Zarr first when Zarr was asked for), then
+    whatever the result lists first. ``among`` restricts the choice, for a
+    caller that can only use some formats. Raises
+    :class:`UnsupportedSaveFormat` when nothing fits.
+    """
+    supported = supported_formats(result) or ("tiff", "hdf5", "zarr")
+    if among is not None:
+        supported = tuple(fmt for fmt in supported if fmt in among)
+    wanted = normalize_format(wanted) if wanted else None
+    if wanted in supported:
+        return wanted
+    containers = ("zarr", "hdf5") if wanted == "zarr" else ("hdf5", "zarr")
+    for fmt in (*containers, *supported):
+        if fmt in supported:
+            return fmt
+    raise UnsupportedSaveFormat(
+        f"{type(result).__name__} cannot be written in any of "
+        f"{', '.join(among or ()) or 'the available formats'}"
+    )
+
+
+def save_filters(result) -> tuple[tuple[str, str, str], ...]:
+    """``(label, format, suffix)`` for every format ``result`` saves in.
+
+    What a save dialog offers for this result: an image gets the image
+    containers, a table gets CSV, HDF5 and Zarr, a localization table gets
+    Picasso as well. The best default comes first: the result's first listed
+    format for an image (OME-TIFF), HDF5 for anything else that has it.
+    """
+    supported = supported_formats(result) or ("tiff", "hdf5", "zarr")
+    labels = dict(FORMAT_LABELS)
+    order = [fmt for fmt, _label in FORMAT_LABELS if fmt in supported]
+    order += [fmt for fmt in supported if fmt not in order]
+    if "tiff" not in supported and "hdf5" in order:
+        order.remove("hdf5")
+        order.insert(0, "hdf5")
+    filters = []
+    for fmt in order:
+        label = labels.get(fmt, fmt.upper())
+        if fmt == "zarr" and "tiff" in supported:
+            label = "OME-Zarr"
+        filters.append((label, fmt, _DIALOG_SUFFIX.get(fmt) or save_suffix(result, fmt)))
+    return tuple(filters)
+
+
+def dialog_filter(result) -> str:
+    """Qt name filter offering exactly the formats ``result`` saves in."""
+    return ";;".join(f"{label} (*{suffix})" for label, _fmt, suffix in save_filters(result))
+
+
+def format_for_dialog_path(result, path) -> str:
+    """The format a path picked in :func:`dialog_filter`'s dialog asks for.
+
+    The suffix decides, as everywhere. A suffix the result has no format for
+    (a name typed without one, ``.h5`` for a result with no HDF5) falls back
+    to the result's default instead of failing after the dialog has closed.
+    """
+    name = Path(path).name.lower()
+    filters = save_filters(result)
+    for _label, fmt, suffix in sorted(filters, key=lambda item: -len(item[2])):
+        if name.endswith(suffix):
+            return fmt
+    try:
+        fmt = normalize_format(None, Path(path))
+    except UnsupportedSaveFormat:
+        fmt = None
+    if fmt in {entry[1] for entry in filters}:
+        return fmt
+    return filters[0][1]
+
+
+def path_for_dialog(result, path) -> tuple[Path, str]:
+    """``(path, format)`` for a name picked in :func:`dialog_filter`'s dialog.
+
+    A name typed without a suffix the result has a format for gets the
+    default format's suffix, so the file says what it is; not every platform's
+    dialog adds the selected filter's suffix by itself.
+    """
+    path = Path(path)
+    fmt = format_for_dialog_path(result, path)
+    name = path.name.lower()
+    recognised = any(name.endswith(suffix) for _label, _fmt, suffix in save_filters(result))
+    if not recognised:
+        try:
+            recognised = normalize_format(None, path) == fmt
+        except UnsupportedSaveFormat:
+            recognised = False
+    if not recognised:
+        suffix = next(s for _label, f, s in save_filters(result) if f == fmt)
+        path = path.with_name(path.name + suffix)
+    return path, fmt
+
+
 # --------------------------------------------------------------------------
 # plan, document, receipt
 # --------------------------------------------------------------------------
@@ -348,7 +478,7 @@ def save_result(result, path, fmt: str | None = None, *, overwrite: bool = False
     """Write ``result`` to ``path`` through the staged protocol; returns the receipt."""
     path = Path(path)
     fmt = normalize_format(fmt, path)
-    supported = tuple(normalize_format(f) for f in getattr(result, "supported_formats", ()))
+    supported = supported_formats(result)
     if supported and fmt not in supported:
         raise UnsupportedSaveFormat(
             f"{type(result).__name__} cannot be written as {fmt!r}; "
@@ -567,11 +697,19 @@ __all__ = [
     "artifact_record",
     "companion_json_path",
     "description_payload",
+    "dialog_filter",
     "document_for",
+    "format_for_dialog_path",
+    "format_for_result",
+    "is_image_result",
+    "save_filters",
+    "save_suffix",
+    "supported_formats",
     "embed_hdf5",
     "embed_hdf5_path",
     "embed_zarr",
     "normalize_format",
+    "path_for_dialog",
     "save_result",
     "write_companion_json",
 ]

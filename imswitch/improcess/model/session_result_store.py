@@ -70,8 +70,15 @@ class SessionResultStore:
         """Persist one derived Session result and return its save receipt."""
         if result_role_for_result(result) == "inspection":
             raise ValueError("Inspection results are not persisted as Session results")
+        from imswitch.improcess.model.save_protocol import format_for_result, save_suffix
+
         fmt = self.save_format if self.save_format in FORMAT_SUFFIX else "tiff"
-        suffix = FORMAT_SUFFIX[fmt]
+        # The Session's format is a choice about images. A curve, a table or
+        # a set of points cannot be a TIFF; it goes into HDF5 (or Zarr, when
+        # that is the Session's format) instead of not being saved at all.
+        # Only a container the Session can find and reopen is eligible.
+        fmt = format_for_result(result, fmt, among=tuple(FORMAT_SUFFIX))
+        suffix = save_suffix(result, fmt)
         stem = self.autosave_stem(dataset, result, display_name)
         base = self.session.results_root / f"{stem}{suffix}"
         candidate = base
