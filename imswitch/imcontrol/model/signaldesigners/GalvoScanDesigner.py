@@ -218,6 +218,13 @@ class GalvoScanDesigner(ScanDesigner):
         active = self._active_axis_indices(
             scanParameters['axis_length'], scanParameters['axis_step_size'], device_count
         )
+        if not active:
+            # Every axis has one pixel: nothing to sweep or step, and make_signal
+            # has no axis to build the first line from.
+            return (
+                'Every scanned axis has a single pixel, so there is nothing to scan: '
+                'give at least one axis a length of two steps or more.'
+            )
         axis_length = [scanParameters['axis_length'][i] for i in active]
         axis_count_scan = len(axis_length)
         axis_step_size = [scanParameters['axis_step_size'][i] for i in active]
