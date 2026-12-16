@@ -116,17 +116,152 @@ def test_a_laser_fired_only_by_the_scan_takes_part_though_disabled():
     assert entry['scan_value'] == 12.0
 
 
-def test_a_disabled_laser_the_scan_fires_at_zero_scan_power_takes_part_like_an_enabled_one():
-    attrs = _attrs(**{'ScanTTL:linestep_enable':
-                      {'405': [True], '488': [True], '561': [True]}})
+# -- a gated laser that emitted nothing -----------------------------------------
+
+_ALL_GATED = {'ScanTTL:linestep_enable':
+              {'405': [True], '488': [True], '561': [True]}}
+
+
+def _gated(**lasers):
+    """Every line gated (the default Advanced scan), with ``lasers``
+    replacing the fixture's entries."""
+    overrides = dict(_ALL_GATED)
+    for attrs in lasers.values():
+        overrides.update(attrs)
+    return _attrs(**overrides)
+
+
+def test_a_gated_laser_that_is_off_at_zero_live_and_scan_power_is_left_out_and_named():
+    block = select_participants(_gated(), SCAN)
+
+    # 405: off, direct, Value 0, ScanValue 0. 561 has the same powers but is on.
+    assert sorted(_lasers(block)) == ['488', '561']
+    assert block['scan']['gated_without_power'] == ['405']
+    # Its line was driven all the same.
+    assert block['scan']['fired_devices'] == ['405', '488', '561']
+
+
+def test_a_default_scan_with_every_laser_off_at_zero_lists_no_laser():
+    attrs = _gated(a=_laser('488', False, 0.0, scanValue=0),
+                   b=_laser('561', False, np.float64(0.0), scanValue=np.int64(0)))
 
     block = select_participants(attrs, SCAN)
 
-    assert _lasers(block)['405'] == {
-        'name': '405', 'enabled': False, 'fired_by_scan': True,
-        'value': 0.0, 'scan_value': 0.0, 'scan_power_control': 'direct',
-        'units': 'mW'}
-    assert block['scan']['fired_devices'] == ['405', '488', '561']
+    assert block['lasers'] == []
+    assert block['scan']['gated_without_power'] == ['405', '488', '561']
+
+
+def test_a_gated_laser_that_is_enabled_at_zero_power_stays_listed():
+    block = select_participants(_gated(a=_laser('405', True, 0.0, scanValue=0.0)), SCAN)
+
+    assert _lasers(block)['405']['fired_by_scan'] is True
+    assert '405' not in block['scan']['gated_without_power']
+
+
+def test_a_gated_laser_with_a_scan_power_stays_listed_though_its_live_power_is_zero():
+    block = select_participants(_gated(a=_laser('405', False, 0.0, scanValue=3.0)), SCAN)
+
+    assert '405' in _lasers(block)
+
+
+def test_a_gated_laser_with_a_live_power_stays_listed_though_its_scan_power_is_zero():
+    # Coupled power mode runs the scan at the Live value.
+    block = select_participants(_gated(a=_laser('405', False, 3.0, scanValue=0.0)), SCAN)
+
+    assert '405' in _lasers(block)
+
+
+def test_a_gated_laser_under_analog_power_control_stays_listed_at_zero():
+    block = select_participants(
+        _gated(a=_laser('405', False, 0.0, scanValue=0.0, control='ao')), SCAN)
+
+    assert '405' in _lasers(block)
+    assert block['scan']['gated_without_power'] == []
+
+
+def test_a_gated_binary_laser_stays_listed():
+    # A binary laser publishes no scan power: gating it is all there is.
+    attrs = _gated(a={'Laser:405:Enabled': False, 'Laser:405:Value': 0})
+    del attrs['Laser:405:ScanValue'], attrs['Laser:405:ScanPowerControl']
+
+    assert '405' in _lasers(select_participants(attrs, SCAN))
+
+
+def test_a_gated_laser_whose_power_or_state_is_not_known_stays_listed():
+    for laser in (_laser('405', False, 'n/a', scanValue=0.0),
+                  _laser('405', False, 0.0, scanValue='n/a'),
+                  _laser('405', False, False, scanValue=0.0),
+                  _laser('405', None, 0.0, scanValue=0.0)):
+        block = select_participants(_gated(a=laser), SCAN)
+
+        assert '405' in _lasers(block), laser
+
+
+def test_a_power_device_at_zero_stays_listed_for_the_gate_it_serves():
+    ctx = RecordingContext(detector='APD', rec_mode='ScanOnce', scan_took_part=True,
+                           power_devices={'488': '405'})
+
+    block = select_participants(_gated(), ctx)
+
+    assert _lasers(block)['405']['power_for'] == ['488']
+    assert block['scan']['gated_without_power'] == []
+
+
+def test_a_laser_left_out_for_lack_of_power_loses_its_keys_only_with_the_switch_off():
+    kept = filter_recording_attrs(_gated(), SCAN)
+    thinned = filter_recording_attrs(
+        _gated(), RecordingContext(detector='APD', rec_mode='ScanOnce',
+                                   scan_took_part=True, keep_legacy=False))
+
+    assert kept['Laser:405:Value'] == 0.0
+    assert not [key for key in thinned if key.startswith('Laser:405:')]
+    assert decode_participants(thinned)['scan']['gated_without_power'] == ['405']
+
+
+# -- pulse windows the designer plays all-low -----------------------------------
+
+def _windows(starts, ends, advanced=True, enable=(True,)):
+    return _attrs(**{
+        'ScanTTL:advanced_mode': advanced,
+        'ScanTTL:linestep_enable': {'405': [False], '488': list(enable),
+                                    '561': [False]},
+        'ScanTTL:pulse_starts_s': {'405': [[]], '488': starts, '561': [[]]},
+        'ScanTTL:pulse_ends_s': {'405': [[]], '488': ends, '561': [[]]},
+    })
+
+
+def test_a_device_whose_enabled_line_steps_hold_only_empty_windows_is_not_fired():
+    attrs = _windows([[None, None]], [[None, 0.001]])
+
+    assert scan_fired_devices(attrs) == ()
+    assert '488' not in _lasers(select_participants(attrs, SCAN))
+
+
+def test_only_the_enabled_line_steps_decide_whether_a_device_is_fired():
+    silent = _windows([[None], [0.0]], [[None], [0.001]], enable=(True, False))
+    lit = _windows([[None], [0.0]], [[None], [0.001]], enable=(True, True))
+
+    assert scan_fired_devices(silent) == ()
+    assert scan_fired_devices(lit) == ('488',)
+
+
+def test_empty_windows_do_not_silence_a_device_outside_advanced_mode():
+    # Without advanced mode the designer ignores the windows: on for the line.
+    assert scan_fired_devices(_windows([[None]], [[None]], advanced=False)) == ('488',)
+    attrs = _windows([[None]], [[None]])
+    del attrs['ScanTTL:advanced_mode']
+    assert scan_fired_devices(attrs) == ('488',)
+
+
+@pytest.mark.parametrize('starts, ends', [
+    ([[]], [[]]),                   # no window: on for the whole line
+    ([[None]], [[]]),               # cut to the shorter list: no window
+    ([[None, 0.0]], [[None, 0.001]]),   # one real window
+    ([[None]], [[None], [None]]),   # not the per-step shape
+    ([None], [None]),
+])
+def test_any_other_window_shape_counts_as_fired(starts, ends):
+    assert scan_fired_devices(_windows(starts, ends)) == ('488',)
 
 
 # -- the power device of a gate ------------------------------------------------
@@ -239,6 +374,7 @@ def test_an_unknown_pulse_scheme_is_recorded_as_unknown():
     assert sorted(_lasers(block)) == ['405', '488', '561']
     assert {entry['fired_by_scan'] for entry in block['lasers']} == {None}
     assert block['scan'] == {'took_part': True, 'fired_devices': None,
+                             'gated_without_power': [],
                              'scanned_positioners': ['X', 'Y']}
 
 
@@ -513,6 +649,7 @@ def test_a_snap_of_a_scan_driven_detector_names_what_the_scan_fired(tmp_path):
     block = decode_participants(SharedAttributes.fromZarrStore(root, 'APD'))
 
     assert block['scan'] == {'took_part': True, 'fired_devices': ['488'],
+                             'gated_without_power': [],
                              'scanned_positioners': ['X', 'Y']}
     assert [entry['name'] for entry in block['lasers']] == ['488', '561']
 

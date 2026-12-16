@@ -15,6 +15,21 @@ that is absent from the block did not take part. Where the attributes cannot
 tell (a scan whose pulse scheme is not published per device), the block says
 ``null`` instead of guessing, and the laser stays listed.
 
+One exception keeps a default scan from listing every laser of the rig. A
+laser the scan gates is left out when it provably emitted nothing, that is
+when all of these hold at the start of the recording:
+
+- it is not enabled (``Enabled`` is false, not merely missing);
+- it publishes ``ScanPowerControl == 'direct'``;
+- its ``ScanValue`` is the number 0 and its ``Value`` is the number 0 (the
+  two powers a scan can apply, see below);
+- it has no ``power_device`` and is not the power device of a fired gate.
+
+Such a laser is named in ``scan.gated_without_power`` and stays in
+``scan.fired_devices`` (its line was driven). Anything else stays listed:
+``ao`` control, a laser without these keys (binary lasers), a value that is
+not a number, a non-zero value, an enabled laser.
+
 What power a scan used is stated by four fields of a laser's entry, not by
 one: ``value`` is the Live setpoint and ``scan_value`` the Scan setpoint
 (equal to ``value`` while ``scan_value_follows_live`` is true). Which of the
@@ -211,6 +226,61 @@ def _any_number(value: Any) -> bool:
 # The scan
 # ---------------------------------------------------------------------------
 
+def _line_steps_play_all_low(flat: Mapping[str, Any], name: str,
+                             enable: Any) -> bool:
+    """Whether every enabled line step of ``name`` is played all-low by
+    ``AdvancedScanTTLCycleDesigner._build_one_line``.
+
+    That method renders an enabled line step as follows: without
+    ``advanced_mode`` all-high; with it, a step with no window (after the
+    start and end lists are cut to the shorter one) all-high, and a window
+    whose start or end is ``None`` is skipped. So a step is certainly
+    all-low only in advanced mode with at least one window and every window
+    holding a ``None``. Windows of numbers can also round to nothing, but
+    that depends on the sample rate: they count as driven. Anything that
+    does not have exactly the published per-step shape gives ``False``.
+    """
+    if _truth(flat.get('ScanTTL:advanced_mode')) is not True:
+        return False
+    starts = _decode(flat.get('ScanTTL:pulse_starts_s'))
+    ends = _decode(flat.get('ScanTTL:pulse_ends_s'))
+    if not isinstance(starts, dict) or not isinstance(ends, dict):
+        return False
+    starts, ends = starts.get(name), ends.get(name)
+    if not (isinstance(enable, list) and isinstance(starts, list)
+            and isinstance(ends, list)
+            and len(enable) == len(starts) == len(ends)):
+        return False
+    for on, stepStarts, stepEnds in zip(enable, starts, ends):
+        if _truth(on) is False:
+            continue
+        if _truth(on) is not True:
+            return False
+        if not isinstance(stepStarts, list) or not isinstance(stepEnds, list):
+            return False
+        windows = list(zip(stepStarts, stepEnds))
+        if not windows:
+            return False
+        if not all(start is None or end is None for start, end in windows):
+            return False
+    return True
+
+
+def _is_zero(value: Any) -> bool:
+    value = _decode(value)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value == 0)
+
+
+def _gated_without_power(values: Mapping[str, Any], enabled: Optional[bool]) -> bool:
+    """Whether a laser the scan gates provably emitted nothing (the
+    exception of the module docstring, without its pairing condition)."""
+    return (enabled is False
+            and _decode(values.get('ScanPowerControl')) == 'direct'
+            and _is_zero(values.get('ScanValue'))
+            and _is_zero(values.get('Value')))
+
+
 def scan_fired_devices(attrs: Any) -> Optional[Tuple[str, ...]]:
     """The devices whose line the scan's pulse scheme drives, or ``None``
     when the attributes do not say.
@@ -221,7 +291,9 @@ def scan_fired_devices(attrs: Any) -> Optional[Tuple[str, ...]]:
     - line steps (Advanced, Expert and their cloaks): a device is driven when
       ``ScanTTL:linestep_enable`` is on for any line step. Pulse windows are
       not required: the TTL designer plays an enabled line step with no
-      window as "on for the whole line".
+      window as "on for the whole line". The one shape it plays all-low is
+      recognised (:func:`_line_steps_play_all_low`): a device whose every
+      enabled line step is of that shape is not driven.
     - pulse lists (Base, TriggerScopeRaster): a device is driven when its
       ``ScanTTL:TTL_start`` entry holds a time.
 
@@ -235,7 +307,9 @@ def scan_fired_devices(attrs: Any) -> Optional[Tuple[str, ...]]:
 
     enable = _decode(flat.get('ScanTTL:linestep_enable'))
     if isinstance(enable, dict):
-        return tuple(name for name in targets if _any_true(enable.get(name)))
+        return tuple(name for name in targets
+                     if _any_true(enable.get(name))
+                     and not _line_steps_play_all_low(flat, name, enable.get(name)))
 
     starts = _decode(flat.get('ScanTTL:TTL_start'))
     if isinstance(starts, dict):
@@ -303,9 +377,9 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
     A laser takes part when it is enabled, when the scan fires it, when it
     is unknown whether the scan fires it, or when it is the power device of
     a laser the scan fires (``power_for`` names the gates; the gate's entry
-    names it as ``power_device``). A laser the scan fires at zero
-    scan power is listed like an enabled laser at zero power: its line was
-    driven.
+    names it as ``power_device``). A laser the scan gates while it was off
+    at zero Live and zero Scan power under direct control is left out and
+    named in ``scan['gated_without_power']`` (module docstring).
     """
     flat = _flat(attrs)
     scanned = bool(ctx.scan_took_part)
@@ -328,6 +402,7 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
             powerFor.setdefault(device, []).append(gate)
 
     lasers = []
+    withoutPower = []
     for name, values in _grouped(flat, 'Laser').items():
         if 'Enabled' not in values and 'Value' not in values:
             continue
@@ -340,6 +415,11 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
             firedByScan = name in fired
         if not (enabled or firedByScan is None or firedByScan
                 or name in powerFor):
+            continue
+        if (firedByScan is True and name not in powerFor
+                and name not in powerDevices
+                and _gated_without_power(values, enabled)):
+            withoutPower.append(name)
             continue
         entry = {
             'name': name,
@@ -385,6 +465,7 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
     scan: Dict[str, Any] = {'took_part': scanned}
     if scanned:
         scan['fired_devices'] = None if fired is None else list(fired)
+        scan['gated_without_power'] = withoutPower
         scan['scanned_positioners'] = None if moved is None else list(moved)
 
     block: Dict[str, Any] = {

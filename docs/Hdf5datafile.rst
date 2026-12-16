@@ -315,6 +315,7 @@ scan of X and Y that fires one laser:
       {"name": "X", "axis": "X", "position": 0, "scanned": true},
       {"name": "Z", "axis": "Z", "position": 0, "scanned": false}],
     "scan": {"took_part": true, "fired_devices": ["488 (EXC)"],
+             "gated_without_power": [],
              "scanned_positioners": ["X", "Y"]},
     "state": {}}
 
@@ -323,7 +324,17 @@ scan of X and Y that fires one laser:
 ``lasers``
     A laser is listed when it was enabled at the start of the recording
     (also at zero power) or when the scan fires it; **a laser that is not
-    listed did not take part**.  ``value`` is the Live power set in the Laser
+    listed did not take part**.  One exception keeps a default scan, which
+    gates every laser, from listing them all: a laser the scan gates is
+    left out, and named in ``scan.gated_without_power``, when all of these
+    hold at the start of the recording: it is not enabled (``Enabled`` is
+    false, not merely missing); it publishes ``ScanPowerControl`` =
+    ``direct``; its ``ScanValue`` is the number 0 and its ``Value`` is the
+    number 0 (the two powers a scan can apply); it has no ``power_device``
+    and is not the power device of a laser the scan fires.  Anything else
+    stays listed: an enabled laser, ``ao`` control, a laser without these
+    attributes (a binary laser), a value that is not a number, a non-zero
+    value.  ``value`` is the Live power set in the Laser
     panel and ``scan_value`` the Scan power, where the laser publishes one
     (the same number while ``scan_value_follows_live`` is ``true``).  Which
     of the two a scan applies follows the Laser panel's power mode, which is
@@ -336,7 +347,11 @@ scan of X and Y that fires one laser:
     is not in the attributes (the TriggerScope sequence scans): the laser is
     then listed and marked unknown rather than guessed.  A line step that is
     enabled without pulse windows counts as fired, since it is played as "on
-    for the whole line".
+    for the whole line".  A device is not fired when, with the pulse
+    programme on (``ScanTTL:advanced_mode``), every one of its enabled line
+    steps has pulse windows and each window lacks a start or an end: the
+    TTL designer skips such windows and the line stays low.  Windows of
+    numbers always count as fired.
     Where the setup gives a gated laser a ``powerDevice`` (a digital line
     that gates, an AOTF channel that holds the power), the power device of
     every laser the scan fires is listed too: its entry has ``power_for``
@@ -350,7 +365,10 @@ scan of X and Y that fires one laser:
 ``scan``
     ``took_part`` is ``false`` for a snap or a camera recording, whatever the
     scan panel holds; then there is nothing else in it.  For a scan,
-    ``fired_devices`` and ``scanned_positioners`` (``null`` when unknown).
+    ``fired_devices`` and ``scanned_positioners`` (``null`` when unknown),
+    and ``gated_without_power``: the lasers the scan gates that are left
+    out of ``lasers`` by the exception above (they stay in
+    ``fired_devices``, their line was driven).
 ``state``
     The ``SLM:*``, ``FocusLock:*`` and ``SetupMode:*`` attributes, under
     their full names.
