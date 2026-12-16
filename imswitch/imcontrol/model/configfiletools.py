@@ -6,13 +6,8 @@ import sys
 
 import numpy as np
 
-<<<<<<< HEAD
-from imswitch.imcommon.model import dirtools, initLogger
-from . import setup_migration, setup_patch, setupfolder
-=======
 from imswitch.imcommon.model import dirtools, initLogger, userfolder
-from . import setup_patch, setupfolder
->>>>>>> origin/claude/project-thread-merskz
+from . import setup_migration, setup_patch, setupfolder
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
 
