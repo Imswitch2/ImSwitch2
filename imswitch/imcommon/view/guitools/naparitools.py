@@ -337,19 +337,24 @@ class _DockHeightBalancer(QtCore.QObject):
         super().__init__(qtWindow)
         self._window = qtWindow
         self._pending = False
+        self._resized = False
+        self._balancedFor = {}
         qtWindow.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        # LayoutRequest: a dock's content changed what it needs (a layer was
-        # selected, so the layer controls have rows now).
-        if watched is self._window and not self._pending and event.type() in (
+        # LayoutRequest: a dock's content may have changed what it needs (a
+        # layer was selected, so the layer controls have rows now).
+        if watched is self._window and event.type() in (
                 QtCore.QEvent.Resize, QtCore.QEvent.LayoutRequest):
-            self._pending = True
-            QtCore.QTimer.singleShot(0, self.balance)
+            self._resized = self._resized or event.type() == QtCore.QEvent.Resize
+            if not self._pending:
+                self._pending = True
+                QtCore.QTimer.singleShot(0, self.balance)
         return False
 
     def balance(self):
         self._pending = False
+        resized, self._resized = self._resized, False
         try:
             window = self._window
             for side in (QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea):
@@ -363,6 +368,13 @@ class _DockHeightBalancer(QtCore.QObject):
                 docks.sort(key=lambda dock: dock.y())
                 current = [dock.height() for dock in docks]
                 needed = [max(dock.sizeHint().height(), 1) for dock in docks]
+                # Only when the window changed size or a dock needs another
+                # height than last time: a separator the user dragged since
+                # stays where they put it.
+                reason = (tuple(dock.objectName() for dock in docks), tuple(needed))
+                if not resized and self._balancedFor.get(side) == reason:
+                    continue
+                self._balancedFor[side] = reason
                 if sum(current) <= 0 or all(h >= n for h, n in zip(current, needed)):
                     continue
                 heights = self.heightsFor(

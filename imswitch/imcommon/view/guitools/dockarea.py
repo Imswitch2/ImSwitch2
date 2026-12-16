@@ -122,14 +122,19 @@ def applyVisibility(area) -> None:
                 node.stack.currentWidget().show()
             node.setVisible(bool(shown))
             return bool(shown)
+        sizesBefore = node.sizes() if _isSplitter(node) else []
+        hiddenBefore = [child.isHidden() for child in children]
         anyShown = False
         for child in children:
             childShown = settle(child)
             if isinstance(child, Dock):
                 child.setVisible(childShown)
             anyShown = anyShown or childShown
-        if node is not area.topContainer:
-            node.setVisible(anyShown)
+        # The top container is never hidden; one that was hidden as a column
+        # and became the top since must be shown again.
+        node.setVisible(anyShown or node is area.topContainer)
+        if _isSplitter(node):
+            _keepRoomOfHidden(node, children, sizesBefore, hiddenBefore)
         return anyShown
 
     try:
@@ -140,6 +145,68 @@ def applyVisibility(area) -> None:
             window.setVisible(shown)
     except RuntimeError:  # a container deleted under us (area being torn down)
         pass
+
+
+def _keepRoomOfHidden(splitter, children, sizesBefore, hiddenBefore) -> None:
+    """Remember the room of the panes of ``splitter`` that were just hidden,
+    and give a pane that is shown again without any (a dock moved meanwhile,
+    which fixed the sizes at what was on screen: 0 for it) its room back
+    from the pane beside it."""
+    for child, size, wasHidden in zip(children, sizesBefore, hiddenBefore):
+        if not wasHidden and child.isHidden() and size > 0:
+            child._roomBeforeHide = size
+    if splitter.isHidden() or len(children) < 2:
+        return
+    sizes = splitter.sizes()
+    changed = False
+    for index, child in enumerate(children):
+        if child.isHidden() or sizes[index] > 0:
+            continue
+        beside = [i for i in (index - 1, index + 1)
+                  if 0 <= i < len(sizes) and sizes[i] > 0 and not children[i].isHidden()]
+        if not beside:
+            beside = [i for i in range(len(sizes)) if sizes[i] > 0 and not children[i].isHidden()]
+        if not beside:
+            continue
+        donor = max(beside, key=lambda i: sizes[i])
+        remembered = getattr(child, '_roomBeforeHide', 0)
+        if remembered:
+            take = min(remembered, sizes[donor] - MIN_RETURN_REMAINDER)
+        else:
+            take = min(_openingExtent(child, _axisOf(splitter)), sizes[donor] // 3)
+        if take <= 0:
+            continue
+        sizes[index] = take
+        sizes[donor] -= take
+        changed = True
+    if changed:
+        splitter.setSizes(sizes)
+
+
+def _openingExtent(node, axis) -> int:
+    """What a pane that was not on screen asks for along ``axis``: its
+    stretch where the window gave it one in pixels (both module windows do),
+    else its size hint."""
+    try:
+        stretch = node.stretch()[axis]
+    except Exception:  # noqa: BLE001
+        stretch = 0
+    if stretch and stretch >= MIN_ARRIVAL_EXTENT:
+        return int(stretch)
+    hint = node.sizeHint()
+    return max(hint.width() if axis == 0 else hint.height(), MIN_ARRIVAL_EXTENT)
+
+
+def _docksOf(node) -> list:
+    """The docks in ``node`` (itself, for a dock)."""
+    if isinstance(node, Dock):
+        return [node]
+    if node is None or not hasattr(node, 'count'):
+        return []
+    docks = []
+    for i in range(node.count()):
+        docks.extend(_docksOf(node.widget(i)))
+    return docks
 
 
 # --------------------------------------------------------------------------
@@ -319,6 +386,21 @@ class StableDockArea(DockArea):
             for area in list(self.tempAreas):
                 applyVisibility(area)
 
+    def childState(self, obj):
+        """ As pyqtgraph, but a pane that is switched off is saved with the
+        room it had: the switches are not part of a saved layout, and a pane
+        saved at 0 would come back as a sliver next time. """
+        state = super().childState(obj)
+        if _isSplitter(obj) and isinstance(state[2], dict) and 'sizes' in state[2]:
+            sizes = list(state[2]['sizes'])
+            for index in range(min(obj.count(), len(sizes))):
+                child = obj.widget(index)
+                if sizes[index] == 0 and child.isHidden():
+                    sizes[index] = getattr(child, '_roomBeforeHide', 0) \
+                        or _openingExtent(child, _axisOf(obj))
+            state = (state[0], state[1], {**state[2], 'sizes': sizes})
+        return state
+
     # -- moving one dock ----------------------------------------------------
 
     def addDock(self, dock=None, position='bottom', relativeTo=None, **kwds):
@@ -337,6 +419,10 @@ class StableDockArea(DockArea):
         snapshots = [(area, area._snapshot() if area.isVisible() else None)
                      for area in areas]
         extent = getattr(dock, '_arrivalExtent', None) or self._extentOf(dock)
+        # The docks of what it is dropped on: a tab group can dissolve in
+        # the move, its docks stay.
+        droppedOn = [d for d in _docksOf(relativeTo) if d is not dock] \
+            if relativeTo is not None and relativeTo is not self else []
         try:
             return super().addDock(dock, position, relativeTo, **kwds)
         finally:
@@ -345,7 +431,10 @@ class StableDockArea(DockArea):
                     # First: what is hidden has no room to keep or to give.
                     applyVisibility(area)
                     if snapshot is not None:
-                        area._settle(snapshot, dock, extent, relativeTo)
+                        area._settle(snapshot, dock, extent, droppedOn)
+                        # Again: a pane that is shown now and was hidden
+                        # before the move was just given its former 0.
+                        applyVisibility(area)
                 except RuntimeError:
                     # A temporary area is torn down as its last dock leaves:
                     # its containers are deleted C++ objects by now.
@@ -364,28 +453,15 @@ class StableDockArea(DockArea):
         except (RuntimeError, AttributeError):
             return None
 
-    @staticmethod
-    def _openingExtent(dock, axis):
-        """What a dock that was not on screen asks for along ``axis``: its
-        stretch where the window gave it one in pixels (both module windows
-        do), else its size hint."""
-        try:
-            stretch = dock.stretch()[axis]
-        except Exception:  # noqa: BLE001
-            stretch = 0
-        if stretch and stretch >= MIN_ARRIVAL_EXTENT:
-            return int(stretch)
-        hint = dock.sizeHint()
-        return max(hint.width() if axis == 0 else hint.height(), MIN_ARRIVAL_EXTENT)
-
     def _snapshot(self):
         """Sizes and children of every splitter, and the size of every node."""
-        snapshot = {'children': {}, 'sizes': {}, 'extent': {}}
+        snapshot = {'children': {}, 'sizes': {}, 'extent': {}, 'docks': {}}
 
         def walk(node):
             if node is None:
                 return
             snapshot['extent'][node] = (node.width(), node.height())
+            snapshot['docks'][node] = _docksOf(node)
             if not hasattr(node, 'count') or isinstance(node, Dock):
                 return
             children = [node.widget(i) for i in range(node.count())]
@@ -398,7 +474,7 @@ class StableDockArea(DockArea):
         try:
             walk(self.topContainer)
         except RuntimeError:
-            return {'children': {}, 'sizes': {}, 'extent': {}}
+            return {'children': {}, 'sizes': {}, 'extent': {}, 'docks': {}}
         return snapshot
 
     def _settle(self, snapshot, moved, movedExtent, droppedOn):
@@ -444,12 +520,25 @@ class StableDockArea(DockArea):
             lost = [child for child in former if child not in children]
             arrived = [child for child in children
                        if child not in slot and child is not moved]
-            freed = [(former.index(gone), slot[gone]) for gone in lost[len(arrived):]]
-            for newcomer, gone in zip(arrived, lost):
-                if newcomer.isHidden():
-                    # A hidden dock is all that is left of the pane.
-                    slot[newcomer] = 0
+            # Which pane each newcomer stands for: the one it shares docks
+            # with (the moved dock aside).
+            successor = {}
+            for newcomer in arrived:
+                now = [d for d in _docksOf(newcomer) if d is not moved]
+                for gone in lost:
+                    if gone in successor:
+                        continue
+                    if any(d in now for d in snapshot['docks'].get(gone, ())):
+                        successor[gone] = newcomer
+                        break
+            freed = []
+            for gone in lost:
+                newcomer = successor.get(gone)
+                if newcomer is None or newcomer.isHidden():
+                    # Nothing took its place, or only a hidden dock is left.
                     freed.append((former.index(gone), slot[gone]))
+                    if newcomer is not None:
+                        slot[newcomer] = 0
                 else:
                     slot[newcomer] = slot[gone]
 
@@ -477,10 +566,14 @@ class StableDockArea(DockArea):
 
             # Rule 2: room that was freed goes to the pane beside it.
             for formerIndex, room in freed:
-                survivorsBefore = [children.index(child) for child in former[:formerIndex]
-                                   if child in children]
-                survivorsAfter = [children.index(child) for child in former[formerIndex + 1:]
-                                  if child in children]
+                def nowAt(child):
+                    child = successor.get(child, child)
+                    return children.index(child) if child in children else None
+
+                survivorsBefore = [nowAt(child) for child in former[:formerIndex]
+                                   if nowAt(child) is not None]
+                survivorsAfter = [nowAt(child) for child in former[formerIndex + 1:]
+                                  if nowAt(child) is not None]
                 heirs = [i for i in reversed(survivorsBefore) if sizes[i]] \
                     + [i for i in survivorsAfter if sizes[i]]
                 if heirs:
@@ -494,24 +587,20 @@ class StableDockArea(DockArea):
                           if 0 <= i < len(sizes) and sizes[i]]
                 target = None
                 for i in beside:
-                    child = children[i]
-                    if child is droppedOn or (
-                            droppedOn is not None and hasattr(child, 'isAncestorOf')
-                            and isinstance(droppedOn, QtWidgets.QWidget)
-                            and child.isAncestorOf(droppedOn)):
+                    if any(d in droppedOn for d in _docksOf(children[i])):
                         target = i
                 if target is None and beside:
                     target = max(beside, key=lambda i: sizes[i])
                 if target is None:
                     # Nothing on screen to take room from.
                     sizes[index] = (movedExtent or (0, 0))[axis] \
-                        or self._openingExtent(moved, axis)
+                        or _openingExtent(moved, axis)
                 else:
                     available = sizes[target]
                     wanted = (movedExtent or (0, 0))[axis]
                     opening = not wanted
                     if opening:
-                        wanted = self._openingExtent(moved, axis)
+                        wanted = _openingExtent(moved, axis)
                     # A dock coming back to the place it was floated from
                     # gets the room it had there; any other at most half.
                     # One that opens (it was not on screen) at most a third:
@@ -526,7 +615,9 @@ class StableDockArea(DockArea):
                     absorbs = target
             # One splitter handle more or less than before: the panes that
             # were not part of the move keep their size to the pixel.
-            total = sum(splitter.sizes())
+            # (A splitter made by this move has no geometry yet: its sizes
+            # are proportions, which Qt scales when it gets one.)
+            total = sum(splitter.sizes()) if splitter in snapshot['extent'] else 0
             if absorbs is not None and total > 0:
                 sizes[absorbs] = max(1, sizes[absorbs] + total - sum(sizes))
             return sizes

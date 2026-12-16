@@ -330,3 +330,106 @@ def test_the_floated_viewer_returns_with_its_width_beside_a_hidden_strip(window,
     assert abs(docks['Viewer'].width() - width) <= 12
     assert abs(docks['A'].width() - left) <= 12
     assert docks['Strip'].isHidden()
+
+
+# ----------------------------------------------------------------------
+# Found in review
+# ----------------------------------------------------------------------
+
+def test_a_drop_on_the_edge_of_the_window_takes_a_share_not_the_window(window, qtbot):
+    """The split made for it has no geometry yet; sized against that, the
+    whole former layout was squeezed into 133 px."""
+    area, docks = window
+    area.moveDock(docks['T2'], 'bottom', None)
+    qtbot.wait(20)
+
+    top = area.topContainer
+    assert top.type() == 'vertical'
+    former, arrived = top.sizes()
+    assert former >= arrived, 'at most half goes to the dock that arrived'
+    assert arrived >= MIN_ARRIVAL_EXTENT
+
+
+def test_a_dock_dropped_beside_its_neighbour_in_a_column_leaves_the_third_alone(window, qtbot):
+    area, docks = window
+    a, b, c = _heights(docks, 'A', 'B', 'C')
+
+    area.moveDock(docks['A'], 'right', docks['B'])
+    qtbot.wait(20)
+
+    assert abs(docks['C'].height() - c) <= 2, 'C was not part of the move'
+    assert abs(docks['B'].height() - (a + b)) <= 12
+    assert docks['A'].height() == docks['B'].height()
+
+
+def test_a_tab_dropped_under_its_own_group_takes_its_room_from_that_group(window, qtbot):
+    area, docks = window
+    area.moveDock(docks['T2'], 'below', docks['B'])
+    qtbot.wait(20)
+    a, c = _heights(docks, 'A', 'C')
+    group = docks['B'].container().height()
+
+    area.moveDock(docks['T2'], 'bottom', docks['B'])   # the group dissolves
+    qtbot.wait(20)
+
+    assert _heights(docks, 'A', 'C') == [a, c]
+    assert abs(docks['B'].height() + docks['T2'].height() - group) <= 12
+
+
+def test_a_dock_switched_on_again_after_a_move_has_its_room_back(window, qtbot):
+    """The move fixed the sizes at what was on screen -- 0 for the hidden
+    dock -- and it came back zero pixels high."""
+    area, docks = window
+    strip = docks['Strip'].height()
+    setDockVisible(docks['Strip'], False)
+    qtbot.wait(20)
+
+    area.moveDock(docks['A'], 'bottom', docks['C'])
+    qtbot.wait(20)
+    setDockVisible(docks['Strip'], True)
+    qtbot.wait(20)
+
+    assert abs(docks['Strip'].height() - strip) <= 12
+
+
+def test_a_tab_added_to_a_group_that_is_switched_off_has_room(window, qtbot):
+    area, docks = window
+    setDockVisible(docks['T1'], False)
+    setDockVisible(docks['T2'], False)
+    qtbot.wait(20)
+    new = Dock('New', size=(1, 1))
+    new.addWidget(QtWidgets.QWidget())
+
+    area.addDock(new, 'below', docks['T2'])
+    qtbot.wait(20)
+
+    assert new.isVisible()
+    assert new.width() >= MIN_ARRIVAL_EXTENT
+
+
+def test_a_layout_saved_with_a_group_switched_off_keeps_its_room(window, qtbot):
+    """What is switched off is not part of a saved layout: saved at 0, the
+    group came back as a sliver at the next start."""
+    area, docks = window
+    width = docks['T1'].container().width()
+    setDockVisible(docks['T1'], False)
+    setDockVisible(docks['T2'], False)
+    qtbot.wait(20)
+
+    saved = area.saveState()['main'][2]['sizes']
+
+    assert abs(saved[2] - width) <= 12
+
+
+def test_a_column_that_became_the_whole_window_is_shown_again(window, qtbot):
+    area, docks = window
+    for name in ('A', 'B', 'C'):
+        setDockVisible(docks[name], False)
+    for name in ('Viewer', 'Strip', 'T1', 'T2'):
+        area.floatDock(docks[name])
+    qtbot.wait(20)
+
+    setDockVisible(docks['A'], True)
+    qtbot.wait(20)
+
+    assert docks['A'].isVisible()

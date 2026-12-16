@@ -1734,6 +1734,17 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         analysis panels) the call raises AttributeError. There is nothing to
         raise in that case, so swallowing the error is the right behavior.
         """
+        # A panel that is asked to the front is switched on: raising alone
+        # would show its content without its tab, until the next move hid
+        # it again.
+        if getattr(dock, '_userHidden', False):
+            try:
+                setDockVisible(dock, True, raiseTab=False)
+            except Exception:  # noqa: BLE001 -- the raise below is still tried
+                pass
+            sync = getattr(self, '_syncDockVisibilityActions', None)
+            if callable(sync):
+                sync()
         try:
             dock.raiseDock()
         except AttributeError:
