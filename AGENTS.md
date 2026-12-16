@@ -296,9 +296,9 @@ new directory runs in CI only once a lane lists it):
 |---|---|
 | unit | `imswitch/test_no_hardware_profile.py`, `imswitch/imcontrol/_test/unit`, `imswitch/imcontrol/controller/_test` |
 | improcess | `imswitch/improcess/_test` |
-| core | `imswitch/imcommon/_test`, `imswitch/imscripting/_test` |
+| core | `imswitch/imcommon/_test`, `imswitch/imscripting/_test`, `tools/recording_replay` |
 | plugins | `examples/plugins/*/tests` |
-| not in CI | `imswitch/imcontrol/_test/ui`, `imswitch/test_no_hardware_ui_smoke.py`, `-m glviewer` |
+| apps (Xvfb) | `imswitch/testing/_test`, `imswitch/imcontrol/_test/ui` (not `test_example_setups.py`), `-m glviewer` |
 
 - `pip install -e ".[test]"` has no vendor packages (pyvisa, nidaqmx): import them lazily/guarded.
 - Root `conftest.py` stubs napari/vispy/matplotlib when missing. Fixtures:
@@ -333,6 +333,33 @@ Prose and rationale: `docs/architecture.rst` (Threading; Device status and absen
   under pytest); the app installs `installExceptHook`. Catch in slots you test.
 - A QObject manager's attributes cannot be read before `QObject.__init__` ran;
   status code reads `self.__dict__` for that reason (`imswitch/imcontrol/model/devices/status.py`).
+
+## Try a change for real (virtual rig)
+
+`imswitch/testing/` starts the real program (`imswitch.__main__.main()`) on a
+shipped mock setup in a throwaway HOME, runs a script in it with the Scripting
+tab's scope plus `rig`, closes it and reports. Use it for anything a unit test
+cannot show: a panel on real data, ImControl to ImProcess, a recording that is
+reconstructed.
+
+- From a shell: `python -m imswitch.testing --demo widefield script.py --screenshot`
+  (screenshots show the real window; look at them). In a test:
+  `imswitch.testing.run(script, demo=..., home=tmp_path).check()`.
+- A run fails on a module that did not load, a script exception, any ERROR log
+  line you did not declare (`rig.expectError`), a modal dialog you did not
+  declare (`rig.answerDialog`), a timeout, or a shutdown error.
+- ImProcess needs the real napari viewer, hence a display: a run starts an Xvfb of
+  its own (`apt install xvfb`; software GL). ImControl alone runs with
+  `viewer='stub'`. The test process itself stays `QT_QPA_PLATFORM=offscreen`.
+- ImProcess has no script API: `imswitch/testing/improcess.py` drives its window
+  through the slots the buttons call; every private access sits in its `_Private`
+  class, which is the list a future API has to offer.
+- Copy a story: `imswitch/testing/_test/test_acquire_then_process_widefield.py`
+  (record, open in ImProcess, process, assert on numbers). Every shipped mock
+  setup is exercised by `imswitch/testing/_test/test_every_shipped_setup.py`,
+  discovered from disk: a new mock setup is covered the day it is added and must
+  start clean, move its stages, switch its lasers, snap, record and scan.
+- A boot takes 5 s (stub) to 17 s (real viewer); do a whole user story per run.
 
 ## Mock and simulation
 

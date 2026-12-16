@@ -118,15 +118,25 @@ def test_widefield_bleaches_where_it_lights():
                                                         rel=0.05)
 
 
-def test_a_free_running_mock_camera_shows_its_events_live():
+def test_a_free_running_mock_camera_shows_its_events_live(monkeypatch):
     """The live view only looks at the camera; a free-running camera takes
     a frame every frame period whether or not it is read, so its events --
     which come with frames -- show. They never did in the etSTED demo
     (reported 2026-12-02). A recording then reads the frames a look took
-    without taking them again."""
-    import time
+    without taking them again.
+
+    The camera's clock is the test's: on the wall clock the second look came
+    after the next 10 ms frame was due whenever the first one (a hundred
+    frames to take) was slow, and "the same frame" failed for no fault of
+    the camera."""
+    import types
+    from imswitch.imcontrol.model.interfaces import hamamatsu_mock
     from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
     from imswitch.imcontrol.model.virtual_microscope.camera import CameraFrames
+    now_ns = [1_000_000_000_000]
+    monkeypatch.setattr(hamamatsu_mock, 'time',
+                        types.SimpleNamespace(time_ns=lambda: now_ns[0]))
+    frame_ns = 10_000_000                                  # 100 frames a second
     camera = MockHamamatsu()
     camera.setPropertyValue('subarray_hsize', 64)
     camera.setPropertyValue('subarray_vsize', 64)
@@ -136,15 +146,23 @@ def test_a_free_running_mock_camera_shows_its_events_live():
     camera.mock_frame_source = source
     camera.startAcquisition()
     camera.setPropertyValue('trigger_source', 1)
-    camera.mock_start_time = time.time_ns() - int(1e9)      # a second of frames went by
+    now_ns[0] += 100 * frame_ns                            # a second of frames went by
     shown = camera.getLast()
     assert shown.shape == (64, 64)
     taken = source.camera._index
-    assert 95 <= taken <= 110                              # every frame of that second
+    assert taken == 100                                    # every frame of that second
     assert camera.getLast() is shown                       # no new frame due: the same one
+    now_ns[0] += frame_ns - 1
+    assert camera.getLast() is shown                       # ... up to the end of its period
+    assert source.camera._index == taken
+    now_ns[0] += 1                                         # the next frame is due
+    following = camera.getLast()
+    assert following is not shown and source.camera._index == taken + 1
+    taken += 1
     camera.last_frame_number = taken - 5
     frames, _ = camera.getFrames()                         # read, not taken again
-    assert len(frames) >= 5 and source.camera._index <= taken + len(frames) - 5 + 1
+    assert len(frames) == 5 and source.camera._index == taken
+    assert frames[-1] is camera.getLast()
 
 
 def _uniform(size=200, texel=0.025):

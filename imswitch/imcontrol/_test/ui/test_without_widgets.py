@@ -17,6 +17,9 @@ def qapp():
 
 def test_without_widgets_starts_no_error(qtbot):
     QtTest.QTest.qWait(1000)
+    # availableWidgets is empty: no panel at all may have been built, and
+    # the window must still be there to be used.
+    assert not mainView.widgets
 
 
 def test_without_widgets_close_no_error(qtbot):
