@@ -12,6 +12,13 @@ from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, Com
 from imswitch.imcommon.model import initLogger
 from qtpy.QtCore import QTimer
 
+def _requireFinite(what, value):
+    """Raise ValueError unless ``value`` is a finite number (a NaN move would
+    leave the stage's recorded position NaN for good)."""
+    if not math.isfinite(float(value)):
+        raise ValueError(f'{what} must be a finite number, got {value!r}')
+
+
 class PositionerController(ImConWidgetController, StatefulComponentMixin):
     """ Linked to PositionerWidget."""
 
@@ -866,6 +873,7 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     def move(self, positionerName, axis, dist):
         """Move positioner by ``dist`` in the specified axis."""
+        _requireFinite('distance', dist)
         pManager = self._master.positionersManager[positionerName]
         shouldAutoReenableJoystick = self._shouldAutoReenableJoystickAfterMove(pManager)
         try:
@@ -880,6 +888,7 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     def setPos(self, positionerName, axis, position):
         """Move the positioner to an absolute position."""
+        _requireFinite('position', position)
         pManager = self._master.positionersManager[positionerName]
         shouldAutoReenableJoystick = self._shouldAutoReenableJoystickAfterMove(pManager)
         try:
@@ -892,13 +901,26 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
                 self.updatePosition(positionerName, axis)
         self._scheduleJoystickAutoReenable(positionerName, axis, shouldAutoReenableJoystick)
 
+    def _stepDistance(self, positionerName, axis):
+        """The jog distance from the step field, or None (and a warning) if the
+        field is empty, not a number or not finite."""
+        try:
+            stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
+            _requireFinite('step size', stepSize)
+        except ValueError as err:
+            self.__logger.warning(f'Not moving {positionerName} {axis}: invalid step size ({err})')
+            return None
+        return stepSize
+
     def stepUp(self, positionerName, axis):
-        stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
-        self.move(positionerName, axis, stepSize)
+        stepSize = self._stepDistance(positionerName, axis)
+        if stepSize is not None:
+            self.move(positionerName, axis, stepSize)
 
     def stepDown(self, positionerName, axis):
-        stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
-        self.move(positionerName, axis, -stepSize)
+        stepSize = self._stepDistance(positionerName, axis)
+        if stepSize is not None:
+            self.move(positionerName, axis, -stepSize)
 
     def setSpeedGUI(self):
         positionerName = self.getPositionerNames()[0]
