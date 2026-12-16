@@ -53,6 +53,8 @@ class ViewerGestureHandler(QtCore.QObject):
 
     def attach(self):
         if not self._attached:
+            if not hasattr(self._viewer, 'mouse_drag_callbacks'):
+                return  # a stand-in viewer without mouse callbacks
             self._viewer.mouse_drag_callbacks.append(self._onMouse)
             self._attached = True
 
