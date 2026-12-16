@@ -463,6 +463,13 @@ def test_panel_scan_series_uses_snapshotted_interval_after_completed_point(
     assert _Timer.created[-1].started_ms == 2500
 
 
+def _legacy(attrs):
+    """The attributes without the participants block every file now carries
+    (``test_recording_participants.py`` pins the block itself)."""
+    return {key: value for key, value in attrs.items()
+            if not str(key).startswith('Participants:')}
+
+
 def test_camera_lapse_uses_deadlines_and_starts_fresh_one_frame_session(
     monkeypatch,
 ):
@@ -610,7 +617,8 @@ def test_camera_lapse_uses_deadlines_and_starts_fresh_one_frame_session(
     assert point['recLapseIndex'] == 1
     assert point['recLapseIntervalS'] == 3600.0
     assert point['savename'] == '/tmp/camera_lapse_time1'
-    assert point['attrs'] == {'cam': {'fresh': True}}
+    assert _legacy(point['attrs']['cam']) == {'fresh': True}
+    assert list(point['attrs']) == ['cam']
     assert ctrl._recordingManagerGeneration == 8
 
 
