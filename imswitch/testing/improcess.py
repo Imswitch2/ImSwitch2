@@ -703,6 +703,23 @@ class _Private:
         return getattr(self._main.workflowController, '_thread', None) is not None
 
 
+def _filterFor(path, nameFilter):
+    """The entry of a Qt name filter (``'A (*.x);;B (*.y *.z)'``) whose
+    patterns match ``path``'s name, or None."""
+    import fnmatch
+    import re
+
+    if not path or not nameFilter or isinstance(path, (list, tuple)):
+        return None
+    name = os.path.basename(str(path)).lower()
+    for entry in str(nameFilter).split(';;'):
+        patterns = re.findall(r'\(([^)]*)\)', entry)
+        globs = patterns[-1].split() if patterns else entry.split()
+        if any(fnmatch.fnmatch(name, glob.lower()) for glob in globs):
+            return entry.strip()
+    return None
+
+
 class _FileDialogAnswer:
     """While active, the application's file dialog answers with a given path.
 
@@ -725,15 +742,18 @@ class _FileDialogAnswer:
                            isSaving=False, multiFiles=False, initialFilter=None,
                            returnSelectedFilter=False):
             # Same signature as guitools.askForFilePath. With returnSelectedFilter
-            # the dialog also tells which filter was left selected: the one the
-            # caller preselected, as a user who only typed a name would leave it.
+            # the dialog also tells which filter was selected: the first one whose
+            # patterns match the answer's suffix, as a user picks the entry of the
+            # format they type, else the one the caller preselected.
             self.asked.append(caption)
             answer = self._answer
             if multiFiles:
                 path = list(answer) if isinstance(answer, (list, tuple)) else [answer]
             else:
                 path = answer[0] if isinstance(answer, (list, tuple)) else answer
-            return (path, initialFilter) if returnSelectedFilter else path
+            if not returnSelectedFilter:
+                return path
+            return path, _filterFor(path, nameFilter) or initialFilter
 
         def askForFolderPath(widget, caption=None, defaultFolder=None):
             self.asked.append(caption)
