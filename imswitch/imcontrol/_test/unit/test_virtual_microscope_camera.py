@@ -323,6 +323,27 @@ def test_a_mock_av_camera_images_the_sample_where_its_stage_is():
         camera.closeEvent()
 
 
+def test_the_virtual_stage_is_where_the_manager_sent_it_not_where_the_gui_last_published():
+    """An autofocus or tiling search moves the axis from a worker thread; the
+    controller publishes the position from a GUI timer later. The frame taken
+    right after the move must already show the new plane."""
+
+    class _Axis:
+        def __init__(self, z):
+            self.position = {'Z': z}
+
+    managers = {'Focus': _Axis(2.0)}
+    attributes = {('Positioner', 'Focus', 'Z', 'Position'): 0.0,     # not yet republished
+                  ('Positioner', 'Stage', 'X', 'Position'): 5.0}     # no manager: the attribute
+    states = PositionerStates(attributes, lambda: managers)
+    assert states.position('Focus', 'Z') == 2.0
+    assert states.position('Stage', 'X') == 5.0
+    managers['Focus'].position['Z'] = float('nan')                   # unusable: the attribute
+    assert states.position('Focus', 'Z') == 0.0
+    assert PositionerStates(attributes).position('Focus', 'Z') == 0.0
+    assert PositionerStates(attributes, lambda: None).position('Focus', 'Z') == 0.0
+
+
 def test_a_mock_av_camera_without_a_sample_is_unchanged():
     info = DetectorInfo(managerName='AVManager', forAcquisition=True, managerProperties={
         'cameraListIndex': 'mock', 'avcam': {'exposure': 100}})

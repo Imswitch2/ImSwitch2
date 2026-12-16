@@ -14,6 +14,8 @@ Unreleased
 - **ImProcess says so when a tiling run is opened and nothing loaded can read it.** Opening ``tiles.json`` with only View only loaded left an empty window and one log line; the status bar now names what the source is and what to load (Tiling mosaic).
 - **Scripts: ``api.imcontrol.setPositionerStepSize`` works.** It always raised ``TypeError`` (the controller called the widget without the axis). It sets the step of every axis of the positioner now.
 
+- **Demos: a frame taken right after an autofocus or tiling step shows the new plane.** The virtual camera read the stage from the copy the Positioner panel publishes on a GUI timer, so a move made by a search off the GUI thread reached the picture only up to that period later and the autofocus sometimes scored the previous plane (its curve showed one value twice, and a search could end a step off). It now reads where the positioner was sent. Simulation only; real cameras are unaffected.
+
 **Developer / Internal**
 
 - **A virtual rig: the real program on a simulated microscope, driven by a script.** ``imswitch.testing.run(script, demo=...)`` (and ``python -m imswitch.testing``) starts ``imswitch.__main__.main()`` in a throwaway home on a shipped mock setup with ImControl and ImProcess, runs the script with the Scripting tab's scope plus a ``rig`` helper, closes the window and reports; the run fails on an error log line, an undeclared dialog, a script exception, a timeout or a shutdown error. ImProcess runs on the real napari viewer under a virtual display (Xvfb, started by the run). ``imswitch/testing/improcess.py`` drives the ImProcess window through the slots its buttons call. See "Try a change for real" in ``AGENTS.md``.
