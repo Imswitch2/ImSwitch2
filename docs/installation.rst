@@ -22,13 +22,20 @@ and Config Studio apps are small launchers that start ``ImSwitch2.app``.
 
 They are unsigned, so Windows SmartScreen and macOS Gatekeeper both complain on
 first launch.  They include the Python packages of the ``hardware`` extra
-(NI-DAQ, pylablib, pyVISA, python-microscope) and pyserial, but not vendor
+(NI-DAQ, pylablib, pyVISA, python-microscope, thorlabs-apt-device), pyserial
+and the device plugin for The Imaging Source cameras on IC4
+(``tis.camera-ic4``; its vendor package ``imagingcontrol4`` is not included),
+but not vendor
 drivers and SDKs: install NI-DAQmx, NI-VISA, DCAM, the Thorlabs or TIS software
 and so on as for a pip install (see `Vendor SDKs (not installed by pip)`_).
 Python packages the bundle lacks -- a vendor wrapper such as
-``thorlabs_tsi_sdk``, a device plugin, a module a script needs -- go into
+``thorlabs_tsi_sdk`` or ``imagingcontrol4``, another device plugin, a module
+a script needs -- go into
 ``ImSwitchConfig/python_packages``, which the installed applications add to
-their import path at start-up:
+their import path at start-up.  **Hardware > Install device packages…** does
+that from the GUI (the vendor package for The Imaging Source cameras, the
+Thorlabs and Zurich Instruments plugins, any package on PyPI, or a wheel
+file).  By hand:
 
 .. code-block:: bash
 
