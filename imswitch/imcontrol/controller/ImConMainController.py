@@ -211,6 +211,14 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
+        # Measure calibration window (Hardware → Measure calibration…): the
+        # scripting API's calibration measurements, from a window.
+        self.calibrationRunController = self.__factory.createController(
+            resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
+            instrumentsController=self.instrumentsController,
+            calibrationsController=self.calibrationsController,
+        )
+
         # Generate API
         self.__api = None
         apiObjs = (
