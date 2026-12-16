@@ -712,7 +712,7 @@ The Profile tool can draw line and rectangle ROIs, plot the sampled profile,
 and optionally overlay fitted curves.  Available profile fits are no fit,
 single Gaussian, two independent Gaussians with center-distance reporting,
 a single exponential decay/rise model, a cubic spline and a custom formula
-(see :ref:`profile-fits`).  Fit metrics are included when the
+(see :ref:`Profile fits <profile-fits>`).  Fit metrics are included when the
 profile is pushed to the results table or saved with *Save summary…*; *Save
 data…* writes the plotted curves themselves as CSV.
 
