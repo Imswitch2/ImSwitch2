@@ -20,7 +20,9 @@ laser the scan gates is left out when it provably emitted nothing, that is
 when all of these hold at the start of the recording:
 
 - it is not enabled (``Enabled`` is false, not merely missing);
-- it publishes ``ScanPowerControl == 'direct'``;
+- it publishes ``ScanPowerControl == 'direct'`` (the key must be present in
+  the snapshot: only the Advanced scan publishes it, and absent means unknown,
+  so the laser stays listed);
 - its ``ScanValue`` is the number 0 and its ``Value`` is the number 0 (the
   two powers a scan can apply, see below);
 - it has no ``power_device`` and is not the power device of a fired gate.

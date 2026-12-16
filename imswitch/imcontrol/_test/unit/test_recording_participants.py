@@ -187,6 +187,22 @@ def test_a_gated_binary_laser_stays_listed():
     assert '405' in _lasers(select_participants(attrs, SCAN))
 
 
+def test_a_gated_laser_whose_scan_power_control_was_never_published_stays_listed():
+    """Only the Advanced scan publishes ``ScanPowerControl``. Absent means
+    unknown (the power could come from an analog waveform), never ``direct``."""
+    for dropped in ('ScanPowerControl', 'ScanValue'):
+        attrs = _gated(a=_laser('405', False, 0.0, scanValue=0.0))
+        del attrs[f'Laser:405:{dropped}']
+        block = select_participants(attrs, SCAN)
+
+        assert '405' in _lasers(block), dropped
+        assert '405' not in block['scan']['gated_without_power']
+    for unknown in (None, '', 'unknown'):
+        attrs = _gated(a=_laser('405', False, 0.0, scanValue=0.0))
+        attrs['Laser:405:ScanPowerControl'] = unknown
+        assert '405' in _lasers(select_participants(attrs, SCAN)), unknown
+
+
 def test_a_gated_laser_whose_power_or_state_is_not_known_stays_listed():
     for laser in (_laser('405', False, 'n/a', scanValue=0.0),
                   _laser('405', False, 0.0, scanValue='n/a'),

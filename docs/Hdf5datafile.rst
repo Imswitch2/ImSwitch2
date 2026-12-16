@@ -471,8 +471,10 @@ scan of X and Y that fires one laser:
     gates every laser, from listing them all: a laser the scan gates is
     left out, and named in ``scan.gated_without_power``, when all of these
     hold at the start of the recording: it is not enabled (``Enabled`` is
-    false, not merely missing); it publishes ``ScanPowerControl`` =
-    ``direct``; its ``ScanValue`` is the number 0 and its ``Value`` is the
+    false, not merely missing); its ``ScanPowerControl`` is
+    present in the recording's attributes and is ``direct`` (only the
+    Advanced scan publishes it; absent means unknown and the laser stays
+    listed); its ``ScanValue`` is the number 0 and its ``Value`` is the
     number 0 (the two powers a scan can apply); it has no ``power_device``
     and is not the power device of a laser the scan fires.  Anything else
     stays listed: an enabled laser, ``ao`` control, a laser without these
