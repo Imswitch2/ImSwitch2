@@ -531,9 +531,10 @@ def test_a_recording_with_a_participants_block_says_what_took_part_in_every_form
     assert _field(card, "Detector").text == "APD"
     assert _field(card, "Scan").text == "ran, fired 405 (ON), 640 (EXC)"
     line = _field(card, "Laser 405 (ON)")
-    assert "405 nm" in line.text and "analog" in line.text and "control ao" in line.text
+    assert "405 nm" in line.text and "analog" in line.text
     assert "fired by the scan" in line.text
     assert "13.5 mW" in _field(card, "Laser 488 (EXC)").text
+    assert _field(card, "Laser 488 (EXC)").text.startswith("on;") and "direct control" in _field(card, "Laser 488 (EXC)").text
     assert _field(card, "Scanned").text == "X, Y"
     assert _field(card, "Positioned only").text == "Z"
     assert "Participants:json" in _field(card, "Detector").keys

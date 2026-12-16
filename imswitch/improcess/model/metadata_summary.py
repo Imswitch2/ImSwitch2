@@ -1703,9 +1703,23 @@ def _laser_line(card: _Card, entry: dict, attrs: Attrs) -> tuple[str, list[str]]
     nm, _note = laser_wavelength(name, attrs.get(wl_key) if wl_key in attrs else None)
     unit = unit_name(entry.get("units")) if entry.get("units") else ""
     parts = []
+    enabled = entry.get("enabled")
+    how = []
+    if enabled is True:
+        how.append("on")
+    elif enabled is False:
+        how.append("off")
+    fired = entry.get("fired_by_scan")
+    if fired is True:
+        how.append("fired by the scan")
+    elif fired is None and enabled is not True:
+        how.append("scan use unknown")
+    if entry.get("power_for"):
+        how.append("sets the power of " + ", ".join(str(n) for n in entry["power_for"]))
+    if how:
+        parts.append(", ".join(how))
     if nm is not None:
         parts.append(f"{format_number(nm)} nm")
-    fired = entry.get("fired_by_scan")
     value, scan_value = _number(entry.get("value")), _number(entry.get("scan_value"))
     control = entry.get("scan_power_control")
     follows = entry.get("scan_value_follows_live")
@@ -1717,23 +1731,7 @@ def _laser_line(card: _Card, entry: dict, attrs: Attrs) -> tuple[str, list[str]]
     elif value is not None:
         parts.append(f"power {_with_unit(value, unit)}")
     if control and control != "ao":
-        parts.append(f"control {control}")
-    elif control == "ao":
-        parts.append("control ao")
-    enabled = entry.get("enabled")
-    how = []
-    if enabled is True:
-        how.append("on")
-    elif enabled is False:
-        how.append("off")
-    if fired is True:
-        how.append("fired by the scan")
-    elif fired is None and enabled is not True:
-        how.append("scan use unknown")
-    if entry.get("power_for"):
-        how.append("sets the power of " + ", ".join(str(n) for n in entry["power_for"]))
-    if how:
-        parts.append(", ".join(how))
+        parts.append(f"{control} control")
     keys = [wl_key] if wl_key in attrs else []
     return "; ".join(parts) or "no details", keys
 
