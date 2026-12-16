@@ -44,6 +44,7 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenSessionNotes = QtCore.Signal()
     sigOpenConfigEditor = QtCore.Signal()
     sigOpenScanCapabilities = QtCore.Signal()
+    sigOpenDeviceStore = QtCore.Signal()
     sigOpenMemoryLimits = QtCore.Signal()
     sigOpenRecordingFolder = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
@@ -145,6 +146,15 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.configEditorAction.triggered.connect(self.sigOpenConfigEditor)
         hardware.addAction(self.configEditorAction)
+
+        self.deviceStoreAction = QtWidgets.QAction('Install device packages…', self)
+        self.deviceStoreAction.setToolTip(
+            'Install, update or remove device plugins and vendor Python packages'
+            ' (the user packages folder of a standalone installation).'
+            ' Changes take effect when ImSwitch is restarted.'
+        )
+        self.deviceStoreAction.triggered.connect(self.sigOpenDeviceStore)
+        hardware.addAction(self.deviceStoreAction)
 
         hardware.addSeparator()
 
