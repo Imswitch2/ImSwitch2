@@ -151,24 +151,15 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
             self._channel = f'{device_name}/ctr{self._channel}'  # for backwards compatibility
         self._terminal = manager_props["terminal"]
         self._mock_photon_count_mean = float(
-            manager_props.get(
-                "mockPhotonCountMean",
-                manager_props.get("mock_photon_count_mean", 800.0),
-            )
+            manager_props.get("mockPhotonCountMean", 800.0)
         )
         self._mock_photon_count_max = max(
             1,
             int(
-                manager_props.get(
-                    "mockPhotonCountMax",
-                    manager_props.get("mock_photon_count_max", 5000),
-                )
+                manager_props.get("mockPhotonCountMax", 5000)
             ),
         )
-        self._mock_random_seed = manager_props.get(
-            "mockRandomSeed",
-            manager_props.get("mock_random_seed", None),
-        )
+        self._mock_random_seed = manager_props.get("mockRandomSeed", None)
         self._warned_mock_count_clip = False
         # A synthetic sample imaged from the scan waveforms (simulation only).
         self._mock_block = manager_props.get("mockSample")

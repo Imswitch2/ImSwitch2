@@ -15,14 +15,14 @@
         "code:optional(get)"
       ]
     },
-    "clamp_voltage": {
+    "clampVoltage": {
       "x-imswitch-kind": "boolean",
       "x-imswitch-source": [
         "code:default:boolean",
         "code:optional(get)"
       ]
     },
-    "command_timeout": {
+    "commandTimeoutS": {
       "type": [
         "integer",
         "number",
@@ -35,14 +35,14 @@
         "code:optional(get)"
       ]
     },
-    "dac_command": {
+    "dacCommand": {
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
         "code:default:string",
         "code:optional(get)"
       ]
     },
-    "initial_position": {
+    "initialPosition": {
       "type": [
         "integer",
         "number",
@@ -55,7 +55,7 @@
         "code:optional(get)"
       ]
     },
-    "max_voltage": {
+    "maxVolt": {
       "type": [
         "integer",
         "number",
@@ -68,7 +68,7 @@
         "code:optional(get)"
       ]
     },
-    "min_voltage": {
+    "minVolt": {
       "type": [
         "integer",
         "number",
@@ -81,7 +81,7 @@
         "code:optional(get)"
       ]
     },
-    "offset_voltage": {
+    "offsetVolt": {
       "type": [
         "integer",
         "number",
@@ -108,13 +108,13 @@
         "code:optional(get)"
       ]
     },
-    "safe_voltage_on_close": {
+    "safeVoltOnClose": {
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
         "code:optional(get)"
       ]
     },
-    "timeout": {
+    "timeoutS": {
       "type": [
         "integer",
         "number",
@@ -127,7 +127,7 @@
         "code:optional(get)"
       ]
     },
-    "volts_per_um": {
+    "voltsPerUm": {
       "type": [
         "integer",
         "number",

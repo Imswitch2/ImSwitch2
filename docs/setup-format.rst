@@ -34,7 +34,7 @@ format 2 every device has one setting beside ``managerName``:
     "488": {
         "managerName": "Cobolt0601NewLaserManager",
         "simulate": "always",
-        "managerProperties": {"digitalPorts": ["COM4"]},
+        "managerProperties": {"ports": ["COM4"]},
         "wavelength": 488, "valueRangeMin": 0, "valueRangeMax": 100
     }
 
@@ -87,6 +87,94 @@ How format 1 settings are read:
      - ``StepProtocolScanEngine``
 
 When a file has both an old switch and ``simulate``, ``simulate`` wins.
+
+**One name for the same thing.**  Format 1 named the same setting
+differently on different devices. Format 2 uses one name, camelCase, with
+the unit in the name where there is one:
+
+- which device: ``index`` (its place in the driver's list), ``serial``,
+  ``host``, ``port`` / ``ports``, ``baudrate``;
+- a camera's own settings block: ``cameraSettings``;
+- units: ``...Um``, ``...Ms``, ``...S``, ``...Volt``, ``countsPer...``.
+
+Kept on purpose: ``conversionFactor`` (the same name on every analog stage,
+read by the scan code) and the time tagger's settings (one block shared
+with the lifetime pipeline and the tutorial scripts).
+
+The renames, per manager:
+
+.. list-table::
+   :widths: 30 70
+   :header-rows: 1
+
+   * - Manager
+     - Format 1 → format 2
+   * - ``APDManager``
+     - ``mock_photon_count_max`` → ``mockPhotonCountMax``, ``mock_photon_count_mean`` → ``mockPhotonCountMean``, ``mock_random_seed`` → ``mockRandomSeed``
+   * - ``AVManager``
+     - ``cameraListIndex`` → ``index``, ``avcam`` → ``cameraSettings``
+   * - ``BSC203StageManager``
+     - ``home`` → ``homeOnInit``
+   * - ``Cobolt0601LaserManager``
+     - ``digitalPorts`` → ``ports``
+   * - ``Cobolt0601NewLaserManager``
+     - ``digitalPorts`` → ``ports``
+   * - ``CoboltLaserManager``
+     - ``digitalPorts`` → ``ports``
+   * - ``CoolLEDLaserManager``
+     - ``channel_index`` → ``channel``
+   * - ``ESP32LEDLaserManager``
+     - ``channel_index`` → ``channel``
+   * - ``ESP32LEDMatrixManager``
+     - ``n_leds`` → ``nLeds``
+   * - ``ESP32Manager``
+     - ``serialport`` → ``port``
+   * - ``ESP32StageManager``
+     - ``PHYS_FACTOR`` → ``physFactor``, ``SPEED`` → ``speed``
+   * - ``GRBLManager``
+     - ``is_home`` → ``homeOnInit``
+   * - ``GRBLStageManager``
+     - ``PHYS_TO_GRBL_FAC`` → ``physToGrblFactor``, ``PHYS_TO_GRBL_FAC_Z`` → ``physToGrblFactorZ``
+   * - ``HamamatsuManager``
+     - ``cameraListIndex`` → ``index``, ``cameraSerialNumber`` → ``serial``, ``hamamatsu`` → ``cameraSettings``
+   * - ``HamamatsuSLMusbManager``
+     - ``dll_base_directory`` → ``dllBaseDirectory``
+   * - ``KDC101PositionerManager``
+     - ``posConvFac`` → ``countsPerUnit``, ``velConvFac`` → ``velocityCountsPerUnit``, ``accConvFac`` → ``accelerationCountsPerUnit``, ``unit`` → ``positionUnit``
+   * - ``KinesisRotatorManager``
+     - ``snr`` → ``serial``, ``unitsPerDegree`` → ``countsPerDeg``
+   * - ``KinesisStageManager``
+     - ``snr`` → ``serial``, ``unitsPerUm`` → ``driverUnitsPerPositionUnit``
+   * - ``LantzLaserManager``
+     - ``digitalPorts`` → ``ports``
+   * - ``PIStageManager``
+     - ``runtime_timeout_ms`` → ``runtimeTimeoutMs``, ``usb_description`` → ``usbDescription``
+   * - ``PMTManager``
+     - ``mock_random_seed`` → ``mockRandomSeed``, ``mock_voltage_max`` → ``mockVoltageMax``, ``mock_voltage_mean`` → ``mockVoltageMean``, ``mock_voltage_min`` → ``mockVoltageMin``, ``mock_voltage_noise_std`` → ``mockVoltageNoiseStd``, ``offset_v`` → ``offsetV``
+   * - ``PhotometricsManager``
+     - ``cameraListIndex`` → ``index``, ``Photometrics`` → ``cameraSettings``
+   * - ``PiCamManager``
+     - ``cameraHost`` → ``host``, ``picam`` → ``cameraSettings``
+   * - ``PiezoconceptZManager2``
+     - ``range_um`` → ``rangeUm``
+   * - ``PulseStreamerManager``
+     - ``ipAddress`` → ``host``
+   * - ``PyMicroscopeLaserManager``
+     - ``digitalPorts`` → ``port``
+   * - ``SQUIDManager``
+     - ``serialport`` → ``port``
+   * - ``SerialDacZManager``
+     - ``clamp_voltage`` → ``clampVoltage``, ``command_timeout`` → ``commandTimeoutS``, ``dac_command`` → ``dacCommand``, ``initial_position`` → ``initialPosition``, ``max_voltage`` → ``maxVolt``, ``min_voltage`` → ``minVolt``, ``offset_voltage`` → ``offsetVolt``, ``safe_voltage_on_close`` → ``safeVoltOnClose``, ``volts_per_um`` → ``voltsPerUm``, ``timeout`` → ``timeoutS``
+   * - ``SmarACTPositionerManager``
+     - ``axis_lookup_table`` → ``axisLookupTable``, ``holdTime`` → ``holdTimeMs``
+   * - ``StandaRotatorManager``
+     - ``motorListIndex`` → ``index``
+   * - ``TISManager``
+     - ``cameraListIndex`` → ``index``, ``tis`` → ``cameraSettings``
+   * - ``TeensyPulseManager``
+     - ``baud`` → ``baudrate``
+   * - ``ThorCamTSIManager``
+     - ``cameraSerial`` → ``serial``, ``defaults`` → ``cameraSettings``
 
 For developers
 ==============

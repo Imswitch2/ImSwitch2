@@ -20,8 +20,8 @@ def _make_manager(monkeypatch):
         digitalLine=None,
         managerName='TISManager',
         managerProperties={
-            'cameraListIndex': 'mock',
-            'tis': {},
+            'index': 'mock',
+            'cameraSettings': {},
             'cameraPixelSizeUm': 0.5,
         },
         forAcquisition=True,

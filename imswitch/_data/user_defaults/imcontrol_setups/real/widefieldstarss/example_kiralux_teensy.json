@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Kiralux": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "ThorCamTSIManager",
             "managerProperties": {
-                "cameraSerial": "29718",
+                "serial": "29718",
                 "dllLocation": "dlls/64_lib",
-                "defaults": {
+                "cameraSettings": {
                     "exposure_us": 50000,
                     "gain": 0,
                     "operation_mode": "Software",
@@ -23,9 +24,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "Cobolt0601NewLaserManager",
+            "simulate": "always",
             "managerProperties": {
-                "simulation": true,
-                "digitalPorts": ["COM17"]
+                "ports": ["COM17"]
             },
             "wavelength": 488,
             "valueRangeMin": 0.0,
@@ -36,9 +37,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "Cobolt0601NewLaserManager",
+            "simulate": "always",
             "managerProperties": {
-                "simulation": true,
-                "digitalPorts": ["COM4"]
+                "ports": ["COM4"]
             },
             "wavelength": 405,
             "valueRangeMin": 0.0,
@@ -52,7 +53,7 @@
             "digitalLine": null,
             "managerName": "KinesisStageManager",
             "managerProperties": {
-                "snr": "103410304",
+                "serial": "103410304",
                 "scale": "MLS203",
                 "isRackSystem": true,
                 "homeOnInit": false,

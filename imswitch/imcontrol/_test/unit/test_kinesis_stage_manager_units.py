@@ -50,7 +50,7 @@ def test_kinesis_stage_scaling_uses_neutral_driver_units(monkeypatch):
 
     manager = KinesisStageManager(
         _positioner_info({
-            'snr': 'MOCK_MLS203',
+            'serial': 'MOCK_MLS203',
             'driverUnitsPerPositionUnit': 10.0,
         }),
         'XY',
@@ -75,7 +75,7 @@ def test_kinesis_stage_public_update_reports_position_units(monkeypatch):
 
     manager = KinesisStageManager(
         _positioner_info({
-            'snr': 'MOCK_MLS203',
+            'serial': 'MOCK_MLS203',
             'driverUnitsPerPositionUnit': 10.0,
         }),
         'XY',
@@ -97,7 +97,7 @@ def test_kinesis_stage_rejects_zero_scaling(monkeypatch):
     try:
         KinesisStageManager(
             _positioner_info({
-                'snr': 'MOCK_MLS203',
+                'serial': 'MOCK_MLS203',
                 'driverUnitsPerPositionUnit': 0,
             }),
             'XY',

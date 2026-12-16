@@ -33,7 +33,7 @@ class GRBLManager(DeviceManagerStatusMixin):
         self._name = name
         self._port = rs232Info.managerProperties['port']
         try:
-            self.is_home = rs232Info.managerProperties['is_home']
+            self.is_home = rs232Info.managerProperties['homeOnInit']
         except KeyError:
             self.is_home = False 
              

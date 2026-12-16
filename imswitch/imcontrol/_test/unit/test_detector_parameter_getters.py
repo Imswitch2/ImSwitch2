@@ -27,8 +27,8 @@ def settings(qtbot):
     detectorsManager = DetectorsManager(
         {'Camera': DetectorInfo(
             managerName='AVManager', forAcquisition=True,
-            managerProperties={'cameraListIndex': 'mock',
-                               'avcam': {'exposure': 100, 'gain': 1}},
+            managerProperties={'index': 'mock',
+                               'cameraSettings': {'exposure': 100, 'gain': 1}},
         )},
         updatePeriod=100,
     )
@@ -117,8 +117,8 @@ def test_the_listing_says_which_parameters_the_setup_file_owns(settings):
     declaring = DetectorsManager(
         {'Camera': DetectorInfo(
             managerName='AVManager', forAcquisition=True,
-            managerProperties={'cameraListIndex': 'mock', 'cameraPixelSizeUm': 0.15,
-                               'avcam': {'exposure': 100, 'gain': 1}},
+            managerProperties={'index': 'mock', 'cameraPixelSizeUm': 0.15,
+                               'cameraSettings': {'exposure': 100, 'gain': 1}},
         )},
         updatePeriod=100,
     )

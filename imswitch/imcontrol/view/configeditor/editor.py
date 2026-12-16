@@ -3243,7 +3243,7 @@ class PropertyEditor(QWidget):
         layout.addWidget(self._identity_import_btn)
         form.addRow(panel)
         self._identity_panel = panel
-        for key in ("cameraModel", "cameraSerialNumber", "cameraListIndex"):
+        for key in ("cameraModel", "serial", "index"):
             field = self._field_widgets.get(("props", key))
             if field is not None:
                 field.sig_edited.connect(self._refresh_detected_identity)
@@ -3256,11 +3256,11 @@ class PropertyEditor(QWidget):
         if (self._identity_panel is None or self._runtime_identity_provider is None
                 or self._mgr_combo.currentData() != "HamamatsuManager"):
             return None, {}
-        index = self._field_widgets.get(("props", "cameraListIndex"))
+        index = self._field_widgets.get(("props", "index"))
         if index is not None and str(index.get_value()).strip().lower().startswith("mock"):
             return None, {}
         model = self._field_widgets.get(("props", "cameraModel"))
-        serial = self._field_widgets.get(("props", "cameraSerialNumber"))
+        serial = self._field_widgets.get(("props", "serial"))
         if model is None or serial is None or not self._enabled:
             return None, {}
         identity = self._runtime_identity_provider(self._cat, self._name, self._setup)
@@ -3502,8 +3502,8 @@ class PropertyEditor(QWidget):
         manager_schema = _plugin_schema_for_manager(mgr) or {}
         if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
             if not any(v is not None and str(v).strip() for v in (
-                props.get("cameraListIndex"), props.get("cameraModel"),
-                props.get("cameraSerialNumber"),
+                props.get("index"), props.get("cameraModel"),
+                props.get("serial"),
             )):
                 warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):

@@ -418,7 +418,7 @@ def _coolled_info(channel, useMockOnFailure=True):
     from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
     entry, _ = upgradeDeviceEntry({
         "managerName": "CoolLEDLaserManager",
-        "managerProperties": {"rs232device": "coolLED", "channel_index": channel,
+        "managerProperties": {"rs232device": "coolLED", "channel": channel,
                               "useMockOnFailure": useMockOnFailure}})
     return SimpleNamespace(
         managerProperties=entry["managerProperties"], simulate=entry.get("simulate"),

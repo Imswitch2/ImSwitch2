@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Mock Camera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 },
@@ -33,11 +34,12 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "ThorCamTSIManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraSerial": "MOCK_TSI_12345",
+                "serial": "MOCK_TSI_12345",
                 "cameraPixelSizeUm": 0.15,
                 "dllLocation": "dlls/64_lib",
-                "defaults": {
+                "cameraSettings": {
                     "exposure_us": 50000,
                     "gain": 0,
                     "operation_mode": "Software",
@@ -83,16 +85,18 @@
     "rotators": {
         "Mock K10CR1": {
             "managerName": "KinesisRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "snr": "MOCK_K10CR1",
-                "unitsPerDegree": 136533.33,
+                "serial": "K10CR1",
+                "countsPerDeg": 136533.33,
                 "homeOnInit": false
             }
         },
         "Mock HWP": {
             "managerName": "ElliptecRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "port": "MOCK_COM20",
+                "port": "COM20",
                 "address": 0,
                 "scale": "stage",
                 "homeOnInit": false
@@ -100,8 +104,9 @@
         },
         "Mock QWP": {
             "managerName": "ElliptecRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "port": "MOCK_COM20",
+                "port": "COM20",
                 "address": 1,
                 "scale": "stage",
                 "homeOnInit": false
@@ -188,8 +193,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "KinesisStageManager",
+            "simulate": "always",
             "managerProperties": {
-                "snr": "MOCK_MLS203",
+                "serial": "MLS203",
                 "homeOnInit": false
             },
             "axes": [

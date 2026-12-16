@@ -4,7 +4,7 @@
     "managerName": "HamamatsuSLMusbManager",
     "managerProperties": {
       "dll": null,
-      "dll_base_directory": null
+      "dllBaseDirectory": null
     }
   }
 }

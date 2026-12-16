@@ -4,7 +4,7 @@
     "managerName": "ESP32LEDLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "channel_index": 1,
+      "channel": 1,
       "rs232device": "example"
     }
   }

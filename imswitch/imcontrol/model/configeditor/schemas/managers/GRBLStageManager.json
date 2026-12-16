@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "PHYS_TO_GRBL_FAC": {
+    "physToGrblFactor": {
       "x-imswitch-source": [
         "code:optional(get)"
       ]
     },
-    "PHYS_TO_GRBL_FAC_Z": {
+    "physToGrblFactorZ": {
       "x-imswitch-source": [
         "code:optional(get)"
       ]

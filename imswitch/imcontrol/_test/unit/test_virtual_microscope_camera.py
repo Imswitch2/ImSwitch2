@@ -281,7 +281,7 @@ class _Lasers:
 
 def test_a_mock_av_camera_images_the_sample_where_its_stage_is():
     info = DetectorInfo(managerName='AVManager', forAcquisition=True, managerProperties={
-        'cameraListIndex': 'mock', 'cameraPixelSizeUm': 0.1, 'avcam': {'exposure': 100},
+        'index': 'mock', 'cameraPixelSizeUm': 0.1, 'cameraSettings': {'exposure': 100},
         'mockRandomSeed': 3,
         'mockSample': {'image': 'tubulin', 'stage': {'x': ['Stage', 'X'], 'y': ['Stage', 'Y']},
                        'excitation': ['640']}})
@@ -307,7 +307,7 @@ def test_a_mock_av_camera_images_the_sample_where_its_stage_is():
 
 def test_a_mock_av_camera_without_a_sample_is_unchanged():
     info = DetectorInfo(managerName='AVManager', forAcquisition=True, managerProperties={
-        'cameraListIndex': 'mock', 'avcam': {'exposure': 100}})
+        'index': 'mock', 'cameraSettings': {'exposure': 100}})
     camera = AVManager(info, 'Camera')
     try:
         assert not camera.imagesVirtualSample

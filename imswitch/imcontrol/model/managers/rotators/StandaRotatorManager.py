@@ -31,7 +31,7 @@ class StandaRotatorManager(RotatorManager):
 
         if rotatorInfo is None:
             return
-        self._device_id = rotatorInfo.managerProperties['motorListIndex']
+        self._device_id = rotatorInfo.managerProperties['index']
         self._lib_loc = rotatorInfo.managerProperties['ximcLibLocation']
         self._steps_per_turn = rotatorInfo.managerProperties['stepsPerTurn']
         self._microsteps_per_step = rotatorInfo.managerProperties['microstepsPerStep']

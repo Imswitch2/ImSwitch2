@@ -5,7 +5,7 @@
     "managerProperties": {
       "host": "example",
       "identity": "example",
-      "serialport": "example"
+      "port": "example"
     }
   }
 }

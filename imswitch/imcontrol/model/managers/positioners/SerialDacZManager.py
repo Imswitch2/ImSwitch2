@@ -13,7 +13,7 @@ class SerialDacZManager(PositionerManager):
     This behaves like a virtual Z positioner:
         position [um-like units] -> DAC voltage
 
-    Voltage = offset_voltage + position * volts_per_um
+    Voltage = offsetVolt + position * voltsPerUm
     """
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
@@ -28,7 +28,7 @@ class SerialDacZManager(PositionerManager):
         axis = positionerInfo.axes[0]
         props = positionerInfo.managerProperties
 
-        initial_position = float(props.get("initial_position", 0.0))
+        initial_position = float(props.get("initialPosition", 0.0))
 
         super().__init__(
             positionerInfo,
@@ -40,22 +40,22 @@ class SerialDacZManager(PositionerManager):
 
         self._port = props.get("port", "COM13")
         self._baudrate = int(props.get("baudrate", 115200))
-        self._timeout = float(props.get("timeout", 1.0))
-        self._command_timeout = float(props.get("command_timeout", 2.0))
+        self._timeout = float(props.get("timeoutS", 1.0))
+        self._command_timeout = float(props.get("commandTimeoutS", 2.0))
 
-        self._offset_voltage = float(props.get("offset_voltage", 0.0))
-        self._volts_per_um = float(props.get("volts_per_um", 0.005))
+        self._offset_voltage = float(props.get("offsetVolt", 0.0))
+        self._volts_per_um = float(props.get("voltsPerUm", 0.005))
 
-        self._min_voltage = float(props.get("min_voltage", -5.0))
-        self._max_voltage = float(props.get("max_voltage", 5.0))
-        self._clamp_voltage = bool(props.get("clamp_voltage", True))
+        self._min_voltage = float(props.get("minVolt", -5.0))
+        self._max_voltage = float(props.get("maxVolt", 5.0))
+        self._clamp_voltage = bool(props.get("clampVoltage", True))
 
-        self._safe_voltage_on_close = props.get("safe_voltage_on_close", None)
+        self._safe_voltage_on_close = props.get("safeVoltOnClose", None)
         if self._safe_voltage_on_close is not None:
             self._safe_voltage_on_close = float(self._safe_voltage_on_close)
 
         self._prompt = props.get("prompt", ">>>").encode()
-        self._dac_command = props.get("dac_command", "dac.SetDac({voltage})")
+        self._dac_command = props.get("dacCommand", "dac.SetDac({voltage})")
 
         self._ser = None
         self._is_available = False

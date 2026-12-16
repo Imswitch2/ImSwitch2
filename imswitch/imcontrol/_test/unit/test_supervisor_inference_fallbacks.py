@@ -30,7 +30,7 @@ def test_an_unplugged_kinesis_is_a_real_device_that_is_not_connected():
         KinesisRotatorManager,
     )
     manager = KinesisRotatorManager(
-        SimpleNamespace(managerProperties={'snr': '55000000'}), 'k10')
+        SimpleNamespace(managerProperties={'serial': '55000000'}), 'k10')
     status = _status(manager)            # no hardware here
     assert status.mode is DeviceRuntimeMode.REAL
     assert status.connection is DeviceConnectionState.ERROR
@@ -39,7 +39,7 @@ def test_an_unplugged_kinesis_is_a_real_device_that_is_not_connected():
         manager.move_abs(10.0)
 
     fallback = KinesisRotatorManager(
-        SimpleNamespace(managerProperties={'snr': '55000000'}, simulate='onFailure'), 'k10')
+        SimpleNamespace(managerProperties={'serial': '55000000'}, simulate='onFailure'), 'k10')
     assert _status(fallback).mode is DeviceRuntimeMode.MOCK
     fallback.move_abs(10.0)              # the mock takes it
 

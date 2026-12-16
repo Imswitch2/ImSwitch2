@@ -2,16 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "microstepsPerStep": {
-      "description": "Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.",
+    "index": {
+      "description": "Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:required",
         "example:integer"
       ]
     },
-    "motorListIndex": {
-      "description": "Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.",
+    "microstepsPerStep": {
+      "description": "Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:required",
@@ -36,8 +36,8 @@
     }
   },
   "required": [
+    "index",
     "microstepsPerStep",
-    "motorListIndex",
     "stepsPerTurn",
     "ximcLibLocation"
   ],

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "axis_lookup_table": {
+    "axisLookupTable": {
       "description": "Mapping from axis label to MCS channel index.",
       "x-imswitch-kind": "object",
       "x-imswitch-source": [
@@ -10,7 +10,7 @@
         "docs:object"
       ]
     },
-    "holdTime": {
+    "holdTimeMs": {
       "description": "Closed-loop hold time in milliseconds after each move, passed",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [

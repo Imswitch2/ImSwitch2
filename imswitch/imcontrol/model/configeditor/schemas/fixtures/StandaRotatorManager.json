@@ -3,8 +3,8 @@
   "device": {
     "managerName": "StandaRotatorManager",
     "managerProperties": {
+      "index": 1,
       "microstepsPerStep": 1,
-      "motorListIndex": 1,
       "stepsPerTurn": 1,
       "ximcLibLocation": "example"
     }

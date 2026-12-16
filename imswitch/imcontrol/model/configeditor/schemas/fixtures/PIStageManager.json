@@ -4,8 +4,8 @@
     "managerName": "PIStageManager",
     "managerProperties": {
       "device": "example",
-      "runtime_timeout_ms": 1,
-      "usb_description": "example"
+      "runtimeTimeoutMs": 1,
+      "usbDescription": "example"
     }
   }
 }

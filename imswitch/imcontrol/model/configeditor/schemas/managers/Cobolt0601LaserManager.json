@@ -7,7 +7,7 @@
         "code:optional(in)"
       ]
     },
-    "digitalPorts": {
+    "ports": {
       "description": "COM ports to connect to (e.g. ``[\"COM4\"]``).  Multiple ports gang",
       "x-imswitch-kind": "array",
       "x-imswitch-source": [
@@ -17,7 +17,7 @@
     }
   },
   "required": [
-    "digitalPorts"
+    "ports"
   ],
   "title": "Cobolt0601LaserManager managerProperties",
   "type": "object",

@@ -7,7 +7,7 @@
         "code:optional(in)"
       ]
     },
-    "digitalPorts": {
+    "port": {
       "description": "Connection string forwarded to the driver constructor (e.g. a",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [

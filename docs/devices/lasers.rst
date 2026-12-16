@@ -293,7 +293,7 @@ from ``LantzLaserManager``.  Uses digital modulation mode for scans.
         "Cobolt488": {
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": ["COM4"]
+                "ports": ["COM4"]
             },
             "wavelength": 488,
             "valueRangeMin": 0,
@@ -310,7 +310,7 @@ from ``LantzLaserManager``.  Uses digital modulation mode for scans.
    * - Field
      - Type
      - Meaning
-   * - ``digitalPorts``
+   * - ``ports``
      - list[str]
      - COM ports to connect to (e.g. ``["COM4"]``).  Multiple ports gang
        multiple lasers behind one manager; ``setValue`` divides power
@@ -357,7 +357,7 @@ package.  Has an explicit mock fallback.
         "Cobolt561": {
             "managerName": "Cobolt0601NewLaserManager",
             "managerProperties": {
-                "digitalPorts": ["COM7"],
+                "ports": ["COM7"],
                 "protocolProfile": "cobolt.scpi-compatible",
                 "emissionControl": "master",
                 "startupControl": "external",
@@ -378,7 +378,7 @@ package.  Has an explicit mock fallback.
    * - Field
      - Type
      - Meaning
-   * - ``digitalPorts``
+   * - ``ports``
      - list[str]
      - COM ports to connect to.  Only the first port is used (the
        manager indexes ``[0]`` after normalisation).  **Required**.
@@ -476,7 +476,7 @@ Inherited verbatim from ``Cobolt0601LaserManager``:
    * - Field
      - Type
      - Meaning
-   * - ``digitalPorts``
+   * - ``ports``
      - list[str]
      - COM ports to connect to.  Several ports gang several lasers behind one manager, as for ``Cobolt0601LaserManager``.  **Required**.
 
@@ -513,7 +513,7 @@ channel (A–H) over RS232.
             "managerName": "CoolLEDLaserManager",
             "managerProperties": {
                 "rs232device": "coolLED",
-                "channel_index": "A"
+                "channel": "A"
             },
             "wavelength": 470,
             "valueRangeMin": 0,
@@ -535,7 +535,7 @@ channel (A–H) over RS232.
      - str
      - **required**
      - Name of the RS232 channel (looked up in ``rs232sManager``).
-   * - ``channel_index``
+   * - ``channel``
      - str
      - ``"A"``
      - LED channel letter A–H.  The default ``"A"`` is only used by the
@@ -558,7 +558,7 @@ channel (A–H) over RS232.
 **Vendor library**
 
 None — plain ASCII over RS232.  If the RS232 lookup or
-``managerProperties['channel_index']`` access raises, the manager raises
+``managerProperties['channel']`` access raises, the manager raises
 an error naming the device (reported as failed), unless
 ``useMockOnFailure`` is true, which enters a mock mode that drops commands.
 
@@ -583,7 +583,7 @@ interface.
             "managerName": "ESP32LEDLaserManager",
             "managerProperties": {
                 "rs232device": "esp32",
-                "channel_index": 0
+                "channel": 0
             },
             "wavelength": 470,
             "valueRangeMin": 0,
@@ -605,7 +605,7 @@ interface.
      - str
      - **required**
      - Name of the RS232 channel into ``rs232sManager``.
-   * - ``channel_index``
+   * - ``channel``
      - int
      - ``0``
      - ESP32 laser channel index.  The default ``0`` only applies to the
@@ -698,7 +698,7 @@ Use a concrete subclass such as ``Cobolt0601LaserManager``.
    * - Field
      - Type
      - Meaning
-   * - ``digitalPorts``
+   * - ``ports``
      - list[str]
      - One or more COM ports.  Accepted forms are normalised by
        ``normalise_ports``: a JSON array, a Python-repr list, a
@@ -1072,7 +1072,7 @@ Generic adapter for lasers supported by the
             "managerName": "PyMicroscopeLaserManager",
             "managerProperties": {
                 "pyMicroscopeDriver": "toptica.TopticaiBeam",
-                "digitalPorts": "COM4"
+                "port": "COM4"
             },
             "wavelength": 488,
             "valueRangeMin": 0,
@@ -1096,7 +1096,7 @@ Generic adapter for lasers supported by the
      - Dotted ``module.Class`` to import from ``microscope.lights``
        (e.g. ``"toptica.TopticaiBeam"``).  If malformed or missing the
        laser is left not connected (see ``useMockOnFailure``).
-   * - ``digitalPorts``
+   * - ``port``
      - str
      - ``"Unknown"``
      - Connection string forwarded to the driver constructor (e.g. a

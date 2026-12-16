@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "MoNaLISA reconstruction",
     "// description": "Reconstruct existing MoNaLISA acquisitions and analyse the result: drift correction, projections, segmentation, PSF resolution, colocalization and FRC, with their panels and the ROI tools open. View-only stays available for the raw data. No hardware is needed.",
 

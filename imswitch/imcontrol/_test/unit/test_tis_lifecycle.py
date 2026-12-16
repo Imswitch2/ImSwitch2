@@ -70,8 +70,8 @@ def _info(camera_id=0, simulate=None):
         digitalLine=None,
         managerName='TISManager',
         managerProperties={
-            'cameraListIndex': camera_id,
-            'tis': {
+            'index': camera_id,
+            'cameraSettings': {
                 'image_width': 640,
                 'image_height': 480,
                 'exposure': 12,
@@ -192,7 +192,7 @@ def test_tis_reconnect_failure_keeps_fault_clear_deferred(monkeypatch):
 def _sensor_info():
     """No geometry in the setup: the camera's own sensor size is the full frame."""
     info = _info()
-    info.managerProperties['tis'] = {}
+    info.managerProperties['cameraSettings'] = {}
     return info
 
 
@@ -252,7 +252,7 @@ def test_tis_simulate_always_takes_the_mock_without_opening_the_camera(monkeypat
     monkeypatch.setitem(sys.modules, 'imswitch.imcontrol.model.interfaces.tiscamera',
                         types.SimpleNamespace(CameraTIS=_fail))
     info = _info(simulate='always')
-    manager = TISManager(info, 'tis')
+    manager = TISManager(info, 'cameraSettings')
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     assert manager.connectionState is not DeviceConnectionState.ERROR
     assert manager._configuredForMock
@@ -271,4 +271,4 @@ def test_tis_simulate_off_does_not_become_a_mock(monkeypatch):
                         types.SimpleNamespace(CameraTIS=_fail))
     info = _info(simulate='off')
     with pytest.raises(DeviceNotConnectedError, match='TIS camera 0 could not be started'):
-        TISManager(info, 'tis')
+        TISManager(info, 'cameraSettings')

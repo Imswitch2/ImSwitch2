@@ -57,7 +57,7 @@ def _esp_laser(board, **props):
     from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
 
     return ESP32LEDLaserManager(
-        _info('ESP32LEDLaserManager', rs232device='b', channel_index=2, **props), 'LED',
+        _info('ESP32LEDLaserManager', rs232device='b', channel=2, **props), 'LED',
         rs232sManager={'b': board})
 
 
@@ -102,10 +102,10 @@ def test_esp32_led_missing_rs232_device_is_an_error_unless_opted_in():
     from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
 
     with pytest.raises(RuntimeError, match="'b' is not available|b.*not available"):
-        ESP32LEDLaserManager(_info('ESP32LEDLaserManager', rs232device='b', channel_index=1),
+        ESP32LEDLaserManager(_info('ESP32LEDLaserManager', rs232device='b', channel=1),
                              'LED', rs232sManager={})
     mocked = ESP32LEDLaserManager(
-        _info('ESP32LEDLaserManager', rs232device='b', channel_index=1, useMockOnFailure=True),
+        _info('ESP32LEDLaserManager', rs232device='b', channel=1, useMockOnFailure=True),
         'LED', rs232sManager={})
     mocked.setEnabled(True)
     assert mocked.runtimeMode is DeviceRuntimeMode.MOCK
@@ -219,7 +219,7 @@ def test_esp32_led_always_is_a_configured_mock_that_looks_for_no_board():
         def __getitem__(self, key):
             raise AssertionError('the rs232 device must not be looked up')
 
-    laser = ESP32LEDLaserManager(_always('ESP32LEDLaserManager', rs232device='b', channel_index=1),
+    laser = ESP32LEDLaserManager(_always('ESP32LEDLaserManager', rs232device='b', channel=1),
                                  'LED', rs232sManager=_Untouchable())
     laser.setEnabled(True)
     laser.setValue(5)
@@ -242,10 +242,19 @@ def test_pulse_streamer_laser_always_is_a_configured_mock():
 def test_pymicroscope_laser_always_is_a_configured_mock_and_opens_nothing(microscope_light):
     _Light.fail = False                                  # it would open, were it tried
     info = _always('PyMicroscopeLaserManager', pyMicroscopeDriver='vendor.Light',
-                   digitalPorts='COM9')
+                   port='COM9')
     laser = microscope_light.PyMicroscopeLaserManager(info, 'PM')
     laser.setEnabled(True)
     laser.setValue(5)
     assert _Light.instances == []
     assert laser.runtimeMode is DeviceRuntimeMode.MOCK
     assert laser.connectionState is DeviceConnectionState.NOT_APPLICABLE
+
+
+def test_old_laser_keys_are_upgraded_before_the_managers_read_them():
+    # setup format 1 spellings still load: LaserInfo renames them (setup_migration)
+    assert _info('CoolLEDLaserManager', channel_index='B').managerProperties == {'channel': 'B'}
+    assert _info('ESP32LEDLaserManager', channel_index=3).managerProperties == {'channel': 3}
+    assert _info('ESP32LEDMatrixManager', n_leds=2).managerProperties == {'nLeds': 2}
+    assert _info('LantzLaserManager', digitalPorts=['COM1']).managerProperties == {'ports': ['COM1']}
+    assert _info('PyMicroscopeLaserManager', digitalPorts='COM9').managerProperties == {'port': 'COM9'}

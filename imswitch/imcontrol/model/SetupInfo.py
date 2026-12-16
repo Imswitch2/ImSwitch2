@@ -13,13 +13,16 @@ def _upgradeEntryInPlace(info):
     names (``setup_migration.upgradeDeviceEntry``; silent here, the file
     loader reports the changes)."""
     from imswitch.imcontrol.model import setup_migration
+    hasSimulate = hasattr(info, 'simulate')
     entry = {'managerName': info.managerName,
-             'managerProperties': info.managerProperties,
-             'simulate': info.simulate}
+             'managerProperties': info.managerProperties}
+    if hasSimulate:
+        entry['simulate'] = info.simulate
     upgraded, changes = setup_migration.upgradeDeviceEntry(entry)
     if changes:
         object.__setattr__(info, 'managerProperties', upgraded['managerProperties'])
-        object.__setattr__(info, 'simulate', upgraded.get('simulate'))
+        if hasSimulate:
+            object.__setattr__(info, 'simulate', upgraded.get('simulate'))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -276,6 +279,9 @@ class RS232Info:
 
     managerProperties: Dict[str, Any]
     """ Properties to be read by the RS232 manager. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
 
 @dataclass(frozen=True, kw_only=True)

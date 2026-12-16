@@ -12,14 +12,14 @@ class ESP32LEDMatrixManager(LaserManager):
     Manager properties:
 
     - ``rs232device`` -- name of the defined RS232/ESP32 communication channel
-    - ``n_leds`` -- side length of the square LED matrix (default 4, so 4×4=16 LEDs)
+    - ``nLeds`` -- side length of the square LED matrix (default 4, so 4×4=16 LEDs)
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
         self._enabled = False
         self._power = 0
-        n = laserInfo.managerProperties.get('n_leds', 4)
+        n = laserInfo.managerProperties.get('nLeds', 4)
         self._I_max = 255
         self._led_pattern = np.zeros((3, n, n), dtype=np.uint8)
 

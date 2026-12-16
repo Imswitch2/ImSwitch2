@@ -66,7 +66,7 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
         # both directions. It is the one move this manager makes by itself.
         self._range = None
         try:
-            self._range = positionerInfo.managerProperties['range_um']
+            self._range = positionerInfo.managerProperties['rangeUm']
             self.setPosition(self._range//2, None)
             if not using_mock_fallback:
                 self._setConnected("Piezoconcept Z piezo responding")
@@ -89,8 +89,8 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
 
     def _refusesTarget(self, target) -> bool:
         """Whether ``target`` (µm, absolute) lies outside the travel given by
-        ``range_um``; says so in the log. Nothing is sent for such a target
-        and the stage stays where it is. Without ``range_um`` there is no
+        ``rangeUm``; says so in the log. Nothing is sent for such a target
+        and the stage stays where it is. Without ``rangeUm`` there is no
         range to check against."""
         travel = self._range
         if travel is None:

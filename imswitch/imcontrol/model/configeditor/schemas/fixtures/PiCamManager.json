@@ -3,10 +3,10 @@
   "device": {
     "managerName": "PiCamManager",
     "managerProperties": {
-      "cameraHost": "example",
       "cameraPixelSizeUm": null,
       "cameraPort": 1,
-      "picam": {}
+      "cameraSettings": {},
+      "host": "example"
     }
   }
 }

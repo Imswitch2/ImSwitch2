@@ -16,7 +16,7 @@ class BSC203StageManager(PositionerManager):
         })
         self.__logger = initLogger(self, instanceName=name)
         props = positionerInfo.managerProperties
-        home = props.get('home', False)
+        home = props.get('homeOnInit', False)
         port = props.get('port', 'COM9')
         # Full travel per axis in µm (DRV208 actuators = 8 mm). Used as the upper
         # bound when clamping moves. Coordinates run 0..travelRangeUm.

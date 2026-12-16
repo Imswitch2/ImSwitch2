@@ -1,20 +1,20 @@
 {
   "coverage": {
-    "alias_spellings": 10,
+    "alias_spellings": 1,
     "constrained": 56,
-    "docs_agree": 186,
-    "docs_documented": 186,
-    "keys": 264,
+    "docs_agree": 185,
+    "docs_documented": 185,
+    "keys": 263,
     "managers": 72,
     "none_default_only": 65,
     "none_only": 16,
-    "optional": 206,
+    "optional": 205,
     "reads_any": 67,
     "refs": 15,
     "required": 58,
     "typed_by_code": 116,
-    "typed_with_docs": 208,
-    "typed_with_examples": 156,
+    "typed_with_docs": 207,
+    "typed_with_examples": 154,
     "uncertain": 0,
     "unresolved_reads": 0,
     "with_keys": 67,
@@ -334,7 +334,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 6,
+      "properties": 5,
       "required": 1
     },
     "LEDMatrixManager": {

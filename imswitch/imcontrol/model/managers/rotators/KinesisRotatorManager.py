@@ -12,13 +12,13 @@ class KinesisRotatorManager(RotatorManager):
     Supports both real hardware (via pylablib) and headless mock operation.
     
     Manager properties:
-        - snr (str, required): Device serial number.
-        - unitsPerDegree (float, default 136533.33): Encoder units per degree.
+        - serial (str, required): Device serial number.
+        - countsPerDeg (float, default 136533.33): Encoder units per degree.
         - homeOnInit (bool, default False): If True, home the motor on init.
 
     ``simulate`` (device setting): ``"off"`` (default) leaves a motor that
     cannot be opened not connected; ``"onFailure"`` runs a reported mock
-    then; ``"always"`` runs the mock without touching the hardware (``snr``
+    then; ``"always"`` runs the mock without touching the hardware (``serial``
     is then only a label).
     """
 
@@ -31,8 +31,8 @@ class KinesisRotatorManager(RotatorManager):
         if rotatorInfo is None:
             return
 
-        self._snr = rotatorInfo.managerProperties['snr']
-        self._units_per_dg = rotatorInfo.managerProperties.get('unitsPerDegree', 136533.33)
+        self._snr = rotatorInfo.managerProperties['serial']
+        self._units_per_dg = rotatorInfo.managerProperties.get('countsPerDeg', 136533.33)
         home_on_init = rotatorInfo.managerProperties.get('homeOnInit', False)
 
         simulate = simulationOf(rotatorInfo)

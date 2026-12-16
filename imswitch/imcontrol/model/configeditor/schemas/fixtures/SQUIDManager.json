@@ -3,7 +3,7 @@
   "device": {
     "managerName": "SQUIDManager",
     "managerProperties": {
-      "serialport": "example"
+      "port": "example"
     }
   }
 }

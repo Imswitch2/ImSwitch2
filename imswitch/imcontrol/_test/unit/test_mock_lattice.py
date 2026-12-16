@@ -290,7 +290,7 @@ def test_shipped_monalisa_mock_camera_has_trigger_control_and_readout():
     assert internal in manager.parameters[name].options
     assert external in manager.parameters[name].options
     # 512 rows of 2048: 2.5 ms, well under the cloak's 6 ms default.
-    rows = camera['managerProperties']['hamamatsu']['subarray_vsize']
+    rows = camera['managerProperties']['cameraSettings']['subarray_vsize']
     assert manager.parameters['Readout time'].value == pytest.approx(0.01 * rows / 2048)
     assert manager.parameters['Readout time'].value < 0.006
 
@@ -314,7 +314,7 @@ def test_simulated_scan_over_one_period_holds_the_sample():
     setup = _simulated_setup()
     nidaq = NidaqManager(setup)
     camera = _setup_camera()
-    camera['managerProperties']['hamamatsu'].update(
+    camera['managerProperties']['cameraSettings'].update(
         subarray_hsize=SHAPE[1], subarray_vsize=SHAPE[0],
         image_width=SHAPE[1], image_height=SHAPE[0])
     # This scan exposes the camera for 10 us a frame, 1 % of the 1 ms readout
@@ -466,7 +466,7 @@ def test_the_manager_seeds_the_camera_noise():
     _qapp()
     setup = _simulated_setup()
     camera = _setup_camera()
-    camera['managerProperties']['hamamatsu'].update(
+    camera['managerProperties']['cameraSettings'].update(
         subarray_hsize=SHAPE[1], subarray_vsize=SHAPE[0],
         image_width=SHAPE[1], image_height=SHAPE[0])
     camera['managerProperties']['mockRandomSeed'] = 7

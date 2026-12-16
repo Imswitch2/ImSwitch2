@@ -139,20 +139,20 @@ def test_hamamatsu_camera_list_index_narrowing_comes_from_the_override(generated
     """The rules alone give int-or-string from usage and no constraint; the
     override is what makes an object invalid -- and "x" stays valid."""
     schema = json.loads(generated["managers/HamamatsuManager.json"])
-    prop = schema["properties"]["cameraListIndex"]
+    prop = schema["properties"]["index"]
     assert prop["type"] == ["integer", "string", "null"]
     assert prop["x-imswitch-kind"] == ["integer", "string"]
     validator = jsonschema.Draft202012Validator(schema)
-    assert not validator.is_valid({"cameraListIndex": {"a": 1}, "hamamatsu": {}})
-    assert validator.is_valid({"cameraListIndex": "x", "hamamatsu": {}})
-    for selectors in ({"cameraListIndex": 0}, {"cameraModel": "A"},
-                      {"cameraSerialNumber": "001"},
-                      {"cameraListIndex": "", "cameraSerialNumber": "001"},
-                      {"cameraListIndex": None, "cameraModel": "A"}):
-        assert validator.is_valid({"hamamatsu": {}, **selectors})
-    for selectors in ({}, {"cameraListIndex": None},
-                      {"cameraListIndex": " ", "cameraModel": "", "cameraSerialNumber": "  "}):
-        assert not validator.is_valid({"hamamatsu": {}, **selectors})
+    assert not validator.is_valid({"index": {"a": 1}, "cameraSettings": {}})
+    assert validator.is_valid({"index": "x", "cameraSettings": {}})
+    for selectors in ({"index": 0}, {"cameraModel": "A"},
+                      {"serial": "001"},
+                      {"index": "", "serial": "001"},
+                      {"index": None, "cameraModel": "A"}):
+        assert validator.is_valid({"cameraSettings": {}, **selectors})
+    for selectors in ({}, {"index": None},
+                      {"index": " ", "cameraModel": "", "serial": "  "}):
+        assert not validator.is_valid({"cameraSettings": {}, **selectors})
 
 
 def test_generated_schemas_never_narrow_without_an_override(generated):

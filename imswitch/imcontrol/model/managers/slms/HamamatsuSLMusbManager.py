@@ -20,7 +20,7 @@ from imswitch.imcontrol.model.setup_migration import (
     SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 
 # NOTE: dll is expected to be in "imswitch/imcontrol/model/interfaces" 
-# But it can be override by providing "dll_base_directory" in the config file under "managerProperties"
+# But it can be override by providing "dllBaseDirectory" in the config file under "managerProperties"
 _dll_base_directory = Path(__file__).resolve().parents[2] / "interfaces"
 
 # Open_Dev enumerates all SLMs through the same vendor DLL. A Hardware Status
@@ -106,8 +106,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
     def _loadDll(self):
         """Load the vendor DLL and declare its prototypes (raises on failure)."""
         properties = self.slmInfo.managerProperties
-        if properties is not None and properties.get("dll_base_directory") is not None:
-            baseDir = properties.get("dll_base_directory")
+        if properties is not None and properties.get("dllBaseDirectory") is not None:
+            baseDir = properties.get("dllBaseDirectory")
         else:
             baseDir = _dll_base_directory
 

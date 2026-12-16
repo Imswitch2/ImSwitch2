@@ -147,7 +147,7 @@ class Cobolt0601NewLaserManager(LaserManager):
 
     Manager properties:
 
-    - ``digitalPorts`` -- a string array containing the COM ports to connect
+    - ``ports`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``.
     - ``modulationPowerMw`` -- power (mW) preloaded into the modulation
       setpoint at startup, so that if external TTL is wired the laser
@@ -192,7 +192,7 @@ class Cobolt0601NewLaserManager(LaserManager):
             self.__logger.error(f'Failed to import PyCoboltManager library: {e}')
             raise
 
-        self._port = normalise_ports(laserInfo.managerProperties['digitalPorts'])[0]
+        self._port = normalise_ports(laserInfo.managerProperties['ports'])[0]
         self._modulation_power_mw = float(
             laserInfo.managerProperties.get('modulationPowerMw', 5.0)
         )

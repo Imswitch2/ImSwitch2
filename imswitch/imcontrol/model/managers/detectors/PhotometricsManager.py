@@ -27,7 +27,7 @@ class PhotometricsManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Photometrics camera list
+    - ``index`` -- the camera's index in the Photometrics camera list
       (list indexing starts at 0). Default: 0.
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a detector needs its sensor size when it is built, so a
@@ -44,7 +44,7 @@ class PhotometricsManager(DetectorManager):
         self.__chunkFrameSize = 1
         self.__logger = initLogger(self, instanceName=name)
 
-        cameraId = detectorInfo.managerProperties.get('cameraListIndex', 0)
+        cameraId = detectorInfo.managerProperties.get('index', 0)
         self._installBackend(
             lambda: self._getCameraObj(cameraId),
             self._getMockCameraObj,
@@ -88,9 +88,9 @@ class PhotometricsManager(DetectorManager):
         self._updatePropertiesFromCamera()
 
         super().setParameter('Set exposure time', self.parameters['Real exposure time'].value)
-        if 'Photometrics' in detectorInfo.managerProperties:
+        if 'cameraSettings' in detectorInfo.managerProperties:
             # Update the user-specific settings
-            for key, value in detectorInfo.managerProperties['Photometrics'].items():
+            for key, value in detectorInfo.managerProperties['cameraSettings'].items():
                 self.__logger.info(f'Updating user-supplied value for {key}')
                 self.setParameter(key, value)
             self._updatePropertiesFromCamera()

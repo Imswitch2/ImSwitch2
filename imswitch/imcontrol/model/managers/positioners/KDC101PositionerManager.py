@@ -42,9 +42,9 @@ class KDC101PositionerManager(PositionerManager):
 
     Manager properties:
         - port (str, required): Serial port, e.g. "COM15".
-        - posConvFac (float, required): Encoder counts per ImSwitch position unit.
-        - velConvFac (float, required): Encoder velocity conversion factor.
-        - accConvFac (float, required): Encoder acceleration conversion factor.
+        - countsPerUnit (float, required): Encoder counts per ImSwitch position unit.
+        - velocityCountsPerUnit (float, required): Encoder velocity conversion factor.
+        - accelerationCountsPerUnit (float, required): Encoder acceleration conversion factor.
         - positionUnit (str, default "um"): Unit label shown in the positioner UI.
         - homeOnInit (bool, default False): If true, home during construction
           (only when the stage is connected then; a reconnect never homes).
@@ -74,16 +74,16 @@ class KDC101PositionerManager(PositionerManager):
 
         self._axis = axis
         properties = positionerInfo.managerProperties
-        self.positionUnit = properties.get('positionUnit', properties.get('unit', 'um'))
+        self.positionUnit = properties.get('positionUnit', 'um')
         self._simulate = simulationOf(positionerInfo)
         self._port = properties.get('port', '') if self._simulate == SIMULATE_ALWAYS \
             else properties['port']
-        self._posConvFac = float(properties['posConvFac'])
-        self._velConvFac = float(properties['velConvFac'])
-        self._accConvFac = float(properties['accConvFac'])
+        self._posConvFac = float(properties['countsPerUnit'])
+        self._velConvFac = float(properties['velocityCountsPerUnit'])
+        self._accConvFac = float(properties['accelerationCountsPerUnit'])
 
         if self._posConvFac == 0:
-            raise ValueError('posConvFac must be non-zero.')
+            raise ValueError('countsPerUnit must be non-zero.')
 
         self._installBackend(
             lambda: self._getDeviceObj(self._port), _MockKDC101,

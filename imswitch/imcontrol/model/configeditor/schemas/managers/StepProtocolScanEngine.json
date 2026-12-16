@@ -17,7 +17,7 @@
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
         "code:optional(get)",
-        "example:string"
+        "docs:string"
       ]
     },
     "replyTimeoutS": {

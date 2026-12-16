@@ -55,7 +55,7 @@ EXTRA = 2000.0
 IDEAL = list(range(1, N + 1))
 
 CAMERA = {'managerName': 'HamamatsuManager',
-          'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {
+          'managerProperties': {'index': 'mock', 'cameraSettings': {
               'trigger_source': 2, 'subarray_hsize': 32, 'subarray_vsize': 32}},
           'digitalLine': 'Dev1/port0/line7', 'analogChannel': None, 'forAcquisition': True}
 
@@ -101,7 +101,7 @@ class BeadRig:
             setup = json.load(open(BASE_SETUP))
             setup['scan']['scanDesignerParams'] = {
                 'return_time': 1e-3, 'move_time': 1e-4, 'settle_time': 1e-4}
-            setup['detectors']['Camera']['managerProperties']['hamamatsu'].update(
+            setup['detectors']['Camera']['managerProperties']['cameraSettings'].update(
                 subarray_hsize=32, subarray_vsize=32, image_width=32, image_height=32)
             panelClass, controllerClass = ScanWidgetBase, ScanControllerBase
         self.setup = ViewSetupInfo.from_json(json.dumps(setup))

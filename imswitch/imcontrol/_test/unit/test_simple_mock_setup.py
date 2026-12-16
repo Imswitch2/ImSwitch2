@@ -34,7 +34,7 @@ def test_it_is_one_camera_and_one_apd_on_the_point_scan_panel(setup):
     detectors = {name: info['managerName'] for name, info in setup['detectors'].items()}
     assert sorted(detectors.values()) == ['APDManager', 'AVManager']
     camera = next(info for info in setup['detectors'].values() if info['managerName'] == 'AVManager')
-    assert camera['managerProperties']['cameraListIndex'] == 'mock'
+    assert camera['simulate'] == 'always'
     assert setup['scan']['scanWidgetType'] == 'Advanced'
     assert setup['scan']['cloak'] == 'SimplePointScan'
     assert setup['nidaq']['simulation'] is True
@@ -83,7 +83,7 @@ def test_camera_live_view_runs_beside_the_apd_without_errors(rig, qtbot, caplog)
 
 
 def test_the_mock_camera_is_named_not_failed_over_to(rig, caplog):
-    """``cameraListIndex: "mock"`` installs the mock as the configured
+    """``index: "mock"`` installs the mock as the configured
     backend; no real camera is tried, so nothing fails over or warns."""
     camera = rig.master.detectorsManager['Camera']
     assert camera.runtimeMode is DeviceRuntimeMode.MOCK

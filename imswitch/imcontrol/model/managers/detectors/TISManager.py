@@ -102,14 +102,14 @@ class TISManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the TIS camera list (list
+    - ``index`` -- the camera's index in the TIS camera list (list
       indexing starts at 0). Default: 0.
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a camera that cannot be opened is replaced by the mock
       camera (reported as a fallback) until a reconnect finds it. ``"always"``
       uses the mock without trying the camera; ``"off"`` raises a
       device-named error instead.
-    - ``tis`` -- dictionary of TIS camera properties. Only ``image_width``
+    - ``cameraSettings`` -- dictionary of TIS camera properties. Only ``image_width``
       and ``image_height`` are used. ``exposure``, ``gain`` and ``brightness``
       are not applied at startup: the camera keeps its own settings, and the
       parameters show what it reports
@@ -122,10 +122,10 @@ class TISManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', 0)
+        self._cameraId = detectorInfo.managerProperties.get('index', 0)
         self._simulate = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         # .items(): config-editor extraction then sees the vendor dict as an object.
-        tisProperties = dict(detectorInfo.managerProperties['tis'].items())
+        tisProperties = dict(detectorInfo.managerProperties['cameraSettings'].items())
         self._startupCameraProperties = {
             name: value for name, value in tisProperties.items()
             if name not in self._CAMERA_PROPERTIES
@@ -147,7 +147,7 @@ class TISManager(DetectorManager):
         if notApplied:
             self.__logger.info(
                 f'Not applying startup {", ".join(notApplied)} from '
-                f'managerProperties["tis"]; the camera keeps its current settings.'
+                f'managerProperties["cameraSettings"]; the camera keeps its current settings.'
             )
 
         fullShape = (self._camera.getPropertyValue('image_width'),

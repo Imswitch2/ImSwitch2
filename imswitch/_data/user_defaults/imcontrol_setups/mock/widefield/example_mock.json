@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Camera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 },
@@ -27,9 +28,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "MHXYStageManager",
+            "simulate": "onFailure",
             "managerProperties": {
-                "rs232device": "",
-                "useMockOnFailure": true
+                "rs232device": ""
             },
             "axes": ["X", "Y"],
             "forPositioning": true

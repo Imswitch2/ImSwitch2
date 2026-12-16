@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "home": {
+    "homeOnInit": {
       "description": "When ``true``, perform an APT homing operation on startup.  Homing parks each axis at its end-stop (position 0).",
       "x-imswitch-kind": "boolean",
       "x-imswitch-source": [

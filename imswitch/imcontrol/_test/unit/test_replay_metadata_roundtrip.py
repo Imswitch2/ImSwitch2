@@ -115,7 +115,7 @@ def _sensitiveMaster():
     detector = SimpleNamespace(model='Cam', fullShape=(10, 10), supportedBinnings=[1],
                                forAcquisition=True, configOwnedParameters=frozenset(),
                                parameters={}, serialNumber='SN-777',
-                               cameraListIndex=0)
+                               index=0)
     pulse = SimpleNamespace(n_digital_channels=8, jitter_ns=1, min_pulse_width_ns=1,
                             supports_analog=False, port='/dev/ttyACM0')
     master = SimpleNamespace(
