@@ -3,12 +3,18 @@ Changelog
 *********
 
 Unreleased
-==========
 
 **Changes**
 
 - **Live Reconstruction, Bead Rec and Smart Pipeline can be added while ImSwitch runs.** The three panels were greyed in **View → Add panel…** as "not yet checked". They are now added like the other tools: building them touches no detector (the lease and the frame queue are taken when a run starts, at the next scan or with **Live** in free-running mode), and the Smart Pipeline panel gets the setup-mode service it gets at startup. As for every added panel, their scripting/REST functions appear only after a restart with the panel in the setup file. Simulated only.
 - **The STORM demo has the Live Reconstruction panel.** ``python -m imswitch.demo storm`` (``storm_mock_setup.json``) lists ``LiveRecon``: pick *Free-running*, switch **Live** on and the blinking molecules are localized as they are recorded, as a points layer in the viewer. Simulated only.
+v0.4.1 (Unreleased)
+
+**Changes**
+
+- **The installers carry the TIS (IC4) camera plugin and** ``thorlabs_apt_device``. A setup that names ``tis.camera-ic4`` loads in an installed ImSwitch2 without a manual ``pip install --target`` of the plugin, and the plugin is updated with every ImSwitch2 release instead of staying at the copy once put into ``ImSwitchConfig/python_packages`` (such a copy is no longer used and can be deleted). The vendor's ``imagingcontrol4`` package is proprietary and is still installed into that folder, as is the IC4 GenTL producer by the vendor's installer. ``thorlabs-apt-device`` (KDC101, BSC203, flip mirrors) joins the ``hardware`` extra and so the installers. The Thorlabs example plugin is not bundled: it would take over ``ThorCamTSIManager`` and ``KinesisStageManager`` in existing setups. Checked by the bundle self-test on the build runners; not yet tried from an installed bundle on a rig.
+
+- **A device store: Hardware > Install device packages….** In an installed (standalone) ImSwitch2, device plugins and vendor Python packages are installed from the GUI instead of with ``pip install --target`` from another Python. The dialog offers ``imagingcontrol4`` for The Imaging Source cameras (from PyPI; proprietary, it asks first), the Thorlabs and Zurich Instruments example plugins (carried by the installer, so no network is needed; the Thorlabs one says before installing that it takes over ``ThorCamTSIManager`` and ``KinesisStageManager``), any PyPI package by name with the requirements ImSwitch2 lacks, and wheel files. It lists everything in ``ImSwitchConfig/python_packages`` with *Remove*, marks a plugin copy that is not the one this ImSwitch2 came with as *Update available*, and offers the restart that makes a change take effect. The same entry is in the window shown when a setup fails to load. Packages published as source only are refused with the reason. In a pip installation the dialog installs nothing and says to use pip. Simulated only: not yet tried from an installed bundle.
 
 v0.4.0 (2026-12-14)
 ===================
