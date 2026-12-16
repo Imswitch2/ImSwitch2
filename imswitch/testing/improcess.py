@@ -722,12 +722,18 @@ class _FileDialogAnswer:
         self._file, self._folder = guitools.askForFilePath, guitools.askForFolderPath
 
         def askForFilePath(widget, caption=None, defaultFolder=None, nameFilter=None,
-                           isSaving=False, multiFiles=False):
+                           isSaving=False, multiFiles=False, initialFilter=None,
+                           returnSelectedFilter=False):
+            # Same signature as guitools.askForFilePath. With returnSelectedFilter
+            # the dialog also tells which filter was left selected: the one the
+            # caller preselected, as a user who only typed a name would leave it.
             self.asked.append(caption)
             answer = self._answer
             if multiFiles:
-                return list(answer) if isinstance(answer, (list, tuple)) else [answer]
-            return answer[0] if isinstance(answer, (list, tuple)) else answer
+                path = list(answer) if isinstance(answer, (list, tuple)) else [answer]
+            else:
+                path = answer[0] if isinstance(answer, (list, tuple)) else answer
+            return (path, initialFilter) if returnSelectedFilter else path
 
         def askForFolderPath(widget, caption=None, defaultFolder=None):
             self.asked.append(caption)
