@@ -125,6 +125,7 @@ class Rig:
         """Hand JSON-serialisable values to the test (``RigResult.reported``)."""
         json.dumps(values)  # fail here, in the script, not when the result is written
         self._reported.update(values)
+        _writePartial(self._reported)
 
     def screenshot(self, name='window', widget=None):
         """Save a PNG of the whole window (or of ``widget``) into ``folder``.
@@ -245,6 +246,7 @@ def _run(args):
         'folder': args['folder'],
     }
     captured = {}
+    _partial.update(args=args, result=result)
     realCreate = launcher.MultiModuleWindowController.create
 
     class _WindowControllerFactory:
@@ -267,6 +269,18 @@ def _run(args):
     launcher.MultiModuleWindow = _Window
     launcher.launchApp = launch
     logging.getLogger().addHandler(_errorLog)
+
+    def threadHook(hookArgs):
+        """An exception that ends a worker thread is an error of the run: the
+        default hook only prints it, and recording, scan and processor
+        workers are where such exceptions happen."""
+        _errorLog.records.append({
+            'logger': 'thread', 'level': 'ERROR', 'phase': _state['phase'],
+            'message': f"unhandled exception in thread {getattr(hookArgs.thread, 'name', '?')}:\n"
+                       + ''.join(traceback.format_exception(
+                           hookArgs.exc_type, hookArgs.exc_value, hookArgs.exc_traceback))})
+
+    threading.excepthook = threadHook
 
     argv = ['imswitch', '--modules', ','.join(args['modules'])]
     if args.get('demo'):
@@ -385,6 +399,13 @@ def _runScript(app, rig, controllers, captured, args, generateAPI, pythontools):
     path = os.path.abspath(args['script'])
     with open(path, encoding='utf-8') as file:
         code = file.read()
+    # A script that calls sys.exit() would end the script thread without a
+    # word (a thread ignores SystemExit) and the run would wait for its timeout:
+    # it is a failure of the script, said so.
+    scope['_rigSource'], scope['_rigPath'] = code, path
+    code = ('try:\n    exec(compile(_rigSource, _rigPath, "exec"), globals())\n'
+            'except SystemExit as _exit:\n'
+            '    raise RuntimeError("the script called sys.exit(%r)" % (_exit.code,)) from None\n')
     executor = ScriptExecutor(scope)
     started = time.monotonic()
     run = executor.execute(path, code)
@@ -410,6 +431,27 @@ def _runScript(app, rig, controllers, captured, args, generateAPI, pythontools):
     return status, error, run.stdout
 
 
+_partial = {}
+
+
+def _writePartial(reported):
+    """Keep what the script reported so far on disk: a hang that ends the
+    process (faulthandler) or a crash after it still hands the test the facts
+    of the phases that finished."""
+    args = _partial.get('args')
+    if args is None:
+        return
+    data = dict(_partial['result'], status='interrupted', reported=reported,
+                error='the run ended before it could write its result (hang or crash)')
+    temporary = args['result'] + '.partial'
+    try:
+        with open(temporary, 'w', encoding='utf-8') as file:
+            json.dump(data, file, indent=1, default=repr)
+        os.replace(temporary, args['result'])
+    except OSError:
+        pass
+
+
 def _write(args, result):
     result['seconds']['total'] = round(time.monotonic() - _t0, 2)
     with open(args['result'], 'w', encoding='utf-8') as file:
@@ -431,7 +473,7 @@ def main(argv=None):
     os.environ['HOME'] = args['home']
     os.environ['USERPROFILE'] = args['home']
     # A wedged run must still end, with the stacks of all threads to read.
-    faulthandler.dump_traceback_later(args['timeout'] + 90, exit=True)
+    faulthandler.dump_traceback_later(args['timeout'] + 180, exit=True)
     if args['viewer'] == 'stub':
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from imswitch.testing.viewer_stub import install_viewer_stubs

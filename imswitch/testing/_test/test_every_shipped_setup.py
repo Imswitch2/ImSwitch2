@@ -61,6 +61,7 @@ def _missingOptionalPanels(spec):
 # ---------------------------------------------------------------------------
 
 _RUNS = {}
+_FRESH = set()
 
 
 def _sharedFolder(tmp_path_factory):
@@ -97,6 +98,10 @@ def rigRun(request, tmp_path_factory):
         return _RUNS[name]
     folder = _sharedFolder(tmp_path_factory)
     cache = folder / f'{Path(name).stem}.result.json'
+    if os.environ.get('IMSWITCH_EVERY_SETUP_KEEP') and name not in _FRESH:
+        # A kept folder is for looking at the runs: this session starts them again.
+        _FRESH.add(name)
+        cache.unlink(missing_ok=True)
     with open(folder / f'{Path(name).stem}.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)      # another worker may be running this setup
         if cache.exists():
@@ -309,10 +314,17 @@ def _onlyDataset(content, suffix='/data'):
 @setups(_cameraSetups)
 def test_a_snap_and_a_recording_of_the_camera_are_files_that_describe_themselves(rigRun):
     phases = rigRun.reported.get('phases', {})
-    if 'snap' not in phases and 'record' not in phases:
-        # A setup whose detectors are all point detectors: the scan tests cover it.
-        assert not phaseOf(rigRun, 'devices')['detectors'] or 'scan' in phases
+    spec = specOf(rigRun)
+    hasCamera = any(d['managerName'] not in POINT_DETECTORS
+                    for d in (spec.get('detectors') or {}).values())
+    if not hasCamera:
+        # Point detectors only: the scan tests cover them, and the scan must have run.
+        assert 'snap' not in phases
+        phaseOf(rigRun, 'scan') if _scans(spec) else None
         return
+    # A camera setup must have been found to have a camera: a change that
+    # stops the script finding cameras must not turn every check into a pass.
+    assert 'snap' in phases and 'record' in phases, sorted(phases)
     snap = phaseOf(rigRun, 'snapToFile')
     assert len(snap['files']) == 1 and snap['files'][0].endswith('.h5'), snap['files']
     name, data = _onlyDataset(snap['content'])

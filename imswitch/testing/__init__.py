@@ -168,6 +168,11 @@ def run(script=None, *, setup=None, demo=None, modules=DEFAULT_MODULES, home=Non
     Returns:
         RigResult
     """
+    if os.name == 'nt':
+        # dirtools asks Windows for the Documents folder; HOME cannot move it, so a
+        # run could not be kept away from the real ImSwitchConfig there.
+        raise RuntimeError('imswitch.testing is not supported on Windows: a run cannot be '
+                           'kept away from the real Documents\\ImSwitchConfig there')
     if setup is not None and demo is not None:
         raise ValueError('give setup or demo, not both')
     modules = [modules] if isinstance(modules, str) else list(modules)
