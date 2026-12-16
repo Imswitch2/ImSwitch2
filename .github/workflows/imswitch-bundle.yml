@@ -107,6 +107,12 @@ jobs:
           python -m build --outdir wheelhouse .
           wheel=$(ls wheelhouse/*.whl)
           python -m pip install "${wheel}[hardware]"
+          # The device plugins the installers carry (imswitch.spec,
+          # BUNDLED_DEVICE_PLUGINS), built from this checkout so a release
+          # ships the plugin of its own commit.  Not editable, for the same
+          # reason as above; --no-deps, their only dependencies are imswitch2
+          # and numpy.
+          python -m pip install --no-deps ./examples/plugins/imswitch-device-tis
 
       - name: Run PyInstaller
         shell: bash
