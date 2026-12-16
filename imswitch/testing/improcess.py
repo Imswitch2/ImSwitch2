@@ -743,8 +743,9 @@ class _FileDialogAnswer:
                            returnSelectedFilter=False):
             # Same signature as guitools.askForFilePath. With returnSelectedFilter
             # the dialog also tells which filter was selected: the first one whose
-            # patterns match the answer's suffix, as a user picks the entry of the
-            # format they type, else the one the caller preselected.
+            # patterns match the answer's name, as a user picks the entry of the
+            # format they type. None when no pattern matches (``.hdf5`` against
+            # ``HDF5 (*.h5)``), so the caller goes by the suffix of the name.
             self.asked.append(caption)
             answer = self._answer
             if multiFiles:
@@ -753,7 +754,7 @@ class _FileDialogAnswer:
                 path = answer[0] if isinstance(answer, (list, tuple)) else answer
             if not returnSelectedFilter:
                 return path
-            return path, _filterFor(path, nameFilter) or initialFilter
+            return path, _filterFor(path, nameFilter)
 
         def askForFolderPath(widget, caption=None, defaultFolder=None):
             self.asked.append(caption)
