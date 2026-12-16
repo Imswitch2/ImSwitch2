@@ -40,8 +40,16 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         parent,
         shortcutManager: ShortcutManager,
         persistCallback: Optional[Callable[[Dict], None]] = None,
+        viewerActionRegistry=None,
+        viewerConfigPath: Optional[str] = None,
     ):
+        """``viewerActionRegistry`` (a ``ViewerActionRegistry``) adds a second
+        tab to customize the viewers' right-click menu; ``viewerConfigPath``
+        overrides where that configuration is saved (default: the user's
+        ``viewer_actions.json``)."""
         super().__init__(parent)
+        self._registry = viewerActionRegistry
+        self._viewerConfigPath = viewerConfigPath
         self._manager = shortcutManager
         self._persistCallback = persistCallback
         self._pendingChanges = {}  # actionId -> keySequence | None
@@ -55,8 +63,19 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         self.setModal(True)
         self.resize(900, 600)
 
-        layout = QtWidgets.QVBoxLayout()
-        self.setLayout(layout)
+        outerLayout = QtWidgets.QVBoxLayout()
+        self.setLayout(outerLayout)
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        if self._registry is not None:
+            self.setWindowTitle('Shortcuts and right-click actions')
+            self._tabs = QtWidgets.QTabWidget()
+            self._tabs.addTab(page, 'Keyboard shortcuts')
+            outerLayout.addWidget(self._tabs)
+        else:
+            self._tabs = None
+            outerLayout.addWidget(page)
 
         instructions = QtWidgets.QLabel(
             'Edit keyboard shortcuts below. Changes are applied live but only '
@@ -122,8 +141,10 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         self._cancelButton.clicked.connect(self._onCancel)
         buttonLayout.addWidget(self._cancelButton)
 
-        layout.addLayout(buttonLayout)
+        outerLayout.addLayout(buttonLayout)
 
+        if self._registry is not None:
+            self._buildActionsTab()
         self._populateTable()
 
     # -- tree construction ------------------------------------------------
@@ -229,6 +250,138 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
             layout.addWidget(modeNote)
 
         return container
+
+    # -- right-click actions tab ------------------------------------------
+    def _buildActionsTab(self):
+        from imswitch.imcommon.model.viewer_actions import GESTURES, ViewerActionConfig
+
+        config = self._registry.config()
+        self._viewerConfig = ViewerActionConfig(
+            hidden=list(config.hidden), order=list(config.order), direct=dict(config.direct))
+        self._orderTouched = False
+        self._actionItems = {}  # actionId -> QTreeWidgetItem
+        self._actionGroups = {}  # group -> QTreeWidgetItem
+        self._directCombos = {}  # gesture -> QComboBox
+
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        note = QtWidgets.QLabel(
+            'Actions offered in the menu that opens when you right-click an image. '
+            'Untick to hide one, move to change the order within its group. '
+            'Changes are saved with OK.')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        body = QtWidgets.QHBoxLayout()
+        self._actionTree = QtWidgets.QTreeWidget()
+        self._actionTree.setColumnCount(2)
+        self._actionTree.setHeaderLabels(['Show in menu', 'Gestures'])
+        self._actionTree.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self._actionTree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        self._actionTree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        body.addWidget(self._actionTree, stretch=1)
+        buttons = QtWidgets.QVBoxLayout()
+        self._upButton = QtWidgets.QPushButton('Up')
+        self._upButton.clicked.connect(lambda: self._moveAction(-1))
+        self._downButton = QtWidgets.QPushButton('Down')
+        self._downButton.clicked.connect(lambda: self._moveAction(1))
+        buttons.addWidget(self._upButton)
+        buttons.addWidget(self._downButton)
+        buttons.addStretch()
+        body.addLayout(buttons)
+        layout.addLayout(body)
+
+        labels = {'point': 'Right-click', 'rect': 'Right-drag', 'line': 'Shift + right-drag'}
+        actions = self._registry.allActions()
+        form = QtWidgets.QFormLayout()
+        for gesture in GESTURES:
+            combo = QtWidgets.QComboBox()
+            combo.addItem('Menu', None)
+            for action in actions:
+                if gesture in action.gestures:
+                    combo.addItem(action.label, action.actionId)
+            wanted = self._viewerConfig.direct.get(gesture)
+            if wanted:
+                index = combo.findData(wanted)
+                if index < 0:  # not registered now: keep it rather than drop it silently
+                    combo.addItem(f'{wanted} (unavailable)', wanted)
+                    index = combo.count() - 1
+                combo.setCurrentIndex(index)
+            combo.setToolTip('Run this action at once instead of showing the menu')
+            self._directCombos[gesture] = combo
+            form.addRow(f'{labels[gesture]} runs:', combo)
+        layout.addLayout(form)
+
+        # Group order as registered; inside a group, the user's order first.
+        order = self._viewerConfig.order
+        hidden = set(self._viewerConfig.hidden)
+        position = {a.actionId: i for i, a in enumerate(actions)}
+        inGroup = {}
+        for action in actions:
+            inGroup.setdefault(action.group or 'Other', []).append(action)
+        for group, members in inGroup.items():
+            members.sort(key=lambda a: (order.index(a.actionId) if a.actionId in order
+                                        else len(order), position[a.actionId]))
+            groupItem = QtWidgets.QTreeWidgetItem(self._actionTree, [group])
+            groupItem.setFlags(QtCore.Qt.ItemIsEnabled)
+            font = groupItem.font(0)
+            font.setBold(True)
+            groupItem.setFont(0, font)
+            self._actionGroups[group] = groupItem
+            for action in members:
+                item = QtWidgets.QTreeWidgetItem(groupItem, [action.label, ', '.join(action.gestures)])
+                item.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
+                              | QtCore.Qt.ItemIsUserCheckable)
+                item.setCheckState(0, QtCore.Qt.Unchecked if action.actionId in hidden
+                                   else QtCore.Qt.Checked)
+                item.setData(0, QtCore.Qt.UserRole, action.actionId)
+                item.setToolTip(0, action.tooltip or action.actionId)
+                self._actionItems[action.actionId] = item
+            groupItem.setExpanded(True)
+        self._tabs.addTab(page, 'Right-click actions')
+
+    def _moveAction(self, delta: int):
+        item = self._actionTree.currentItem()
+        parent = item.parent() if item is not None else None
+        if parent is None:
+            return
+        index = parent.indexOfChild(item)
+        target = index + delta
+        if not 0 <= target < parent.childCount():
+            return
+        parent.takeChild(index)
+        parent.insertChild(target, item)
+        self._actionTree.setCurrentItem(item)
+        self._orderTouched = True
+
+    def _collectViewerConfig(self):
+        """The edited right-click configuration."""
+        from imswitch.imcommon.model.viewer_actions import GESTURES, ViewerActionConfig
+
+        known = set(self._actionItems)
+        sequence = []
+        for i in range(self._actionTree.topLevelItemCount()):
+            group = self._actionTree.topLevelItem(i)
+            sequence += [group.child(j).data(0, QtCore.Qt.UserRole)
+                         for j in range(group.childCount())]
+        # Entries for actions that are not registered right now are kept.
+        hidden = [a for a in self._viewerConfig.hidden if a not in known]
+        hidden += [a for a in sequence
+                   if self._actionItems[a].checkState(0) != QtCore.Qt.Checked]
+        if self._orderTouched:
+            order = sequence + [a for a in self._viewerConfig.order if a not in known]
+        else:
+            order = list(self._viewerConfig.order)
+        direct = {}
+        for gesture in GESTURES:
+            actionId = self._directCombos[gesture].currentData()
+            if actionId:
+                direct[gesture] = actionId
+        return ViewerActionConfig(hidden=hidden, order=order, direct=direct)
+
+    def _saveViewerConfig(self):
+        if self._registry is not None:
+            self._collectViewerConfig().save(self._viewerConfigPath)
 
     # -- filtering --------------------------------------------------------
     def _effectiveKey(self, actionId: str):
@@ -511,6 +664,7 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         if self._persistCallback is not None:
             self._persistCallback(self._buildShortcutsMap())
 
+        self._saveViewerConfig()
         self.accept()
     
     def _onCancel(self):
