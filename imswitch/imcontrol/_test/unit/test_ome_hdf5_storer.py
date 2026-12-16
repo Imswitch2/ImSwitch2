@@ -88,4 +88,6 @@ def test_streaming_linestep_tcyx_keeps_ome_xml(detman, tmp_path):
         assert g['data'].attrs['axes'] == 'TCYX'
         xml = g.attrs['ome_xml']
         assert 'SizeC="2"' in xml
-        assert xml.count('Name="Cam"') == 2
+        # One name per line-step plane; the image carries the detector name too.
+        assert len(re.findall(r'<Channel [^>]*Name="Cam"', xml)) == 2
+        assert '<Image ID="Image:0" Name="Cam">' in xml

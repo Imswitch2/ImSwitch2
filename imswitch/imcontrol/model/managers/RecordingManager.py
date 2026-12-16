@@ -55,6 +55,8 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkKind, RawFrameUnavailableError, _queueBudgetBytes, frame_auxiliary_of,
 )
 from imswitch.imcontrol.model.managers import recording_metadata as _ome
+from imswitch.imcontrol.model.recording_participants import decode_participants
+from imswitch.imcommon.model import ome_metadata as _ome_model
 from imswitch.imcommon.model.zarr_compat import (
     install_zarr_create_array_compat,
     write_zarr_json_sidecar,
@@ -494,6 +496,29 @@ class Storer(abc.ABC):
         meta = (getattr(self, "omeMeta", None) or {}).get(detectorName)
         if meta is not None:
             meta.annotations.update(self._ome_annotation_attrs(attrs))
+            self._set_ome_typed_fields(detectorName, meta, attrs)
+
+    @staticmethod
+    def _set_ome_typed_fields(detectorName: str, meta: Any, attrs: Dict[str, Any]) -> None:
+        """Give ``meta`` what the file's attributes say for OME's typed
+        fields: the start time, the detector and the lasers that took part
+        (:func:`imswitch.imcommon.model.ome_metadata.typed_ome_fields`).
+
+        Done here, where every storer meets the attributes of the file it
+        writes, so all three formats and every caller (recording, snap,
+        tiling, live reconstruction) get the same fields. A value the
+        attributes do not hold leaves ``meta`` as it was."""
+        try:
+            fields = _ome_model.typed_ome_fields(
+                detectorName, attrs, decode_participants(attrs))
+        except Exception as error:  # noqa: BLE001 - metadata never costs the image
+            logger.warning(
+                f'Could not derive the typed OME fields of {detectorName!r}: {error}')
+            return
+        if fields.get('acquisition_time'):
+            meta.acquisition_time = fields['acquisition_time']
+        if fields.get('instrument') is not None:
+            meta.instrument = fields['instrument']
 
     def _collapse_layout_frame_axis(self, detectorName: str) -> None:
         """Drop the leading ``frame`` axis from the layout this file embeds.
