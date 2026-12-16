@@ -212,6 +212,21 @@ def test_shadowing_warning_when_both_paths_resolve(patch_registry, caplog):
     assert "precedence" in warning_msg.lower() or "takes precedence" in warning_msg
 
 
+def test_a_built_in_manager_does_not_warn_that_it_shadows_itself(caplog):
+    """The built-in registry entry of an in-tree manager is that manager: the
+    registry and the legacy path give the same class, nothing is hidden, and
+    starting any shipped setup must not log a warning per device kind."""
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        cls = MultiManager._resolveManagerClass(
+            CURRENT_PACKAGE, "positioners", "positioner", "MockPositionerManager"
+        )
+
+    assert cls.__name__ == "MockPositionerManager"
+    assert "shadowing" not in caplog.text
+
+
 def test_no_shadowing_warning_when_only_registry_resolves(patch_registry, caplog):
     """Test that no warning is logged when only the registry resolves (no shadowing)."""
     import logging

@@ -592,6 +592,9 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         self._maxInput.setFixedWidth(80)
         self._applyButton = QtWidgets.QPushButton('Set range', icon=instrumentIcon('contrast-range'))
         self._applyButton.clicked.connect(self._on_apply_range)
+        # Enter in either box applies, as the button does.
+        self._minInput.returnPressed.connect(self._on_apply_range)
+        self._maxInput.returnPressed.connect(self._on_apply_range)
 
         minMaxRow = QtWidgets.QHBoxLayout()
         minMaxRow.addWidget(QtWidgets.QLabel('Min:'))
@@ -608,6 +611,66 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         # Make sure widget isn't too big
         self.setSizePolicy(QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Expanding,
                                                  QtWidgets.QSizePolicy.Maximum))
+
+        # The boxes show the limits of the layer the buttons act on, whoever
+        # set them (a new run's levels, napari's own slider): left at their
+        # initial 0 and 1, *Set range* blanked the image.
+        self._shownLayer = None
+        try:
+            self.viewer.layers.selection.events.changed.connect(self._followLayer)
+            self.viewer.layers.events.inserted.connect(self._followLayer)
+            self.viewer.layers.events.removed.connect(self._followLayer)
+        except AttributeError:
+            pass                      # a viewer without these events
+        self._followLayer()
+
+    def _targetLayers(self):
+        """The layers the buttons act on: the selected layers that have an
+        intensity range, or, when none of the selected has one (the ROI
+        overlay is the selected layer after drawing a ROI), every visible
+        layer that has."""
+        selected = [layer for layer in self.viewer.layers.selection
+                    if hasattr(layer, 'contrast_limits')]
+        if selected:
+            return selected
+        try:
+            layers = list(self.viewer.layers)
+        except TypeError:
+            return []
+        return [layer for layer in layers
+                if hasattr(layer, 'contrast_limits') and getattr(layer, 'visible', True)]
+
+    def _followLayer(self, event=None):
+        """Show the limits of the first target layer, and keep showing them
+        as they change."""
+        targets = self._targetLayers()
+        layer = targets[0] if targets else None
+        previous = self._shownLayer
+        if layer is not previous:
+            if previous is not None:
+                try:
+                    previous.events.contrast_limits.disconnect(self._showLimits)
+                except Exception:
+                    pass
+            self._shownLayer = layer
+            if layer is not None:
+                try:
+                    layer.events.contrast_limits.connect(self._showLimits)
+                except AttributeError:
+                    pass
+        self._showLimits()
+
+    def _showLimits(self, event=None):
+        layer = self._shownLayer
+        if layer is None:
+            return
+        try:
+            lo, hi = layer.contrast_limits
+        except Exception:
+            return
+        for box, value in ((self._minInput, lo), (self._maxInput, hi)):
+            if not box.hasFocus():            # not while the user types in it
+                box.setText(f'{value:.6g}')
 
     def _set_layer_range(self, layer, lo, hi):
         """Apply [lo, hi] contrast range to layer, guarding against zero-width ranges."""
@@ -634,7 +697,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         return data
 
     def _on_update_levels(self):
-        for layer in self.viewer.layers.selection:
+        for layer in self._targetLayers():
             data = self._intensityArray(layer)
             if data is None:
                 continue
@@ -651,9 +714,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         except ValueError:
             return
         lo, hi = min(lo, hi), max(lo, hi)
-        for layer in self.viewer.layers.selection:
-            if not hasattr(layer, 'contrast_limits'):
-                continue
+        for layer in self._targetLayers():
             self._set_layer_range(layer, lo, hi)
 
 
