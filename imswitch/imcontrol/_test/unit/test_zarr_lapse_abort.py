@@ -57,8 +57,7 @@ def test_shared_zarr_abort_preserves_sealed_prefix_and_ngff_index(tmp_path):
     assert 'scan0' in root and 'scan1' in root and 'scan2' not in root
     assert int(root['scan0/CAM/data'][0, 0, 0]) == 17
     assert int(root['scan1/CAM/data'][1, 0, 0]) == 17
-    paths = [entry['path'] for entry in root.attrs['ome']['series']]
-    assert paths == ['scan0/CAM', 'scan1/CAM']
+    assert root['OME'].attrs['ome']['series'] == ['scan0/CAM', 'scan1/CAM']
     for t in (0, 1):
         ref = PhysicalReference(str(path), f'scan{t}/CAM', t)
         state = evaluate_evidence(

@@ -55,6 +55,8 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkKind, RawFrameUnavailableError, _queueBudgetBytes, frame_auxiliary_of,
 )
 from imswitch.imcontrol.model.managers import recording_metadata as _ome
+from imswitch.imcontrol.model.recording_participants import decode_participants
+from imswitch.imcommon.model import ome_metadata as _ome_model
 from imswitch.imcommon.model.zarr_compat import (
     install_zarr_create_array_compat,
     write_zarr_json_sidecar,
@@ -494,6 +496,29 @@ class Storer(abc.ABC):
         meta = (getattr(self, "omeMeta", None) or {}).get(detectorName)
         if meta is not None:
             meta.annotations.update(self._ome_annotation_attrs(attrs))
+            self._set_ome_typed_fields(detectorName, meta, attrs)
+
+    @staticmethod
+    def _set_ome_typed_fields(detectorName: str, meta: Any, attrs: Dict[str, Any]) -> None:
+        """Give ``meta`` what the file's attributes say for OME's typed
+        fields: the start time, the detector and the lasers that took part
+        (:func:`imswitch.imcommon.model.ome_metadata.typed_ome_fields`).
+
+        Done here, where every storer meets the attributes of the file it
+        writes, so all three formats and every caller (recording, snap,
+        tiling, live reconstruction) get the same fields. A value the
+        attributes do not hold leaves ``meta`` as it was."""
+        try:
+            fields = _ome_model.typed_ome_fields(
+                detectorName, attrs, decode_participants(attrs))
+        except Exception as error:  # noqa: BLE001 - metadata never costs the image
+            logger.warning(
+                f'Could not derive the typed OME fields of {detectorName!r}: {error}')
+            return
+        if fields.get('acquisition_time'):
+            meta.acquisition_time = fields['acquisition_time']
+        if fields.get('instrument') is not None:
+            meta.instrument = fields['instrument']
 
     def _collapse_layout_frame_axis(self, detectorName: str) -> None:
         """Drop the leading ``frame`` axis from the layout this file embeds.
@@ -862,19 +887,118 @@ class ZarrStorer(Storer):
         fallback = ('t', 'y', 'x')
         return fallback[-int(ndim):]
 
+    #: The group of a bioformats2raw collection that lists its images.
+    _OME_GROUP = 'OME'
+    _OME_XML_NAME = 'METADATA.ome.xml'
+
     def _register_root_series(self, root: Any, path: str) -> None:
-        """Add a lightweight NGFF discovery index for detector image groups."""
+        """List the image group at ``path`` in the store's collection metadata.
+
+        The root is an OME-Zarr 0.5 *bioformats2raw* collection (the
+        transitional multi-image layout of the specification): the root
+        carries ``ome = {version, bioformats2raw.layout: 3}`` and the ``OME``
+        group ``ome = {version, series: [<path>, ...]}``, a list of path
+        strings. ImSwitch names an image group after its detector
+        (``Camera``, or ``scan0/Camera`` in a single-file lapse) and the
+        series list says so, so a reader need not assume ``0``, ``1``, ...
+
+        A root written before this layout held ``ome.series`` as a list of
+        ``{"path": ...}`` objects; when such a store is appended to, those
+        entries are carried over.
+        """
         try:
             ome = dict(root.attrs.get('ome', {}) or {})
-            series = list(ome.get('series', []))
-            if not any(isinstance(item, dict) and item.get('path') == path
-                       for item in series):
-                series.append({'path': path})
+            carried = [str(item['path']) for item in ome.pop('series', []) or []
+                       if isinstance(item, dict) and item.get('path')]
             ome['version'] = '0.5'
-            ome['series'] = series
+            ome['bioformats2raw.layout'] = 3
             root.attrs['ome'] = ome
+
+            group = self._require_group(root, self._OME_GROUP)
+            listing = dict(group.attrs.get('ome', {}) or {})
+            series = [item for item in listing.get('series', []) or []
+                      if isinstance(item, str)]
+            for item in (*carried, str(path)):
+                if item not in series:
+                    series.append(item)
+            listing['version'] = '0.5'
+            listing['series'] = series
+            group.attrs['ome'] = listing
         except Exception as e:
             logger.debug(f'Could not update root OME-Zarr series metadata: {e}')
+
+    def _series_paths(self, root: Any) -> List[str]:
+        try:
+            listing = dict(root[self._OME_GROUP].attrs.get('ome', {}) or {})
+            return [item for item in listing.get('series', []) or []
+                    if isinstance(item, str)]
+        except Exception:
+            return []
+
+    def _publish_collection(self, root: Any, storePath: Any,
+                            images: List[Tuple[str, str, tuple]]) -> None:
+        """Make the store a collection of its finished images.
+
+        ``images`` are ``(group path, detector name, stored shape)`` of the
+        image groups this writer completed. Each is listed in the series, and
+        ``OME/METADATA.ome.xml`` gets one OME-XML ``Image`` per series entry,
+        in series order: the same document an OME-TIFF or HDF5 file of the
+        recording carries. A single-file lapse adds its timepoint's images to
+        the document the earlier timepoints left.
+
+        Called once the images are complete, so an unfinished or aborted
+        group is never listed. Never raises: the pixels and the per-image
+        metadata are already written, and a store without the XML is still a
+        valid collection.
+        """
+        try:
+            already = self._series_paths(root)
+            added = [image for image in images if image[0] not in already]
+            for path, _detector, _shape in images:
+                self._register_root_series(root, path)
+            series = self._series_paths(root)
+            if not isinstance(storePath, str) or not series:
+                return
+            folder = os.path.join(storePath, self._OME_GROUP)
+            if not os.path.isdir(folder):
+                return      # not a directory store: there is no file to write
+            target = os.path.join(folder, self._OME_XML_NAME)
+
+            documents: List[str] = []
+            described = 0
+            if already and os.path.isfile(target):
+                with open(target, encoding='utf-8') as handle:
+                    earlier = handle.read()
+                described = _ome_model.ome_xml_image_count(earlier)
+                documents.append(earlier)
+            complete = described == len(already)
+            if complete:
+                for path, detector, shape in added:
+                    meta = (self.omeMeta or {}).get(detector)
+                    if meta is None:
+                        complete = False
+                        break
+                    documents.append(_ome_model.build_ome_xml(
+                        meta.padded_to(len(shape)), shape,
+                        container=_ome_model.CONTAINER_ZARR))
+            text = _ome_model.merge_ome_xml(documents) if (
+                complete and documents) else None
+            if text is None or _ome_model.ome_xml_image_count(text) != len(series):
+                # One image per series entry or no document at all: a
+                # document that skips an image would describe the wrong one.
+                if os.path.isfile(target):
+                    os.remove(target)
+                logger.warning(
+                    f'Zarr: {storePath} gets no {self._OME_XML_NAME}: not every '
+                    f'image of the store has OME metadata.')
+                return
+            temporary = target + '.tmp'
+            with open(temporary, 'w', encoding='utf-8') as handle:
+                handle.write('<?xml version="1.0" encoding="UTF-8"?>\n' + text)
+            os.replace(temporary, target)
+        except Exception as e:
+            logger.warning(
+                f'Zarr: could not write the collection metadata of {storePath}: {e}')
 
     def _set_ngff_attrs(self, det_group: Any, detectorName: str, dataset: Any) -> None:
         """Write OME-NGFF 0.5 ``multiscales`` metadata onto the detector group.
@@ -960,8 +1084,6 @@ class ZarrStorer(Storer):
                     self._set_attrs(meta_group, cat_attrs, 'metadata')
 
         self._set_ngff_attrs(det_group, detectorName, dataset)
-        imagePath = f'{groupPath}/{detectorName}' if groupPath else detectorName
-        self._register_root_series(root, imagePath)
         return dataset
 
     def _createStreamingDetectorGroup(self, root: Any, detectorName: str,
@@ -1051,8 +1173,6 @@ class ZarrStorer(Storer):
                     stream.attrs[key] = self._zarr_attr_value(value)
                 self.__dict__.setdefault('_auxStreams', {}).setdefault(
                     detectorName, {})[name] = (stream, shape)
-        imagePath = f'{groupPath}/{detectorName}' if groupPath else detectorName
-        self._register_root_series(root, imagePath)
         return dataset
 
     @staticmethod
@@ -1089,6 +1209,9 @@ class ZarrStorer(Storer):
                 storedShapes[channel] = (
                     (1,) + array.shape if array.ndim == 2 else array.shape
                 )
+            self._publish_collection(root, path, [
+                (channel, channel, tuple(shape))
+                for channel, shape in storedShapes.items()])
             self._close_store(store)
             logger.info(f"Saved image to zarr store {path} with structured layout")
         return storedShapes
@@ -1287,6 +1410,16 @@ class ZarrStorer(Storer):
                 recordingManager.sigMemoryRecordingAvailable.emit(
                     name, self._roots[self._fileDests[detectorName]], filePath, True
                 )
+
+        # Last, when every image is complete: list them in the collection.
+        finished: Dict[Any, list] = {}
+        for detectorName, dataset in self._datasets.items():
+            parent = self._groupPaths.get(detectorName)
+            finished.setdefault(self._fileDests[detectorName], []).append((
+                f'{parent}/{detectorName}' if parent else detectorName,
+                detectorName, tuple(int(size) for size in dataset.shape)))
+        for dest, images in finished.items():
+            self._publish_collection(self._roots[dest], dest, images)
 
         for store in self._stores.values():
             self._close_store(store)
@@ -1581,7 +1714,9 @@ class HDF5Storer(Storer):
         """Embed the shared OME model as OME-XML (``ome_xml`` group attr) for
         logical metadata parity with OME-TIFF/OME-NGFF. HDF5 has no OME container
         standard, so this is a best-effort payload alongside Fiji ``element_size_um``;
-        no reader auto-detects it.
+        no reader auto-detects it. The document describes this HDF5 dataset,
+        not a TIFF: ``MetadataOnly`` in place of ``TiffData`` blocks, ImSwitch
+        as its creator, and the same typed fields an OME-TIFF gets.
 
         Also records the axis order as an explicit ``axes`` attr on the ``data``
         dataset (mirroring the Zarr storer and ImageJ/TIFF ``axes`` metadata).
@@ -1592,7 +1727,9 @@ class HDF5Storer(Storer):
         if meta is None:
             return
         try:
-            group.attrs['ome_xml'] = _ome.build_ome_xml(meta.padded_to(len(shape)), shape)
+            group.attrs['ome_xml'] = _ome_model.build_ome_xml(
+                meta.padded_to(len(shape)), shape,
+                container=_ome_model.CONTAINER_HDF5)
         except Exception as e:
             logger.debug(f'Could not embed OME-XML for {detectorName}: {e}')
         try:

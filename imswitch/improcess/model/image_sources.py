@@ -19,7 +19,9 @@ import numpy as np
 import tifffile as tiff
 import zarr
 
-from imswitch.imcommon.model.zarr_compat import install_zarr_create_array_compat
+from imswitch.imcommon.model.zarr_compat import (
+    data_group_names, install_zarr_create_array_compat,
+)
 from imswitch.imcommon.model.acquisition_layout import (
     AcquisitionLayout,
     decode_acquisition_layout,
@@ -688,7 +690,8 @@ def _zarr_dataset_names(group: Any) -> list[str]:
 
     names = []
     nested = []
-    for name in sorted(group.keys()):
+    # The ``OME`` group of a collection lists the images; it is not one.
+    for name in sorted(data_group_names(group)):
         try:
             node = group[name]
         except Exception:

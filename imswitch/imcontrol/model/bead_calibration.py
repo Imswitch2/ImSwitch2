@@ -79,6 +79,7 @@ from imswitch.imcommon.algorithms.transforms.bead_registration import (
     scan_geometry_affine,
 )
 from imswitch.imcommon.algorithms.transforms.correspondence import detect_beads
+from imswitch.imcommon.model.zarr_compat import data_group_names
 
 #: The transform-record subfolder of the calibrations folder (the Transform
 #: Calibration panel's folder).
@@ -166,7 +167,7 @@ def read_recording(path, detector: str | None = None) -> Recording:
         import zarr
 
         root = zarr.open(str(path), mode="r")
-        name = _pick(list(root.keys()), detector, path)
+        name = _pick(data_group_names(root), detector, path)
         node = root[name]
         data = node["data"] if "data" in list(node.keys()) else node
         dtype = str(data.dtype)
@@ -704,7 +705,7 @@ def list_detectors(path) -> list[str]:
     if path.suffix.lower() == ".zarr" or path.is_dir():
         import zarr
 
-        return [str(k) for k in zarr.open(str(path), mode="r").keys()]
+        return data_group_names(zarr.open(str(path), mode="r"))
     raise BeadCalibrationError(f"{path.name}: record the bead images as HDF5 or Zarr")
 
 
