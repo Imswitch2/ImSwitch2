@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**Changes**
+
+- **Moving a panel changes only the panes next to it, and the image viewer can be squeezed.** ImControl, ImProcess and Scripting share one dock area with one rule. A pane that neither gained nor lost a panel keeps its size to the pixel; a panel that leaves gives its room to the pane beside it; a panel that is dropped takes its room from the pane it was dropped on (the size it had, at most half of that pane) instead of opening a few pixels wide beside the viewer; a panel switched off in **View** stays off when its neighbours move, together with its tab, and a tab group with nothing left to show closes up instead of staying as an empty pane; a floated panel whose window is closed returns to where it was floated from instead of a full-width row under everything. Layouts that were saved restore as they were. The napari viewer no longer insists on about 740 px of height: the layer controls, the levels tool and the layer list beside its canvas scroll and share a squeezed height by what each needs, so the viewer can go down to about 200 px and the panels under it fit a laptop screen. In ImProcess, *Profile* and *Graph* open as tabs of the column right of the viewer instead of under it (a layout saved earlier keeps them where it has them), the *Choose view* options moved to the top of the *Reconstructions list* pane, which gives their 140 px column to the image, and the *Current data* panel scrolls instead of making the left column 446 px wide on every screen. See "Moving panels" in :doc:`imcontrol-setups`. Tried in the running application on a virtual display at 1920 × 1080 and 1366 × 768; not yet on a rig PC.
+
 v0.4.0 (2026-12-14)
 ===================
 

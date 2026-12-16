@@ -40,6 +40,10 @@ from qtpy import QtWidgets
 #: (pixels) -- unless the pane it splits is smaller than twice this.
 MIN_ARRIVAL_EXTENT = 120
 
+#: What a dock returning to the place it was floated from leaves the pane
+#: that took its room in the meantime, at least: a title bar.
+MIN_RETURN_REMAINDER = 24
+
 
 # --------------------------------------------------------------------------
 # Visibility: a dock the user hid stays hidden
@@ -515,7 +519,7 @@ class StableDockArea(DockArea):
                     # opens beside the viewer.
                     most = available // 3 if opening else available // 2
                     if getattr(moved, '_arrivalExtent', None):
-                        most = max(most, available - MIN_ARRIVAL_EXTENT)
+                        most = max(most, available - MIN_RETURN_REMAINDER)
                     take = min(max(wanted, MIN_ARRIVAL_EXTENT), most)
                     sizes[index] = take
                     sizes[target] = available - take
