@@ -451,7 +451,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         folder = self._widget.getRecFolder()
         if not os.path.exists(folder):
             os.makedirs(folder)
-        ostools.openFolderInOS(folder)
+        try:
+            ostools.openFolderInOS(folder)
+        except ostools.OSToolsError as err:
+            # No file manager (headless Linux, no xdg-open): say so, do not crash.
+            self.__logger.warning(f'Could not open the recording folder {folder}: {err}')
 
     def _scanSeriesSettingsSnapshot(self) -> ScanSeriesSettings:
         workflow = getattr(
