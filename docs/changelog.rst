@@ -2,6 +2,20 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**Changes**
+
+- **The mock camera of a snap no longer shows the frame of the snap before.** With the live view off, a snap taken after another one returned the earlier frame whatever the lasers and the stage had done since (found by starting every mock setup for real). A restarted acquisition now takes a new frame. Simulated only.
+- **Example setups: the widefield example uses a stage that connects, and four camera scan setups open on a scan that runs.** ``example_mock.json`` used a Marzhauser stage that never connects in the mock (it started *did not start as configured*): it uses the Kinesis mock stage. ``hamamatsu_mock_scan_setup``, ``mixed_hamamatsu_apd_mock_scan_setup``, ``mock_scan_setup`` and ``mock_scan_monalisa_live`` opened on a scan that was refused as 20 minutes long (or ran ungated); they open on a one-minute scan now. Simulated only.
+
+**Developer / Internal**
+
+- **A virtual rig: the real program on a simulated microscope, driven by a script.** ``imswitch.testing.run(script, demo=...)`` (and ``python -m imswitch.testing``) starts ``imswitch.__main__.main()`` in a throwaway home on a shipped mock setup with ImControl and ImProcess, runs the script with the Scripting tab's scope plus a ``rig`` helper, closes the window and reports; the run fails on an error log line, an undeclared dialog, a script exception, a timeout or a shutdown error. ImProcess runs on the real napari viewer under a virtual display (Xvfb, started by the run). ``imswitch/testing/improcess.py`` drives the ImProcess window through the slots its buttons call. See "Try a change for real" in ``AGENTS.md``.
+- **Tests that use it:** every shipped mock setup is started, its stages moved, lasers switched, camera snapped and recorded and scan run, and what it declares compared with what the program built (``test_every_shipped_setup.py``, discovered from disk); and acquire-then-process stories on the widefield, MoNaLISA, STED and STORM demos and an in-memory hand-over. A new CI job (``apps``) runs them with the window tests of ``imcontrol/_test/ui``, which no lane ran before; the UI smoke test and ``tools/recording_replay`` join existing lanes.
+- **Tighter tests.** The free-running mock camera test runs on its own clock, the timed message box and recording tests wait for what they expect instead of a fixed time, the processor runner tests no longer fail on a loaded machine, and the UI tests that asserted nothing now assert that every panel of the setup was built.
+
 v0.4.0 (2026-12-14)
 ===================
 
