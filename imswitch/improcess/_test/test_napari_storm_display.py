@@ -286,16 +286,31 @@ def test_planned_weights_are_windowed_as_a_summed_image(display):
     assert display.renderer.summed_contrast(1) is True
 
 
+colour_codes_through_the_sum = "color_coded" in {
+    f.name for f in fields(storm_core.LayerAppearance)
+}
+
+
 @needs_summed_contrast
-def test_depth_colouring_windows_each_localization(display):
-    """Depths are colormap positions, not weights to add up."""
+def test_depth_colouring_is_not_summed_as_weights(display):
+    """Depths are colormap positions, not weights to add up.
+
+    Up to napari-storm 3.1 that means windowing each localization on its own;
+    from 3.3 the summed image stays and is told its values are colours.
+    """
     result = _result(with_z=True)
     display._overrides = {"mode": 0, "z_color_encoding": True}
     display.show(result)
-    assert display.renderer.summed_contrast(1) is False
+    if colour_codes_through_the_sum:
+        assert display.renderer.summed_contrast(1) is True
+        assert display.renderer.appearances[-1][1].color_coded is True
+    else:
+        assert display.renderer.summed_contrast(1) is False
 
     display.apply_settings(result, {"mode": 0, "z_color_encoding": False})
     assert display.renderer.summed_contrast(1) is True
+    if colour_codes_through_the_sum:
+        assert display.renderer.appearances[-1][1].color_coded is False
 
 
 @needs_summed_contrast

@@ -354,7 +354,13 @@ class ReconstructionViewController(ImProcessWidgetController):
         display = self._napariStormDisplay()
         if display is None:
             return
-        display.apply_settings(result, overrides=overrides, render_range=renderRange)
+        if not display.apply_settings(
+            result, overrides=overrides, render_range=renderRange
+        ):
+            # The display logs why; without this the panel looks dead.
+            self._commChannel.sigStatusMessage.emit(
+                "Could not apply the SMLM render settings (see the log)."
+            )
 
     def applyNapariStormAppearance(self, result, appearance) -> None:
         """Recolour a point cloud, which rebuilds no geometry."""
@@ -362,6 +368,21 @@ class ReconstructionViewController(ImProcessWidgetController):
         if display is None:
             return
         display.set_appearance(result, **appearance)
+
+    def getPointCloudViewerProblem(self) -> str:
+        """Why localization results are not drawn as point clouds; "" if they are.
+
+        For the render-controls panel, which would otherwise offer controls
+        that silently change nothing.
+        """
+        display = getattr(self._widget, "napariStormDisplay", None)
+        if display is None:
+            return (
+                "The point-cloud viewer is switched off in this setup "
+                "(\"napariStormViewer\" in the processing block), so these "
+                "controls have nothing to change."
+            )
+        return display.problem
 
     def _napariStormDisplay(self):
         """The point-cloud backend, if there is one and it can draw.

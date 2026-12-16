@@ -3145,7 +3145,9 @@ Render controls
 
 Set ``"smlmRenderPanel": true`` in the ``processing`` block to show a panel
 driving the point-cloud renderer for the selected localization result.  It is
-only useful together with ``napariStormViewer``.
+only useful together with ``napariStormViewer``: where no point cloud is drawn
+(the flag is off, or napari-storm is not installed) the panel is disabled and
+says which.  There is no *Apply* button; every change is drawn at once.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
@@ -3609,7 +3611,7 @@ processor-backed tools only when the user opens them.
 The single-molecule preset switches on ``napariStormViewer`` and
 ``smlmRenderPanel``.  Both need the optional ``storm`` extra to have any
 effect (:ref:`improcess-napari-storm`); without it the localizations keep
-their histogram preview and the render controls are shown but do nothing.
+their histogram preview and the render panel is disabled and says why.
 
 The MoNaLISA preset's block, as shipped in ``monalisa_processor.json``::
 
