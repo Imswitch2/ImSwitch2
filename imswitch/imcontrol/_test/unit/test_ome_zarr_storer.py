@@ -320,3 +320,21 @@ def test_collection_metadata_can_never_fail_a_recording(
     assert any('collection metadata not written' in r.getMessage()
                for r in caplog.records)
     assert zarr.open(path, mode='r')['Cam']['data'].shape[0] == 2
+
+
+@pytest.mark.parametrize('name', ['OME', 'ome', 'Ome'])
+def test_a_detector_named_like_the_collection_group_is_refused_with_a_reason(
+        detman, tmp_path, name):
+    path = str(tmp_path / 'clash.zarr')
+    storer = _lapse_storer(detman, path, (name,))
+    with pytest.raises(ValueError, match=rf"'{name}'.*collide.*OME"):
+        _stream(storer, path, (name,))
+    assert not os.path.exists(path)
+
+
+def test_a_detector_named_ome_is_fine_inside_a_single_file_lapse(detman, tmp_path):
+    path = str(tmp_path / 'lapse.zarr')
+    storer = _stream(_lapse_storer(detman, path, ('OME',)), path, ('OME',),
+                     shared_lapse=True)
+    storer.finalizeStream({'OME': 2}, {'OME': path}, None, SaveMode.Disk)
+    assert _collection(path)[1]['series'] == ['scan0/OME']

@@ -396,8 +396,11 @@ images:
 The image groups keep their detector names; ``series`` lists their paths
 as strings, which is what tells a reader not to look for ``0``, ``1``, ....
 A single-file lapse lists ``scan0/Camera``, ``scan1/Camera``, ..., and each
-timepoint adds its image to the document.  ``OME`` is not a detector:
-ImSwitch2's readers leave it out when they list a store.  An ImSwitch2 0.4.0
+timepoint adds its image to the document.  ``OME`` is not a detector,
+and a detector must not be named ``OME`` (in any letter case): recording it to
+Zarr is refused when the recording opens, with a message naming the detector
+(HDF5 and OME-TIFF are not affected; a single-file lapse is, as its images
+live under ``scanN/``, not affected either).  ImSwitch2's readers leave it out when they list a store.  An ImSwitch2 0.4.0
 install does not know the group and sees a second detector in a new store:
 *Load settings from Zarr* offers a pick dialog with ``[<detector>, OME]``,
 reading the attributes without naming a dataset and bead calibration refuse

@@ -1245,6 +1245,17 @@ class ZarrStorer(Storer):
         if saveMode == SaveMode.RAM:
             raise NotImplementedError('Zarr RAM streaming is not supported yet')
 
+        if not singleLapseFile:
+            for detectorName in detectorNames:
+                if str(detectorName).casefold() == self._OME_GROUP.casefold():
+                    raise ValueError(
+                        f'Cannot record the detector {detectorName!r} to Zarr: '
+                        f'its image group would collide with the "{self._OME_GROUP}" '
+                        f'group that lists the images of an OME-Zarr store (the '
+                        f'name is compared without regard to case, as file systems '
+                        f'may). Rename the detector in the setup file or record to '
+                        f'HDF5 or OME-TIFF.')
+
         self._stores = {}
         self._roots = {}
         self._datasets = {}
