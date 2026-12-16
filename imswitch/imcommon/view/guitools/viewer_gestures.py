@@ -46,6 +46,7 @@ class ViewerGestureHandler(QtCore.QObject):
         self._registry = registry
         self._contextExtra = contextExtra
         self._band = None
+        self._savedSelection = None
         self._logger = initLogger(self)
         self._attached = False
         self.attach()
@@ -145,6 +146,9 @@ class ViewerGestureHandler(QtCore.QObject):
                              [end[0], end[1]], [end[0], start[1]]])
             shapeType = 'rectangle'
         if self._band is None or self._band not in self._viewer.layers:
+            # napari selects a layer it adds; the user's selection (the live
+            # layer the panels read) must be the same after the drag.
+            self._savedSelection = self._saveSelection()
             self._band = self._viewer.add_shapes(
                 [data], shape_type=shapeType, name=RUBBER_BAND_NAME,
                 edge_color='yellow', face_color='transparent', edge_width=2,
@@ -155,6 +159,30 @@ class ViewerGestureHandler(QtCore.QObject):
             self._band.add([data], shape_type=shapeType)
         self._band.refresh()
 
+    def _saveSelection(self):
+        try:
+            selection = self._viewer.layers.selection
+            return (set(selection), selection.active)
+        except Exception:
+            return None
+
+    def _restoreSelection(self):
+        saved, self._savedSelection = self._savedSelection, None
+        if saved is None:
+            return
+        chosen, active = saved
+        try:
+            layers = self._viewer.layers
+            selection = layers.selection
+            selection.clear()
+            for layer in chosen:
+                if layer in layers:
+                    selection.add(layer)
+            if active is not None and active in layers:
+                selection.active = active
+        except Exception:
+            pass
+
     def _removeBand(self):
         if self._band is not None:
             try:
@@ -163,3 +191,4 @@ class ViewerGestureHandler(QtCore.QObject):
             except Exception:
                 pass
             self._band = None
+            self._restoreSelection()
