@@ -176,7 +176,7 @@ the setup since) is placed by the same rule without moving anything else.
 .. _moving-panels:
 
 Moving panels
-~~~~~~~~~~~~~
+-------------
 
 Drag a panel by its title onto another panel (its middle to make it a tab,
 an edge to put it beside), or double-click the title to float it in a window
