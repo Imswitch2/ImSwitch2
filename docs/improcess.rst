@@ -735,10 +735,14 @@ edge).  A formula is arithmetic only:
 
 Anything else (attributes, indexing, comparisons, other functions) is refused
 with a message under the plot, so a formula can compute a curve and nothing
-more.  Start values are optional: the fit scores a few thousand parameter sets
-built from the profile itself (its intensity range, its length, the position
-of its maximum, its strongest period), runs from the best few and keeps the
-best result.  If it lands on the wrong solution, give *start values* as
+more.  Start values are optional.  Parameters the formula is linear in
+(amplitudes, offsets, slopes) are solved for exactly; for the others the fit
+scores up to a few thousand values built from the profile itself (its length,
+the positions of its peaks, the width of the highest, its strongest period),
+runs from the best few and keeps the best result.  That finds the usual
+models, two Gaussians typed by hand included (56 of 60 simulated profiles);
+with three Gaussians it is about one in two.  If it lands on the wrong
+solution, give *start values* as
 ``name=number`` separated by commas (``b=0.3``, or all of them); parameters
 with a start value start there, and when every parameter has one that is the
 only start.  A curve that matches the samples only by oscillating between
@@ -748,6 +752,11 @@ raised by 2π per pixel) is not accepted.  Reported are each parameter
 formula (``fit_model``).  Equivalent solutions are not normalised: a sine may
 come back with a negative amplitude and a shifted phase.  A live profile is
 refitted from where the previous fit ended.
+
+The formulas fitted last are remembered between sessions (ten of them, in
+``config/profile_fit_formulas.json`` of the user folder, shared by ImProcess
+and imcontrol): the panel opens with the last one, and the list offers the
+others above the examples, each with the start values it was used with.
 
 *Cubic spline* is not a model.  It draws a smooth curve through the samples
 and measures on it: the position and value of the highest point at

@@ -25,6 +25,16 @@ def qapp():
     return _APP
 
 
+@pytest.fixture(autouse=True)
+def formulas_file(tmp_path, monkeypatch):
+    """Each test starts with no remembered custom fit formulas."""
+    from imswitch.imcommon.model import profile_fit_preferences
+
+    path = tmp_path / "profile_fit_formulas.json"
+    monkeypatch.setattr(profile_fit_preferences, "preferences_path", lambda: path)
+    return path
+
+
 def _ramp(height=32, width=64, gain=1.0):
     """Intensity equal to the column index (times ``gain``)."""
     return np.tile(np.arange(width, dtype=float) * gain, (height, 1))
@@ -580,3 +590,66 @@ def test_fits_of_several_curves_are_told_apart_in_a_pushed_plot(qapp):
         assert metadata["B fit_d"] == pytest.approx(400.0, rel=0.01)
     finally:
         widget.deleteLater()
+
+
+# -- remembering formulas ------------------------------------------------------
+
+def _formulas(widget):
+    return [widget.customFitCombo.itemText(i) for i in range(widget.customFitCombo.count())]
+
+
+def test_the_formula_last_fitted_is_there_in_the_next_session(qapp, formulas_file):
+    first = ProfileWidget(_viewer(("wave", _wave(), {})))
+    first.setCustomFit("amp*cos(k*x)+base", "k=0.3")
+    first.setCustomFit("p*x+q")
+    first.deleteLater()
+
+    second = ProfileWidget(_viewer(("wave", _wave(), {})))
+    try:
+        assert second.customFitCombo.currentText() == "p*x+q"
+        assert second._fitters["custom"].expression == "p*x+q"
+        assert _formulas(second)[:2] == ["p*x+q", "amp*cos(k*x)+base"]
+        # The examples follow, each once.
+        assert _formulas(second)[2:] == list(ProfileWidget.CUSTOM_FIT_EXAMPLES)
+
+        # Picking an earlier formula brings back the start values used with it.
+        second.customFitCombo.setCurrentIndex(1)
+        second.customFitCombo.activated.emit(1)
+        assert second.customStartEdit.text() == "k=0.3"
+        assert second._fitters["custom"].start_text == "k=0.3"
+    finally:
+        second.deleteLater()
+
+
+def test_a_formula_that_cannot_be_read_is_not_remembered(qapp, formulas_file):
+    widget = ProfileWidget(_viewer(("wave", _wave(), {})))
+    try:
+        widget.setCustomFit("a*x^2")
+        assert not formulas_file.exists()
+    finally:
+        widget.deleteLater()
+
+
+def test_a_damaged_formulas_file_reads_as_empty(qapp, formulas_file):
+    from imswitch.imcommon.model.profile_fit_preferences import (
+        MAX_RECENT, recent_formulas, remember_formula,
+    )
+
+    for damaged in ("{not json", "[1, 2]", '{"recent": "x"}',
+                    '{"recent": [3, {"formula": 7}, {"formula": "a*x", "start_values": 1}]}'):
+        formulas_file.write_text(damaged, encoding="utf-8")
+        assert recent_formulas() == []
+
+    widget = ProfileWidget(_viewer(("wave", _wave(), {})))
+    try:
+        assert _formulas(widget) == list(ProfileWidget.CUSTOM_FIT_EXAMPLES)
+    finally:
+        widget.deleteLater()
+
+    for index in range(MAX_RECENT + 5):
+        remember_formula(f"a*x+{index}")
+    remember_formula("a*x+3", "a=2")  # used again: moves to the front, once
+    recent = recent_formulas()
+    assert len(recent) == MAX_RECENT
+    assert recent[0] == ("a*x+3", "a=2")
+    assert [formula for formula, _ in recent].count("a*x+3") == 1

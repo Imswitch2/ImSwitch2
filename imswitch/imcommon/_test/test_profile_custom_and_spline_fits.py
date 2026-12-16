@@ -340,3 +340,63 @@ def test_the_gaussian_fit_does_not_assume_positions_are_pixels(step):
         )
 
     assert found == 60
+
+
+# -- the search for a start ----------------------------------------------------
+
+@pytest.mark.parametrize("expression, linear", [
+    ("a*sin(b*x+c)+d", {"a", "d"}),
+    ("a*exp(-(x-b)**2/(2*c**2))+d*exp(-(x-e)**2/(2*f**2))+g", {"a", "d", "g"}),
+    ("a*x**2+b*x+c", {"a", "b", "c"}),
+    ("a*b*x+c", {"a", "c"}),          # a and b multiply: only one of them
+    ("x/a+b", {"b"}),                 # a cannot even be 0
+    ("exp(-x/b)", set()),
+    ("(a+b)**2*x+c*abs(d)", {"c"}),
+])
+def test_parameters_the_formula_is_linear_in_are_recognised(expression, linear):
+    fit = CustomFit(expression)
+    x = _x()
+
+    found = fit._linear_parameters(x, range(len(fit.parameters)), np.random.default_rng(0))
+
+    assert {fit.parameters[index] for index in found} == linear
+
+
+def test_a_formula_linear_in_everything_is_solved_without_a_search():
+    x = _x()
+    y = 0.02 * x ** 2 - 3.0 * x + 7.0
+    fit = CustomFit("a*x**2+b*x+c")
+    scored = []
+    solve = fit._solve_linear
+    fit._solve_linear = lambda *args: scored.append(1) or solve(*args)
+
+    result = fit.fit(x, y)
+
+    assert len(scored) == 1
+
+    assert result.metrics["fit_a"] == pytest.approx(0.02)
+    assert result.metrics["fit_b"] == pytest.approx(-3.0)
+    assert result.metrics["fit_c"] == pytest.approx(7.0)
+
+
+def test_two_gaussians_typed_by_hand_are_found_without_start_values():
+    """Seven parameters: three are solved for, four are searched."""
+    rng = np.random.default_rng(4)
+    expression = "a*exp(-(x-b)**2/(2*c**2))+d*exp(-(x-e)**2/(2*f**2))+g"
+    found = 0
+    for _ in range(12):
+        x = np.arange(int(rng.integers(80, 300))) * float(rng.choice([1.0, 0.05, 65.0]))
+        length = x[-1]
+        first, second = rng.uniform(0.15, 0.4) * length, rng.uniform(0.6, 0.85) * length
+        y = (
+            rng.uniform(100, 500) * np.exp(-(x - first) ** 2 / (2 * (0.04 * length) ** 2))
+            + rng.uniform(100, 500) * np.exp(-(x - second) ** 2 / (2 * (0.03 * length) ** 2))
+            + 50.0 + rng.normal(0.0, 4.0, x.size)
+        )
+        result = CustomFit(expression).fit(x, y)
+        if result is None:
+            continue
+        centres = sorted((result.metrics["fit_b"], result.metrics["fit_e"]))
+        found += centres == pytest.approx([first, second], abs=0.01 * length)
+
+    assert found >= 10
