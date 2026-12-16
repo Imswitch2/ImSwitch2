@@ -536,8 +536,9 @@ def _build_cat_palette() -> tuple:
         if override:
             cat_label[cat] = override
         else:
-            words = cat.replace("_", " ").split()
-            cat_label[cat] = " ".join(w.capitalize() for w in words)
+            # "flipMirrors" reads "Flip Mirrors", not "Flipmirrors".
+            words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", cat).replace("_", " ").split()
+            cat_label[cat] = " ".join(w[:1].upper() + w[1:] for w in words)
     return cat_color, cat_label
 
 
@@ -1430,6 +1431,20 @@ class FlowLayout(QLayout):
             )
         return parent.spacing()
 
+    @staticmethod
+    def _item_size(item: QLayoutItem) -> QSize:
+        """The item's size hint, tall enough for its wrapped text.
+
+        A device card has a fixed width and word-wrapped labels. Its plain
+        size hint is worked out for an unconstrained label width, so a summary
+        that wraps to a third line was given the height of two and drawn
+        through the line above it. Asking the item for its height at its own
+        width gives every line room."""
+        size = item.sizeHint()
+        if item.hasHeightForWidth():
+            size.setHeight(max(size.height(), item.heightForWidth(size.width())))
+        return size
+
     def _do_layout(self, rect: QRect, test_only: bool) -> int:
         left, top, right, bottom = self.getContentsMargins()
         effective_rect = rect.adjusted(left, top, -right, -bottom)
@@ -1438,22 +1453,22 @@ class FlowLayout(QLayout):
         line_height = 0
 
         for item in self._item_list:
-            widget = item.widget()
             space_x = self._horizontal_spacing()
             space_y = self._vertical_spacing()
+            size = self._item_size(item)
 
-            next_x = x + item.sizeHint().width() + space_x
+            next_x = x + size.width() + space_x
             if next_x - space_x > effective_rect.right() and line_height > 0:
                 x = effective_rect.x()
                 y = y + line_height + space_y
-                next_x = x + item.sizeHint().width() + space_x
+                next_x = x + size.width() + space_x
                 line_height = 0
 
             if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), item.sizeHint()))
+                item.setGeometry(QRect(QPoint(x, y), size))
 
             x = next_x
-            line_height = max(line_height, item.sizeHint().height())
+            line_height = max(line_height, size.height())
 
         return y + line_height - rect.y() + bottom
 
@@ -1828,7 +1843,7 @@ class DeviceCanvas(QScrollArea):
         hlay.addStretch()
 
         if category_schema:
-            settings_btn = QPushButton("⚙ Settings", icon=instrumentIcon('settings'))
+            settings_btn = QPushButton("Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
             settings_btn.setToolTip(
@@ -1839,7 +1854,7 @@ class DeviceCanvas(QScrollArea):
             )
             hlay.addWidget(settings_btn)
 
-        add_btn = QPushButton("＋ Add", icon=instrumentIcon('add'))
+        add_btn = QPushButton("Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(22)
         add_btn.setStyleSheet(f"""
             QPushButton {{
@@ -3744,7 +3759,7 @@ class PropertyEditor(QWidget):
 
         unconfigured = [k for k in system_keys if k not in configured]
         if unconfigured:
-            add_sys_btn = QPushButton("＋ Add System Section…", icon=instrumentIcon('add'))
+            add_sys_btn = QPushButton("Add System Section…", icon=instrumentIcon('add'))
             add_sys_btn.setFixedHeight(26)
             add_sys_btn.setStyleSheet(
                 f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3774,7 +3789,7 @@ class PropertyEditor(QWidget):
             self._sections_lay.addWidget(btn)
 
         # Always show ＋ Add custom for free-form keys
-        add_extra_btn = QPushButton("＋ Add Custom Section…", icon=instrumentIcon('add'))
+        add_extra_btn = QPushButton("Add Custom Section…", icon=instrumentIcon('add'))
         add_extra_btn.setFixedHeight(26)
         add_extra_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -5604,7 +5619,7 @@ class LeftPanel(QWidget):
         tmpl_lbl.setTextFormat(Qt.RichText)
         tmpl_hdr.addWidget(tmpl_lbl)
         tmpl_hdr.addStretch()
-        new_cat_btn = QPushButton("＋ Category", icon=instrumentIcon('add'))
+        new_cat_btn = QPushButton("Category", icon=instrumentIcon('add'))
         new_cat_btn.setFixedHeight(20)
         new_cat_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         new_cat_btn.setToolTip("Create a new user template category")
@@ -6150,6 +6165,8 @@ class ValidationPanel(QFrame):
         notes: list = []
         
         for diag in diagnostics:
+            if getattr(diag, "code", None) in _HIDDEN_DIAGNOSTIC_CODES:
+                continue
             msg = _diagnostic_message_to_html(diag)
 
             if diag.severity == "error":
@@ -6196,6 +6213,15 @@ class ValidationPanel(QFrame):
             "(model import failed)</span>"
         )
         self._text.setStyleSheet("font-size:8pt;")
+
+
+#: Diagnostics the validation panel leaves out. ``manager.legacy-fallback``
+#: means only that a manager is built into ImSwitch rather than registered by
+#: a plugin -- true of every built-in device, so the panel filled up with one
+#: note per device ("Manager 'APDManager' resolved via legacy fallback") and
+#: the real warnings scrolled out of view. The command-line validator still
+#: reports it.
+_HIDDEN_DIAGNOSTIC_CODES = frozenset({"manager.legacy-fallback"})
 
 
 # =============================================================================
@@ -8282,6 +8308,7 @@ _DARK_STYLESHEET = """
             background-color: #0D2031;
         }
         QCheckBox::indicator:checked {
+            image: url("@symbols/apply.svg");
             background-color: #375B79;
             border: 1px solid #375B79;
         }
@@ -8330,6 +8357,21 @@ _DARK_STYLESHEET = """
             margin: 3px 0;
         }
     """
+
+
+def _with_symbols(sheet: str) -> str:
+    """``sheet`` with ``@symbols`` pointing at the shipped icon folder.
+
+    A styled ``QCheckBox::indicator`` loses Qt's own tick, so the ticked state
+    needs an image: without it a ticked box differs from an empty one only by
+    a slightly lighter fill, and "Enabled" or "For Acquisition" read as off.
+    ImControl's skin (``midnight.qss``) uses the same ``apply.svg``."""
+    from imswitch.imcommon.model import dirtools
+    symbols = (Path(dirtools.DataFileDirs.Root) / 'icons').as_posix()
+    return sheet.replace('@symbols', symbols)
+
+
+_DARK_STYLESHEET = _with_symbols(_DARK_STYLESHEET)
 
 
 # Put in front of _DARK_STYLESHEET when the editor themes its own window inside
