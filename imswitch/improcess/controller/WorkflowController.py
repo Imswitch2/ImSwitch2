@@ -9,6 +9,7 @@ reconstructor and processor does, so they land in the reconstruction list.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from pathlib import Path
@@ -110,6 +111,16 @@ class _RunWorker(QtCore.QObject):
             self._interruptible = False
             clearCurrentCancelToken()
 
+    def _failure(self, exc, bindings) -> str:
+        """The failure message; in a batch it names the input that failed."""
+        message = str(exc)
+        if len(self._bindings_list) < 2 or not bindings:
+            return message
+        names = [os.path.basename(str(getattr(spec, "path", "") or "").replace("\\", "/"))
+                 for spec in bindings.values()]
+        names = [name for name in names if name]
+        return f"{', '.join(names)}: {message}" if names else message
+
     def _runAll(self) -> None:
         from imswitch.improcess.workflows.runner import RunError, run
 
@@ -130,11 +141,11 @@ class _RunWorker(QtCore.QObject):
                 )
             except RunError as exc:
                 failed += 1
-                self.sigFailed.emit(str(exc), getattr(exc, "report", None))
+                self.sigFailed.emit(self._failure(exc, bindings), getattr(exc, "report", None))
                 continue
             except Exception as exc:  # noqa: BLE001
                 failed += 1
-                self.sigFailed.emit(str(exc), None)
+                self.sigFailed.emit(self._failure(exc, bindings), None)
                 continue
             finished += 1
             self.sigFinished.emit(report)

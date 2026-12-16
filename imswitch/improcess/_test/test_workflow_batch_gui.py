@@ -276,6 +276,31 @@ def test_the_batch_summary_names_the_failed_rows(registry, tmp_path):
     assert "proj:" in last and "Failed:" in last
 
 
+def test_a_failed_file_of_a_batch_is_named_in_the_failure(registry, tmp_path):
+    from imswitch.improcess.controller.WorkflowController import _RunWorker
+    from imswitch.improcess.workflows import bindings_for_inputs
+
+    good = _h5(tmp_path / "good.h5")
+    bad = tmp_path / "broken.h5"
+    bad.write_bytes(b"not an hdf5 file")
+    wf = Workflow("files", [Source("raw"), Reconstruct("rec", "view-only", inputs=["raw"])])
+    worker = _RunWorker(wf, registry, tmp_path / "out",
+                        bindings_list=bindings_for_inputs(wf, [good, bad]))
+    outcomes = []
+    worker.sigFinished.connect(lambda report: outcomes.append("ok"))
+    worker.sigFailed.connect(lambda message, report: outcomes.append(message))
+    worker.run()
+    assert outcomes[0] == "ok"
+    assert outcomes[1].startswith("broken.h5: ")
+
+    # A single run keeps the plain message: the user chose that one file.
+    single = _RunWorker(wf, registry, tmp_path / "out", bindings_list=bindings_for_inputs(wf, [bad]))
+    messages = []
+    single.sigFailed.connect(lambda message, report: messages.append(message))
+    single.run()
+    assert messages and not messages[0].startswith("broken.h5")
+
+
 def test_two_auto_projections_refuse_a_flat_intermediate_instead_of_producing_a_profile(registry, tmp_path):
     """Recorded on TZYX (Auto -> Z, then Auto -> T), applied to TYX: the
     second projection is refused with the shape it was offered, the row
