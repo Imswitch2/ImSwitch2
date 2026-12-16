@@ -1,0 +1,8 @@
+virtual rig run: succeeded (viewer: real, modules: improcess, seconds: {'boot': 11.43, 'script': 7.24, 'shutdown': 0.41, 'total': 19.64})
+--- script output (tail) ---
+2026-12-16 20:15:53 INFO [ScriptExecutor] Started script
+
+
+2026-12-16 20:16:00 INFO [ScriptExecutor] Finished script
+log file: /tmp/imswitch-rig-sk6lkyep/ImSwitchConfig/logs/imswitch.log
+screenshot: /tmp/imswitch-rig-sk6lkyep/rig/final.png
