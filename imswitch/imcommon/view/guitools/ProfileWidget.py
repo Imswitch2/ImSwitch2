@@ -1841,8 +1841,32 @@ class ProfileWidget(QtWidgets.QWidget):
             x_label=x_label,
             y_label=y_label,
             series=series,
-            metadata={"source_layer": source, "profile_kind": self._last_kind},
+            metadata={
+                "source_layer": source,
+                "profile_kind": self._last_kind,
+                **self._fitMetadata(),
+            },
         )
+
+    def _fitMetadata(self) -> dict:
+        """The fit's numbers for a pushed plot.
+
+        The Graph reads a plot's parameters from its metadata (its *Push to
+        table*), so a pushed profile that carried only the fitted curve had
+        lost what the fit found. With several curves each key names its curve.
+        """
+        fitted = [
+            (name, rec_input[6])
+            for (name, _x, _y), rec_input in zip(self._last_payload, self._current_record_inputs)
+            if len(rec_input) > 6 and rec_input[6]
+        ]
+        if len(fitted) == 1 and len(self._last_payload) == 1:
+            return dict(fitted[0][1])
+        return {
+            f"{name} {key}": value
+            for name, metrics in fitted
+            for key, value in metrics.items()
+        }
 
     def _onPushToTable(self):
         if not self._current_record_inputs:
