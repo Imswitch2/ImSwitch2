@@ -17,6 +17,7 @@ names, a flow layout that wraps.
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -31,8 +32,12 @@ from imswitch.improcess.controller.AnnotationLayerSync import (
 )
 from imswitch.improcess.model.annotations import (
     ARROW,
+    AUTO_ARROW_HEAD_PT,
     ELLIPSE,
     LINE,
+    MAX_ARROW_HEAD_PT,
+    MAX_FONT_SIZE_PT,
+    MIN_FONT_SIZE_PT,
     POLYLINE,
     RECTANGLE,
     MAX_SCALEBAR_THICKNESS_PT,
@@ -44,6 +49,7 @@ from imswitch.improcess.model.annotations import (
     attach_annotations,
     display_unit,
 )
+from imswitch.improcess.model.figure_export import arrow_head_size
 from imswitch.improcess.view.FigureExportDialog import ColorButton, showFigureExportDialog
 from imswitch.improcess.view.icons import namedIcon
 from imswitch.improcess.view.toolbar_tools import FlowLayout, iconToolButton, toolGroup
@@ -51,9 +57,13 @@ from imswitch.improcess.view.toolbar_tools import FlowLayout, iconToolButton, to
 PANEL_WIDTH_PX = 340
 MIN_LINE_WIDTH_PT = 0.25
 MAX_LINE_WIDTH_PT = 20.0
-MIN_FONT_PT = 4.0
-MAX_FONT_PT = 72.0
-STYLE_DECIMALS = 1
+#: Sizes are typed to a hundredth of a point (0.25 pt is a common hairline).
+STYLE_DECIMALS = 2
+LINE_WIDTH_STEP_PT = 0.25
+FONT_STEP_PT = 1.0
+ARROW_HEAD_STEP_PT = 0.5
+#: What an arrowhead spin box shows at 0, where the size follows the line.
+AUTO_TEXT = "Auto"
 PERCENT = 100
 LIST_MIN_HEIGHT_PX = 120
 JSON_FILTER = "Annotations (*.json)"
@@ -76,10 +86,36 @@ TOOLS = (
 )
 
 
-def _spin(minimum, maximum, value, suffix, tooltip):
-    spin = QtWidgets.QDoubleSpinBox()
+class _AutoSizeSpin(QtWidgets.QDoubleSpinBox):
+    """A size in points whose lowest value, 0, means automatic.
+
+    Stepping away from automatic starts at the automatic size (``autoValue``)
+    instead of at the bottom of the range, so one click on the arrow makes the
+    head a little larger or smaller than it is.
+    """
+
+    def __init__(self, autoValue, parent=None):
+        super().__init__(parent)
+        self._autoValue = autoValue
+        self.setSpecialValueText(AUTO_TEXT)
+
+    def stepBy(self, steps: int) -> None:
+        if self.value() == self.minimum() and steps:
+            start = float(self._autoValue())
+            self.setValue(max(start + steps * self.singleStep(), self.singleStep()))
+            return
+        # Stepping down stops at the smallest size, not at automatic.
+        if steps < 0 and self.value() + steps * self.singleStep() <= self.minimum():
+            self.setValue(min(self.value(), self.singleStep()))
+            return
+        super().stepBy(steps)
+
+
+def _spin(minimum, maximum, value, suffix, tooltip, step=1.0, spin=None):
+    spin = spin if spin is not None else QtWidgets.QDoubleSpinBox()
     spin.setDecimals(STYLE_DECIMALS)
     spin.setRange(minimum, maximum)
+    spin.setSingleStep(step)
     spin.setValue(value)
     spin.setSuffix(suffix)
     spin.setToolTip(tooltip)
@@ -146,13 +182,24 @@ class AnnotationWidget(QtWidgets.QWidget):
         self.colorButton = ColorButton(style.color, "Colour")
         self.colorButton.setToolTip("Colour of the next item and of the selected items")
         self.lineWidthSpin = _spin(MIN_LINE_WIDTH_PT, MAX_LINE_WIDTH_PT, style.line_width_pt,
-                                   " pt", "Line width in the exported figure")
+                                   " pt", "Line width in the exported figure",
+                                   step=LINE_WIDTH_STEP_PT)
+        self.headLengthSpin = _spin(
+            AUTO_ARROW_HEAD_PT, MAX_ARROW_HEAD_PT, style.head_length_pt, " pt",
+            "Length of an arrowhead, tip to base, in the exported figure "
+            f"(0 = {AUTO_TEXT}: follows the line width)",
+            step=ARROW_HEAD_STEP_PT, spin=_AutoSizeSpin(lambda: self._autoHeadSize()[0]))
+        self.headWidthSpin = _spin(
+            AUTO_ARROW_HEAD_PT, MAX_ARROW_HEAD_PT, style.head_width_pt, " pt",
+            "Width of an arrowhead across its base, in the exported figure "
+            f"(0 = {AUTO_TEXT}: follows its length)",
+            step=ARROW_HEAD_STEP_PT, spin=_AutoSizeSpin(lambda: self._autoHeadSize()[1]))
         self.barThicknessSpin = _spin(
             MIN_SCALEBAR_THICKNESS_PT, MAX_SCALEBAR_THICKNESS_PT,
             self.sync.default_scalebar_thickness_pt, " pt",
             "Thickness of a scale bar in the exported figure (selected bar and next ones)")
-        self.fontSpin = _spin(MIN_FONT_PT, MAX_FONT_PT, style.font_size_pt, " pt",
-                              "Font size in the exported figure")
+        self.fontSpin = _spin(MIN_FONT_SIZE_PT, MAX_FONT_SIZE_PT, style.font_size_pt, " pt",
+                              "Font size in the exported figure", step=FONT_STEP_PT)
         self.fillCheck = QtWidgets.QCheckBox("Fill")
         self.fillCheck.setToolTip("Fill rectangles, ellipses and closed shapes")
         self.fillOpacitySpin = QtWidgets.QSpinBox()
@@ -179,12 +226,21 @@ class AnnotationWidget(QtWidgets.QWidget):
         barLabel.setContentsMargins(LABEL_GAP_PX, 0, 0, 0)
         styleRow.addWidget(toolGroup(self.colorButton, lineLabel, self.lineWidthSpin,
                                      fontLabel, self.fontSpin, parent=self))
+        headLabel = QtWidgets.QLabel("Head")
+        headLabel.setBuddy(self.headLengthSpin)
+        headLabel.setContentsMargins(LABEL_GAP_PX, 0, 0, 0)
+        headLabel.setToolTip("Arrowhead: length and width")
+        styleRow.addWidget(toolGroup(headLabel, self.headLengthSpin, self.headWidthSpin, parent=self))
         styleRow.addWidget(toolGroup(barLabel, self.barThicknessSpin, parent=self))
         styleRow.addWidget(toolGroup(self.fillCheck, self.fillOpacitySpin, self.planeCombo, parent=self))
         layout.addLayout(styleRow)
         self.colorButton.sigColorChanged.connect(lambda c: self._styleChanged(color=c))
         self.lineWidthSpin.valueChanged.connect(lambda v: self._styleChanged(line_width_pt=float(v)))
         self.fontSpin.valueChanged.connect(lambda v: self._styleChanged(font_size_pt=float(v)))
+        self.headLengthSpin.valueChanged.connect(
+            lambda v: self._styleChanged(head_length_pt=float(v)))
+        self.headWidthSpin.valueChanged.connect(
+            lambda v: self._styleChanged(head_width_pt=float(v)))
         self.barThicknessSpin.valueChanged.connect(self._barThicknessChanged)
         self.fillCheck.toggled.connect(lambda v: self._styleChanged(fill=bool(v)))
         self.fillCheck.toggled.connect(self.fillOpacitySpin.setEnabled)
@@ -352,6 +408,35 @@ class AnnotationWidget(QtWidgets.QWidget):
         if ids:
             self.sync.apply_style(ids, **changes)
 
+    def _autoHeadSize(self) -> tuple[float, float]:
+        """``(length, width)`` an arrowhead has now where a box says Auto."""
+        style = self.sync.default_style
+        length, _width = arrow_head_size(style.line_width_pt, style.head_length_pt)
+        return arrow_head_size(style.line_width_pt, length)
+
+    def _showStyle(self, item) -> None:
+        """Show ``item``'s style in the style bar; it becomes the next item's.
+
+        Nothing is edited: the boxes are set without their signals.
+        """
+        style = item.style
+        self.sync.default_style = copy.deepcopy(style)
+        widgets = (self.colorButton, self.lineWidthSpin, self.fontSpin, self.fillCheck,
+                   self.fillOpacitySpin, self.headLengthSpin, self.headWidthSpin)
+        blocked = [widget.blockSignals(True) for widget in widgets]
+        try:
+            self.colorButton.setColor(style.color)
+            self.lineWidthSpin.setValue(float(style.line_width_pt))
+            self.fontSpin.setValue(float(style.font_size_pt))
+            self.fillCheck.setChecked(bool(style.fill))
+            self.fillOpacitySpin.setValue(int(round(style.fill_opacity * PERCENT)))
+            self.headLengthSpin.setValue(float(style.head_length_pt))
+            self.headWidthSpin.setValue(float(style.head_width_pt))
+        finally:
+            for widget, was in zip(widgets, blocked):
+                widget.blockSignals(was)
+        self.fillOpacitySpin.setEnabled(bool(style.fill))
+
     def _barThicknessChanged(self, value) -> None:
         """The thickness of the selected scale bars, and of the next one."""
         self.sync.default_scalebar_thickness_pt = float(value)
@@ -474,6 +559,8 @@ class AnnotationWidget(QtWidgets.QWidget):
 
     def _updateEditField(self) -> None:
         item = self._selectedItem()
+        if item is not None:
+            self._showStyle(item)
         if item is not None and item.kind == SCALEBAR:
             # Show the selected bar's own thickness without editing it.
             blocked = self.barThicknessSpin.blockSignals(True)

@@ -32,7 +32,14 @@ from imswitch.imcommon.algorithms.layer_selection import (
     is_image_layer,
 )
 from imswitch.imcommon.algorithms.line_sampling import line_samples
+from imswitch.imcommon.model.profile_fit_preferences import (
+    recent_formulas,
+    remember_formula,
+)
 from imswitch.imcommon.algorithms.profile_fits import (
+    EXPRESSION_FUNCTIONS,
+    CubicSplineFit,
+    CustomFit,
     ExponentialFit,
     GaussianFit,
     ProfileFit,
@@ -236,6 +243,18 @@ class ProfileWidget(QtWidgets.QWidget):
         ),
     }
 
+    #: Formulas the *Custom formula* fit offers to start from. ``x`` is the
+    #: position along the profile; the other names are the fit parameters.
+    CUSTOM_FIT_EXAMPLES = (
+        "a*sin(b*x+c)+d",
+        "a*x+b",
+        "a*x**2+b*x+c",
+        "a*exp(-x/b)+c",
+        "a*exp(-(x-b)**2/(2*c**2))+d",
+        "a/(1+((x-b)/c)**2)+d",
+        "a*(1+erf((x-b)/c))+d",
+    )
+
     #: How often a live host re-reads the image for the profile on show.
     LIVE_REFRESH_MS = 250
     #: Samples an *Intensity vs T* trace keeps; ten hours at 1 Hz.
@@ -297,6 +316,8 @@ class ProfileWidget(QtWidgets.QWidget):
                 GaussianFit(),
                 TwoGaussianFit(),
                 ExponentialFit(),
+                CubicSplineFit(),
+                CustomFit(*self._customFitChoices()[0]),
             )
         }
         self._last_kind = None
@@ -431,6 +452,57 @@ class ProfileWidget(QtWidgets.QWidget):
         for fit in self._fitters.values():
             self.fitCombo.addItem(fit.label, fit.id)
 
+        self.fitCombo.setToolTip(
+            "Curve drawn over the profile. Cubic spline is a smooth curve "
+            "through the samples (peak and FWHM without a model); Custom "
+            "formula fits a formula you type."
+        )
+
+        self.customFitCombo = QtWidgets.QComboBox()
+        self.customFitCombo.setEditable(True)
+        self.customFitCombo.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        # Formulas fitted before (remembered between sessions, with the
+        # start values each was used with), then the examples.
+        for formula, starts in self._customFitChoices():
+            self.customFitCombo.addItem(formula, starts)
+        self.customFitCombo.setMinimumContentsLength(18)
+        self.customFitCombo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.customFitCombo.setToolTip(
+            "A formula in x, the position along the profile, for example "
+            "a*sin(b*x+c). Every other name is a fit parameter. Available: "
+            "+ - * / ** (power), parentheses, pi and "
+            + ", ".join(sorted(EXPRESSION_FUNCTIONS))
+            + ". Press Enter to fit; the list holds examples."
+        )
+        self.customStartEdit = QtWidgets.QLineEdit(self._fitters["custom"].start_text)
+        self.customStartEdit.setPlaceholderText("start values, e.g. b=0.3")
+        self.customStartEdit.setMinimumWidth(170)
+        self.customStartEdit.setToolTip(
+            "Where the fit starts, as name=number separated by commas. "
+            "Parameters left out are searched for automatically; give a "
+            "value when the fit lands on the wrong solution."
+        )
+        # Two flow items, so a narrow dock wraps the start values onto their
+        # own row instead of pushing them off its edge.
+        self._customFitBox = self._group(QtWidgets.QLabel("y ="), self.customFitCombo)
+        self._customStartBox = self._group(self.customStartEdit)
+        self.splineSmoothingSpin = QtWidgets.QDoubleSpinBox()
+        self.splineSmoothingSpin.setRange(0.0, 100.0)
+        self.splineSmoothingSpin.setDecimals(1)
+        self.splineSmoothingSpin.setSingleStep(0.5)
+        self.splineSmoothingSpin.setSpecialValueText("Off")
+        self.splineSmoothingSpin.setToolTip(
+            "Off: the spline passes through every sample. Above that it may "
+            "miss the samples by this multiple of the profile's noise "
+            "(estimated from the profile itself): 1 removes about the noise, "
+            "larger values smooth more."
+        )
+        self._splineBox = self._group(
+            QtWidgets.QLabel("Smoothing"), self.splineSmoothingSpin
+        )
+
         self.pushButton = QtWidgets.QPushButton("Push to table", icon=instrumentIcon('export'))
         self.pushGraphButton = QtWidgets.QPushButton("Push to graph", icon=instrumentIcon('export'))
         self.pushGraphButton.setToolTip(
@@ -473,6 +545,9 @@ class ProfileWidget(QtWidgets.QWidget):
             *self._traceControls,
             self._group(QtWidgets.QLabel("Width"), self.widthSpinBox),
             self._group(QtWidgets.QLabel("Fit"), self.fitCombo),
+            self._customFitBox,
+            self._customStartBox,
+            self._splineBox,
             self.measureButton,
             self.liveCheck,
             self.pushButton,
@@ -486,6 +561,9 @@ class ProfileWidget(QtWidgets.QWidget):
             flow.addWidget(item)
         for control in self._traceControls:
             control.setVisible(False)
+        self._customFitBox.setVisible(False)
+        self._customStartBox.setVisible(False)
+        self._splineBox.setVisible(False)
         self.liveCheck.setVisible(self._liveUpdates)
         self.pushButton.setVisible(bool(pushTargets))
         self.pushGraphButton.setVisible(bool(pushTargets))
@@ -517,7 +595,13 @@ class ProfileWidget(QtWidgets.QWidget):
         self.measureButton.toggled.connect(self._measurementToggled)
         self.liveCheck.toggled.connect(self._liveToggled)
         self.widthSpinBox.valueChanged.connect(self._refresh)
-        self.fitCombo.currentIndexChanged.connect(self._refresh)
+        self.fitCombo.currentIndexChanged.connect(self._fitChoiceChanged)
+        # A formula is fitted when it is finished (Enter, leaving the field,
+        # picking an example), not on every keystroke of a half-typed one.
+        self.customFitCombo.activated.connect(self._customFitPicked)
+        self.customFitCombo.lineEdit().editingFinished.connect(self._customFitEdited)
+        self.customStartEdit.editingFinished.connect(self._customFitEdited)
+        self.splineSmoothingSpin.valueChanged.connect(self._splineSmoothingChanged)
         self.traceIntervalSpin.valueChanged.connect(self._updateTraceTimer)
         self.tracePauseButton.toggled.connect(self._tracePauseToggled)
         self.traceRestartButton.clicked.connect(self._restartTrace)
@@ -1568,6 +1652,51 @@ class ProfileWidget(QtWidgets.QWidget):
 
     # -- fits -------------------------------------------------------------
 
+    def _fitChoiceChanged(self, *_args) -> None:
+        fit_id = self.fitCombo.currentData()
+        self._customFitBox.setVisible(fit_id == "custom")
+        self._customStartBox.setVisible(fit_id == "custom")
+        self._splineBox.setVisible(fit_id == "spline")
+        self._refresh()
+
+    def _customFitChoices(self) -> list[tuple[str, str]]:
+        """``(formula, start values)`` offered in the formula list."""
+        recent = recent_formulas()
+        known = {formula for formula, _starts in recent}
+        return recent + [
+            (formula, "") for formula in self.CUSTOM_FIT_EXAMPLES if formula not in known
+        ]
+
+    def _customFitPicked(self, index: int) -> None:
+        """A formula chosen from the list comes with its start values."""
+        starts = self.customFitCombo.itemData(index)
+        self.customStartEdit.setText(starts if isinstance(starts, str) else "")
+        self._customFitEdited()
+
+    def _customFitEdited(self, *_args) -> None:
+        fitter = self._fitters["custom"]
+        expression = self.customFitCombo.currentText().strip()
+        starts = self.customStartEdit.text().strip()
+        if (expression, starts) == (fitter.expression, fitter.start_text):
+            return
+        if fitter.configure(expression, starts):
+            remember_formula(expression, starts)
+            index = self.customFitCombo.findText(expression)
+            if index >= 0:
+                self.customFitCombo.setItemData(index, starts)
+        self._refresh()
+
+    def setCustomFit(self, expression: str, startValues: str = "") -> None:
+        """Choose the *Custom formula* fit and fit ``expression``."""
+        self.customFitCombo.setCurrentText(str(expression))
+        self.customStartEdit.setText(str(startValues))
+        self._customFitEdited()
+        self.fitCombo.setCurrentIndex(self.fitCombo.findData("custom"))
+
+    def _splineSmoothingChanged(self, value: float) -> None:
+        self._fitters["spline"].smoothing = max(float(value), 0.0)
+        self._refresh()
+
     def _applyFits(self):
         # Recomputed from scratch on every refresh, like the curves they
         # annotate — a fit left over from the previous result or fit type
@@ -1576,45 +1705,36 @@ class ProfileWidget(QtWidgets.QWidget):
         fit_id = self.fitCombo.currentData()
         fitter = self._fitters.get(fit_id)
         if fitter is None or fitter.id == "none":
-            self.fitSummary.setText("")
-            updated_inputs = []
-            for rec_input in self._current_record_inputs:
-                if len(rec_input) == 6:
-                    updated_inputs.append(rec_input + (None,))
-                else:
-                    updated_inputs.append((rec_input[0], rec_input[1], rec_input[2],
-                                           rec_input[3], rec_input[4], rec_input[5], None))
-            self._current_record_inputs = updated_inputs
-            return
+            fitter = None
+        # A formula that cannot be read is said once, not once per curve.
+        unusable = getattr(fitter, "error", "") if fitter is not None else ""
 
         summaries = []
-        updated_inputs = []
+        metrics_per_curve = []
         for index, (name, x, y) in enumerate(self._last_payload):
-            result = fitter.fit(x, y)
+            result = None if fitter is None or unusable else fitter.fit(x, y)
+            metrics_per_curve.append(None if result is None else result.metrics)
+            if fitter is None or unusable:
+                continue
             if result is None:
-                summaries.append(f"{name}: fit failed")
-                if index < len(self._current_record_inputs):
-                    rec_input = self._current_record_inputs[index]
-                    if len(rec_input) == 6:
-                        updated_inputs.append(rec_input + (None,))
-                    else:
-                        updated_inputs.append((rec_input[0], rec_input[1], rec_input[2],
-                                               rec_input[3], rec_input[4], rec_input[5], None))
+                reason = getattr(fitter, "last_error", "")
+                summaries.append(
+                    f"{name}: fit failed ({reason})" if reason else f"{name}: fit failed"
+                )
                 continue
             pen = pg.mkPen(self._fitColor(index), width=2, style=QtCore.Qt.DashLine)
             fit_label = f"{name} {result.name}"
             self.plot.plot(result.x, result.y, pen=pen, name=fit_label)
             self._last_fit_curves.append((fit_label, result.x, result.y))
             summaries.append(f"{name}: {result.summary}")
-            if index < len(self._current_record_inputs):
-                rec_input = self._current_record_inputs[index]
-                if len(rec_input) == 6:
-                    updated_inputs.append(rec_input + (result.metrics,))
-                else:
-                    updated_inputs.append((rec_input[0], rec_input[1], rec_input[2],
-                                           rec_input[3], rec_input[4], rec_input[5], result.metrics))
-        self._current_record_inputs = updated_inputs
-        self.fitSummary.setText(" | ".join(summaries))
+        self._current_record_inputs = [
+            tuple(rec_input[:6])
+            + (metrics_per_curve[index] if index < len(metrics_per_curve) else None,)
+            for index, rec_input in enumerate(self._current_record_inputs)
+        ]
+        self.fitSummary.setText(
+            f"{fitter.label}: {unusable}" if unusable else " | ".join(summaries)
+        )
 
     def _fitColor(self, index: int):
         """A fit's colour: its curve's when several are plotted.
@@ -1746,8 +1866,32 @@ class ProfileWidget(QtWidgets.QWidget):
             x_label=x_label,
             y_label=y_label,
             series=series,
-            metadata={"source_layer": source, "profile_kind": self._last_kind},
+            metadata={
+                "source_layer": source,
+                "profile_kind": self._last_kind,
+                **self._fitMetadata(),
+            },
         )
+
+    def _fitMetadata(self) -> dict:
+        """The fit's numbers for a pushed plot.
+
+        The Graph reads a plot's parameters from its metadata (its *Push to
+        table*), so a pushed profile that carried only the fitted curve had
+        lost what the fit found. With several curves each key names its curve.
+        """
+        fitted = [
+            (name, rec_input[6])
+            for (name, _x, _y), rec_input in zip(self._last_payload, self._current_record_inputs)
+            if len(rec_input) > 6 and rec_input[6]
+        ]
+        if len(fitted) == 1 and len(self._last_payload) == 1:
+            return dict(fitted[0][1])
+        return {
+            f"{name} {key}": value
+            for name, metrics in fitted
+            for key, value in metrics.items()
+        }
 
     def _onPushToTable(self):
         if not self._current_record_inputs:
