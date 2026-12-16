@@ -199,6 +199,12 @@ class SetupModesController(ImConWidgetController):
         self._shortcutManager = shortcutManager
         self._shortcutsMenu = shortcutsMenu
         self._mainWindow = mainWindow
+        # The modes are listed when the backend is set, which at startup is
+        # before the manager exists: register their shortcuts now, or a saved
+        # mode's key does nothing until the list is next refreshed.
+        pending = self.__dict__.get('_pendingShortcutSummaries')
+        if pending is not None:
+            self._rebuildShortcuts(pending)
 
     def setSmartModeService(self, smartModeService):
         """Inject the live smart-microscopy mode service."""
@@ -1675,8 +1681,12 @@ class SetupModesController(ImConWidgetController):
 
         # Only route through manager if it's been injected
         if self._shortcutManager is None or self._shortcutsMenu is None or self._mainWindow is None:
-            self._logger.warning('ShortcutManager not injected; mode shortcuts disabled')
+            # Normal at startup; setShortcutManager registers these then.
+            self._pendingShortcutSummaries = list(modeSummaries)
+            self._logger.debug('ShortcutManager not injected yet; mode shortcuts '
+                               'are registered when it is')
             return
+        self._pendingShortcutSummaries = None
 
         from imswitch.imcommon.model import ShortcutScope
 
