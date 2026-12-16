@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**Bug Fixes**
+
+- **ImProcess: an image window shows no slider for an axis with one position.** A z stack recorded to HDF5 or Zarr is stored as one frame, ``(1, Z, Y, X)``, and opened with a *T* slider that read 1/1 above the *Z* slider. Such an axis keeps its place in the result and its label, but has no slider row and is not listed in the status line; a live result gets its *T* slider when its second timepoint arrives. The napari view already hid such sliders.
+
 v0.4.0 (2026-12-14)
 ===================
 
