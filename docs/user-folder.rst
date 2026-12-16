@@ -32,6 +32,12 @@ Where the calibrations are
    * - ``calibrations/transforms/``
      - Records saved by the Transform Calibration panel (camera to scan
        coordinates, bead calibration).
+   * - ``calibrations/placement/``
+     - Detector placement, one file per setup (``<setup>.json``): the
+       reference detector, the scanner axes and which calibration of
+       ``calibrations/transforms/`` places each other detector. Kept out
+       of the setup file so that choosing a calibration does not change
+       the setup's hash, which identifies the rig in recordings.
    * - ``calibrations/tilt/``
      - Stage tilt calibrations of the Tiling panel, one folder per
        calibration. Before 0.4.0 was released these were written to
