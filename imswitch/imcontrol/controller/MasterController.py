@@ -47,7 +47,8 @@ class MasterController:
             LaserStates, PositionerStates,
         )
         states = LaserStates(attributes, self.lasersManager)
-        positions = PositionerStates(attributes)
+        # The positioners manager is made after this runs: looked up per frame.
+        positions = PositionerStates(attributes, lambda: getattr(self, 'positionersManager', None))
         try:
             detectors = [detector for _, detector in self.detectorsManager]
         except TypeError:           # a stand-in manager (tests) lists nothing

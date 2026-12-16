@@ -145,8 +145,6 @@ _CORE = 'Core panel: built at startup from the setup file.'
 _HARDWARE = ('Hardware panel: its devices are set up when ImSwitch starts. '
              'Add it to the setup file and restart.')
 _SCAN = 'Decided at startup by the scan type in the setup file. Restart required.'
-_UNCHECKED = ('Not yet checked for adding while ImSwitch runs. '
-              'Add it to the setup file and restart.')
 
 
 def _spec(key, displayName, group, kind, reason='', **kwargs):
@@ -204,11 +202,17 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # Time Tagger card and the scan coordinator at startup.
     _spec('Lifetime', 'Lifetime (FLIM / STED)', 'Analysis', _S, _HARDWARE,
           stack='monitor', size=_P, tabRank=0),
-    # Live reconstruction in ImControl: hooks into the detectors' frames and
-    # ImProcess's runtime when it is built.
-    _spec('LiveRecon', 'Live Reconstruction', 'Analysis', _S, _UNCHECKED,
+    # Live reconstruction in ImControl. Building it lists the detectors and
+    # ImProcess's reconstructors and subscribes to the scan lifecycle; the
+    # detector is leased and its frame queue armed only when a run starts
+    # (the next scan boundary, or Live in free-running mode). Its result
+    # layer reaches the viewer over the module channel. Loadable as it is.
+    _spec('LiveRecon', 'Live Reconstruction', 'Analysis', _L,
           stack='tools'),
-    _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED,
+    # Like LiveRecon, it takes its detector lease and frame queue at a scan
+    # start and nothing when it is built; its ROI reaches the viewer over
+    # the communication channel when the ROI button is pressed.
+    _spec('BeadRec', 'Bead Rec', 'Analysis', _L,
           stack='tools'),
     _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE,
           stack='acquisition', layoutOnly=True,
@@ -221,8 +225,12 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # (its timelapse section only holds defaults).
     _spec('Timelapse', 'Timelapse', 'Advanced', _L,
           stack='acquisition', tabRank=5),
-    # Runs scans and drives stages from a pipeline file.
-    _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _S, _UNCHECKED,
+    # Runs scans and drives stages from a pipeline file -- once armed.
+    # Building it reads the panel's saved state and checks the pipeline file
+    # it names against the setup's device names; nothing is commanded. The
+    # smart microscopy mode service is handed to it as at startup
+    # (PanelService._inject).
+    _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _L,
           stack='acquisition', tabRank=3),
     # Runs a script file through the Scripting module: loadable as it is.
     _spec('ScriptRunner', 'Script Runner', 'Advanced', _L,

@@ -71,6 +71,7 @@ def test_imcontrol_load_error_view_exposes_hardware_recovery(qtbot):
     assert [action.text() for action in hardware.actions()] == [
         'Pick hardware setup…',
         'Edit hardware configuration…',
+        'Install device packages…',
     ]
     assert 'Hardware Control could not start' in view.recoveryHeaderLabel.text()
     assert 'choose another setup' in view.recoveryHelpLabel.text()

@@ -446,7 +446,11 @@ class ReconstructionView(QtWidgets.QFrame):
         listItem = QtWidgets.QListWidgetItem(name)
         listItem.setData(1, reconObj)
         self.reconList.addItem(listItem)
-        self.reconList.setCurrentItem(listItem)
+        # ClearAndSelect: setCurrentItem(item) alone adds to the selection of
+        # this extended-selection list, so every new result joined the ones
+        # selected before it, the next toolbar operation ran on all of them,
+        # and the number of results doubled with each step.
+        self.reconList.setCurrentItem(listItem, QtCore.QItemSelectionModel.ClearAndSelect)
         return listItem
 
     def replaceData(self, oldObj, newObj, name) -> bool:
@@ -470,7 +474,8 @@ class ReconstructionView(QtWidgets.QFrame):
         for i in range(self.reconList.count()):
             item = self.reconList.item(i)
             if item.data(1) is reconObj:
-                self.reconList.setCurrentItem(item)
+                self.reconList.setCurrentItem(
+                    item, QtCore.QItemSelectionModel.ClearAndSelect)
                 return True
         return False
 
@@ -1156,6 +1161,8 @@ class ReconstructionView(QtWidgets.QFrame):
         itself catches all three, so what is on screen is recorded the moment
         it changes rather than at some later moment that has to be arranged.
         """
+        if not hasattr(layer, 'contrast_limits'):
+            return          # labels, points, shapes: there is no contrast to remember
         events = getattr(getattr(layer, 'events', None), 'contrast_limits', None)
         if events is None and not hasattr(layer, 'contrast_limits'):
             # Labels and Points layers have no contrast to remember.

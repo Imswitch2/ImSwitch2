@@ -243,6 +243,10 @@ class DevicePluginRegistry:
                 )
             else:
                 lines.append(f"  Install it with: {hint.install_command()}")
+            lines.append(
+                "  In an installed (standalone) ImSwitch2, see "
+                "Hardware > Install device packages…"
+            )
 
         lines.append("")
         lines.append(
