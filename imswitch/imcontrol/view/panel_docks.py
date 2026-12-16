@@ -20,6 +20,7 @@ from typing import Optional
 from pyqtgraph.dockarea import Dock
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import docks as docktools
+from imswitch.imcommon.view.guitools.dockarea import setDockVisible
 from imswitch.imcommon.view.guitools.docks import panelIcon, titledDock
 from qtpy import QtCore, QtWidgets
 
@@ -312,7 +313,7 @@ def showPanel(view, key: str) -> None:
     dock = view.docks.get(key)
     if dock is None:
         return
-    dock.show()
+    setDockVisible(dock, True)
     if hasattr(dock, 'raiseDock'):
         try:
             dock.raiseDock()

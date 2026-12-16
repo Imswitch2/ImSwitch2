@@ -357,8 +357,7 @@ def test_floating_a_dock_leaves_the_other_columns_alone(qtbot):
     qtbot.wait(10)
 
     try:
-        assert [type(a).__name__ for a in area.tempAreas] == \
-            ['_LayoutPreservingDockArea']
+        assert [type(a) for a in area.tempAreas] == [_LayoutPreservingDockArea]
         assert area.topContainer.sizes() == before
     finally:
         for temp in list(area.tempAreas):

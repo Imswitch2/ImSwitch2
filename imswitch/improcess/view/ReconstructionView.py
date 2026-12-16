@@ -238,22 +238,23 @@ class ReconstructionView(QtWidgets.QFrame):
             (self.leftView, 'Left side view', 'left'),
         ]
 
-        # --- Left pane: napari viewer + the view-mode chooser --------------
+        # --- Left pane: the napari viewer, with the whole pane ------------
+        # The view chooser used to be a column of its own between the canvas
+        # and the results list: 140 px taken from the image for a box with
+        # nothing under it. It is the top of the list pane now, which is as
+        # wide anyway and has the height to spare.
         leftPane = QtWidgets.QWidget()
         self._canvasPane = leftPane
-        leftLayout = QtWidgets.QGridLayout(leftPane)
+        leftLayout = QtWidgets.QVBoxLayout(leftPane)
         leftLayout.setContentsMargins(0, 0, 0, 0)
-        leftLayout.addWidget(self.napariViewer.get_widget(), 0, 0, 4, 1)
-        leftLayout.addWidget(self.chooseViewBox, 0, 1, 1, 2)
-        leftLayout.setRowStretch(1, 1)
-        leftLayout.setColumnStretch(0, 100)
-        leftLayout.setColumnStretch(2, 5)
+        leftLayout.addWidget(self.napariViewer.get_widget())
 
-        # --- Right pane: reconstruction list + its two buttons -------------
+        # --- Right pane: view chooser, reconstruction list, its buttons ---
         rightPane = QtWidgets.QWidget()
         rightLayout = QtWidgets.QVBoxLayout(rightPane)
         rightLayout.setContentsMargins(0, 0, 0, 0)
         rightLayout.setSpacing(2)
+        rightLayout.addWidget(self.chooseViewBox)
         rightLayout.addWidget(self.reconList, 1)
         self.groupCombo = QtWidgets.QComboBox()
         self.groupCombo.addItem('Group: off', '')
@@ -306,6 +307,16 @@ class ReconstructionView(QtWidgets.QFrame):
         outerLayout.setContentsMargins(0, 0, 0, 0)
         outerLayout.addWidget(self._reconSplitter)
 
+    #: The smallest viewer worth showing. The docks beside napari's canvas
+    #: scroll (``naparitools.makeViewerDocksShrinkable``), so the view can be
+    #: squeezed to this; without the cap one more napari dock would again
+    #: decide how tall the panels under the viewer may be.
+    minimumViewerHeight = 200
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        return QtCore.QSize(hint.width(), min(hint.height(), self.minimumViewerHeight))
+
     def setCanvasVisible(self, visible: bool) -> None:
         """Show or hide the napari canvas pane, leaving the results list in place.
 
@@ -316,10 +327,7 @@ class ReconstructionView(QtWidgets.QFrame):
         self._canvasPane.setVisible(bool(visible))
         # The named-view and multi-selection actions are still useful with
         # one window per result. Slice and zoom are already window-local.
-        if visible:
-            self._canvasPane.layout().addWidget(self.chooseViewBox, 0, 1, 1, 2)
-        else:
-            self._reconListPane.layout().insertWidget(0, self.chooseViewBox)
+        # (They sit at the top of the list pane in both modes.)
         self.chooseViewBox.show()
         self.lockSlicePerResult.setVisible(bool(visible))
         self.lockZoomPerResult.setVisible(bool(visible))

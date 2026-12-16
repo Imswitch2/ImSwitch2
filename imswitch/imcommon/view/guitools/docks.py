@@ -117,6 +117,36 @@ class _DockLabel(DockLabel):
         painter.drawText(text_area, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, title)
 
 
+class ShrinkablePanel(QtWidgets.QScrollArea):
+    """A panel in a scroll area, for a dock: the dock can be made narrower
+    and shorter than the panel needs, at the cost of a scrollbar.
+
+    A column of docks is as wide as its widest panel insists on, on every
+    screen; a panel laid out for 450 px therefore takes a third of a laptop
+    screen from the viewer whether or not anyone is looking at it.
+    """
+
+    def __init__(self, panel, minimumSize=(200, 80), parent=None):
+        super().__init__(parent)
+        self._minimumSize = QtCore.QSize(*minimumSize)
+        self.setObjectName('panelScrollArea')
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setWidgetResizable(True)
+        self.setWidget(panel)
+
+    def sizeHint(self) -> QtCore.QSize:
+        panel = self.widget()
+        return panel.sizeHint() if panel is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        panel = self.widget()
+        if panel is None:
+            return self._minimumSize
+        needed = panel.minimumSizeHint()
+        return QtCore.QSize(min(needed.width(), self._minimumSize.width()),
+                            min(needed.height(), self._minimumSize.height()))
+
+
 #: Diagnostics: ``IMSWITCH_PLAIN_DOCKS=1`` gives every dock pyqtgraph's own
 #: header instead of ours, to tell a layout problem of the header apart from
 #: one of the dock area.
