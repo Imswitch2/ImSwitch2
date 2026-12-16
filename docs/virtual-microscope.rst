@@ -605,7 +605,9 @@ events of 77 ms over four frames, at 100 % of 19 ms in one or two, some 60
 molecules on at a time over the whole cell. Raise the 405 nm laser when the
 frames get sparse. Record a few thousand frames and localise them in
 ImProcess (``smlm-localizer``; the setup loads the SMLM processors): the
-localisations have about 3800 photons and trace the microtubules. The
+localisations have about 3800 photons and trace the microtubules. Or watch
+them appear while the camera runs: the setup has the Live Reconstruction
+panel (*Free-running*, **Live**). The
 camera logs at start-up what it runs on::
 
     Virtual SMLM on Camera: 500000 molecules of AF647: 3823 photons per

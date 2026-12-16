@@ -8,7 +8,7 @@ Unreleased
 **Changes**
 
 - **Live Reconstruction, Bead Rec and Smart Pipeline can be added while ImSwitch runs.** The three panels were greyed in **View → Add panel…** as "not yet checked". They are now added like the other tools: building them touches no detector (the lease and the frame queue are taken when a run starts, at the next scan or with **Live** in free-running mode), and the Smart Pipeline panel gets the setup-mode service it gets at startup. As for every added panel, their scripting/REST functions appear only after a restart with the panel in the setup file. Simulated only.
-- **The STED demos have the Live Reconstruction panel.** ``python -m imswitch.demo sted`` and ``slm`` (``sted_mock_setup.json``, ``sted_slm_mock_setup.json``) list ``LiveRecon``, and their ``processing.reconstructors`` now name *View only* first, so the panel (and ImProcess) starts on a reconstructor that fits an APD image instead of on MoNaLISA.
+- **The STORM demo has the Live Reconstruction panel.** ``python -m imswitch.demo storm`` (``storm_mock_setup.json``) lists ``LiveRecon``: pick *Free-running*, switch **Live** on and the blinking molecules are localized as they are recorded, as a points layer in the viewer. Simulated only.
 
 v0.4.0 (2026-12-14)
 ===================
