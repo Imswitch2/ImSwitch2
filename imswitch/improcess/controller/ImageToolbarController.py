@@ -301,6 +301,34 @@ class ImageToolbarController:
             return
         self._runProcessor(StackSubsetProcessor(), result, params)
 
+    def cropRegion(self, rows, cols, *, copy: bool = False) -> bool:
+        """Crop the current result to ``rows`` and ``cols`` (``(start, stop)``
+        in data pixels, stop exclusive) of its Y and X axes, as a new result.
+
+        What a rectangle dragged in the viewer asks for; the dialog is for the
+        other axes and for ROI-based crops. ``copy`` duplicates the pixels
+        instead of keeping a view. False when there is nothing to crop.
+        """
+        result = self._reconstructionController.getActiveResult()
+        if not self._resultHasImage(result) or not self._appliesTo("crop-substack", result):
+            return False
+        from imswitch.improcess.processors._axis_split import shape_for_result
+
+        shape = shape_for_result(result)
+        ndim = len(shape)
+        ranges = []
+        for axis, (start, stop) in ((ndim - 2, rows), (ndim - 1, cols)):
+            start = max(0, int(start))
+            stop = min(int(shape[axis]), int(stop))
+            if stop - start < 1:
+                self._showMessage("The rectangle does not cover any pixel of the image.")
+                return False
+            ranges.append({"axis": axis, "start": start, "stop": stop, "step": 1})
+        self._runProcessor(
+            StackSubsetProcessor(), result, {"ranges": ranges, "copy": bool(copy)}
+        )
+        return True
+
     def _croppableROIs(self) -> list:
         """Visible ROIs from the ROI manager, if it is open.
 

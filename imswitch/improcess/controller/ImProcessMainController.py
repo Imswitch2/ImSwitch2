@@ -106,6 +106,19 @@ class ImProcessMainController(MainController):
             self.__mainView,
             self.mainViewController.reconstructionController,
         )
+        self.viewerActions = None
+        if self.__imageDisplay != IMAGE_DISPLAY_WINDOWS:
+            try:
+                from .viewer_actions_improcess import ImProcessViewerActions
+
+                self.viewerActions = ImProcessViewerActions(
+                    self.__mainView,
+                    self.mainViewController.reconstructionController,
+                    self.imageToolbarController,
+                )
+            except Exception:
+                # Right-click actions are an extra; never keep ImProcess from starting.
+                self.__logger.exception("Could not set up the viewer right-click actions")
         self.napariEndpointController = None
         try:
             from .NapariEndpointController import NapariEndpointController
@@ -397,10 +410,23 @@ class ImProcessMainController(MainController):
 
         if self._shortcutManager is None:
             return
+        kwargs = {}
+        registry = getattr(getattr(self, 'viewerActions', None), 'registry', None)
+        if registry is not None:
+            import inspect
+
+            try:
+                accepts = 'viewerActionRegistry' in inspect.signature(
+                    ShortcutEditorDialog.__init__).parameters
+            except (TypeError, ValueError):
+                accepts = False
+            if accepts:
+                kwargs['viewerActionRegistry'] = registry
         dialog = ShortcutEditorDialog(
             self.__mainView,
             self._shortcutManager,
             persistCallback=save_shortcut_overrides,
+            **kwargs,
         )
         dialog.exec_()
         self.__mainView.updateActionShortcutDisplays(
@@ -1247,6 +1273,11 @@ class ImProcessMainController(MainController):
         # The windows go first: they reference the results and the viewer facade
         # that the controllers torn down below own.
         self._closeImageWindows()
+        if getattr(self, 'viewerActions', None) is not None:
+            try:
+                self.viewerActions.detach()
+            except Exception:
+                self.__logger.debug("Could not detach the viewer actions", exc_info=True)
         # Persist the current dock layout before tearing the controllers down,
         # so the next launch can restore it.
         if self.__guiLayoutStateAdapter is not None:
