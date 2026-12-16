@@ -2,19 +2,19 @@
 Changelog
 *********
 
-Unreleased
-==========
+v0.4.1 (Unreleased)
+===================
 
 **Changes**
 
 - **The mock camera of a snap no longer shows the frame of the snap before.** With the live view off, a snap taken after another one returned the earlier frame whatever the lasers and the stage had done since (found by starting every mock setup for real). A restarted acquisition now takes a new frame. Simulated only.
 - **Example setups: the widefield example uses a stage that connects, and four camera scan setups open on a scan that runs.** ``example_mock.json`` used a Marzhauser stage that never connects in the mock (it started *did not start as configured*): it uses the Kinesis mock stage. ``hamamatsu_mock_scan_setup``, ``mixed_hamamatsu_apd_mock_scan_setup``, ``mock_scan_setup`` and ``mock_scan_monalisa_live`` opened on a scan that was refused as 20 minutes long (or ran ungated); they open on a one-minute scan now. Simulated only. ``widefield_mock_setup.json`` ticks Flip X and Flip Y for tiling: its virtual stage moves the specimen under the camera, and without them the mosaic of the demo came out in pieces.
-
 - **Live reconstruction follows a camera timelapse recorded as one file per timepoint.** The live reader only recognised sibling files named ``scan<N>``, so recordings named ``..._rec_time<N>_...`` stayed at the first timepoint (and later files were queued as extra results). They now fill one result in place.
 - **ImProcess says so when a tiling run is opened and nothing loaded can read it.** Opening ``tiles.json`` with only View only loaded left an empty window and one log line; the status bar now names what the source is and what to load (Tiling mosaic).
 - **Scripts: ``api.imcontrol.setPositionerStepSize`` works.** It always raised ``TypeError`` (the controller called the widget without the axis). It sets the step of every axis of the positioner now.
-
 - **Demos: a frame taken right after an autofocus or tiling step shows the new plane.** The virtual camera read the stage from the copy the Positioner panel publishes on a GUI timer, so a move made by a search off the GUI thread reached the picture only up to that period later and the autofocus sometimes scored the previous plane (its curve showed one value twice, and a search could end a step off). It now reads where the positioner was sent. Simulation only; real cameras are unaffected.
+- **The installers carry the TIS (IC4) camera plugin and** ``thorlabs_apt_device``. A setup that names ``tis.camera-ic4`` loads in an installed ImSwitch2 without a manual ``pip install --target`` of the plugin, and the plugin is updated with every ImSwitch2 release instead of staying at the copy once put into ``ImSwitchConfig/python_packages`` (such a copy is no longer used and can be deleted). The vendor's ``imagingcontrol4`` package is proprietary and is still installed into that folder, as is the IC4 GenTL producer by the vendor's installer. ``thorlabs-apt-device`` (KDC101, BSC203, flip mirrors) joins the ``hardware`` extra and so the installers. The Thorlabs example plugin is not bundled: it would take over ``ThorCamTSIManager`` and ``KinesisStageManager`` in existing setups. Checked by the bundle self-test on the build runners; not yet tried from an installed bundle on a rig.
+- **A device store: Hardware > Install device packages….** In an installed (standalone) ImSwitch2, device plugins and vendor Python packages are installed from the GUI instead of with ``pip install --target`` from another Python. The dialog offers ``imagingcontrol4`` for The Imaging Source cameras (from PyPI; proprietary, it asks first), the Thorlabs and Zurich Instruments example plugins (carried by the installer, so no network is needed; the Thorlabs one says before installing that it takes over ``ThorCamTSIManager`` and ``KinesisStageManager``), any PyPI package by name with the requirements ImSwitch2 lacks, and wheel files. It lists everything in ``ImSwitchConfig/python_packages`` with *Remove*, marks a plugin copy that is not the one this ImSwitch2 came with as *Update available*, and offers the restart that makes a change take effect. The same entry is in the window shown when a setup fails to load. Packages published as source only are refused with the reason. In a pip installation the dialog installs nothing and says to use pip. Simulated only: not yet tried from an installed bundle.
 
 **Developer / Internal**
 

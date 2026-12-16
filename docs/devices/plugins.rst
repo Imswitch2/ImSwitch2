@@ -294,7 +294,10 @@ Examples and template
 These are verified to be discovered and loaded by the registry with no changes
 to the ImSwitch2 core.  None of the three is published on PyPI: install one
 from a source checkout, for example
-``pip install "./examples/plugins/imswitch-device-tis[hardware]"``.  The error
+``pip install "./examples/plugins/imswitch-device-tis[hardware]"``.  The
+standalone installers carry ``imswitch-device-tis`` (without the vendor's
+``imagingcontrol4``; see "Bundled device plugins" in :doc:`../packaging`), so
+there it needs no install.  The error
 for a setup that names one of their managers says so and gives that command.
 
 
