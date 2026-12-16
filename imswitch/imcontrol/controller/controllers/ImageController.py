@@ -174,7 +174,9 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
 
             # A detector has no layer until its first frame is set below; the
             # levels of that frame are then set after it (levelAfterShow).
-            levelAfterShow = not init and self._widget.getImage(detectorName) is None
+            shownOnce = self.__dict__.setdefault('_shownOnce', set())
+            levelAfterShow = not init and detectorName not in shownOnce
+            shownOnce.add(detectorName)
             if not init:
                 self.autoLevels([detectorName], display_im)
 
@@ -366,6 +368,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         the pixels shown no longer carry that scan's geometry."""
         self.__dict__.get('_lastFrames', {}).pop(detectorName, None)
         self.__dict__.get('_toldAxes', {}).pop(detectorName, None)
+        self.__dict__.get('_shownOnce', set()).discard(detectorName)   # its layer goes
         if hasattr(self._widget, 'setSummableAxes'):
             self._widget.setSummableAxes(detectorName, [], None)
         if self._shownScanGeometry.get(detectorName) is not None:
