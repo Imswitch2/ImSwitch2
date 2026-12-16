@@ -137,26 +137,39 @@ def _load_non_image_result(path: Path, document):
     fmt = format_for_path(path, default="")
     if fmt not in ("hdf5", "zarr"):
         return None
-    try:
-        with open_container(path, fmt, "r") as container:
-            marker = read_marker(container) or {}
-            layout = str(marker.get("layout") or "")
-            if not layout and "coordinates" in container.array_names() \
-                    and "axis_names" in container.attr_names():
-                from imswitch.improcess.model.points_table_result import POINTS_TABLE_LAYOUT
+    from contextlib import ExitStack
 
-                layout = POINTS_TABLE_LAYOUT
-            loader = _container_loaders().get(layout)
-            if loader is None:
-                return None
+    with ExitStack() as stack:
+        try:
+            container = stack.enter_context(open_container(path, fmt, "r"))
+        except Exception:
+            # Not a container this can open at all: the image path below
+            # reports it, in the words it always has.
+            return None
+        marker = read_marker(container) or {}
+        layout = str(marker.get("layout") or "")
+        if not layout and "coordinates" in container.array_names() \
+                and "axis_names" in container.attr_names():
+            from imswitch.improcess.model.points_table_result import POINTS_TABLE_LAYOUT
+
+            layout = POINTS_TABLE_LAYOUT
+        loader = _container_loaders().get(layout)
+        if loader is None:
+            return None
+        # From here the file has said what it is, so a failure to read it is
+        # reported as that and not as "no image in this file".
+        try:
             result = loader(container, name=_display_name(path, document))
-            identity = {
-                key: container.attr(key)
-                for key in ("result_uid", "dataset_uid", "coordinate_space_uid")
-            }
-            lineage = container.json_attr("lineage")
-    except (OSError, KeyError):
-        return None
+        except Exception as exc:
+            raise ValueError(
+                f"{path.name} is a saved {marker.get('type') or layout} result, "
+                f"but could not be read: {exc}"
+            ) from exc
+        identity = {
+            key: container.attr(key)
+            for key in ("result_uid", "dataset_uid", "coordinate_space_uid")
+        }
+        lineage = container.json_attr("lineage")
     for key, value in identity.items():
         if value:
             setattr(result, key, str(value))

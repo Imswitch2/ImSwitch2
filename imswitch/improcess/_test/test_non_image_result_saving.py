@@ -1,6 +1,7 @@
 """A result that is not an image saves as HDF5 and as Zarr, with the same
 content in both, and reopens as the kind of result it was."""
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import h5py
@@ -441,3 +442,66 @@ def test_a_measurement_that_is_not_curves_says_what_is_wrong():
         run_script("out = make_measurement({'img': data})\n", [stack], ("out",))
     with pytest.raises(ScriptError, match="needs curves, a table or an array"):
         run_script("out = make_measurement()\n", [stack], ("out",))
+
+
+def test_a_damaged_non_image_file_says_what_it_is(tmp_path):
+    path = tmp_path / "p.h5"
+    _points().save(path, "hdf5")
+    with h5py.File(path, "a") as handle:
+        del handle["coordinates"]
+
+    with pytest.raises(ValueError, match="p.h5 is a saved PointsResult result, but could not be read"):
+        load_saved_result(path)
+
+
+def test_points_measured_on_a_session_recording_are_found_again_under_it(tmp_path):
+    """Raw file -> view -> threshold -> region properties -> autosave -> a new
+    Session over the same folders lists the points under the recording and
+    reopens them as points."""
+    from imswitch.improcess.controller.ProcessingQueueController import ProcessingQueueController
+    from imswitch.improcess.model.processing_session import ProcessingSession
+    from imswitch.improcess.model.session_result_store import SessionResultStore
+    from imswitch.improcess.processors.regionprops import RegionPropsProcessor
+    from imswitch.improcess.processors.run import run_processor
+    from imswitch.improcess.processors.threshold import ThresholdProcessor
+    from imswitch.improcess.reconstructors.run import run_reconstruction
+    from imswitch.improcess.reconstructors.view_only.reconstructor import ViewOnlyReconstructor
+
+    class _Logger:
+        def __getattr__(self, _name):
+            return lambda *args, **kwargs: None
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    frame = np.zeros((32, 32), np.uint16)
+    frame[8:14, 8:14] = 500
+    frame[20:24, 18:26] = 800
+    with h5py.File(raw / "cells.h5", "w") as handle:
+        handle.create_dataset("CAM", data=frame).attrs["axes"] = ["Y", "X"]
+    session = ProcessingSession(raw, tmp_path / "results")
+    session.refresh()
+    dataset, = session.datasets
+    adapter = SimpleNamespace(_planned_timepoints=ProcessingQueueController._planned_timepoints,
+                              _source_kind=ProcessingQueueController._source_kind)
+    source, = ProcessingQueueController._data_objs_for_source(adapter, dataset)
+    reconstructor = ViewOnlyReconstructor()
+    image = run_reconstruction(reconstructor, source, type(reconstructor).default_params()).result
+    (labels,), failures = run_processor(ThresholdProcessor(), [image], {"method": "otsu"}, _Logger())
+    assert failures == []
+    (points,), failures = run_processor(
+        RegionPropsProcessor(), [labels, image], {"frame": "detector:CAM"}, _Logger()
+    )
+    assert failures == [] and points.kind == "points" and points.count == 2
+
+    # The Session saves OME-TIFF; points cannot be one, and are not dropped.
+    receipt = SessionResultStore(session, save_format="tiff").save(points, dataset)
+
+    assert receipt.fmt == "hdf5" and receipt.primary.suffix == ".h5"
+    reopened = ProcessingSession(raw, session.results_root)
+    reopened.refresh()
+    saved, = reopened.dataset_by_id(dataset.id).saved_reconstructions
+    assert Path(saved.path) == receipt.primary
+    back = load_saved_result(saved.path)
+    assert type(back) is PointsResult and back.frame == "detector:CAM" and back.count == 2
+    np.testing.assert_allclose(back.coordinates, points.coordinates)
+    assert set(points.properties) == set(back.properties)
