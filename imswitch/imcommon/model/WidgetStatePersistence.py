@@ -512,7 +512,17 @@ class WidgetStatePersistence:
         success.
         """
         with open(file_path, 'r', encoding='utf-8') as f:
-            bundle = json.load(f)
+            try:
+                bundle = json.load(f)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f'{file_path} is not a settings file: it is not valid JSON '
+                    f'({error.msg} at line {error.lineno}). Pick a file saved with '
+                    f'"Save settings".') from error
+        if not isinstance(bundle, dict):
+            raise ValueError(
+                f'{file_path} is not a settings file: expected a JSON object of '
+                f'saved panels. Pick a file saved with "Save settings".')
 
         count = 0
         from imswitch.imcommon.model.state_contracts import ComponentStateApplyMode
