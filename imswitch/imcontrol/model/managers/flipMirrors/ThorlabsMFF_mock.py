@@ -20,7 +20,7 @@ class MockThorlabsMFFManager:
             self._read_info("state_names", None)
         )
 
-        self.__logger.warning(f"{self.name}: using mock ThorlabsMFF")
+        self.__logger.info(f"{self.name}: using mock ThorlabsMFF")
 
     def _read_info(self, key, default=None):
         if hasattr(self.deviceInfo, key):
