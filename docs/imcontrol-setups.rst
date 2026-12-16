@@ -173,6 +173,29 @@ comes back as it was; a panel that layout does not mention (one added to
 the setup since) is placed by the same rule without moving anything else.
 **View → Reset panel layout** goes back to the default arrangement.
 
+.. _moving-panels:
+
+Moving panels
+~~~~~~~~~~~~~
+
+Drag a panel by its title onto another panel (its middle to make it a tab,
+an edge to put it beside), or double-click the title to float it in a window
+of its own.  The same rules apply in ImControl, ImProcess and Scripting:
+
+* Only the panes next to the move change size.  A panel that leaves gives its
+  room to the pane beside it; a panel that is dropped takes its room from the
+  pane it was dropped on -- the size it had before, at most half of that
+  pane.  Everything else keeps its size to the pixel.
+* A panel switched off in **View** stays off, whatever is moved around it.
+  Its tab goes with it, and a tab group with nothing left to show closes up.
+* Closing the window of a floated panel returns the panel to where it was
+  floated from.  Where that place is gone (its neighbour was moved away), it
+  goes where the table above puts it.
+* The image viewer can be made as small as about 200 px high.  The *layer
+  controls*, the levels tool and the *layer list* beside its canvas scroll
+  when the viewer has less height than they need; the layer controls keep
+  theirs longest and the layer list keeps room for three layers.
+
 
 .. _adding-panels:
 

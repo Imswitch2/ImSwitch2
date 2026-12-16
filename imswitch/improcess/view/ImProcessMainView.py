@@ -2,9 +2,10 @@ import os
 
 import numpy as np
 import pyqtgraph as pg
-from pyqtgraph.dockarea import Dock, DockArea
+from pyqtgraph.dockarea import Dock
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import docks as docktools
+from imswitch.imcommon.view.guitools.dockarea import StableDockArea, isDockShown, setDockVisible
 from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.parametertree import Parameter, ParameterTree
 from qtpy import QtCore, QtGui, QtWidgets
@@ -591,7 +592,10 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
         # Single DockArea backs the central widget so every panel is a
         # free-floating, dockable, tab-able Dock — mirrors ImControl's layout.
-        self.dockArea = DockArea()
+        self.dockArea = StableDockArea()
+        # A floated panel whose window is closed, and whose old place is
+        # gone, goes where the default placement puts it.
+        self.dockArea.returnPlacement = self._placeReturningDock
         self.setCentralWidget(self.dockArea)
         self.docks: dict[str, Dock] = {}
         # IDs of analysis tools whose docks were created via the runtime
@@ -628,7 +632,9 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.multiDataDock = self.dataWorkspaceDock
 
         self.currentDataDock = titledDock('Current data', size=_dockSize('Current data'))
-        self.currentDataDock.addWidget(self.dataFrame)
+        # In a scroll area: laid out, the panel is 446 px wide, which made
+        # the whole left column that wide on every screen.
+        self.currentDataDock.addWidget(docktools.ShrinkablePanel(self.dataFrame))
         self.docks['Current data'] = self.currentDataDock
         if not showCurrentDataPanel:
             startHidden.add('Current data')
@@ -698,7 +704,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                              panel_placement.placementFor, 'Reconstruction')
         docktools.raiseFirstTabs(self.dockArea, self.docks, panel_placement.placementFor)
         for title in startHidden:
-            self.docks[title].hide()
+            setDockVisible(self.docks[title], False)
         # Until the window is shown the dock area has a made-up size: the
         # default layout is divided by the docks' stretch once it has the
         # real one -- unless a saved layout, with its own sizes, comes first.
@@ -1270,7 +1276,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         title = spec.title
         dock = self.docks.get(title)
         if dock is not None:
-            dock.show()
+            setDockVisible(dock, True)
             self._safeRaiseDock(dock)
             if spec.widget_kind in ('roi-manager', 'segmentation'):
                 self._wireROIManagerToDependentWidgets()
@@ -1317,7 +1323,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 self._fileToolbar.addAction(widget.exportImageAction)
                 self._wireGraphToDependentWidgets()
             self._addDockVisibilityAction(title, dock)
-            dock.show()
+            setDockVisible(dock, True)
             self._safeRaiseDock(dock)
             self._syncDockVisibilityActions()
             _restrict_if_window_mode(self, spec)
@@ -1345,7 +1351,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     def _captureDefaultDockState(self) -> None:
         self._defaultDockState = self.dockArea.saveState()
         self._defaultDockVisibility = {
-            title: not dock.isHidden()
+            title: isDockShown(dock)
             for title, dock in self.docks.items()
         }
 
@@ -1713,7 +1719,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         dock = self.docks.get(str(title))
         if dock is None:
             return False
-        dock.show()
+        setDockVisible(dock, True)
         self._safeRaiseDock(dock)
         self._syncDockVisibilityActions()
         return True
@@ -1728,6 +1734,17 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         analysis panels) the call raises AttributeError. There is nothing to
         raise in that case, so swallowing the error is the right behavior.
         """
+        # A panel that is asked to the front is switched on: raising alone
+        # would show its content without its tab, until the next move hid
+        # it again.
+        if getattr(dock, '_userHidden', False):
+            try:
+                setDockVisible(dock, True, raiseTab=False)
+            except Exception:  # noqa: BLE001 -- the raise below is still tried
+                pass
+            sync = getattr(self, '_syncDockVisibilityActions', None)
+            if callable(sync):
+                sync()
         try:
             dock.raiseDock()
         except AttributeError:
@@ -1911,28 +1928,17 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     @staticmethod
     def _setDockVisible(dock, visible: bool) -> None:
-        """Show or hide a dock *and its tab label*.
+        """Show or hide a dock, its tab and -- when it was the last one
+        showing -- its tab group (``dockarea.setDockVisible``)."""
+        setDockVisible(dock, bool(visible), raiseTab=False)
 
-        ``Dock`` does not override ``hide()``, so it is plain
-        ``QWidget.hide()`` -- which hides the dock's own widget only. Once a
-        dock joins a tab group (anything added ``'above'`` / ``'below'`` it)
-        pyqtgraph reparents its ``label`` into the tab bar, so the tab keeps
-        showing for a hidden dock and the panel still looks available.
-
-        Hiding at construction time happens to look right only because the
-        tab group is created afterwards.
-        """
-        if visible:
-            dock.show()
-        else:
-            dock.hide()
-        label = getattr(dock, 'label', None)
-        if label is None:
-            return
-        try:
-            label.setVisible(bool(visible))
-        except Exception:
-            pass
+    def _placeReturningDock(self, dock) -> bool:
+        for title, known in self.docks.items():
+            if known is dock:
+                docktools.placeDock(self.dockArea, self.docks, title, dock,
+                                    panel_placement.placementFor, 'Reconstruction')
+                return True
+        return False
 
     def isDirectoryWatcherRunning(self) -> bool:
         """Whether a directory watch is currently monitoring."""
@@ -2324,10 +2330,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._divideDefaultLayout()
         default_visibility = getattr(self, '_defaultDockVisibility', {})
         for title, dock in self.docks.items():
-            if default_visibility.get(title, True):
-                dock.show()
-            else:
-                dock.hide()
+            setDockVisible(dock, default_visibility.get(title, True), raiseTab=False)
         self._syncDockVisibilityActions()
 
     def _applyStartupHiddenDocks(self) -> None:
@@ -2337,7 +2340,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 continue
             dock = self.docks.get(title)
             if dock is not None:
-                dock.hide()
+                setDockVisible(dock, False)
 
     def _syncDockVisibilityActions(self) -> None:
         """Keep the View-menu checkboxes in sync with the current dock visibility."""
@@ -2349,7 +2352,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             if dock is None:
                 continue
             action.blockSignals(True)
-            action.setChecked(not dock.isHidden())
+            action.setChecked(isDockShown(dock))
             action.blockSignals(False)
 
     def _addDockVisibilityAction(
@@ -2359,10 +2362,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         if actions is None or title in actions:
             return
         action = QtWidgets.QAction(display_title or title, self, checkable=True)
-        action.setChecked(not dock.isHidden())
-        action.toggled.connect(
-            lambda checked, d=dock: (d.show() if checked else d.hide())
-        )
+        action.setChecked(isDockShown(dock))
+        action.toggled.connect(lambda checked, d=dock: setDockVisible(d, bool(checked)))
         view_menu = getattr(self, '_viewMenu', None)
         if view_menu is not None:
             view_menu.addAction(action)

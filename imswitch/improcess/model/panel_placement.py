@@ -3,9 +3,12 @@
 The reconstruction viewer keeps the centre. The data a reconstruction starts
 from -- its parameters, unified Data workspace and current data -- is the
 column left of it; the tools that work on a result (ROI manager, the
-processors, metadata, annotations) are tabs in the column right of it; the
-wide, short panels (the Results table, the Graph, the Profile) are tabs of a
-strip under the viewer, only as wide as the viewer. A tool opened from
+processors, metadata, annotations) are tabs in the column right of it, and
+the plots (the Profile, the Graph) are tabs of a stack under those; the
+Results table and the Console are tabs of a strip under the viewer, only as
+wide as the viewer. The plots are in the column because height is what a
+screen is short of: under the viewer a plot either takes the image's height
+or is a sliver, while a column leaves it a quarter of the window. A tool opened from
 *Tools* -- or a plugin's, which this table does not know -- goes to the
 tools stack as a tab, never into a new row of the window.
 
@@ -30,7 +33,8 @@ STACKS: Dict[str, DockStack] = {stack.name: stack for stack in (
     DockStack('data', DockZone.LEFT, 2, 'Current data and streaming inspector'),
     DockStack('roi', DockZone.RIGHT, 0, 'Regions of interest'),
     DockStack('tools', DockZone.RIGHT, 1, 'Processors and tools that work on a result'),
-    DockStack('tables', DockZone.BOTTOM, 0, 'Results table, curves and profiles'),
+    DockStack('plots', DockZone.RIGHT, 2, 'Profile and Graph: curves, with height'),
+    DockStack('tables', DockZone.BOTTOM, 0, 'Results table and console'),
     DockStack('log', DockZone.BOTTOM, 1, 'Log'),
     DockStack('viewer', DockZone.CENTRE, 0, 'The reconstruction viewer'),
 )}
@@ -59,9 +63,9 @@ PANELS = {
     'SMLM render': ('tools', SizeClass.FORM, 8),
     'Sorter': ('tools', SizeClass.FORM, 9),
     'Results': ('tables', SizeClass.WIDE, 0),
-    'Graph': ('tables', SizeClass.WIDE, 1),
-    'Profile': ('tables', SizeClass.WIDE, 2),
-    'Console': ('tables', SizeClass.WIDE, 3),
+    'Console': ('tables', SizeClass.WIDE, 1),
+    'Profile': ('plots', SizeClass.PLOT, 0),
+    'Graph': ('plots', SizeClass.PLOT, 1),
     'Log': ('log', SizeClass.WIDE, 0),
 }
 
