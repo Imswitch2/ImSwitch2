@@ -4,8 +4,10 @@ The model is the source of truth. It is drawn into:
 
 * **Annotations** -- an editable Shapes layer, one shape per annotation shown
   on the current plane, so napari's own tools draw, select, move, resize and
-  delete them. A text annotation is a faint box carrying the text as napari
-  shape text; a placed scale bar is a horizontal line.
+  delete them. A text annotation is an invisible box carrying the text as
+  napari shape text (the box is what is grabbed; napari outlines it only
+  while it is selected or under the mouse in select mode); a placed scale
+  bar is a horizontal line.
 * **Annotation details** -- a locked Shapes layer, rebuilt from the model,
   holding what napari cannot draw on its own: arrow shafts, heads and scale-bar
   labels.
@@ -16,10 +18,11 @@ redrawn from the model.
 
 What is approximate on screen (the export is exact): line widths and font
 sizes are given in points of the exported figure and are shown as if the
-image were printed :data:`SCREEN_REFERENCE_WIDTH_PT` wide; napari draws shape
-text at one size per layer (the largest text annotation's) and centred on its
-box; arrowheads are drawn as filled triangles in world units, so they scale
-with zoom; fill opacity is approximated by the face colour's alpha.
+image were printed :data:`SCREEN_REFERENCE_WIDTH_PT` wide, and scale with the
+zoom like the image does; napari draws shape text at one size per layer (the
+largest text annotation's), in its own font, centred on its box; arrowheads
+are drawn as filled triangles; fill opacity is approximated by the face
+colour's alpha.
 
 Imports no Qt and no napari; ``pandas`` (a napari dependency) carries the
 layer features.
@@ -57,6 +60,7 @@ from imswitch.improcess.model.figure_export import (
     MM_PER_INCH,
     POINTS_PER_INCH,
     SCALEBAR_LABEL_GAP_PT,
+    TEXT_CENTER_BASELINE_EM,
     arrow_geometry,
     nice_length,
 )
@@ -68,14 +72,18 @@ ROLE_DETAILS = "details"
 
 #: On screen, sizes in points are shown as if the image were printed this wide.
 SCREEN_REFERENCE_WIDTH_PT = DEFAULT_WIDTH_MM / MM_PER_INCH * POINTS_PER_INCH
-#: napari draws shape text in screen pixels; one point is this many.
-SCREEN_PX_PER_PT = 96.0 / 72.0
+#: Resolution napari's canvas is taken to have when it does not say.
+DEFAULT_CANVAS_DPI = 96.0
+#: napari's text size is the height of a capital letter, in points of the
+#: screen; a font's size is its em. This is the capital's share of the em,
+#: the one the export centres text with.
+TEXT_CAP_HEIGHT_EM = 2.0 * TEXT_CENTER_BASELINE_EM
 #: A text annotation's box, in em of its font: width per character and height.
 TEXT_BOX_EM_PER_CHAR = 0.6
 TEXT_BOX_HEIGHT_EM = 1.4
-#: The text box is drawn faintly, so it can be grabbed but does not dominate.
-TEXT_BOX_EDGE_ALPHA = 0.35
-TEXT_BOX_EDGE_PT = 0.5
+#: A line is never drawn thinner than this many screen pixels: napari drops
+#: thinner ones, and a hairline of the export would vanish from the view.
+MIN_SCREEN_LINE_PX = 1.0
 #: Most undo steps kept.
 UNDO_DEPTH = 100
 #: Significant digits a scale bar drawn by hand is rounded to.
@@ -134,6 +142,9 @@ class AnnotationLayerSync:
         self._updating = False
         self._redraw_pending = False
         self._last_plane_key = None
+        #: Thinnest line (world units) among those drawn, before the screen minimum.
+        self._thinnest_line = None
+        self._line_floor = 0.0
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         self._listeners: list[Callable[[], None]] = []
@@ -141,6 +152,7 @@ class AnnotationLayerSync:
         try:
             viewer.dims.events.current_step.connect(self._on_plane_changed)
             viewer.dims.events.order.connect(self._on_plane_changed)
+            viewer.camera.events.zoom.connect(self._on_zoom_changed)
         except Exception:
             pass
 
@@ -269,6 +281,56 @@ class AnnotationLayerSync:
                 width = SCREEN_REFERENCE_WIDTH_PT
         return width / SCREEN_REFERENCE_WIDTH_PT
 
+    def _canvas_dpi(self) -> float:
+        """Resolution of napari's canvas (a viewer without a window has none)."""
+        try:
+            dpi = float(self._viewer.window._qt_viewer.canvas._scene_canvas.dpi)
+        except Exception:
+            return DEFAULT_CANVAS_DPI
+        return dpi if dpi > 0 else DEFAULT_CANVAS_DPI
+
+    def _set_text_size(self, layer, sizes_pt, k: float) -> None:
+        """Draw ``layer``'s text at the largest of ``sizes_pt``, in world units.
+
+        The text scales with the zoom, so it keeps its size against the image
+        (and against its box) as in the exported figure.
+        """
+        font_pt = max(sizes_pt) if sizes_pt else self.default_style.font_size_pt
+        cap_height_world = float(font_pt) * k * TEXT_CAP_HEIGHT_EM
+        layer.text.scaling = True
+        layer.text.size = max(cap_height_world * POINTS_PER_INCH / self._canvas_dpi(), 1e-9)
+        layer.refresh_text()
+
+    def _screen_line_floor(self) -> float:
+        """World width of the thinnest line the screen shows at this zoom."""
+        try:
+            zoom = float(self._viewer.camera.zoom)
+        except Exception:
+            return 0.0
+        return MIN_SCREEN_LINE_PX / zoom if zoom > 0 else 0.0
+
+    def _line_width(self, width: float) -> float:
+        """``width`` (world units) as drawn: at least one screen pixel."""
+        if width <= 0:
+            return 0.0
+        if self._thinnest_line is None or width < self._thinnest_line:
+            self._thinnest_line = width
+        return max(width, self._line_floor)
+
+    def _on_zoom_changed(self, _event=None) -> None:
+        # Only lines held at the screen minimum change with the zoom.
+        if self.annotations is None or self._updating or self._thinnest_line is None:
+            return
+        floor = self._screen_line_floor()
+        if floor == self._line_floor:
+            return
+        if self._thinnest_line >= max(floor, self._line_floor):
+            return
+        layer = self._items
+        if getattr(layer, "_is_creating", False) or getattr(layer, "_is_moving", False):
+            return  # never redraw under a drag; the next redraw catches up
+        self.schedule_redraw()
+
     def visible_rect(self) -> tuple[float, float, float, float]:
         """``(y0, x0, y1, x1)`` world rectangle on screen."""
         camera = self._viewer.camera
@@ -299,7 +361,7 @@ class AnnotationLayerSync:
         edge = _rgba(style.color, style.opacity)
         face = (_rgba(style.fill_color or style.color, style.fill_opacity * style.opacity)
                 if style.fill else np.zeros(4))
-        width = max(float(style.line_width_pt) * k, 0.0)
+        width = self._line_width(float(style.line_width_pt) * k)
         points = np.asarray(item.points, dtype=float)
         if item.kind == TEXT:
             y, x = points[0]
@@ -308,8 +370,8 @@ class AnnotationLayerSync:
             half_h = TEXT_BOX_HEIGHT_EM * size / 2.0
             box = np.array([[y - half_h, x - half_w], [y - half_h, x + half_w],
                             [y + half_h, x + half_w], [y + half_h, x - half_w]])
-            return (box, "rectangle", _rgba(style.color, TEXT_BOX_EDGE_ALPHA), np.zeros(4),
-                    TEXT_BOX_EDGE_PT * k, item.text, style.color)
+            # No outline and no fill: the box is only what napari grabs.
+            return box, "rectangle", np.zeros(4), np.zeros(4), 0.0, item.text, style.color
         if item.kind == ARROW:
             # Keep the true endpoints for napari’s selection and resize handles.
             # The details layer paints the shorter shaft and the head together.
@@ -318,7 +380,8 @@ class AnnotationLayerSync:
             return points[:2], "line", edge, np.zeros(4), width, "", style.color
         if item.kind == SCALEBAR:
             line = np.array([points[0], item.end_point()])
-            return line, "line", edge, np.zeros(4), float(item.thickness_pt) * k, "", style.color
+            return (line, "line", edge, np.zeros(4), self._line_width(float(item.thickness_pt) * k),
+                    "", style.color)
         if item.kind == RECTANGLE:
             return points, "rectangle", edge, face, width, "", style.color
         if item.kind == ELLIPSE:
@@ -338,6 +401,8 @@ class AnnotationLayerSync:
         k = self.world_per_pt()
         items = self.shown_items()
         selected_ids = self.selected_ids()
+        self._thinnest_line = None
+        self._line_floor = self._screen_line_floor()
         shapes = [self._shape_of(item, k) for item in items]
         self._updating = True
         self._last_plane_key = self._plane_key()
@@ -357,8 +422,7 @@ class AnnotationLayerSync:
                 [item.id for item in items], [s[5] for s in shapes], [s[6] for s in shapes]
             )
             sizes = [item.style.font_size_pt for item in items if item.kind == TEXT]
-            layer.text.size = (max(sizes) if sizes else self.default_style.font_size_pt) * SCREEN_PX_PER_PT
-            layer.refresh_text()
+            self._set_text_size(layer, sizes, k)
             self._displayed_ids = [item.id for item in items]
             indices = {i for i, item in enumerate(items) if item.id in selected_ids}
             if indices:
@@ -376,14 +440,16 @@ class AnnotationLayerSync:
                 tail, head = (np.asarray(p, dtype=float) for p in item.points[:2])
                 if np.array_equal(tail, head):
                     continue
-                base, triangle = arrow_geometry(tail, head, style.line_width_pt, units_per_pt=k)
+                base, triangle = arrow_geometry(
+                    tail, head, style.line_width_pt, units_per_pt=k,
+                    head_length_pt=style.head_length_pt, head_width_pt=style.head_width_pt)
                 if not np.array_equal(base, tail):
                     shapes.append((np.array([tail, base]), "line"))
                     labels.append("")
                     colors.append(style.color)
                     edge.append(_rgba(style.color, style.opacity))
                     face.append(np.zeros(4))
-                    widths.append(style.line_width_pt * k)
+                    widths.append(self._line_width(style.line_width_pt * k))
                 shapes.append((np.asarray(triangle), "polygon"))
                 labels.append("")
                 colors.append(style.color)
@@ -414,8 +480,7 @@ class AnnotationLayerSync:
                       edge_color=edge, face_color=face, edge_width=widths)
         layer.features = _features([""] * len(shapes), labels, colors)
         sizes = [item.style.font_size_pt for item in items if item.kind == SCALEBAR]
-        layer.text.size = (max(sizes) if sizes else self.default_style.font_size_pt) * SCREEN_PX_PER_PT
-        layer.refresh_text()
+        self._set_text_size(layer, sizes, k)
         try:
             layer.locked = True
         except Exception:

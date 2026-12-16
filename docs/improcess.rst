@@ -1897,12 +1897,20 @@ at the bottom right of the view; type another length in the box below the
 list, or drag its end), then **Undo** and **Redo**.
 
 The style bar sets the colour, line width and font size (both in points of
-the exported figure), the thickness of scale bars (*Bar*, also in points: it
+the exported figure, to a hundredth of a point), the size of arrowheads
+(*Head*: length from tip to base, then width across the base, in points), the
+thickness of scale bars (*Bar*, also in points: it
 changes the selected scale bar and is the thickness of the next one), fill and
 fill opacity, and whether new items are shown
 on **all planes** of a stack (the default, so nothing disappears when a
 slider moves) or on **this plane** only. A change applies to the next item
-and to the items selected in the list.
+and to the items selected in the list. Selecting one item shows its style in
+the bar, which is then also the style of the next item drawn.
+
+An arrowhead box that says **Auto** (type 0 to get back to it) leaves that
+size to ImSwitch: the length is four times the line width and at least 4 pt,
+the width 0.8 times the length. Any size you set is used as it is, however
+small; the arrows in the box start from the automatic size.
 
 The list shows every item, the one drawn on top first, with its colour and
 the planes it is shown on (*All planes* or e.g. *Z=3*). Tick or untick an item
@@ -1948,12 +1956,18 @@ colours are computed from the annotation model. The on-screen view is an
 editing aid and approximates some of it, because napari's Shapes layer cannot
 draw it exactly:
 
-- line widths, scale-bar thickness and font sizes are shown as if the image were printed 85 mm
-  wide, so they look thinner or thicker than in a figure of another size;
+- line widths, arrowheads, scale-bar thickness and font sizes are shown as if
+  the image were printed 85 mm wide, so they look thinner or thicker than in
+  a figure of another size; they grow and shrink with the zoom, as the image
+  does;
+- a line is never drawn thinner than one screen pixel, so a hairline stays
+  visible when zoomed out and looks heavier there than it will print;
 - napari draws all text of a layer at one size (the largest text
-  annotation's), centred on a faint box that is what you drag;
+  annotation's) and in its own font. A text has no frame: you drag it by the
+  area around its letters, which napari outlines only while the text is
+  selected or under the mouse with the Select tool;
 - arrowheads and scale-bar labels are drawn on the locked *Annotation
-  details* layer and scale with the zoom;
+  details* layer;
 - napari's own scale bar and the placed or exported scale bars are separate.
 
 .. _improcess-sorter:

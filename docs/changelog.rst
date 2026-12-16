@@ -2,6 +2,18 @@
 Changelog
 *********
 
+v0.4.1 (Unreleased)
+===================
+
+**Changes**
+
+- **ImProcess annotations: an arrowhead has its own size.** The Annotations panel's style bar has a *Head* pair of boxes, the head's length and width in points of the exported figure, to a hundredth of a point. Until now the head only followed the line width and was never shorter than 4 pt, so on a thin line it could not be made small. *Auto* (0, and what arrows saved before load with) keeps that rule; any size set is used as it is, on screen and in *Export figure*. Line width, font size and scale-bar thickness also take two decimals now (0.25 pt showed and stepped as 0.3 pt), and selecting one item shows its style in the bar. See "Annotations and figure export" in :doc:`improcess`.
+
+**Fixes**
+
+- **ImProcess annotations: text has no frame.** A text annotation was drawn inside a faint outline that showed at some zoom levels and not at others, and that grew away from the text when zooming in because the text kept its screen size. The outline is gone (napari outlines the text only while it is selected or under the mouse with the Select tool), and text and scale-bar labels now keep their size against the image at any zoom, as in the exported figure.
+- **ImProcess annotations: a thin line no longer vanishes from the view.** A line, arrow shaft or outline thinner than one screen pixel (0.25 pt on an image fitted to the window) was not drawn at all; it is now drawn one pixel wide until zooming in shows its own width. The export is unchanged.
+
 v0.4.0 (2026-12-14)
 ===================
 
