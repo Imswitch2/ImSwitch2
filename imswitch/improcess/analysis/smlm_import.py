@@ -455,7 +455,10 @@ def sniff_localization_format(path: Path | str) -> str | None:
             import h5py
 
             with h5py.File(str(path), "r") as h5:
-                return "picasso-hdf5" if "locs" in h5 else None
+                if "locs" in h5:
+                    return "picasso-hdf5"
+                # What ``LocalizationResult.save(..., 'hdf5')`` writes.
+                return "imswitch-hdf5" if "localizations" in h5 else None
         except Exception:
             return None
 
@@ -468,6 +471,10 @@ def sniff_localization_format(path: Path | str) -> str | None:
         if not header.strip():
             return None
         keys = {_split_unit(cell)[0] for cell in header.split(_detect_delimiter(path))}
+        # What ``LocalizationResult.save(..., 'csv')`` writes: the canonical
+        # column names themselves, so nothing needs to be mapped.
+        if {"frame", "x_nm", "y_nm"} <= keys:
+            return "imswitch-csv"
         # ThunderSTORM always writes a frame column beside the coordinates;
         # requiring it keeps an arbitrary x/y table from being read with
         # ThunderSTORM's 1-based frame convention applied to it.
@@ -496,6 +503,19 @@ def read_localizations(
     if fmt == "picasso-hdf5":
         return read_picasso_hdf5(
             path, pixel_size_nm=pixel_size_nm, name=name,
+            preview_pixel_size_nm=preview_pixel_size_nm,
+        )
+    if fmt == "imswitch-hdf5":
+        from imswitch.improcess.model.localization_result import LocalizationResult
+
+        result = LocalizationResult.load(path, name=name or path.stem)
+        result.source_name = path.name
+        return result
+    if fmt == "imswitch-csv":
+        _headers, raw = _read_csv_columns(path)
+        mapping = {column: column for column in LOCALIZATION_COLUMNS if column in raw}
+        return read_generic_csv(
+            path, mapping, pixel_size_nm=pixel_size_nm, name=name,
             preview_pixel_size_nm=preview_pixel_size_nm,
         )
     if fmt == "thunderstorm-csv":

@@ -262,3 +262,35 @@ def test_read_localizations_refuses_a_non_localization_file(tmp_path):
     path.write_text("not a localization table\n")
     with pytest.raises(LocalizationImportError, match="not a localization file"):
         read_localizations(path)
+
+
+def test_a_table_saved_by_improcess_opens_again_as_localizations(tmp_path):
+    """Saved as HDF5 or CSV, a localization result reads back by content (the
+    HDF5 used to be handed to the image reader and fail on a structured dtype,
+    the CSV to a column-mapping dialog)."""
+    import numpy as np
+    from imswitch.improcess.analysis.smlm_import import (
+        read_localizations, sniff_localization_format)
+    from imswitch.improcess.model.localization_result import (
+        LOCALIZATION_COLUMNS, LocalizationResult)
+
+    rows = np.zeros(4, dtype=[(c, 'f8') for c in LOCALIZATION_COLUMNS])
+    rows['frame'] = [0, 1, 2, 3]
+    rows['x_nm'] = [100.5, 200.25, 300.0, 400.0]
+    rows['y_nm'] = [10, 20, 30, 40]
+    rows['photons'] = 1500
+    result = LocalizationResult(name='mine', locs=rows, pixel_size_nm=65.0)
+
+    for suffix, fmt in (('h5', 'imswitch-hdf5'), ('csv', 'imswitch-csv')):
+        path = tmp_path / f'mine.{suffix}'
+        result.save(path, 'hdf5' if suffix == 'h5' else 'csv')
+        assert sniff_localization_format(path) == fmt
+        back = read_localizations(path)
+        assert len(back.locs) == 4
+        assert np.allclose(back.locs['x_nm'], rows['x_nm'])
+        assert np.allclose(back.locs['y_nm'], rows['y_nm'])
+        assert list(back.locs['frame']) == [0, 1, 2, 3]
+        assert np.allclose(back.locs['photons'], 1500)
+    # The HDF5 keeps the pixel size; the CSV has no slot for it and says so.
+    assert read_localizations(tmp_path / 'mine.h5').pixel_size_nm == 65.0
+    assert read_localizations(tmp_path / 'mine.csv').metadata['pixel_size_assumed']

@@ -385,3 +385,21 @@ def test_affine_captures_rotation():
 
     assert abs(frame.affine[0]) < 1e-9, "rotation not represented in the affine"
     assert abs(frame.affine[3] - 1.0) < 1e-9
+
+
+def test_frame_from_layer_takes_a_numpy_scale_as_napari_gives_it():
+    """napari's ``layer.scale`` is an array. Its truth value raised, the ROI
+    manager swallowed the error and measured with no frame: no calibration, no
+    stack axis for Multi Measure."""
+    import numpy as np
+
+    from imswitch.improcess.analysis.roi_frame_adapter import frame_from_layer
+
+    layer = _Layer(np.zeros((4, 8, 8)),
+                   metadata={"axis_labels": ["T", "Y", "X"], "scale_unit": "um"},
+                   scale=(1.0, 0.1, 0.2))
+    layer.scale = np.array([1.0, 0.1, 0.2])
+
+    frame = frame_from_layer(layer)
+
+    assert frame.axis("X").scale == 0.2

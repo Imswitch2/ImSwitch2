@@ -589,7 +589,15 @@ class SegmentationWidget(QtWidgets.QWidget):
         self._invalidate_preview()
         # Enable/disable Segment button based on whether result has image data
         has_image = result is not None and hasattr(result, 'data') and result.data is not None
-        self._allowRun(has_image)
+        # Only an image: a spot table or a label image has data too, and
+        # "segmenting" it made a nonsense result out of a (points x columns) grid.
+        applies = has_image and bool(SegmentationProcessor().accepts(result))
+        self._allowRun(applies)
+        if has_image and not applies:
+            self.summaryLabel.setText(
+                f"Segmentation needs an image; the current result is a "
+                f"{getattr(result, 'kind', 'non-image')} result."
+            )
         
         # Capture analysis from SegmentationResult for ROI export
         if isinstance(result, SegmentationResult):

@@ -4,11 +4,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Optional, Tuple
 import json
+import math
 
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
-from imswitch.imcommon.model import APIExport
+from imswitch.imcommon.model import APIExport, getWidgetStatePersistence
 from imswitch.imcontrol.model.stop_coordinator import (
     AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL, request_common_stop, start_refusal,
     stop_coordinator_of,
@@ -68,6 +69,7 @@ from imswitch.imcontrol.model.recording_participants import (
 )
 from ..basecontrollers import ImConWidgetController
 from .._fresh_frame import grab_fresh_frame
+from .._panel_settings import PanelSettingsAdapter
 
 _SETTLE_S = 0.15  # stage settle time after each move (seconds)
 _CLOSE_JOIN_TIMEOUT_S = 2.0
@@ -591,6 +593,27 @@ class TilingController(ImConWidgetController):
         # whole-run solve that advanced alignment ends with.
         self._alignmentLinks = []
         self._alignmentIndex = {}
+
+        # Remembered across restarts: the grid and the options, not the target
+        # list, the detector or the tilt calibration (those depend on the rig).
+        w = self._widget
+        getWidgetStatePersistence().register('Tiling', PanelSettingsAdapter(
+            'Tiling', {
+                'tiles': (lambda: [w.getNTilesX(), w.getNTilesY()],
+                          lambda v: w.setDefaultTileCounts(int(v[0]), int(v[1]))),
+                'pattern': (w.getPattern, w.setDefaultPattern),
+                'tileStepUm': (w.getTileStepUm, w.setDefaultStep),
+                'settleTimeMs': (w.getSettleTimeMs, w.setDefaultSettleTimeMs),
+                'buildOverview': (w.getBuildOverview, w.buildOverviewCheck.setChecked),
+                'blendOverlaps': (w.getBlendOverlaps, w.blendOverlapsCheck.setChecked),
+                'intensityCorrection': (w.getIntensityCorrection,
+                                        w.intensityCorrectionCheck.setChecked),
+                'registerTiles': (w.getRegisterTiles, w.setDefaultRegisterTiles),
+                'pauseFocusLock': (w.getPauseFocusLock, w.focusPauseCheck.setChecked),
+                'saveTiles': (w.getSaveTiles, w.setDefaultSaveTiles),
+                'orientation': (lambda: list(w.getTileOrientation()),
+                                lambda v: w.setDefaultTileOrientation(*map(bool, v))),
+            }, logger=self._logger))
 
         tilingInfo = self._setupInfo.tiling
         if tilingInfo is None:
@@ -3947,7 +3970,10 @@ class TilingController(ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def addTarget(self, x_um: float, y_um: float, enabled: bool = True,
                   source: str = 'imported') -> int:
-        """Append a target at a stage position and return its id."""
+        """Append a target at a stage position and return its id. Raises
+        ValueError for a position that is not a finite number."""
+        if not (math.isfinite(float(x_um)) and math.isfinite(float(y_um))):
+            raise ValueError(f'The target position must be finite, not ({x_um!r}, {y_um!r}).')
         target = self._targets.add(**self._targetKwargs(
             {'stage_xy': (x_um, y_um), 'enabled': enabled, 'source': source}
         ))
