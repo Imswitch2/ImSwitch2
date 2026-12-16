@@ -18,6 +18,9 @@ from imswitch.imcommon.framework import SignalInterface
 from imswitch.imcommon.model import SharedAttributes
 from imswitch.imcontrol.controller.controllers.FocusLockController import FocusLockController
 from imswitch.imcontrol.controller.controllers.SetupModesController import SetupModesController
+from imswitch.imcontrol.controller.controllers.SLMsController import (
+    SLMsController, section_pattern_record,
+)
 from imswitch.imcontrol.model import focus_lock_quality as flq
 
 from .focus_lock_sim import Rig
@@ -180,3 +183,242 @@ def test_a_setup_modes_panel_that_cannot_publish_still_marks_the_mode():
     del controller._commChannel                 # a test double without a channel
     controller._clearActiveMode('Confocal')
     assert controller._activeModeMapping() == {}
+
+
+# --- SLM ---------------------------------------------------------------------
+
+_SECTION = {
+    'patterns': {'enabled': True, 'active': True, 'items': {
+        'lens_phase': {'params': {'active': False, 'focal_mm': 225.0}},
+        'vortex': {'params': {'active': True, 'charge': 1}},
+    }},
+    'cgh': {'enabled': True, 'active': False, 'selected_target': None, 'items': {
+        'multi_foci': {'params': {'period_x_px': 6.0}}}},
+    'aberrations': {'enabled': True, 'active': True, 'items': {
+        'zernike': {'params': {'defocus': 0.2}}}},
+    'corrections': {'active': False, 'apply_correction_pattern': True},
+}
+
+
+def _slmController(channel, *, focal=None):
+    slmcoreQt = pytest.importorskip('slmcore.qt')
+    mode = slmcoreQt.SLMControlMode.EDITOR
+    session = Mock()
+    session.control_mode = mode
+    session.current_config_path = '/slm/configs/donut.h5'
+    session.editor_writes_allowed = True
+    session.runtime.get_section_state_copy.return_value.to_dict.return_value = _SECTION
+    address = SimpleNamespace(slm_key='left', section_key='sec_0')
+    controller = SLMsController.__new__(SLMsController)
+    SignalInterface.__init__(controller)       # the QObject, not the hardware
+    controller._commChannel = channel
+    controller._slm_display_names = {'left': 'Left'}
+    controller._slm_qt_sessions = {'left': session}
+    controller.slm_host_bridge = SimpleNamespace(
+        control_mode=mode, section_addresses=lambda: (address,),
+        focal_is_available=lambda address, writable=False: focal is not None,
+        get_focal_length=lambda address: focal,
+        measurement_planes=lambda: ('Sample',), get_measurement_plane=lambda: 'Sample')
+    return controller, session
+
+
+def test_an_slm_panel_publishes_its_control_mode_and_configuration():
+    channel = _channel()
+    controller, _ = _slmController(channel, focal=225.0)
+    controller._publishRecordingState()
+    assert _published(channel, 'SLM') == {
+        ('left', 'ControlMode'): 'editor',
+        ('left', 'ConfigName'): 'donut.h5',
+        ('left', 'ConfigPath'): '/slm/configs/donut.h5',
+        ('left', 'FocalLengths'): {'sec_0': 225.0},
+        ('left', 'ObservationPlane'): 'Sample',
+        ('left', 'Patterns'): {'sec_0': {
+            'patterns': {'active': True, 'items': {'vortex': {'charge': 1}}},
+            'cgh': {'active': False, 'target': None},
+            'aberrations': {'active': True, 'items': {'zernike': {'defocus': 0.2}}},
+            'corrections': {'active': False, 'apply_correction_pattern': True},
+        }},
+    }
+
+
+def test_an_slm_panel_republishes_only_what_changed():
+    channel = _channel()
+    controller, session = _slmController(channel)
+    controller._publishRecordingState()
+    writes = []
+    channel.sharedAttrs.sigAttributeSet.connect(lambda key, value: writes.append(key))
+    controller._onSlmStateChangedForRecording(SimpleNamespace(kind='frame'))
+    assert writes == []
+    session.current_config_path = '/slm/configs/tophat.h5'
+    controller._onSlmStateChangedForRecording(SimpleNamespace(kind='configuration'))
+    assert sorted(key[-1] for key in writes) == ['ConfigName', 'ConfigPath']
+    assert channel.sharedAttrs[('SLM', 'left', 'ConfigName')] == 'tophat.h5'
+
+
+def test_an_slm_in_fast_config_claims_no_patterns():
+    """The compiled frame is displayed; the editable state does not describe it."""
+    channel = _channel()
+    controller, session = _slmController(channel)
+    session.editor_writes_allowed = False
+    controller._publishRecordingState()
+    assert channel.sharedAttrs[('SLM', 'left', 'Patterns')] is None
+    assert channel.sharedAttrs[('SLM', 'left', 'ConfigName')] == 'donut.h5'
+
+
+def test_an_slm_whose_patterns_cannot_be_read_still_publishes_the_rest():
+    channel = _channel()
+    controller, session = _slmController(channel)
+    session.runtime.get_section_state_copy.side_effect = RuntimeError('session closed')
+    controller._publishRecordingState()
+    assert channel.sharedAttrs[('SLM', 'left', 'Patterns')] is None
+    assert channel.sharedAttrs[('SLM', 'left', 'ControlMode')] == 'editor'
+
+
+def test_the_selected_hologram_target_is_recorded_with_its_parameters():
+    section = json.loads(json.dumps(_SECTION))
+    section['cgh'].update(active=True, selected_target='multi_foci')
+    assert section_pattern_record(section)['cgh'] == {
+        'active': True, 'target': 'multi_foci', 'params': {'period_x_px': 6.0}}
+
+
+def test_an_slm_without_slmcore_publishes_nothing_and_does_not_raise(monkeypatch):
+    channel = _channel()
+    controller = SLMsController.__new__(SLMsController)
+    SignalInterface.__init__(controller)
+    controller._commChannel = channel
+    controller._slm_display_names = {'left': 'Left'}
+    controller._slm_qt_sessions = {'left': Mock()}
+    controller.slm_host_bridge = SimpleNamespace()
+    for name in [n for n in sys.modules if n == 'slmcore' or n.startswith('slmcore.')]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, 'slmcore', None)       # import slmcore -> ImportError
+    monkeypatch.setitem(sys.modules, 'slmcore.qt', None)
+
+    controller._publishRecordingState()
+    controller._onSlmStateChangedForRecording(SimpleNamespace(kind='frame'))
+    assert _published(channel, 'SLM') == {}
+
+    del controller.slm_host_bridge                 # a panel that never came up
+    controller._publishRecordingState()
+    assert _published(channel, 'SLM') == {}
+
+
+def test_the_real_slmcore_panel_publishes_each_section_at_startup(qapp, tmp_path, monkeypatch):
+    pytest.importorskip('slmcore.qt')
+    from imswitch import imcontrol
+    from imswitch.imcommon.controller import ModuleCommunicationChannel
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.controller.CommunicationChannel import CommunicationChannel
+    from imswitch.imcontrol.controller.MasterController import MasterController
+    from imswitch.imcontrol.model import setupfolder
+    from imswitch.imcontrol.view import ViewSetupInfo
+    from imswitch.imcontrol.view.widgets.SLMsWidget import SLMsWidget
+
+    module = importlib.import_module(SLMsController.__module__)
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+    monkeypatch.setattr(module, 'getWidgetStatePersistence', lambda: Mock())
+    data = json.loads(Path(setupfolder.shippedSetupPath('sted_slm_mock_setup.json'))
+                      .read_text(encoding='utf-8'))
+    setup = ViewSetupInfo.from_dict(data, infer_missing=True)
+    main = SimpleNamespace(controllers={}, _moduleCommChannel=ModuleCommunicationChannel())
+    main._moduleCommChannel.register(imcontrol)
+    channel = CommunicationChannel(main, setup)
+    master = MasterController(setup, channel, main._moduleCommChannel)
+    manager = dict(iter(master.slmsManager))['STED SLM']
+    monkeypatch.setattr(manager, 'upload_pattern', Mock())
+    widget = SLMsWidget(SimpleNamespace())
+    controller = None
+    try:
+        controller = SLMsController(setup, channel, master, widget=widget,
+                                    factory=None, moduleCommChannel=None)
+        attrs = _published(channel, 'SLM')
+        assert attrs[('STED SLM', 'ControlMode')] == 'editor'
+        assert attrs[('STED SLM', 'ConfigName')] is None
+        assert attrs[('STED SLM', 'FocalLengths')] == {}
+        patterns = attrs[('STED SLM', 'Patterns')]
+        assert sorted(patterns) == ['sec_0', 'sec_1']
+        assert patterns['sec_0'] == {
+            'patterns': {'active': False, 'items': {}},
+            'cgh': {'active': False, 'target': None},
+            'aberrations': {'active': False, 'items': {}},
+            'corrections': {'active': False, 'apply_correction_pattern': True,
+                            'apply_twopi_value': True}}
+        json.dumps(patterns)                        # plain values only
+        manager.upload_pattern.assert_not_called()
+    finally:
+        if controller is not None:
+            controller.closeEvent()
+        widget.close()
+        widget.deleteLater()
+        qapp.processEvents()
+        master.closeEvent()
+
+
+# --- the values survive every recording format --------------------------------
+
+_RECORDED = {
+    'SLM:left:ControlMode': 'editor',
+    'SLM:left:ConfigName': None,
+    'SLM:left:FocalLengths': {'sec_0': 225.0},
+    'SLM:left:Patterns': {'sec_0': {
+        'patterns': {'active': True, 'items': {'vortex': {'charge': 1}}},
+        'cgh': {'active': False, 'target': None}}},
+    'FocusLock:State': 'locked',
+    'FocusLock:Locked': True,
+    'FocusLock:SetPoint': 150.25,
+    'FocusLock:SetPointUnit': 'px',
+    'SetupMode:LastApplied': {'general': 'Confocal'},
+}
+
+
+class _Detectors:
+    def __getitem__(self, name):
+        return SimpleNamespace(dtype=np.dtype(np.uint16), pixelSizeUm=[1.0, 0.2, 0.1])
+
+
+def _assertRecorded(loaded):
+    assert loaded == {tuple(key.split(':')): value for key, value in _RECORDED.items()}
+
+
+def test_the_published_state_survives_an_hdf5_file(tmp_path):
+    from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer
+    HDF5Storer(str(tmp_path / 'snap'), _Detectors()).snap(
+        {'Cam': np.ones((8, 6), np.uint16)}, {'Cam': dict(_RECORDED)})
+    with h5py.File(str(tmp_path / 'snap_Cam.h5'), 'r') as file:
+        loaded = dict(SharedAttributes.fromHDF5File(file, 'Cam'))
+    _assertRecorded({key: value for key, value in loaded.items()
+                     if key[0] in ('SLM', 'FocusLock', 'SetupMode')})
+
+
+def test_the_published_state_survives_a_zarr_store(tmp_path):
+    from imswitch.imcontrol.model.managers.RecordingManager import ZarrStorer
+    ZarrStorer(str(tmp_path / 'snap'), _Detectors()).snap(
+        {'Cam': np.ones((8, 6), np.uint16)}, {'Cam': dict(_RECORDED)})
+    root = zarr.open(str(tmp_path / 'snap.zarr'), mode='r')
+    loaded = dict(SharedAttributes.fromZarrStore(root, 'Cam'))
+    _assertRecorded({key: value for key, value in loaded.items()
+                     if key[0] in ('SLM', 'FocusLock', 'SetupMode')})
+
+
+def test_the_published_state_survives_an_ome_tiff(tmp_path):
+    """OME-TIFF holds them as text in its map annotation: mappings as JSON,
+    and a value that is None is left out."""
+    import tifffile
+    from imswitch.imcontrol.model.managers.RecordingManager import TiffStorer
+    TiffStorer(str(tmp_path / 'snap'), _Detectors()).snap(
+        {'Cam': np.ones((8, 6), np.uint16)}, {'Cam': dict(_RECORDED)})
+    with tifffile.TiffFile(str(tmp_path / 'snap_Cam.ome.tiff')) as file:
+        xml = file.ome_metadata
+    pairs = dict(_mapPairs(xml))
+    assert json.loads(pairs['SLM:left:Patterns']) == _RECORDED['SLM:left:Patterns']
+    assert json.loads(pairs['SetupMode:LastApplied']) == {'general': 'Confocal'}
+    assert pairs['FocusLock:State'] == 'locked'
+    assert float(pairs['FocusLock:SetPoint']) == 150.25
+    assert 'SLM:left:ConfigName' not in pairs
+
+
+def _mapPairs(xml):
+    import xml.etree.ElementTree as ET
+    for element in ET.fromstring(xml).iter():
+        if element.tag.endswith('}M') and element.get('K'):
+            yield element.get('K'), element.text or ''
