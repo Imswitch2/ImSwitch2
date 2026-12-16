@@ -137,8 +137,8 @@ def test_a_gated_laser_that_is_off_at_zero_live_and_scan_power_is_left_out_and_n
     # 405: off, direct, Value 0, ScanValue 0. 561 has the same powers but is on.
     assert sorted(_lasers(block)) == ['488', '561']
     assert block['scan']['gated_without_power'] == ['405']
-    # Its line was driven all the same.
-    assert block['scan']['fired_devices'] == ['405', '488', '561']
+    # Its gate line was driven, but "fired" means light: it is not counted.
+    assert block['scan']['fired_devices'] == ['488', '561']
 
 
 def test_a_default_scan_with_every_laser_off_at_zero_lists_no_laser():
@@ -701,3 +701,29 @@ def test_with_the_switch_off_the_recorded_file_leaves_out_what_did_not_take_part
     assert not [key for key in loaded if key[0] == 'Detector' and key[1] != 'Camera']
     assert {key[1] for key in loaded if key[0] == 'Laser'} == {'561'}
     assert list(loaded[('ScanTTL', 'target_device')]) == ['405', '488', '561']
+
+
+def _expert(events, **laserAttrs):
+    attrs = {'ScanStage:scan_program': {'timeline': events}}
+    for name, (enabled, value) in laserAttrs.items():
+        attrs.update(_laser(name, enabled, value, scanValue=value))
+    return attrs
+
+
+def test_an_expert_scan_program_names_the_lasers_its_timeline_drives():
+    attrs = _expert([{'device': '488', 'kind': 'ttl'}, {'device': '561', 'kind': 'level'},
+                     {'device': 'APD', 'kind': 'detector'}, {'device': 'x', 'kind': 'marker'}])
+    assert scan_fired_devices(attrs) == ('488', '561')
+
+
+def test_an_expert_scan_lists_a_driven_laser_even_at_zero_power_and_drops_an_idle_one():
+    attrs = _expert([{'device': '488', 'kind': 'ttl'}],
+                    **{'488': (False, 0.0), '561': (False, 0.0), '405': (True, 0.0)})
+    attrs['Laser:488:ScanPowerControl'] = 'direct'
+    block = select_participants(attrs, SCAN)
+
+    # The program's own levels are not known from the setpoints, so 488 stays
+    # listed; 561 is neither on nor driven; 405 is on.
+    assert sorted(_lasers(block)) == ['405', '488']
+    assert block['scan']['gated_without_power'] == []
+    assert block['scan']['fired_devices'] == ['488']

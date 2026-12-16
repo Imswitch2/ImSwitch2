@@ -784,7 +784,8 @@ class ImSwitchRecordingReader:
         lasers = _group_by_device(card.attrs, "Laser")
         if not lasers:
             return
-        lasers = _only_participants(card, lasers, "Laser", _participant_names(card.attrs.participants, "lasers"))
+        lasers = _only_participants(card, lasers, "Laser", _participant_names(card.attrs.participants, "lasers"),
+                                    gated=_gated_names(card.attrs.participants))
         if not lasers:
             return
         has = lambda attr: any(attr in entries for entries in lasers.values())  # noqa: E731
@@ -1679,8 +1680,15 @@ def _participant_names(block: dict | None, field_name: str) -> set[str] | None:
     return {str(entry.get("name")) for entry in _entries(block, field_name) if entry.get("name") is not None}
 
 
+def _gated_names(block: dict | None) -> set[str]:
+    """Lasers the scan gated that emitted no light (``scan.gated_without_power``)."""
+    scan = block.get("scan") if block else None
+    names = scan.get("gated_without_power") if isinstance(scan, dict) else None
+    return {str(name) for name in names} if isinstance(names, list) else set()
+
+
 def _only_participants(card: _Card, devices: dict[str, dict[str, str]], category: str, names: set[str] | None,
-                       *, keep_all_if_none_match: bool = False) -> dict[str, dict[str, str]]:
+                       *, keep_all_if_none_match: bool = False, gated: set[str] = frozenset()) -> dict[str, dict[str, str]]:
     """``devices`` reduced to ``names`` (the block's), the rest named in one
     field with all their raw keys. Without a block, ``devices`` unchanged."""
     if names is None:
@@ -1689,11 +1697,14 @@ def _only_participants(card: _Card, devices: dict[str, dict[str, str]], category
     if keep_all_if_none_match and not kept:
         return devices
     left_out = {name: entries for name, entries in devices.items() if name not in kept}
-    if left_out:
-        keys = [key for entries in left_out.values() for key in entries.values()]
-        card.field("Not part of this recording", card.cell(
-            ", ".join(left_out), keys,
-            note=f"The file's participants block does not list them; their {category}:* keys are kept in the file."))
+    for group, text, note in (
+            ({n: e for n, e in left_out.items() if n in gated}, "Gate driven, no light",
+             "The scan drove these lines, but each laser was off at zero power: no light was emitted."),
+            ({n: e for n, e in left_out.items() if n not in gated}, "Not part of this recording",
+             f"The file's participants block does not list them; their {category}:* keys are kept in the file.")):
+        if group:
+            keys = [key for entries in group.values() for key in entries.values()]
+            card.field(text, card.cell(", ".join(group), keys, note=note))
     return kept
 
 
@@ -1760,15 +1771,17 @@ def _took_part(self, card: _Card, context: RecordingContext) -> None:
     lasers = _entries(block, "lasers")
     if isinstance(block.get("lasers"), list):
         if not lasers:
-            card.field("Lasers", cell("none took part"))
+            gated_names = scan.get("gated_without_power") or []
+            card.field("Lasers", cell(
+                "none emitted light" if gated_names else "none took part"))
         for entry in lasers:
             text, keys = _laser_line(card, entry, attrs)
             card.field(f"Laser {entry.get('name')}", cell(text, *keys))
     gated = scan.get("gated_without_power") or []
     if gated:
-        card.field("Gated, no light", cell(
+        card.field("Gate driven, no light", cell(
             ", ".join(str(n) for n in gated),
-            note="The scan switched these lines, but the laser was off at zero power: nothing was emitted."))
+            note="The scan drove these gate lines, but each laser was off at zero power: no light was emitted, so they are not counted as fired."))
     positioners = _entries(block, "positioners")
     if positioners:
         def label(entry):

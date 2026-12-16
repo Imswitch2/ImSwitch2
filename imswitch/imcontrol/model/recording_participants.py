@@ -27,8 +27,12 @@ when all of these hold at the start of the recording:
   two powers a scan can apply, see below);
 - it has no ``power_device`` and is not the power device of a fired gate.
 
-Such a laser is named in ``scan.gated_without_power`` and stays in
-``scan.fired_devices`` (its line was driven). Anything else stays listed:
+Such a laser is named in ``scan.gated_without_power`` only: its gate line was
+driven, but it emitted nothing, so it is not in ``scan.fired_devices`` ("fired"
+means light). The exception applies where the scheme states the laser power
+(Base and Advanced pulse schemes); for an Expert program, whose timeline can
+set a laser's level itself, every laser its timeline drives stays listed.
+Anything else stays listed:
 ``ao`` control, a laser without these keys (binary lasers), a value that is
 not a number, a non-zero value, an enabled laser.
 
@@ -287,10 +291,10 @@ def scan_fired_devices(attrs: Any) -> Optional[Tuple[str, ...]]:
     """The devices whose line the scan's pulse scheme drives, or ``None``
     when the attributes do not say.
 
-    Two published schemes are understood (``ScanTTL:target_device`` names the
-    candidates in both):
+    Three published schemes are understood (``ScanTTL:target_device`` names
+    the candidates in the first two):
 
-    - line steps (Advanced, Expert and their cloaks): a device is driven when
+    - line steps (Advanced and its cloaks): a device is driven when
       ``ScanTTL:linestep_enable`` is on for any line step. Pulse windows are
       not required: the TTL designer plays an enabled line step with no
       window as "on for the whole line". The one shape it plays all-low is
@@ -298,30 +302,64 @@ def scan_fired_devices(attrs: Any) -> Optional[Tuple[str, ...]]:
       enabled line step is of that shape is not driven.
     - pulse lists (Base, TriggerScopeRaster): a device is driven when its
       ``ScanTTL:TTL_start`` entry holds a time.
+    - a scan program (Expert): a device is driven when the timeline of
+      ``ScanStage:scan_program`` holds a ``ttl``, ``level`` or ``offset``
+      event for it.
 
-    A scan that publishes neither (the TriggerScope sequence scans, which
+    A scan that publishes none of them (the TriggerScope sequence scans, which
     publish ``MS-RESOLFT_Scan:*``) gives ``None``: unknown, not "nothing".
     """
-    flat = _flat(attrs)
-    if 'ScanTTL:target_device' not in flat:
+    return _scan_driven(attrs)[0]
+
+
+def _program_driven_devices(flat: Mapping[str, Any]) -> Optional[Tuple[str, ...]]:
+    """The devices an Expert scan program drives: those with a ``ttl``,
+    ``level`` or ``offset`` event in ``ScanStage:scan_program``'s timeline
+    (``detector`` and ``marker`` events drive nothing). ``None`` when the
+    attributes hold no readable program."""
+    program = _decode(flat.get('ScanStage:scan_program'))
+    timeline = program.get('timeline') if isinstance(program, dict) else None
+    if not isinstance(timeline, list):
         return None
-    targets = _names(flat['ScanTTL:target_device'])
+    devices = set()
+    for event in timeline:
+        event = _decode(event)
+        if (isinstance(event, dict) and event.get('device') is not None
+                and event.get('kind') in ('ttl', 'level', 'offset')):
+            devices.add(str(event['device']))
+    return tuple(sorted(devices))
 
+
+def _scan_driven(attrs: Any) -> Tuple[Optional[Tuple[str, ...]], bool]:
+    """``(devices the scan drives, whether the scheme states the laser power)``.
+
+    The Base and Advanced schemes state it: their lasers run at the Live or
+    Scan setpoint the attributes hold. An Expert program (its timeline) can
+    set a laser's level itself, and the laser panel's ``ScanPowerControl`` is
+    only a default there, so for it the power is not known from the setpoints.
+    """
+    flat = _flat(attrs)
     enable = _decode(flat.get('ScanTTL:linestep_enable'))
-    if isinstance(enable, dict):
-        return tuple(name for name in targets
-                     if _any_true(enable.get(name))
-                     and not _line_steps_play_all_low(flat, name, enable.get(name)))
-
     starts = _decode(flat.get('ScanTTL:TTL_start'))
-    if isinstance(starts, dict):
-        return tuple(name for name in targets if _any_number(starts.get(name)))
-    if isinstance(starts, list):
+    if 'ScanTTL:target_device' in flat and (
+            isinstance(enable, dict) or isinstance(starts, (dict, list))):
+        targets = _names(flat['ScanTTL:target_device'])
+        if isinstance(enable, dict):
+            return tuple(name for name in targets
+                         if _any_true(enable.get(name))
+                         and not _line_steps_play_all_low(
+                             flat, name, enable.get(name))), True
+        if isinstance(starts, dict):
+            return tuple(name for name in targets
+                         if _any_number(starts.get(name))), True
         if len(starts) != len(targets):
-            return None
+            return None, False
         return tuple(name for name, entry in zip(targets, starts)
-                     if _any_number(entry))
-    return None
+                     if _any_number(entry)), True
+    program = _program_driven_devices(flat)
+    if program is not None:
+        return program, False
+    return None, False
 
 
 def scan_moved_positioners(attrs: Any) -> Optional[Tuple[str, ...]]:
@@ -387,10 +425,13 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
     scanned = bool(ctx.scan_took_part)
 
     fired: Optional[Tuple[str, ...]] = None
+    powerKnown = False
     moved: Optional[Tuple[str, ...]] = None
     if scanned:
-        fired = (tuple(sorted(str(name) for name in ctx.scan_lasers))
-                 if ctx.scan_lasers is not None else scan_fired_devices(flat))
+        if ctx.scan_lasers is not None:
+            fired, powerKnown = tuple(sorted(str(n) for n in ctx.scan_lasers)), True
+        else:
+            fired, powerKnown = _scan_driven(flat)
         moved = scan_moved_positioners(flat)
 
     # The light of a gated laser is carried by its power device: the gate
@@ -418,7 +459,7 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
         if not (enabled or firedByScan is None or firedByScan
                 or name in powerFor):
             continue
-        if (firedByScan is True and name not in powerFor
+        if (firedByScan is True and powerKnown and name not in powerFor
                 and name not in powerDevices
                 and _gated_without_power(values, enabled)):
             withoutPower.append(name)
@@ -466,7 +507,10 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
 
     scan: Dict[str, Any] = {'took_part': scanned}
     if scanned:
-        scan['fired_devices'] = None if fired is None else list(fired)
+        # "Fired" means light: a gate line that was driven for a laser that
+        # was off at zero power is named under gated_without_power instead.
+        scan['fired_devices'] = (None if fired is None else
+                                 [name for name in fired if name not in withoutPower])
         scan['gated_without_power'] = withoutPower
         scan['scanned_positioners'] = None if moved is None else list(moved)
 

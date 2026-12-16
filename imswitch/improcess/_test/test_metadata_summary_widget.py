@@ -397,7 +397,7 @@ def test_the_new_cards_render_with_their_icons_and_a_jump_to_the_raw_key(qtbot, 
         assert title in frames, sorted(frames)
     assert all(frames[title].card.icon for title in ("Took part", "SLM", "Focus lock", "Setup mode"))
     text = widget.summaryText()
-    assert "Gated, no light" in text and "Not part of this recording" in text
+    assert "Gate driven, no light" in text and "Not part of this recording" in text
     widget.tabs.setCurrentWidget(widget.summaryView)
     cell = dict(frames["Focus lock"].card.fields)["Set point"]
     assert cell.paths

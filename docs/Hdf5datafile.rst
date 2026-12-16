@@ -512,8 +512,13 @@ scan of X and Y that fires one laser:
     scan panel holds; then there is nothing else in it.  For a scan,
     ``fired_devices`` and ``scanned_positioners`` (``null`` when unknown),
     and ``gated_without_power``: the lasers the scan gates that are left
-    out of ``lasers`` by the exception above (they stay in
-    ``fired_devices``, their line was driven).
+    out of ``lasers`` by the exception above.  ``fired_devices`` means light:
+    a gate line that was driven for such a laser is named only under
+    ``gated_without_power``.  The exception applies where the scheme states
+    the laser power (Base and Advanced pulse schemes).  An Expert program
+    (``ScanStage:scan_program``) can set a laser's level itself, so every laser
+    its timeline drives with a ``ttl``, ``level`` or ``offset`` event is
+    listed and fired, and a laser it does not drive and that was off is not.
 ``state``
     The ``SLM:*``, ``FocusLock:*`` and ``SetupMode:*`` attributes, under
     their full names.

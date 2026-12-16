@@ -190,7 +190,7 @@ def participants_block(detector: str = "APD") -> dict:
             {"name": "Y", "axis": "Y", "position": 0.0, "unit": "um", "scanned": True},
             {"name": "Z", "axis": "Z", "position": 1.5, "unit": "um", "scanned": False},
         ],
-        "scan": {"took_part": True, "fired_devices": ["405 (ON)", "640 (EXC)"],
+        "scan": {"took_part": True, "fired_devices": ["405 (ON)"],
                  "gated_without_power": ["640 (EXC)"], "scanned_positioners": ["X", "Y"]},
         "state": {},
     }

@@ -529,7 +529,7 @@ def new_section(request, tmp_path_factory):
 def test_a_recording_with_a_participants_block_says_what_took_part_in_every_format(new_section):
     card = _card(new_section, "Took part")
     assert _field(card, "Detector").text == "APD"
-    assert _field(card, "Scan").text == "ran, fired 405 (ON), 640 (EXC)"
+    assert _field(card, "Scan").text == "ran, fired 405 (ON)"
     line = _field(card, "Laser 405 (ON)")
     assert "405 nm" in line.text and "analog" in line.text
     assert "fired by the scan" in line.text
@@ -540,9 +540,15 @@ def test_a_recording_with_a_participants_block_says_what_took_part_in_every_form
     assert "Participants:json" in _field(card, "Detector").keys
 
 
+def test_a_gated_laser_without_light_is_never_called_fired(new_section):
+    card = _card(new_section, "Took part")
+    assert "640" not in _field(card, "Scan").text
+    assert _field(card, "Gate driven, no light").text == "640 (EXC)"
+
+
 def test_a_laser_the_scan_gated_without_power_is_named_and_is_not_a_laser_row(new_section):
     card = _card(new_section, "Took part")
-    assert _field(card, "Gated, no light").text == "640 (EXC)"
+    assert _field(card, "Gate driven, no light").text == "640 (EXC)"
     assert "Laser 640 (EXC)" not in dict(card.fields)
     assert set(_rows(_table(_card(new_section, "Lasers"), "Laser"))) == {"405 (ON)", "488 (EXC)"}
 
