@@ -48,11 +48,16 @@ Key properties:
   dtype the detector declares; frames of another dtype are cast, with a
   warning logged once per detector.
 * **There is always a leading frame axis.**  A single 2-D frame is stored
-  as ``(1, Y, X)``.  The leading axis is named from the OME metadata:
-  ``T`` for a time series or a single frame, ``Z`` for a z-stack scan.
-  Point-detector recordings that keep their line-step planes have an extra
-  ``C`` axis, ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes
-  ``axes`` only when OME metadata is available.
+  as ``(1, Y, X)``.  The axes are named from the OME metadata.  The
+  leading axis is ``T`` for a time series, for a single frame, and for the
+  frames a camera takes at the positions of a scan; it is ``Z`` only for a
+  stack of at most one frame per Z plane of the scan.  A scan-driven
+  detector (APD, PMT) delivers a 3D scan as one frame that holds the
+  volume, stored as ``(1, Z, Y, X)`` with axes ``TZYX``: its ``T`` has one
+  position and is the frame axis, not a time.  Point-detector recordings
+  that keep their line-step planes have an extra ``C`` axis,
+  ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes ``axes`` only when
+  OME metadata is available.
 * **Time increment.**  The OME-XML carries ``TimeIncrement`` only when
   ``T`` is a time series with a known interval: the frame interval the
   camera declares, or the lapse interval of a camera timelapse.  It is

@@ -72,7 +72,8 @@ def normalize_mode(rec_mode_name: Optional[str], *, is_snap: bool = False) -> st
 
 
 def axes_for_recording(mode: str, n_frames: int,
-                       scan_dims: Optional[Sequence[int]] = None) -> List[str]:
+                       scan_dims: Optional[Sequence[int]] = None,
+                       *, scan_driven: bool = False) -> List[str]:
     """Return the ordered OME axis names for a recorded ``(frames, Y, X)`` stack.
 
     The recorded data is always frame-stacked as ``(N, Y, X)``; this decides what the
@@ -80,18 +81,36 @@ def axes_for_recording(mode: str, n_frames: int,
 
     - ``snap``       -> ``YX`` (or ``TYX`` for a multi-plane snapshot)
     - ``timelapse``  -> ``TYX``                  (frames are a real time series)
-    - ``scan``       -> ``ZYX`` if the scan has a Z/slow axis (Nz > 1),
-                        else ``TYX`` (sequence of exposures), else ``YX`` (single frame)
+    - ``scan``       -> ``ZYX`` if the scan has a Z/slow axis (Nz > 1) and the
+                        stack holds no more frames than it has planes: a
+                        scan-driven detector's one assembled volume, or a
+                        stream of one frame per plane. Else ``TYX`` (sequence
+                        of exposures), else ``YX`` (single frame).
     - ``scan_lapse`` -> same per-scan axes as ``scan``. ImSwitch stores each
                         lapse as its own scan dataset/group today; the timepoint
                         belongs in recording attrs / series metadata, not a
                         leading array axis.
 
     ``scan_dims`` is ``(Nx, Ny, Nz)`` from ``getDimsScan()`` (0 / 1 for inactive axes).
+
+    A camera triggered at every position of a 3D scan delivers
+    ``Nx * Ny * Nz`` frames. Its frame axis unfolds three scan loops, so it is
+    not Z and the Z step is not its spacing; it is named like the frame
+    stream of a 2D scan (``T``, a sequence of exposures with no time
+    increment claimed), and the recorded acquisition layout says which
+    position each frame belongs to. Only the frame count tells the two apart
+    here: a stack with more frames than the scan has planes cannot be one
+    frame per plane.
+
+    ``scan_driven`` says the detector assembles the scan itself (APD, PMT):
+    each of its frames already holds the volume, so its Z axis does not depend
+    on how many frames it delivers.
     """
     yx = ['y', 'x']
-    has_z = bool(scan_dims) and len(scan_dims) >= 3 and int(scan_dims[2]) > 1
+    n_planes = (int(scan_dims[2])
+                if scan_dims is not None and len(scan_dims) >= 3 else 0)
     multi = int(n_frames) > 1
+    has_z = n_planes > 1 and (scan_driven or int(n_frames) <= n_planes)
 
     if mode == MODE_SNAP:
         lead: List[str] = ['t'] if multi else []
@@ -134,6 +153,7 @@ def build_ome_image_meta(
     acquisition_time: Optional[str] = None,
     annotations: Optional[Dict[str, Any]] = None,
     stage_position_um: Optional[Sequence[float]] = None,
+    scan_driven: bool = False,
 ) -> OmeImageMeta:
     """Build an :class:`OmeImageMeta` from recording context.
 
@@ -147,7 +167,8 @@ def build_ome_image_meta(
     the placeholder scale 1.0 (OME-NGFF needs a number per axis) and
     ``time_interval_known`` False, so no ``TimeIncrement`` is written.
     """
-    axes_names = axes_for_recording(mode, n_frames, scan_dims)
+    axes_names = axes_for_recording(mode, n_frames, scan_dims,
+                                    scan_driven=scan_driven)
     axes: List[OmeAxis] = []
     scale: List[float] = []
     py, px = float(pixel_size_yx_um[0]), float(pixel_size_yx_um[1])

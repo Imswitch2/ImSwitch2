@@ -3725,7 +3725,8 @@ class RecordingManager(SignalInterface):
             pixel_size_yx_um=(py, px), scan_dims=scanDims,
             z_step_um=z_step, t_interval_s=t_interval,
             dtype=det.dtype, annotations=annotations or {},
-            stage_position_um=stagePositionUm)
+            stage_position_um=stagePositionUm,
+            scan_driven=bool(getattr(det, 'isScanDriven', False)))
 
     @staticmethod
     def _splitRecordingSuffix(path):
@@ -4053,7 +4054,8 @@ class WriterThread(threading.Thread):
             )
         base = ''.join(
             axis.upper()
-            for axis in _ome.axes_for_recording(mode, n_frames, scan_dims)
+            for axis in _ome.axes_for_recording(
+                mode, n_frames, scan_dims, scan_driven=scan_driven)
         )
         target_leading = logical_rank - 2
         leading = list(base[:-2])
