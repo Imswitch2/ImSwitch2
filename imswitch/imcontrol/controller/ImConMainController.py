@@ -99,6 +99,7 @@ class ImConMainController(MainController):
         self.__factory = None
         self.__masterController = MasterController(self.__setupInfo, self.__commChannel,
                                                    self._moduleCommChannel)
+        self.__commChannel.placement = self._createPlacementService()
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImConWidgetControllerFactory(
@@ -943,6 +944,19 @@ class ImConMainController(MainController):
                            f'{" (dated subfolders)" if recording.includeDateInOutputFolder else ""}')
         dialog.setStatus('')
         dialog.accept()
+
+    def _createPlacementService(self):
+        """ Where each detector's pixels are in the sample
+        (controller/placement_service.py). Never stops start-up: without it
+        recordings simply carry no placement. """
+        from imswitch.imcontrol.controller.placement_service import PlacementService
+        try:
+            return PlacementService(self.__setupInfo, self.__masterController.detectorsManager,
+                                    getattr(self.__options, 'setupFileName', '') or 'setup',
+                                    self.__commChannel.sharedAttrs)
+        except Exception as e:  # noqa: BLE001
+            self.__logger.warning(f'Detector placement is not available: {e}')
+            return None
 
     def openScanCapabilities(self):
         """ Show what this setup's scan engines can do. Built afresh each
