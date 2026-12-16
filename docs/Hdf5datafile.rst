@@ -27,6 +27,10 @@ A snap (single shot, no streaming) lays out as follows:
     <name>.zarr/                 # Zarr: one store for all snapped detectors
         @timestamp
         @rec_mode = "snap"
+        @ome                     # Zarr: {version, bioformats2raw.layout: 3}
+        OME/                     # Zarr: the list of images, see "OME metadata"
+            @ome                 # {version, series: ["<detectorName>", ...]}
+            METADATA.ome.xml     # OME-XML, one Image per series entry
         <detectorName>/
             @ome_xml             # HDF5: OME-XML of the image
             @ome                 # Zarr: OME-NGFF 0.5 multiscales metadata
@@ -283,6 +287,112 @@ Acquisition and notes
 Values HDF5 cannot store natively (a dict, a ragged list) are saved as
 JSON text prefixed with ``__imswitch_json__:``; ImSwitch2's readers decode
 them back.
+
+.. _recording-ome-metadata:
+
+OME metadata: what the standard fields hold
+===========================================
+
+Every format carries an OME-XML document for each image: an OME-TIFF in
+its image description, HDF5 in the ``ome_xml`` attribute of the detector
+group, a Zarr store in ``OME/METADATA.ome.xml``.  The three hold the same
+typed fields, so a reader that knows OME but not ImSwitch finds them:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - OME field
+     - Content
+   * - ``Image/@Name``
+     - The detector name (before: ``Image0``).  In an OME-TIFF this is also
+       the series name, and so the dataset name ImProcess shows.
+   * - ``Image/AcquisitionDate``
+     - ``acquisition:start_time`` of the recording; for a snap, the time it
+       was saved.
+   * - ``Pixels``
+     - Sizes, ``PhysicalSizeX/Y/Z`` and, for a time series with a known
+       interval, ``TimeIncrement`` (as before).
+   * - ``Instrument/Detector``
+     - The file's detector, with ``Model`` from ``Detector:<name>:Model``
+       (else from the setup inventory).
+   * - ``Instrument/Laser``
+     - One per laser of the participants block
+       (:ref:`recording-participants`), in the order of the block, with
+       ``Wavelength`` in nm where the setup declares one.  A laser that did
+       not take part is not listed; a file without the block lists none.
+       OME's ``Laser`` has no name: the n-th ``Laser`` is the n-th laser of
+       the block.
+   * - ``Image/InstrumentRef``, ``Channel/DetectorSettings``
+     - References to the instrument and the detector.
+   * - ``Channel/LightSourceSettings``
+     - A reference to the laser, **only when exactly one laser took part**.
+       OME allows one light source per channel, so with several lasers none
+       is picked; they are all in the ``Instrument``.
+   * - ``Plane/@PositionX/Y/Z``
+     - Only for tiles saved with a stage position (as before).
+
+Nothing is guessed.  There is no ``Objective``: the setup file has no
+field that declares one.  There are no per-plane times or exposure times.
+Laser powers, the pulse scheme and everything else stay ImSwitch
+attributes.
+
+**What stays in the ImSwitch map annotation.**  OME has no typed place for
+most of what a recording knows, so one ``MapAnnotation`` (namespace
+``https://imswitch.readthedocs.io/ome/annotations``) carries it as
+key/value text, unchanged:
+
+* in an OME-TIFF, every attribute of the file (``Laser:*``,
+  ``Detector:*``, ``ScanStage:*``, ``setup:*``, ``Participants:*``,
+  ``AcquisitionLayout:*``, ``recording:*``, ...): the annotation is the
+  only place a TIFF has for them;
+* in the OME-XML of HDF5 and Zarr, only the acquisition layout, the
+  recording outcome, the notes and the setup and replay provenance.  The
+  attribute tree described above is the complete record there, and
+  attributes added to a finished Zarr item later (the outcome of a stopped
+  lapse) are not copied into ``METADATA.ome.xml``.
+
+**HDF5.**  The ``ome_xml`` attribute describes the HDF5 dataset: its
+``Pixels`` holds ``MetadataOnly`` (no ``TiffData`` block) and its
+``Creator`` is ``ImSwitch2 <version>``.  HDF5 has no OME container
+standard, so no reader finds it by itself.
+
+**Zarr.**  A store is an OME-Zarr 0.5 collection in the specification's
+transitional *bioformats2raw* layout, so a standard reader finds its
+images:
+
+.. code-block:: text
+
+    <name>.zarr/
+        zarr.json            # attributes.ome = {"version": "0.5",
+                             #                   "bioformats2raw.layout": 3}
+        OME/
+            zarr.json        # attributes.ome = {"version": "0.5",
+                             #                   "series": ["Camera", "APD"]}
+            METADATA.ome.xml # one OME-XML Image per series entry, same order
+        Camera/              # an OME-Zarr 0.5 image (attributes.ome.multiscales)
+            data
+        APD/
+            data
+
+The image groups keep their detector names; ``series`` lists their paths
+as strings, which is what tells a reader not to look for ``0``, ``1``, ....
+A single-file lapse lists ``scan0/Camera``, ``scan1/Camera``, ..., and each
+timepoint adds its image to the document.  ``OME`` is not a detector:
+ImSwitch2's readers leave it out when they list a store.  The collection
+metadata is written when an image is complete, so a store that is still
+being recorded, an aborted timepoint and a recording whose finalisation
+failed are not listed.  When an image of the store has no OME metadata the
+store has no ``METADATA.ome.xml``.
+
+Stores recorded before this layout have ``ome.series`` on the root as a
+list of ``{"path": ...}`` objects and no ``OME`` group.  They are read as
+before (ImSwitch2 never read that list), and are not rewritten.
+
+The ``ome_xml`` that ImProcess writes into its own HDF5 *result* files is
+not changed by this and still carries a ``TiffData`` block.
+
+Simulated only; not yet tried on a rig.
 
 .. _recording-participants:
 
