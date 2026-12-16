@@ -427,6 +427,8 @@ class CustomFit(ProfileFit):
     CANDIDATES = 3000
     REFINED = 6
     TIME_BUDGET_S = 0.6
+    #: A scored parameter set this good ends the scoring.
+    CLOSE_R2 = 0.95
     #: A start that explains this much of the variance ends the search.
     GOOD_R2 = 0.99
     #: A live profile is refitted from where the last fit ended, and that is
@@ -552,15 +554,7 @@ class CustomFit(ProfileFit):
         refused however small its residual.
         """
         curve = self.evaluate(dense, *values)
-        if not np.all(np.isfinite(curve)):
-            return None
-        at_samples = curve[::_DENSE_FACTOR]
-        travelled = float(np.sum(np.abs(np.diff(curve))))
-        through_samples = float(np.sum(np.abs(np.diff(at_samples))))
-        height = float(curve.max() - curve.min())
-        if travelled > 2.0 * through_samples + 1e-9 * max(height, 1.0) and travelled > 2.0 * height:
-            return None
-        return at_samples
+        return curve[::_DENSE_FACTOR] if self._plausible(curve) else None
 
     def _residual(self, dense: np.ndarray, y: np.ndarray, values) -> float | None:
         """Sum of squared residuals at the samples; None if ``_at_samples`` is."""
@@ -593,49 +587,184 @@ class CustomFit(ProfileFit):
                 with_given(self._previous),
                 min(self.GOOD_R2, self._previous_r2 - self.WARM_START_TOLERANCE),
             )
-        # Score many parameter sets drawn from the data's own scales (one
-        # evaluation each) and fit from the few that already lie closest.
-        # "Closest" is judged twice: by the residual as it stands, and by
-        # the residual left once the candidate is scaled and shifted onto
-        # the data. The second finds the right period, position or width
-        # while amplitude and offset are still wrong, which the fit then
-        # corrects in a step; without it all of them would have to be drawn
-        # right at once.
-        scales = _data_scales(x, y)
+        # Score many parameter sets and fit from the few that already lie
+        # closest. Two things keep the number that must be drawn right at
+        # once small. Parameters the formula is linear in (amplitudes,
+        # offsets, slopes) are not drawn at all: for each draw of the others
+        # they are solved for exactly. And "closest" is judged twice: by the
+        # residual as it stands, and by the residual left once the candidate
+        # is scaled and shifted onto the data, which finds the right period,
+        # position or width of a formula that has no free amplitude.
         rng = np.random.default_rng(0)
+        open_ = [index for index, value in enumerate(given) if value is None]
+        linear = self._linear_parameters(x, open_, rng)
+        drawn = [index for index in open_ if index not in linear]
+        draw = _parameter_sampler(x, y, rng)
         centred = y - y.mean()
         total = float(np.sum(centred ** 2))
-        as_is, by_shape = [], []
-        for index in range(self.CANDIDATES):
-            if index % 64 == 0 and time.monotonic() > deadline - self.TIME_BUDGET_S / 2:
-                break
-            candidate = ones if index == 0 else with_given(rng.choice(scales, size=len(given)))
-            try:
-                curve = self._at_samples(dense, candidate)
-            except Exception:
-                continue
-            if curve is None:
-                continue
-            residual = float(np.sum((curve - y) ** 2))
-            if not np.isfinite(residual):
-                continue
-            as_is.append((residual, candidate))
-            # numpy scalars throughout: a candidate may be astronomically
-            # large, and Python floats raise on overflow where numpy gives inf.
+        as_is, by_shape, chosen = [], [], []
+        index = -1
+        # The scoring stops at the first parameter set that is close; should
+        # the fit from there disappoint, it is taken up again without that
+        # shortcut.
+        for stop_when_close in (True, False):
+            stopped = False
+            while index + 1 < self.CANDIDATES:
+                index += 1
+                if index % 16 == 0 and time.monotonic() > deadline - self.TIME_BUDGET_S / 2:
+                    break
+                candidate = list(ones)
+                if index:
+                    for position, value in zip(drawn, draw(len(drawn))):
+                        candidate[position] = float(value)
+                try:
+                    with np.errstate(all="ignore"):
+                        curve = self._solve_linear(dense, y, candidate, linear)
+                    if curve is None or not self._plausible(curve):
+                        continue
+                except Exception:
+                    continue
+                curve = curve[::_DENSE_FACTOR]
+                # numpy scalars throughout: a candidate may be astronomically
+                # large, and Python floats raise on overflow where numpy gives inf.
+                with np.errstate(all="ignore"):
+                    residual = np.sum((curve - y) ** 2)
+                    shape = curve - curve.mean()
+                    power = np.sum(shape ** 2)
+                    left = total - np.sum(shape * centred) ** 2 / power
+                    flat = power <= 1e-12 * np.sum(curve ** 2)
+                if not np.isfinite(residual):
+                    continue
+                as_is.append((float(residual), candidate))
+                if np.isfinite(left) and not flat:
+                    by_shape.append((float(left), candidate))
+                if not drawn:
+                    break  # nothing to draw: one solve is the whole search
+                if (
+                    stop_when_close and total > 0
+                    and 1.0 - float(residual) / total >= self.CLOSE_R2
+                ):
+                    stopped = True
+                    break  # close enough for the fit to finish from here
+            as_is.sort(key=lambda item: item[0])
+            by_shape.sort(key=lambda item: item[0])
+            first = (
+                as_is[: self.REFINED] if linear
+                else by_shape[: self.REFINED] + as_is[:2]
+            )
+            for _score, candidate in first:
+                if candidate not in chosen:
+                    chosen.append(candidate)
+                    yield candidate, self.GOOD_R2
+            if not stopped:
+                return
+
+    def _linear_parameters(self, x: np.ndarray, candidates, rng) -> list[int]:
+        """Indices among ``candidates`` the formula is jointly linear in.
+
+        Found by trying, not by reading the formula: a parameter is taken
+        when stepping it 0, 1, 2 moves the curve in equal steps, and when
+        doing so does not change the step of any parameter already taken
+        (which rules out products such as ``a*b``). Checked at a few random
+        values of everything else; a parameter that cannot be evaluated at
+        0 (``x/a``) is simply not linear.
+        """
+        probe = x[np.linspace(0, x.size - 1, min(x.size, 24)).astype(int)]
+        span = float(x.max() - x.min()) or 1.0
+        bases = [
+            [float(value) for value in rng.uniform(0.3, 0.9, len(self.parameters)) * span]
+            for _ in range(3)
+        ]
+        for base in bases:
+            for position, name in enumerate(self.parameters):
+                if name in self._starts:
+                    base[position] = self._starts[name]
+
+        def at(base, settings):
+            values = list(base)
+            for position, value in settings.items():
+                values[position] = value
             with np.errstate(all="ignore"):
-                shape = curve - curve.mean()
-                power = np.sum(shape ** 2)
-                left = total - np.sum(shape * centred) ** 2 / power
-                flat = power <= 1e-12 * np.sum(curve ** 2)
-            if np.isfinite(left) and not flat:
-                by_shape.append((float(left), candidate))
-        as_is.sort(key=lambda item: item[0])
-        by_shape.sort(key=lambda item: item[0])
-        chosen = []
-        for _score, candidate in by_shape[: self.REFINED] + as_is[:2]:
-            if candidate not in chosen:
-                chosen.append(candidate)
-                yield candidate, self.GOOD_R2
+                return self.evaluate(probe, *values)
+
+        def vanishes(difference, *terms):
+            size = max(float(np.max(np.abs(term))) for term in terms)
+            return bool(np.all(np.isfinite(difference))) and float(
+                np.max(np.abs(difference))
+            ) <= 1e-9 * max(size, 1e-300)
+
+        taken: list[int] = []
+        for position in candidates:
+            try:
+                accepted = True
+                for base in bases:
+                    zeros = {index: 0.0 for index in taken}
+                    f0 = at(base, {**zeros, position: 0.0})
+                    f1 = at(base, {**zeros, position: 1.0})
+                    f2 = at(base, {**zeros, position: 2.0})
+                    if not vanishes(f2 - 2.0 * f1 + f0, f0, f1, f2) or vanishes(f1 - f0, f1, f0):
+                        accepted = False
+                        break
+                    for other in taken:
+                        g1 = at(base, {**zeros, other: 1.0, position: 0.0})
+                        g11 = at(base, {**zeros, other: 1.0, position: 1.0})
+                        if not vanishes(g11 - g1 - f1 + f0, g11, g1, f1, f0):
+                            accepted = False
+                            break
+                    if not accepted:
+                        break
+            except Exception:
+                accepted = False
+            if accepted:
+                taken.append(position)
+        return taken
+
+    def _solve_linear(self, dense, y, candidate, linear) -> np.ndarray | None:
+        """Set the ``linear`` entries of ``candidate`` to their least-squares
+        values (in place) and return the resulting curve on ``dense``."""
+        if not linear:
+            return self.evaluate(dense, *candidate)
+        values = list(candidate)
+        for position in linear:
+            values[position] = 0.0
+        rest = self.evaluate(dense, *values)
+        columns = []
+        for position in linear:
+            values[position] = 1.0
+            columns.append(self.evaluate(dense, *values) - rest)
+            values[position] = 0.0
+        basis = np.column_stack(columns)
+        at_samples = basis[::_DENSE_FACTOR]
+        target = y - rest[::_DENSE_FACTOR]
+        if not (np.all(np.isfinite(at_samples)) and np.all(np.isfinite(target))):
+            return None
+        # Columns scaled to unit length: amplitudes of very different size
+        # (a slope per nanometre beside an offset) would otherwise be lost
+        # to rounding in the solve.
+        norms = np.linalg.norm(at_samples, axis=0)
+        if not np.all(norms > 0):
+            return None
+        solved = np.linalg.lstsq(at_samples / norms, target, rcond=None)[0] / norms
+        if not np.all(np.isfinite(solved)):
+            return None
+        for position, value in zip(linear, solved):
+            candidate[position] = float(value)
+        return rest + basis @ solved
+
+    @staticmethod
+    def _plausible(curve: np.ndarray) -> bool:
+        """False for a curve on ``_between_samples`` points that is not finite
+        or oscillates between the samples (see ``_at_samples``)."""
+        if not np.all(np.isfinite(curve)):
+            return False
+        at_samples = curve[::_DENSE_FACTOR]
+        travelled = float(np.sum(np.abs(np.diff(curve))))
+        through_samples = float(np.sum(np.abs(np.diff(at_samples))))
+        height = float(curve.max() - curve.min())
+        return not (
+            travelled > 2.0 * through_samples + 1e-9 * max(height, 1.0)
+            and travelled > 2.0 * height
+        )
 
 
 #: Points per sample interval in ``_between_samples``.
@@ -658,6 +787,33 @@ def _between_samples(x: np.ndarray) -> np.ndarray:
     return np.append(dense, x[-1])
 
 
+def _parameter_sampler(x: np.ndarray, y: np.ndarray, rng):
+    """A function drawing ``n`` plausible values for parameters of unknown role.
+
+    Half the draws come from ``_data_scales``, the numbers this curve
+    suggests. The rest cover what those miss: any position along the
+    profile, any width between one sample and the whole profile, and any
+    frequency that fits between the two.
+    """
+    scales = _data_scales(x, y)
+    low, high = float(x.min()), float(x.max())
+    span = (high - low) or 1.0
+    step = span / max(x.size - 1, 1)
+
+    def draw(count: int) -> np.ndarray:
+        kinds = rng.random(count)
+        values = rng.choice(scales, size=count)
+        position = rng.uniform(low, high, count)
+        width = step * (span / step) ** rng.random(count)
+        return np.where(
+            kinds < 0.5, values,
+            np.where(kinds < 0.7, position,
+                     np.where(kinds < 0.9, width, 2.0 * np.pi / (2.0 * width))),
+        )
+
+    return draw
+
+
 def _data_scales(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Numbers a parameter of a model of this curve plausibly is near."""
     span = float(x.max() - x.min()) or 1.0
@@ -667,6 +823,11 @@ def _data_scales(x: np.ndarray, y: np.ndarray) -> np.ndarray:
         y_range, y_range / 2.0, float(y.min()), float(y.max()), float(y.mean()),
         span, span / 4.0, 1.0 / span, float(x[np.argmax(y)]), float(x.mean()),
     ]
+    # Where the peaks are and how wide the highest is, for anything bell-shaped.
+    scales.extend(_peak_positions(x, y))
+    above = y >= y.min() + y_range / 2.0
+    if 0 < np.count_nonzero(above) < y.size:
+        scales.append(np.count_nonzero(above) * span / max(x.size - 1, 1) / 2.354820045)
     # Angular frequencies: the strongest one in the data, and the first few
     # that fit the span, for sines and cosines.
     scales.extend(2.0 * np.pi * k / span for k in (1, 2, 3))
@@ -677,6 +838,17 @@ def _data_scales(x: np.ndarray, y: np.ndarray) -> np.ndarray:
             step = span / (x.size - 1)
             scales.append(2.0 * np.pi * peak / (x.size * step))
     return np.array([value for value in scales if np.isfinite(value)], dtype=float)
+
+
+def _peak_positions(x: np.ndarray, y: np.ndarray, count: int = 4) -> list[float]:
+    """Positions of the ``count`` highest local maxima of a lightly smoothed ``y``."""
+    if y.size < 5:
+        return []
+    smooth = np.convolve(y, np.ones(3) / 3.0, mode="same")
+    inner = np.arange(1, y.size - 1)
+    peaks = inner[(smooth[inner] > smooth[inner - 1]) & (smooth[inner] >= smooth[inner + 1])]
+    highest = peaks[np.argsort(smooth[peaks])[::-1][:count]]
+    return [float(x[index]) for index in highest]
 
 
 class CubicSplineFit(ProfileFit):

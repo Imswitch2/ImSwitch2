@@ -32,6 +32,10 @@ from imswitch.imcommon.algorithms.layer_selection import (
     is_image_layer,
 )
 from imswitch.imcommon.algorithms.line_sampling import line_samples
+from imswitch.imcommon.model.profile_fit_preferences import (
+    recent_formulas,
+    remember_formula,
+)
 from imswitch.imcommon.algorithms.profile_fits import (
     EXPRESSION_FUNCTIONS,
     CubicSplineFit,
@@ -313,7 +317,7 @@ class ProfileWidget(QtWidgets.QWidget):
                 TwoGaussianFit(),
                 ExponentialFit(),
                 CubicSplineFit(),
-                CustomFit(self.CUSTOM_FIT_EXAMPLES[0]),
+                CustomFit(*self._customFitChoices()[0]),
             )
         }
         self._last_kind = None
@@ -457,7 +461,10 @@ class ProfileWidget(QtWidgets.QWidget):
         self.customFitCombo = QtWidgets.QComboBox()
         self.customFitCombo.setEditable(True)
         self.customFitCombo.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
-        self.customFitCombo.addItems(self.CUSTOM_FIT_EXAMPLES)
+        # Formulas fitted before (remembered between sessions, with the
+        # start values each was used with), then the examples.
+        for formula, starts in self._customFitChoices():
+            self.customFitCombo.addItem(formula, starts)
         self.customFitCombo.setMinimumContentsLength(18)
         self.customFitCombo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
@@ -469,7 +476,7 @@ class ProfileWidget(QtWidgets.QWidget):
             + ", ".join(sorted(EXPRESSION_FUNCTIONS))
             + ". Press Enter to fit; the list holds examples."
         )
-        self.customStartEdit = QtWidgets.QLineEdit()
+        self.customStartEdit = QtWidgets.QLineEdit(self._fitters["custom"].start_text)
         self.customStartEdit.setPlaceholderText("start values, e.g. b=0.3")
         self.customStartEdit.setMinimumWidth(170)
         self.customStartEdit.setToolTip(
@@ -591,7 +598,7 @@ class ProfileWidget(QtWidgets.QWidget):
         self.fitCombo.currentIndexChanged.connect(self._fitChoiceChanged)
         # A formula is fitted when it is finished (Enter, leaving the field,
         # picking an example), not on every keystroke of a half-typed one.
-        self.customFitCombo.activated.connect(self._customFitEdited)
+        self.customFitCombo.activated.connect(self._customFitPicked)
         self.customFitCombo.lineEdit().editingFinished.connect(self._customFitEdited)
         self.customStartEdit.editingFinished.connect(self._customFitEdited)
         self.splineSmoothingSpin.valueChanged.connect(self._splineSmoothingChanged)
@@ -1652,13 +1659,31 @@ class ProfileWidget(QtWidgets.QWidget):
         self._splineBox.setVisible(fit_id == "spline")
         self._refresh()
 
+    def _customFitChoices(self) -> list[tuple[str, str]]:
+        """``(formula, start values)`` offered in the formula list."""
+        recent = recent_formulas()
+        known = {formula for formula, _starts in recent}
+        return recent + [
+            (formula, "") for formula in self.CUSTOM_FIT_EXAMPLES if formula not in known
+        ]
+
+    def _customFitPicked(self, index: int) -> None:
+        """A formula chosen from the list comes with its start values."""
+        starts = self.customFitCombo.itemData(index)
+        self.customStartEdit.setText(starts if isinstance(starts, str) else "")
+        self._customFitEdited()
+
     def _customFitEdited(self, *_args) -> None:
         fitter = self._fitters["custom"]
         expression = self.customFitCombo.currentText().strip()
         starts = self.customStartEdit.text().strip()
         if (expression, starts) == (fitter.expression, fitter.start_text):
             return
-        fitter.configure(expression, starts)
+        if fitter.configure(expression, starts):
+            remember_formula(expression, starts)
+            index = self.customFitCombo.findText(expression)
+            if index >= 0:
+                self.customFitCombo.setItemData(index, starts)
         self._refresh()
 
     def setCustomFit(self, expression: str, startValues: str = "") -> None:
