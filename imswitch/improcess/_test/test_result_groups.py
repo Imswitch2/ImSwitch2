@@ -215,3 +215,21 @@ def test_grouping_puts_a_groups_entries_together_and_off_restores_arrival(qtbot)
     pane.setGrouping("")
     assert _all(pane) == ["a0", "b0", "loose", "a1", "b1", "a2"]
     assert pane.reconList.currentItem().text() == "a2"
+
+
+def test_a_layer_without_contrast_is_not_warned_about(caplog):
+    """Labels and points layers have no contrast_limits at all; every
+    segmentation, threshold, bead and spot result logged a warning that their
+    contrast could not be remembered."""
+    from types import SimpleNamespace
+    import logging
+
+    view = SimpleNamespace(_logger=logging.getLogger("imswitch.test.levels"))
+    labels = SimpleNamespace(name="labels", events=SimpleNamespace())
+    image = SimpleNamespace(name="image", contrast_limits=(0, 1), events=SimpleNamespace())
+
+    with caplog.at_level(logging.WARNING, logger="imswitch.test.levels"):
+        ReconstructionView._watchLevels(view, labels)
+        assert caplog.records == []
+        ReconstructionView._watchLevels(view, image)       # an image that cannot be watched: still said
+    assert len(caplog.records) == 1
