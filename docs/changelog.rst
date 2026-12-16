@@ -22,6 +22,7 @@ v0.4.1 (Unreleased)
 
 **Fixes**
 
+- **ImProcess: a corrupt raw file stays in the Session list.** A truncated ``.h5`` or a ``.tif`` that is not a TIFF vanished from the list without a word. It is now listed as *Unreadable* with the reason in the row's tooltip; it cannot be processed (by hand or by Auto) but can still be favourited or excluded. An empty or just-written file is not flagged: it may still be being written.
 - **ImProcess keeps its window layout and ROI sets between sessions.** The dock layout, the tool panels opened while it ran and the ROI sets were meant to be saved on closing and restored on starting, but the registry refused both adapters and only a debug line said so, so nothing was ever kept.
 - **ImProcess: ROI measurements and Multi Measure use the image's calibration.** napari hands out a layer's scale as an array, and the ROI manager's check on it raised an error that was swallowed: the measured frame was missing, so Multi Measure said *This image has no stack axis to step* and the geometry check had nothing to compare. An ROI that cannot be measured no longer adds empty ``area_pixels`` and ``finite_pixels`` columns to the exported CSV.
 - **ImProcess: the Segment button is off for a result that is not an image, and a result whose axis labels do not match its data is refused** with a warning instead of raising from napari on every redraw. A localization table saved as HDF5 or CSV by ImProcess opens again as localizations, and an HDF5 localization file takes the preview bin that was asked for.
