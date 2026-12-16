@@ -85,6 +85,20 @@ def test_the_field_follows_the_stage():
     assert _shift(here, moved) == [-8, 15]
 
 
+@pytest.mark.parametrize('block', [{'preset': 'cells'}, {'image': 'tubulin'}])
+def test_a_focus_drive_far_from_focus_gives_a_dim_blur_not_an_error(block):
+    """The Autofocus panel's default sweep takes Z 50 µm from focus. The blur
+    is then wider than the specimen, whose coarse grid shrank to one row and
+    made every frame raise IndexError."""
+    camera = _camera(dict(block))
+    focused = camera.expected((64, 64), FrameState(stage_um=(0.0, 0.0, 0.0)))
+    for z in (5.0, 50.0, -50.0, 500.0):
+        far = camera.expected((64, 64), FrameState(stage_um=(0.0, 0.0, z)))
+        assert far.shape == (64, 64) and np.isfinite(far).all()
+        assert far.max() < focused.max()
+        assert np.ptp(far) < np.ptp(focused)
+
+
 def test_the_lasers_light_the_stains_they_excite():
     camera = _camera({'preset': 'cells', 'fluorophore': 'AF488',
                       'excitation': {'488': {'wavelengthNm': 488}, '640': {'wavelengthNm': 640}}})
@@ -321,6 +335,27 @@ def test_a_mock_av_camera_images_the_sample_where_its_stage_is():
         assert dark.mean() < first.mean() and dark.std() < 5
     finally:
         camera.closeEvent()
+
+
+def test_the_virtual_stage_is_where_the_manager_sent_it_not_where_the_gui_last_published():
+    """An autofocus or tiling search moves the axis from a worker thread; the
+    controller publishes the position from a GUI timer later. The frame taken
+    right after the move must already show the new plane."""
+
+    class _Axis:
+        def __init__(self, z):
+            self.position = {'Z': z}
+
+    managers = {'Focus': _Axis(2.0)}
+    attributes = {('Positioner', 'Focus', 'Z', 'Position'): 0.0,     # not yet republished
+                  ('Positioner', 'Stage', 'X', 'Position'): 5.0}     # no manager: the attribute
+    states = PositionerStates(attributes, lambda: managers)
+    assert states.position('Focus', 'Z') == 2.0
+    assert states.position('Stage', 'X') == 5.0
+    managers['Focus'].position['Z'] = float('nan')                   # unusable: the attribute
+    assert states.position('Focus', 'Z') == 0.0
+    assert PositionerStates(attributes).position('Focus', 'Z') == 0.0
+    assert PositionerStates(attributes, lambda: None).position('Focus', 'Z') == 0.0
 
 
 def test_a_mock_av_camera_without_a_sample_is_unchanged():

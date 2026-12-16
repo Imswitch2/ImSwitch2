@@ -2,6 +2,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
 
 from imswitch.improcess.analysis.projections import axis_index_from_label, project_array
 from imswitch.improcess.model import PlotPayload, ProcessingResult
@@ -91,3 +92,37 @@ def test_projection_result_saves_hdf5(tmp_path):
         assert "data" in h5
         assert h5.attrs["projection_mode"] == "max"
         assert h5.attrs["projection_axis_label"] == "T"
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.int32, np.float32, bool])
+def test_a_max_projection_keeps_the_type_of_the_stack(dtype):
+    """It came back float64 whatever went in, after a float64 copy of the
+    whole stack (four times a 16-bit recording)."""
+    from imswitch.improcess.analysis.projections import project_array
+
+    stack = (np.arange(4 * 5 * 6).reshape(4, 5, 6) % 7).astype(dtype)
+    projected = project_array(stack, axis=0, mode="max").data
+
+    assert projected.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(projected, stack.max(axis=0))
+
+
+@pytest.mark.parametrize("mode", ["mean", "sum", "median", "std"])
+def test_the_other_projections_of_an_integer_stack_are_float64_and_exact(mode):
+    from imswitch.improcess.analysis.projections import project_array
+
+    stack = np.full((300, 4, 4), 60000, np.uint16)        # the sum overflows uint16 and uint32
+    stack[::2] = 50000
+    projected = project_array(stack, axis=0, mode=mode).data
+    expected = getattr(np, mode)(stack.astype(np.float64), axis=0)
+
+    assert projected.dtype == np.float64
+    np.testing.assert_allclose(projected, expected)
+
+
+def test_a_float_stack_with_nan_is_projected_over_its_finite_values():
+    from imswitch.improcess.analysis.projections import project_array
+
+    stack = np.array([[[1.0, np.nan]], [[3.0, 4.0]]], np.float32)
+    assert project_array(stack, axis=0, mode="max").data.tolist() == [[3.0, 4.0]]
+    assert project_array(stack, axis=0, mode="mean").data.tolist() == [[2.0, 4.0]]

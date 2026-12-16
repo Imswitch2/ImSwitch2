@@ -50,7 +50,7 @@ class _FakeList:
     def addItem(self, item):
         self._items.append(item)
 
-    def setCurrentItem(self, item):
+    def setCurrentItem(self, item, command=None):
         self._current = item
 
     def currentItem(self):

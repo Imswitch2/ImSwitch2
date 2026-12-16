@@ -203,3 +203,73 @@ def test_a_panel_without_an_autofocus_section_touches_nothing(qapp, rig):
     controller.closeEvent()
 
     assert manager.acquired == [] and manager.released == []
+
+
+# -- what the search finds, and what the panel says about it -------------------
+
+def test_the_focus_is_found_on_a_peak_much_narrower_than_the_sweep():
+    """One parabola through a wide sweep is dominated by the flat wings; the
+    peak and its two neighbours are not."""
+    from imswitch.imcontrol.controller.controllers.AutofocusController import estimateFocus
+
+    z = np.linspace(-5.0, 5.0, 21)
+    sharpness = 400.0 + 200.0 * np.exp(-((z - 0.2) / 0.4) ** 2) - 3.0 * np.abs(z + 2.0)
+    found, at_edge = estimateFocus(z, sharpness)
+
+    assert not at_edge
+    assert abs(found - 0.2) < 0.15
+    whole_sweep = np.polyfit(z, sharpness, 2)
+    assert abs(-whole_sweep[1] / (2 * whole_sweep[0]) - 0.2) > 0.5     # what it replaced
+
+
+def test_a_peak_at_the_end_of_the_range_is_reported_as_such():
+    from imswitch.imcontrol.controller.controllers.AutofocusController import estimateFocus
+
+    z = np.linspace(6.0, 8.0, 21)
+    found, at_edge = estimateFocus(z, 100.0 - z)            # still rising towards lower Z
+
+    assert (found, at_edge) == (6.0, True)
+
+
+def test_the_panel_says_where_the_search_ended(qtbot, rig, frames):
+    manager, positioner = rig
+    controller, widget = _controller(manager, positioner)
+    said = []
+    widget.setStatus = said.append
+
+    controller.autoFocus(20.0, 10.0)
+    qtbot.waitUntil(lambda: manager.released == ['lease-1'], timeout=5000)
+    qtbot.waitUntil(lambda: any(text.startswith('Focus at Z') for text in said), timeout=5000)
+
+    assert said[0].startswith('Searching 20 µm in steps of 10 µm')
+    assert said[-1].startswith('Focus at Z = 50.00 µm (was 50.00)')
+
+
+def test_a_step_typed_in_nm_is_refused_not_run_for_minutes(qapp, rig):
+    manager, positioner = rig
+    controller, widget = _controller(manager, positioner)
+    said = []
+    widget.setStatus = said.append
+
+    controller.autoFocus(10.0, 0.001)
+
+    assert manager.acquired == [] and positioner.moves == []
+    assert '10000 frames' in said[-1]
+
+
+def test_the_real_panel_asks_for_micrometres_and_a_modest_sweep(qapp):
+    from imswitch.imcontrol._test import optionsBasic
+    from imswitch.imcontrol.view.widgets.AutofocusWidget import AutofocusWidget
+
+    panel = AutofocusWidget(optionsBasic)
+    try:
+        assert panel.zStepRangeLabel.text() == 'Range (µm)'
+        assert panel.zStepSizeLabel.text() == 'Step (µm)'
+        assert float(panel.zStepRangeEdit.text()) == 10.0
+        assert float(panel.zStepSizeEdit.text()) == 0.5
+        panel.showSearch([0.0, 1.0, 2.0], [1.0, 3.0, 2.0], 1.1)
+        assert panel.focusMarker.isVisible() and panel.focusMarker.value() == 1.1
+        panel.setStatus('Focus at Z = 1.10 µm (was 0.00)')
+        assert panel.statusLabel.text().startswith('Focus at Z')
+    finally:
+        panel.close()

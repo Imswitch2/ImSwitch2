@@ -190,6 +190,26 @@ def test_data_obj_reads_structured_hdf5_detector_group(tmp_path) -> None:
     data_obj.checkAndUnloadData()
 
 
+def test_an_ome_pixel_size_without_a_unit_is_in_micrometres(tmp_path) -> None:
+    """OME's default unit; tifffile, Fiji and others leave it out. The sizes
+    were read and then labelled "px"."""
+    path = tmp_path / "no-unit.ome.tif"
+    tiff.imwrite(
+        path,
+        np.zeros((3, 4, 5), np.uint16),
+        ome=True,
+        metadata={"axes": "ZYX", "PhysicalSizeX": 0.1, "PhysicalSizeY": 0.1,
+                  "PhysicalSizeZ": 0.3},
+    )
+
+    data_obj = DataObj("no-unit.ome.tif", None, path=str(path))
+    data_obj.checkAndLoadData()
+
+    assert data_obj.axis_scales == [0.3, 0.1, 0.1]
+    assert data_obj.scale_unit == "um"
+    data_obj.checkAndUnloadData()
+
+
 def test_data_obj_reads_ome_tiff_series_axes_and_scale(tmp_path) -> None:
     path = tmp_path / "ome-series.ome.tif"
     data = np.arange(2 * 3 * 4 * 5, dtype=np.uint16).reshape(2, 3, 4, 5)
