@@ -30,6 +30,7 @@ texts live in [`licenses/`](licenses/).
 | Contrast auto-scaling | ImageJ 1.x `ContrastEnhancer` routine | Public domain | `imswitch/imcommon/view/guitools/imagetools.py` |
 | PI GCS device library | `PIPython` — Physik Instrumente | Vendor SDK — see upstream terms | `imswitch/imcontrol/model/interfaces/pipython/` |
 | The Imaging Source wrapper | `pyicic` / IC Imaging Control | Vendor SDK — see upstream terms | `imswitch/imcontrol/model/interfaces/pyicic/` |
+| COMET drift: drift model and its HDF5 file, memory budget, progress schedule, fiducial adapter | [napari-storm](https://github.com/napari-storm/napari-storm) 3.3.0 — Mark Bates and Lenny Reinkensmeier | BSD-3-Clause ([text](licenses/napari-storm-BSD-3.txt)) | `imswitch/improcess/analysis/smlm_comet.py` — ported and adapted (not imported); the drift HDF5 layout is kept identical so a drift saved in one program loads in the other |
 | Cobolt 06-01 laser driver | Derived from the Lantz Cobolt driver | See upstream terms | `imswitch/imcontrol/model/lantzdrivers/cobolt/` |
 
 **Upstream project.** Imswitch2 is a fork of

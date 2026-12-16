@@ -205,6 +205,16 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
             lambda *args, **kwargs: _identity_alignment(),
         )
         return [volume], {**params, "x_bounds": "0,2,4,6"}
+    if pid == "smlm-drift-apply":
+        # It takes the drift from a file (or a second, drift-corrected, result).
+        from imswitch.improcess.analysis.smlm_comet import DriftModel
+        from imswitch.improcess.model import LocalizationResult
+
+        path = tmp_path / "drift.h5"
+        DriftModel.from_trace([0, 39], [0.0, 40.0], [0.0, -20.0]).save(path)
+        return [LocalizationResult("storm", _drifting_cloud(), pixel_size_nm=100.0)], {
+            **params, "drift_file": str(path),
+        }
     if pid == "tile-spots":
         # It counts on the tiles behind a mosaic, so it needs a saved run.
         from test_spot_count import _write_tiling_run
