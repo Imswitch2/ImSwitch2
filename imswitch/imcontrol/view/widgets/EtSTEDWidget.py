@@ -148,16 +148,6 @@ class EtSTEDWidget(Widget):
         self.update_period_label = QtWidgets.QLabel('Update period (ms)')
         self.update_period_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
         self.update_period_edit = QtWidgets.QLineEdit(str(100))
-        self.slow_frames_label = QtWidgets.QLabel('Number of slow frames') # adding two new boxes for the timelapse scanning
-        self.slow_frames_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
-        self.slow_frames_edit = QtWidgets.QLineEdit(str(1))
-        self.slow_timelapse_label = QtWidgets.QLabel('Time between slow frames (s)')
-        self.slow_timelapse_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
-        self.slow_timelapse_edit = QtWidgets.QLineEdit(str(30))
-        self.laser_delay_label = QtWidgets.QLabel('Update period - Laser delay feature (ms)')
-        self.laser_delay_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
-        self.laser_delay_edit = QtWidgets.QLineEdit(str(1000))
-        self.laser_delay_checkbox = QtWidgets.QCheckBox('Use laser delay feature')
 
         # help widget for coordinate transform
         self.coordTransformWidget = CoordTransformWidget(*args, **kwargs)
@@ -215,22 +205,6 @@ class EtSTEDWidget(Widget):
 
         currentRow += 1
         
-        self.grid.addWidget(self.laser_delay_label, currentRow, 2)
-        self.grid.addWidget(self.laser_delay_edit, currentRow, 3)
-        self.grid.addWidget(self.laser_delay_checkbox, currentRow, 4)
-
-        currentRow += 1
-
-        self.grid.addWidget(self.slow_frames_label, currentRow, 2) #new addition for timelapse etSTED
-        self.grid.addWidget(self.slow_frames_edit, currentRow, 3)
-        # do I need to add something to update this?
-        currentRow += 1
-
-        self.grid.addWidget(self.slow_timelapse_label, currentRow, 2) #new addition for timelapse etSTED
-        self.grid.addWidget(self.slow_timelapse_edit, currentRow, 3)
-        # do I need to add something to update this?
-        currentRow += 1
-
         self.grid.addWidget(self.fastImgDetectorsPar_label, currentRow, 2)
         self.grid.addWidget(self.fastImgDetectorsPar, currentRow, 3)
         self.grid.addWidget(self.fastaxisshiftCheck, currentRow, 4)

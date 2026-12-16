@@ -259,7 +259,8 @@
    "bc58437fdf4c0ba362b2f869a168a39c3b3e47daffc264526085b5158a1d9878"
   ],
   "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
-   "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b"
+   "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b",
+   "8b74609b406577b6a0b96872b76d2d66e7b502ad74d499fdf86b78dc4b21475d"
   ],
   "imcontrol_setups/mock/point_scanning/galvo_apd_mock_scan_setup.json": [
    "6d986cc5ad0da3a80be3ce1156f7b592679e26094dba0e93a169e2c428926b52"
@@ -276,6 +277,7 @@
    "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece"
   ],
   "imcontrol_setups/mock/point_scanning/sted_mock_setup.json": [
+   "1beb84e414b426f7f0f5ddcb722ce87bea5c97d0698e12a25d509d897c8008d0",
    "276c78c755488a8ca0c41936e382cf1ebd5cdc3db8a256e86c1d7819e6fe6f36",
    "450a141133b194c18834be60e67bf14b7fae640f8930a6b22103864e9463c6c1",
    "6fa4e2b21dfa983992359cff6a174dc9592075b719d8f0a366655bc5bce48b36",
@@ -284,13 +286,16 @@
    "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
   ],
   "imcontrol_setups/mock/point_scanning/sted_slm_mock_setup.json": [
-   "4fee68c9456c9898617079c0149181374d010799f9684b798b8e3de0953fd01a"
+   "4fee68c9456c9898617079c0149181374d010799f9684b798b8e3de0953fd01a",
+   "5fd52ba7c64bd8277dfc81e273e7158cefca0845ee05e09280831c2a6ec58842"
   ],
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
    "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
-   "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0"
+   "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0",
+   "a9446c98e2a20ecc299e5de5165e5e129f08b092dc705a3f8d2171116e28b510"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
+   "1a6a493cf52c637c3784c6c000918111333f7f40c5b3b037c271d6e9dcf3d3eb",
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"
   ],
   "imcontrol_setups/mock/time_tagger/galvo_flim_mock_scan_setup.json": [
@@ -307,7 +312,8 @@
   "imcontrol_setups/mock/widefield/example_mock.json": [
    "0fa55175ee5ef8fc3ae931fd7ff0324d9d79f3327aacf392207e85dcd147be7a",
    "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
-   "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a"
+   "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a",
+   "d45e263d7cd257a46ad2bfc90f4e7b1fd522ee72dc28061c3683a7c3bad75c5c"
   ],
   "imcontrol_setups/mock/widefield/widefield_mock_setup.json": [
    "316dd71c1836d9caceb6638cbe51ce0ace02d9eb444da86023669fc0d5a283b2"
