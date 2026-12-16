@@ -122,3 +122,35 @@ def test_rest_user_errors_are_400_with_a_message_and_openapi_lists_the_rest(qtbo
     assert spec.status_code == 200
     assert f'{prefix}/getThing' in spec.json()['paths']
     assert client.get('/').status_code == 404
+
+
+def test_rest_results_that_json_cannot_carry_are_converted_or_refused(qtbot):
+    # getLiveFrame (an array), a getter that returns NaN and a call that
+    # returns a handle object all ended as a bare, unlogged 500.
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    class _Odd:
+        @APIExport()
+        def frame(self) -> np.ndarray:
+            return np.arange(4, dtype=np.uint16).reshape(2, 2)
+
+        @APIExport()
+        def reading(self) -> dict:
+            return {'power': float('nan'), 'n': np.int64(3)}
+
+        @APIExport()
+        def handle(self) -> object:
+            return object()
+
+    info = SimpleNamespace(pyroServerInfo=SimpleNamespace(
+        name='ImSwitchServer', host='127.0.0.1', port=54337))
+    ImSwitchServer(generateAPI([_Odd()]), info).createAPI()
+
+    from imswitch.imcontrol.controller.server.ImSwitchServer import app
+    client = TestClient(app, raise_server_exceptions=False)
+    prefix = '/' + _Odd.__module__.split('.')[-1]
+    assert client.get(f'{prefix}/frame').json() == [[0, 1], [2, 3]]
+    assert client.get(f'{prefix}/reading').json() == {'power': None, 'n': 3}
+    r = client.get(f'{prefix}/handle')
+    assert r.status_code == 501 and 'cannot be sent over REST' in r.json()['detail']

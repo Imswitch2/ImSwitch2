@@ -26,6 +26,35 @@ def serializeApiResult(value):
     return value
 
 
+def _jsonSafe(value):
+    """ ``value`` as JSON can carry it: arrays become lists, non-finite
+    floats ``None`` (JSON has no NaN), and what has no JSON form is refused
+    with a message instead of an unexplained 500. """
+    import math
+    import numpy as np
+    if isinstance(value, np.ndarray):
+        return _jsonSafe(value.tolist())
+    if isinstance(value, np.generic):
+        return _jsonSafe(value.item())
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonSafe(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _jsonSafe(v) for k, v in value.items()}
+    if isinstance(value, bytes):
+        return value.decode('utf-8', 'replace')
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    toDict = getattr(value, 'to_dict', None)
+    if callable(toDict):
+        return _jsonSafe(toDict())
+    raise HTTPException(
+        status_code=501,
+        detail=f"This call returns a {type(value).__name__}, which cannot be "
+               f"sent over REST; call it from a script or over Pyro.")
+
+
 def _errorText(error):
     """ The message of an exception for a client: ``KeyError`` quotes its
     key, so use the key itself. """
@@ -147,7 +176,7 @@ class ImSwitchServer(Worker):
                 # long call (a recording, a move) kept every other client
                 # waiting -- including the one asking to switch a laser off.
                 try:
-                    return serializeApiResult(func(*args, **kwargs))
+                    return _jsonSafe(serializeApiResult(func(*args, **kwargs)))
                 except HTTPException:
                     raise
                 except (ValueError, TypeError, LookupError) as e:
