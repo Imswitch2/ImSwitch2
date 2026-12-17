@@ -471,6 +471,13 @@ api.imcontrol
 
       Needs *Image* in ``availableWidgets``.
 
+   .. method:: getPolarisationCalibrations() -> 'List[dict]'
+
+      Saved polarisation calibrations: id, the two rotators, wavelength,
+      fit quality, whether simulated or with unverified timing.
+
+      Needs *Instruments* in ``availableWidgets``.
+
    .. method:: getPositionerAxes(positionerName: str) -> List[str]
 
       Returns the axes of a positioner (``'X'``, ``'Y'``, ``'Z'``,
@@ -986,6 +993,39 @@ api.imcontrol
 
       Needs *Instruments* in ``availableWidgets``.
 
+   .. method:: measurePolarisationCalibration(rotators: 'Sequence[str]', polarimeter: 'str', angle_step_deg: 'float' = 10.0, samples_per_point: 'int' = 3, settle_s: 'float' = 0.2, laser: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, comment: 'str' = '', progress: 'Optional[Callable]' = None) -> 'dict'
+
+      Calibrate two waveplates so a polarisation state can be asked for.
+
+      Steps the two ``rotators`` (the one first in the beam first) over
+      0-180° in ``angle_step_deg`` steps, reads ``polarimeter`` at every
+      pair, fits a two-waveplate model to the measured states and saves the
+      calibration next to the laser power calibrations. ``laser`` names the
+      laser that lights the polarimeter (its wavelength is recorded).
+      Returns ``{'id', 'fit_rms_deg', 'file', 'run_file', ...}``; use
+      ``setPolarisation(id, azimuth_deg, ellipticity_deg)`` afterwards.
+
+      Needs *Instruments* in ``availableWidgets``.
+
+   .. method:: measurePositionerScale(positioner: 'str', detector: 'str', axis: 'Optional[str]' = None, step_um: 'Optional[float]' = None, settle_s: 'float' = 0.4, frames: 'int' = 3, apply: 'bool' = False, save_to_setup: 'bool' = False) -> 'dict'
+
+      Measure how far a positioner really moves per commanded distance,
+      with a camera: step it, take an image after each step, measure how far
+      the image moved (phase correlation) and convert with the camera's pixel
+      size. The result's ``new_conversion`` is the positioner's conversion
+      (µm per volt for NI-DAQ positioners) corrected by the measured factor.
+
+      Needs a camera (area detector) with live images of a sample that has
+      structure; refused for a scan-driven detector, whose pixel size comes
+      from the positioner itself. ``step_um`` defaults to 5 % of the field
+      of view; steps ±1× and ±2× that are made (those the positioner's range
+      allows) and the positioner returns to where it was. ``apply`` sets the
+      new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+      writes it into the setup file. Returns the numbers and the file with
+      the measurement.
+
+      Always available.
+
    .. method:: measureRotatorGrid(axes: 'Sequence[Sequence]', instruments: 'Sequence[str]', samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, traversal: 'str' = 'snake', folder: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, return_to_start: 'bool' = True, plane_label: 'str' = '', notes: 'str' = '', laser: 'Optional[str]' = None, progress: 'Optional[Callable]' = None) -> 'RunReport'
 
       Measure instruments on a grid of rotator positions.
@@ -1274,6 +1314,40 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
+   .. method:: savePolarisationModes(calibration_id: 'str', states: 'Optional[dict]' = None, group: 'str' = 'Polarisation', save_to_setup: 'bool' = True) -> 'dict'
+
+      Make each polarisation state a setup mode of its own, in a setup
+      mode group for the two waveplate rotators, so choosing a mode turns
+      both rotators to the state (shortcuts, scans and the setup modes panel
+      work as for any mode).
+
+      First saves the states as named rotator positions
+      (:meth:`savePolarisationStates`); each mode then *follows* its named
+      position, with the angle as fallback, so recalibrating (saving the
+      states again) moves the modes along. The group is created if missing
+      and takes only the two rotators' positions: a mode of this group
+      changes nothing else. Returns the mode names and the group id.
+
+      Always available.
+
+   .. method:: savePolarisationStates(calibration_id: 'str', states: 'Optional[dict]' = None, save_to_setup: 'bool' = True) -> 'dict'
+
+      Save polarisation states as named positions of the two waveplate
+      rotators, so scans, setup modes and scripts select them by name
+      (``setRotatorNamedPosition(rotator, id)``) like any rotator position.
+
+      ``states`` maps a name to ``(azimuth_deg, ellipticity_deg)``; default
+      H, V, +45, -45, RCP, LCP. Each name becomes the position ``pol-<name>``
+      on both rotators (same label), replacing one saved before under that
+      name; other named positions are kept. The positions are commands only
+      (``matchByAngle=False``): a state needs both rotators, so one rotator's
+      angle does not identify it and states may share a plate angle. All
+      states are computed from the calibration first, and nothing is saved
+      if one is unreachable. ``save_to_setup`` writes them
+      into the setup file; otherwise they last for this session.
+
+      Always available.
+
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
       Saves the set scanning parameters to the specified file. Raises
@@ -1492,6 +1566,19 @@ api.imcontrol
       Moves the specified positioner axis to the specified position.
 
       Needs *Positioner* in ``availableWidgets``.
+
+   .. method:: setPolarisation(calibration_id: 'str', azimuth_deg: 'float', ellipticity_deg: 'float', polarimeter: 'Optional[str]' = None, tolerance_deg: 'float' = 5.0, allow_simulated: 'Optional[bool]' = None) -> 'dict'
+
+      Turn the calibrated waveplates to make a polarisation state:
+      azimuth ψ in [-90°, 90°] (0 = horizontal), ellipticity χ in [-45°, 45°]
+      (0 linear, +45 right circular by the default convention).
+
+      Refused, with nothing moved, if the calibration says these plates
+      cannot reach the state within ``tolerance_deg`` on the Poincaré
+      sphere. With ``polarimeter`` (connected) the result also carries the
+      state read afterwards and its distance from the request.
+
+      Needs *Instruments* in ``availableWidgets``.
 
    .. method:: setPositioner(positionerName: str, axis: str, position: float) -> None
 
