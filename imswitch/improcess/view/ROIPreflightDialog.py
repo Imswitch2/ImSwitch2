@@ -21,8 +21,9 @@ VERDICT_NOTES = {
     "pixel-compatible": "same pixels, different calibration — "
     "calibrated values will use this result's scale",
     "clippable": "different extent — the ROI will be cut to the overlap",
-    "registered": "related only through a transform; measuring would "
-    "reproject, which is a separate, explicit action",
+    "registered": "another pixel grid, related through a transform (a registration "
+    "or the detectors' recorded placements); measuring would reproject: select the "
+    "ROIs on this result and use 'Rescale to this result…' first",
     "incompatible": "not the same plane or not the same pixel grid",
 }
 

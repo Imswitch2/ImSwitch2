@@ -200,7 +200,8 @@ def _menus(view):
 
 def test_each_menu_holds_one_kind_of_thing(mainView):
     menus = _menus(mainView)
-    assert list(menus) == ['&File', '&Hardware', '&View', '&Shortcuts', '&Preferences']
+    assert list(menus) == ['&File', '&Hardware', '&Transforms', '&View', '&Shortcuts',
+                            '&Preferences']
     assert menus['&File'] == ['Session notes…',
                               'Load parameters from saved HDF5 file…',
                               'Load parameters from saved Zarr store…',
@@ -209,9 +210,28 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
                                   'Install device packages…',
                                   'What this setup can scan…', 'Hardware status…',
                                   'Calibrations…', 'Measure calibration…']
+    assert menus['&Transforms'] == ['Detector placement…', 'Overlay detectors on the reference',
+                                    'Transform calibration panel']
     assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout', 'Layouts']
     assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…', 'Setup folder…',
                                       'Memory limits…', 'After recording…']
+
+
+def test_the_transforms_menu_tells_when_the_setup_has_no_calibration_panel(mainView):
+    action = mainView.transformCalibrationAction
+    mainView._refreshTransformsMenu()
+    assert not action.isEnabled()
+    assert 'no Transform Calibration panel' in action.toolTip()
+    assert 'Add panel' in action.toolTip()
+
+
+def test_the_overlay_entry_is_checkable_and_follows_the_controller_silently(mainView):
+    toggled = []
+    mainView.sigDetectorOverlayToggled.connect(toggled.append)
+    assert mainView.detectorOverlayAction.isCheckable()
+    mainView.detectorOverlayAction.trigger()
+    mainView.setDetectorOverlayChecked(False)
+    assert toggled == [True] and not mainView.detectorOverlayAction.isChecked()
 
 
 def test_the_recordings_folder_entry_asks_the_controller(mainView):
@@ -237,7 +257,7 @@ def test_the_application_preferences_join_imcontrols_own(mainView):
     try:
         window.addItemsToMenuBar(mainView.menuBar())
         menus = _menus(mainView)
-        assert list(menus) == ['&File', '&Hardware', '&View', '&Shortcuts',
+        assert list(menus) == ['&File', '&Hardware', '&Transforms', '&View', '&Shortcuts',
                                '&Preferences', '&Help']
         assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…',
                                          'Setup folder…', 'Memory limits…', 'After recording…',

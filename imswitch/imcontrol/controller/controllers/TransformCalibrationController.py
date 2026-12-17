@@ -109,12 +109,7 @@ class TransformCalibrationController(ImConWidgetController):
         try:
             detector_name = self._master.detectorsManager.getCurrentDetectorName()
             image, scale = self._imageWidget.getLiveLayerSnapshot(detector_name)
-            context = AcquisitionContext(
-                detector=detector_name,
-                image_shape=tuple(image.shape),
-                pixel_size_um=tuple(float(v) for v in scale[-2:]),
-                extra={"display_transform": self._displayTransformDict(detector_name)},
-            )
+            context = self._snapContext(detector_name, image, scale)
         except Exception as error:
             self.__logger.warning("Could not snap transform-calibration image: %s", error)
             self._widget.setStatus(f"Could not snap image: {error}")
@@ -124,6 +119,44 @@ class TransformCalibrationController(ImConWidgetController):
             self._widget.setSourceImage(image, detector_name, context=context)
         else:
             self._widget.setTargetImage(image, detector_name, context=context)
+
+    def _snapContext(self, detector_name, image, scale):
+        """What a snapped image was: its shape and pixel size as shown, the
+        display transform, and where its pixels are -- a camera's ROI
+        ``[x0, y0, w, h]`` (as ``Detector:<name>:ROI``), binning and full
+        chip; a point detector's scan geometry. With these a calibration can
+        be placed at any later ROI, binning or scan
+        (:mod:`imswitch.imcommon.algorithms.transforms.placement`); a detector
+        that cannot say is recorded without them, as before."""
+        extra = {"display_transform": self._displayTransformDict(detector_name)}
+        roi = binning = None
+        try:
+            manager = self._master.detectorsManager[detector_name]
+        except Exception:
+            manager = None
+        if manager is not None and bool(getattr(manager, "isScanDriven", False)):
+            shown = self._imageWidget.getScanGeometry(detector_name)
+            geometry = getattr(shown, "geometry", None)
+            if geometry is not None:
+                extra["scan_geometry"] = geometry.to_dict()
+        elif manager is not None:
+            try:
+                start = tuple(int(v) for v in manager.frameStart)
+                shape = tuple(int(v) for v in manager.shape)
+                roi = (start[0], start[1], shape[0], shape[1])
+                binning = int(manager.binning)
+                full = tuple(int(v) for v in manager.fullShape)
+                extra["full_shape"] = [full[1], full[0]]   # (rows, cols); fullShape is (width, height)
+            except (AttributeError, TypeError, ValueError, IndexError):
+                roi = binning = None
+        return AcquisitionContext(
+            detector=detector_name,
+            image_shape=tuple(image.shape),
+            roi=roi,
+            binning=binning,
+            pixel_size_um=tuple(float(v) for v in scale[-2:]),
+            extra=extra,
+        )
 
     def _ulensesGuessProvider(self):
         if self._ulensesWidget is None:

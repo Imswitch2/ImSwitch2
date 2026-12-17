@@ -201,89 +201,24 @@ def _seq(value) -> list:
     return [v.decode() if isinstance(v, bytes) else v for v in np.asarray(value, dtype=object).ravel().tolist()]
 
 
-def _required(recording: Recording, key: str) -> list:
-    value = recording.attrs.get(key)
-    if value is None:
-        raise BeadCalibrationError(
-            f"{recording.path.name} has no {key!r}; pass the scan geometry explicitly "
-            "(scan_geometry={'axes': [{'device', 'step_um', 'first_um'}, ...]}, fast axis first)")
-    return _seq(value)
-
-
 def scan_geometry_from_recording(recording: Recording, *, fast_axis_swept: bool | None = None) -> dict:
     """The scan geometry of a point-scan recording (``{"axes": [...]}``,
-    fast axis first), from its ``ScanStage:*`` metadata and image shape."""
-    from imswitch.imcontrol.model.scan_frame import frame_geometry_from_scan
+    fast axis first), from its ``ScanStage:*`` metadata and image shape
+    (:func:`imswitch.imcommon.model.scan_geometry.scan_geometry_from_attributes`,
+    the rule ImProcess places recordings with)."""
+    from imswitch.imcommon.model.scan_geometry import ScanGeometryError, scan_geometry_from_attributes
 
-    devices = [str(d) for d in _required(recording, "ScanStage:target_device")]
-    lengths = [float(v) for v in _required(recording, "ScanStage:axis_length")]
-    steps = [float(v) for v in _required(recording, "ScanStage:axis_step_size")]
-    centres = [float(v) for v in _required(recording, "ScanStage:axis_centerpos")]
-    names = [str(d) for d in _seq(recording.attrs.get("ScanStage:scan_axis_devices")) if str(d) != "None"]
-    if not names:
-        names = [str(d) for d in _required(recording, "ScanStage:scan_dim_target_device") if str(d) != "None"]
-    if len(names) != 2:
-        raise BeadCalibrationError(
-            f"{recording.path.name}: the scan moved {len(names)} axes ({names}); a 2-D scan of two axes is needed")
-    rows, cols = recording.image.shape
-    _check_layout(recording, names)
-    analog = {"target_device": devices, "axis_length": lengths, "axis_step_size": steps, "axis_centerpos": centres}
-    candidates = {}
-    for swept in (True, False):
-        info = {"axis_names": names, "img_dims": [cols, rows], "smooth_axes": [swept, False]}
-        try:
-            candidates[swept] = frame_geometry_from_scan(analog, info).to_dict()
-        except (ValueError, KeyError, IndexError) as error:
-            raise BeadCalibrationError(f"{recording.path.name}: the scan metadata does not fit the image "
-                                       f"({rows} x {cols}): {error}") from None
-    firsts = {s: [a["first_um"] for a in g["axes"]] for s, g in candidates.items()}
-    if fast_axis_swept is None:
-        fast_axis_swept = fast_axis_swept_default(recording, names[0])
-        if not np.allclose(firsts[True], firsts[False], atol=1e-9):
-            shift = float(np.max(np.abs(np.subtract(firsts[True], firsts[False]))))
-            note = (f"{recording.path.name}: the fast axis length is not a whole number of steps; its first pixel "
-                    f"is placed as for a {'swept (galvo)' if fast_axis_swept else 'stepped'} fast axis "
-                    f"({names[0]}). The other choice moves the scan by {shift:.3g} µm; set 'Fast axis' if it is wrong")
-            if note not in recording.notes:
-                recording.notes.append(note)
-    geometry = candidates[bool(fast_axis_swept)]
-    geometry.pop("run", None)
-    geometry.pop("iteration", None)
-    return geometry
-
-
-def fast_axis_swept_default(recording: Recording, fast_device: str) -> bool:
-    """Whether the fast axis of a recording was swept, when nobody says:
-    ``ScanStage:smooth_axes`` if the recording has it, else the scan
-    designer's own default (``is_smooth_scan_axis`` without properties:
-    swept unless the device is a mock)."""
-    from imswitch.imcontrol.model.signaldesigners.GalvoScanDesigner import is_smooth_scan_axis
-
-    recorded = _seq(recording.attrs.get("ScanStage:smooth_axes"))
-    if recorded:
-        return bool(recorded[0])
-    return is_smooth_scan_axis(fast_device, None)
-
-
-def _check_layout(recording: Recording, names: Sequence[str]) -> None:
-    text = recording.attrs.get("AcquisitionLayout:json")
-    if not text:
-        return
     try:
-        layout = json.loads(text if isinstance(text, str) else bytes(text).decode())
-    except (ValueError, TypeError):
-        return
-    loops = {loop.get("device"): loop for loop in layout.get("event_loops") or []}
-    storage = list(layout.get("storage_axes") or [])
-    fast, slow = names[0], names[1]
-    if fast in loops and slow in loops and storage:
-        fast_axis, slow_axis = loops[fast].get("storage_axis"), loops[slow].get("storage_axis")
-        if fast_axis in storage and slow_axis in storage and storage.index(slow_axis) > storage.index(fast_axis):
-            raise BeadCalibrationError(f"{recording.path.name}: the recording stores {fast} along rows; "
-                                       "the calibration expects rows = slow axis")
-    for step in layout.get("traversal") or []:
-        if str(step.get("order", "forward")) != "forward" or step.get("parity_loops"):
-            raise BeadCalibrationError(f"{recording.path.name}: bidirectional/snake scans are not supported")
+        geometry, notes = scan_geometry_from_attributes(
+            recording.attrs, recording.image.shape, fast_axis_swept=fast_axis_swept, label=recording.path.name)
+    except ScanGeometryError as error:
+        raise BeadCalibrationError(str(error)) from None
+    for note in notes:
+        # The calibration panel has the control that settles it.
+        note = f"{note}; set 'Fast axis' if it is wrong"
+        if note not in recording.notes:
+            recording.notes.append(note)
+    return geometry
 
 
 def camera_context_from_recording(recording: Recording) -> tuple[AcquisitionContext, list]:
