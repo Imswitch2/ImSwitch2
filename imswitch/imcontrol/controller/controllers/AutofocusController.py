@@ -57,6 +57,10 @@ class AutofocusController(ImConWidgetController):
     sigFocusStopped = QtCore.Signal()
     sigFocusMessage = QtCore.Signal(str)  # what the search did, for the panel
 
+    def isFocusing(self):
+        """Whether an autofocus search is running (read by the after-recording hold)."""
+        return bool(self.__dict__.get('_focusing', False))
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
