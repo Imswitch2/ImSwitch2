@@ -125,3 +125,22 @@ def test_a_setup_save_failing_for_another_reason_still_raises(monkeypatch, tmp_p
     monkeypatch.setattr(setup_patch, 'writeTextAtomically', broken)
     with pytest.raises(OSError):
         configfiletools.saveSetupInfo(Options(setupFileName='a.json'), SetupInfo())
+
+
+def test_saving_a_widget_state_on_a_read_only_folder_says_so_and_returns_false(tmp_path, monkeypatch, caplog):
+    from imswitch.imcommon.model.WidgetStatePersistence import WidgetStatePersistence
+
+    class _Panel:
+        def getComponentState(self):
+            return {'a': 1}
+
+        def applyComponentState(self, state, *, applyMode=None):
+            return []
+
+    persistence = WidgetStatePersistence()
+    persistence._WidgetStatePersistence__stateDirOverride = str(tmp_path)
+    persistence.register('Demo', _Panel())
+    monkeypatch.setattr('builtins.open', _readOnly)
+    with caplog.at_level(logging.WARNING):
+        assert persistence.saveWidgetState('Demo', 'default') is False
+    assert 'cannot be written' in caplog.text and 'Traceback' not in caplog.text
