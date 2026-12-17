@@ -19,6 +19,7 @@ from imswitch.imcontrol.model.SetupInfo import retiredScanWidgetTypeError
 from .PickSetupDialog import PickSetupDialog
 from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
+from .AfterRecordingDialog import AfterRecordingDialog
 from .RecordingFolderDialog import RecordingFolderDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
 from .ReplaySettingsDialog import ReplaySettingsDialog
@@ -177,6 +178,7 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenDeviceStore = QtCore.Signal()
     sigOpenMemoryLimits = QtCore.Signal()
     sigOpenRecordingFolder = QtCore.Signal()
+    sigOpenAfterRecording = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
     sigOpenAddPanel = QtCore.Signal()
     # Emitted on show/hide (i.e. module tab switches in the multi-module
@@ -199,6 +201,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.sessionNotesDialog = SessionNotesDialog(self)
         self.memoryLimitsDialog = MemoryLimitsDialog(self)
         self.recordingFolderDialog = RecordingFolderDialog(self)
+        self.afterRecordingDialog = AfterRecordingDialog(self)
         self.scanCapabilitiesDialog = ScanCapabilitiesDialog(self)
         self.replaySettingsDialog = ReplaySettingsDialog(self)
         self.setupFolderDialog = SetupFolderDialog(
@@ -375,6 +378,14 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.memoryLimitsAction.triggered.connect(self.sigOpenMemoryLimits)
         preferences.addAction(self.memoryLimitsAction)
+
+        self.afterRecordingAction = QtWidgets.QAction('After recording…', self)
+        self.afterRecordingAction.setToolTip(
+            'What to do with the files a recording or snapshot has written: copy'
+            ' them (verified), open them in ImProcess, run a script. Applied when saved.'
+        )
+        self.afterRecordingAction.triggered.connect(self.sigOpenAfterRecording)
+        preferences.addAction(self.afterRecordingAction)
 
         # Window
         self.setWindowTitle('ImSwitch')
@@ -811,6 +822,12 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.recordingFolderDialog.show()
         self.recordingFolderDialog.raise_()
         self.recordingFolderDialog.activateWindow()
+
+    def showAfterRecordingDialog(self):
+        """Raise the after-recording actions editor."""
+        self.afterRecordingDialog.show()
+        self.afterRecordingDialog.raise_()
+        self.afterRecordingDialog.activateWindow()
 
     def showSetupFolderDialog(self):
         """Raise the setup-folder editor."""

@@ -79,6 +79,8 @@ class ImConMainController(MainController):
         self.__mainView.sigOpenMemoryLimits.connect(self.openMemoryLimits)
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
+        self.__mainView.sigOpenAfterRecording.connect(self.openAfterRecording)
+        self.__mainView.afterRecordingDialog.sigSaveRequested.connect(self.saveAfterRecording)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
         self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
         self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
@@ -922,6 +924,33 @@ class ImConMainController(MainController):
             recordingController.setRecFolder(recording.folderFor())
         self.__logger.info(f'Recordings folder set to {recording.outputFolder}'
                            f'{" (dated subfolders)" if recording.includeDateInOutputFolder else ""}')
+        dialog.setStatus('')
+        dialog.accept()
+
+    def openAfterRecording(self):
+        """Show the after-recording actions editor, seeded with the saved list."""
+        from imswitch.imcontrol.model import recording_actions
+
+        loaded = recording_actions.loadActions()
+        self.__mainView.afterRecordingDialog.setActions(
+            loaded.actions, loaded.problems,
+            setup=getattr(self.__options, 'setupFileName', None))
+        self.__mainView.showAfterRecordingDialog()
+
+    def saveAfterRecording(self, actions):
+        """Save the after-recording actions. They apply to the next files
+        written: the runner reads the file each time. A file that cannot be
+        written keeps the dialog open with the reason."""
+        from imswitch.imcontrol.model import recording_actions
+
+        dialog = self.__mainView.afterRecordingDialog
+        try:
+            recording_actions.saveActions(list(actions))
+        except OSError as e:
+            self.__logger.error(f'Could not save the after-recording actions: {e}', exc_info=True)
+            dialog.setStatus(f'Could not save the after-recording actions: {e}')
+            return
+        self.__logger.info(f'After-recording actions saved ({len(actions)} action(s))')
         dialog.setStatus('')
         dialog.accept()
 

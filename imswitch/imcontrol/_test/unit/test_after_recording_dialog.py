@@ -1,0 +1,132 @@
+"""Preferences > After recording…: the list editor and its save path.
+
+Offscreen widgets; the controller methods are run on a stub of the main
+controller, as the Recordings folder dialog's are.
+"""
+import json
+from types import SimpleNamespace
+
+import pytest
+from qtpy import QtWidgets
+
+from imswitch.imcommon.model import dirtools
+from imswitch.imcontrol.model import recording_actions as ra
+
+_APP = None
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    global _APP
+    _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    return _APP
+
+
+@pytest.fixture
+def dialog(qapp):
+    from imswitch.imcontrol.view.AfterRecordingDialog import AfterRecordingDialog
+    widget = AfterRecordingDialog()
+    yield widget
+    widget.deleteLater()
+
+
+def test_it_shows_the_saved_actions_and_gives_them_back_unchanged(dialog, tmp_path):
+    script = tmp_path / 's.py'
+    script.write_text('pass')
+    actions = [
+        ra.AfterRecordingAction(kind=ra.KIND_COPY, destination='/nas/{setup}/{date}',
+                                appliesTo=ra.APPLIES_RECORDINGS, extra={'note': 'keep'}),
+        ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script), enabled=False),
+        ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS, appliesTo=ra.APPLIES_SNAPS),
+    ]
+    dialog.setActions(actions)
+    assert dialog.table.rowCount() == 3
+    assert dialog.actions() == actions
+
+
+def test_adding_editing_and_removing_rows(dialog, tmp_path):
+    dialog.setActions([])
+    row = dialog.addAction()
+    dialog.table.cellWidget(row, 1).setCurrentIndex(dialog.table.cellWidget(row, 1).findData(ra.KIND_SCRIPT))
+    dialog.table.cellWidget(row, 3).setText(str(tmp_path / 'x.py'))
+    dialog.table.cellWidget(row, 2).setCurrentIndex(dialog.table.cellWidget(row, 2).findData(ra.APPLIES_SNAPS))
+    dialog.addAction(ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path)))
+    first = dialog.actions()[0]
+    assert (first.kind, first.script, first.destination, first.appliesTo) == (
+        ra.KIND_SCRIPT, str(tmp_path / 'x.py'), '', ra.APPLIES_SNAPS)
+    dialog.table.selectRow(0)
+    dialog.removeSelected()
+    assert [a.kind for a in dialog.actions()] == [ra.KIND_COPY]
+
+
+def test_every_row_says_why_it_cannot_run(dialog, tmp_path):
+    dialog.setActions([
+        ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(tmp_path / 'missing.py')),
+        ra.AfterRecordingAction(kind='teleport'),
+        ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'ok')),
+    ])
+    problems = [dialog.table.cellWidget(r, 5).text() for r in range(3)]
+    assert 'does not exist' in problems[0]
+    assert 'teleport' in problems[1]
+    assert problems[2] == ''
+    assert dialog.table.cellWidget(2, 3).isEnabled()
+    # the unknown kind is kept in the list and survives a round trip
+    assert [a.kind for a in dialog.actions()] == [ra.KIND_SCRIPT, 'teleport', ra.KIND_COPY]
+
+
+def test_an_entry_that_was_not_an_action_is_kept_and_not_enabled(dialog):
+    raw = ra.AfterRecordingAction.fromDict('what is this')
+    dialog.setActions([raw])
+    assert dialog.actions() == [raw] and 'not an action' in dialog.table.cellWidget(0, 5).text()
+    assert dialog.actions()[0].toDict() == 'what is this'
+
+
+def test_file_problems_are_shown(dialog):
+    dialog.setActions([], problems=['Could not read the file.'])
+    dialog.show()
+    assert 'Could not read' in dialog.statusLabel.text() and dialog.statusLabel.isVisible()
+
+
+def test_save_asks_the_controller_and_does_not_close_by_itself(dialog, tmp_path):
+    asked = []
+    dialog.sigSaveRequested.connect(asked.append)
+    dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path))])
+    dialog.show()
+    dialog.buttons.accepted.emit()
+    assert asked == [[ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path))]]
+    assert dialog.result() != QtWidgets.QDialog.Accepted
+
+
+def _controller(dialog, method):
+    from imswitch.imcontrol.controller import ImConMainController as module
+    stub = SimpleNamespace()
+    stub._ImConMainController__mainView = SimpleNamespace(
+        afterRecordingDialog=dialog, showAfterRecordingDialog=dialog.show)
+    stub._ImConMainController__options = SimpleNamespace(setupFileName='rig.json')
+    stub._ImConMainController__logger = SimpleNamespace(
+        error=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
+    return getattr(module.ImConMainController, method).__get__(stub)
+
+
+def test_the_controller_loads_into_the_dialog_and_saves_to_the_user_folder(dialog, tmp_path, monkeypatch):
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Config', str(tmp_path / 'config'))
+    _controller(dialog, 'openAfterRecording')()
+    assert dialog.table.rowCount() == 0
+    dest = tmp_path / 'nas'
+    _controller(dialog, 'saveAfterRecording')(
+        [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(dest))])
+    saved = json.loads((tmp_path / 'config' / ra.ACTIONS_FILENAME).read_text())
+    assert saved['actions'][0]['destination'] == str(dest)
+    assert dialog.result() == QtWidgets.QDialog.Accepted
+    dialog.setResult(0)
+    _controller(dialog, 'openAfterRecording')()
+    assert dialog.actions()[0].destination == str(dest)
+
+
+def test_a_file_that_cannot_be_written_keeps_the_dialog_open_with_the_reason(dialog, tmp_path, monkeypatch):
+    blocker = tmp_path / 'config'
+    blocker.write_text('a file where the folder should be')
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Config', str(blocker))
+    _controller(dialog, 'saveAfterRecording')([ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)])
+    assert 'Could not save' in dialog.statusLabel.text()
+    assert dialog.result() != QtWidgets.QDialog.Accepted
