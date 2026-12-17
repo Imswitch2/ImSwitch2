@@ -211,6 +211,68 @@ def resolve_save_target(result, path, selected_filter=None) -> tuple[Path, str]:
     return choice.with_suffix(path), choice.fmt
 
 
+def supported_formats(result) -> tuple[str, ...]:
+    """Canonical ids of the formats ``result`` saves in, in its own order."""
+    return tuple(normalize_format(f) for f in getattr(result, "supported_formats", ()) or ())
+
+
+def is_image_result(result) -> bool:
+    """Whether ``result`` is written as an image (it can be a TIFF)."""
+    return "tiff" in supported_formats(result)
+
+
+def save_suffix(result, fmt: str) -> str:
+    """The suffix a file of ``result`` in ``fmt`` gets.
+
+    ``.ome.zarr`` promises an OME-NGFF image, so a table or a set of points
+    in Zarr is a plain ``.zarr``.
+    """
+    if fmt == "zarr" and not is_image_result(result):
+        return ".zarr"
+    return DEFAULT_SUFFIX[fmt]
+
+
+def format_for_result(result, wanted: str | None = None,
+                      among: tuple[str, ...] | None = None) -> str:
+    """The format to save ``result`` in when ``wanted`` is only a preference.
+
+    ``wanted`` when the result supports it. Otherwise the nearest thing that
+    keeps everything: HDF5 or Zarr (Zarr first when Zarr was asked for), then
+    whatever the result lists first. ``among`` restricts the choice, for a
+    caller that can only use some formats. Raises
+    :class:`UnsupportedSaveFormat` when nothing fits.
+    """
+    supported = supported_formats(result) or ("tiff", "hdf5", "zarr")
+    if among is not None:
+        supported = tuple(fmt for fmt in supported if fmt in among)
+    wanted = normalize_format(wanted) if wanted else None
+    if wanted in supported:
+        return wanted
+    containers = ("zarr", "hdf5") if wanted == "zarr" else ("hdf5", "zarr")
+    for fmt in (*containers, *supported):
+        if fmt in supported:
+            return fmt
+    raise UnsupportedSaveFormat(
+        f"{type(result).__name__} cannot be written in any of "
+        f"{', '.join(among or ()) or 'the available formats'}"
+    )
+
+
+def choices_for_result(result) -> tuple:
+    """Dialog entries for ``result``'s formats, in the order it declares them.
+
+    As :func:`choices_for_formats`, except that Zarr is offered as a plain
+    ``.zarr`` for a result that is not an image (see :func:`save_suffix`).
+    """
+    choices = choices_for_formats(supported_formats(result) or IMAGE_FORMATS)
+    if is_image_result(result) or not supported_formats(result):
+        return choices
+    return tuple(
+        SaveChoice("Zarr", "zarr", ".zarr") if choice.fmt == "zarr" else choice
+        for choice in choices
+    )
+
+
 # --------------------------------------------------------------------------
 # plan, document, receipt
 # --------------------------------------------------------------------------
@@ -479,7 +541,7 @@ def save_result(result, path, fmt: str | None = None, *, overwrite: bool = False
     """Write ``result`` to ``path`` through the staged protocol; returns the receipt."""
     path = Path(path)
     fmt = normalize_format(fmt, path)
-    supported = tuple(normalize_format(f) for f in getattr(result, "supported_formats", ()))
+    supported = supported_formats(result)
     if supported and fmt not in supported:
         raise UnsupportedSaveFormat(
             f"{type(result).__name__} cannot be written as {fmt!r}; "
@@ -707,7 +769,12 @@ __all__ = [
     "artifact_record",
     "companion_json_path",
     "description_payload",
+    "choices_for_result",
     "document_for",
+    "format_for_result",
+    "is_image_result",
+    "save_suffix",
+    "supported_formats",
     "embed_hdf5",
     "embed_hdf5_path",
     "embed_zarr",

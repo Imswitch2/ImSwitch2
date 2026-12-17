@@ -168,7 +168,7 @@ def test_a_curve_saves_as_zarr(tmp_path):
 
 
 def test_a_curve_is_refused_as_tiff_before_anything_is_written(tmp_path):
-    with pytest.raises(UnsupportedSaveFormat, match="supports csv, hdf5, zarr"):
+    with pytest.raises(UnsupportedSaveFormat, match="supports hdf5, zarr, csv"):
         _curve().save(tmp_path / "trace.ome.tif")
     assert list(tmp_path.iterdir()) == []
 

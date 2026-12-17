@@ -45,6 +45,8 @@ _CODE_HELP = (
     "inherit_attrs=False); make_points(coords, frame, **properties), "
     "make_value(x, unit) and make_event(fired, **payload) for coordinates, one number "
     "and a yes/no (a plain int/float on a port is a value, a bool an event); "
+    "make_measurement({name: (x, y)}, table={...}, **arrays) for curves, a table "
+    "of numbers and arrays as one result; "
     "state, a dict kept between runs of this step. Set outputs = {port: array} with one "
     "entry for each output port, or out = array for a single port. print() "
     "output is shown below the editor."

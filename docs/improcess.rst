@@ -412,8 +412,10 @@ dialog offers the formats of that result and no others, the usual one first:
   pixels;
 * a localization table offers Picasso HDF5, CSV, ThunderSTORM CSV and
   ImSwitch2 HDF5 (see :ref:`improcess-saving-localizations`);
-* other tables, points and masks offer what their kind can be written as
-  (CSV, HDF5, JSON, TIFF).
+* a result that is not an image (a curve, a table, points, a single value,
+  an FRC, colocalization or PSF measurement) offers HDF5 (``.h5``) first,
+  then Zarr (a plain ``.zarr``) and CSV; see :ref:`improcess-saving-non-images`;
+* masks offer what their kind can be written as (HDF5, TIFF).
 
 **The entry selected in the dialog decides the format**, not the suffix of the
 name typed: two entries can share a suffix.  A name typed without a fitting
@@ -453,6 +455,86 @@ imswitch.improcess.workflows replay`` turns a saved file's record back into
 a workflow (see :doc:`improcess-workflows`).  A step that ran once per
 timepoint is still one step in the record, with ``iterated_over`` saying
 over what (:ref:`improcess-provenance-loops`).
+
+
+.. _improcess-saving-non-images:
+
+Results that are not images
+---------------------------
+
+A curve, a table of measurements, a set of points or a single number is saved
+as **HDF5** or **Zarr** with the same content in both, or as **CSV**.  HDF5
+and Zarr hold everything the result has; a CSV holds one table and puts the
+provenance in a ``.provenance.json`` beside it.  None of them can be a TIFF,
+so a Session whose save format is OME-TIFF writes these results as HDF5
+(as Zarr when the Session saves Zarr) instead of leaving them unsaved.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Result
+     - In the HDF5 file or Zarr store
+   * - Points, point tables (spot detection, bead FWHM, napari points)
+     - ``coordinates`` (N × D), one array per column under ``properties``;
+       attributes ``axis_names``, ``coordinate_scale``, ``scale_unit`` and
+       ``metadata`` (with the points' ``frame``).
+   * - A value, an event
+     - attributes ``value`` and ``unit``, or ``fired`` and ``payload``; the
+       same row as a table under ``table``.
+   * - A curve (a per-frame or per-plane measurement)
+     - the values as a one-axis array (``data`` in HDF5, ``0`` in Zarr) with
+       the axis label and scale.
+   * - FRC, colocalization, PSF measurement
+     - the arrays and attributes each has always written to HDF5, now also in
+       Zarr, plus the graphs under ``plots`` and the Results rows under
+       ``table``.
+   * - A measurement (below)
+     - ``plots``, ``table`` and ``arrays``.
+
+Three pieces are shared.  A **table** is a group with one array per column
+(numbers as float64 with empty cells as NaN, whole numbers as int64, yes/no as
+bool, anything else as UTF-8 text) and the column order in its ``columns``
+attribute.  **Plots** are a group per graph (``plots/0``, ``plots/1``, …) with
+``title``, ``x_label``, ``y_label`` and ``metadata`` attributes, and a group
+per series (``series/0/x``, ``series/0/y``) with its ``name``, ``kind`` and
+``style``; a series drawn against the sample index has no ``x``.  The root
+attribute ``imswitch_result`` names the result type, its kind and its layout.
+Text is UTF-8 in both containers; an attribute that is not a number (NaN,
+infinity) is the text ``"NaN"``, ``"Infinity"`` or ``"-Infinity"`` in Zarr.
+With ``h5py``::
+
+    with h5py.File("cells_spots.h5") as f:
+        yx = f["coordinates"][:]                # (N, 2)
+        area = f["properties/area"][:]
+        frame = json.loads(f.attrs["metadata"])["frame"]
+
+**Reopening.**  A saved result that is not an image opens as what it was: from
+the Session's result list, points come back as points in their frame with
+their columns, a value as a value, a curve in the Graph panel and not as a
+one-pixel-high image.  An FRC, colocalization or PSF file comes back as a
+*measurement*: its graphs and its table, without the analysis panel that
+produced them.  HDF5 point tables written by 0.4.0 open too.
+
+**A measurement from a script.**  A Python step whose answer is curves and
+numbers makes a *measurement* with ``make_measurement``; it is drawn in the
+Graph panel, its rows go to the Results dock, and it saves as above::
+
+    out = make_measurement(
+        {"raw": (t, counts), "fit": (t, fit)},
+        table={"tau_s": 1.2, "r2": 0.98},
+        x_label="t (s)", y_label="counts",
+        residuals=counts - fit,
+    )
+
+(``MeasurementResult`` in ``imswitch.improcess.model.measurement_result`` is
+the class behind it, for a plugin.)
+
+As CSV a measurement writes its table; one without a table writes its curves
+side by side, an x and a y column per series.
+
+Localization tables have their own formats
+(:ref:`improcess-saving-localizations`) and are not written to Zarr.
 
 .. _improcess-saved-result-contents:
 
@@ -1263,9 +1345,16 @@ results.
 The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
 hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
 *Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
-or below zero are not drawn), *Export image…* and *Export on white*.  With
-*Export on white* on, *Export image…* writes a white background with dark axes,
-text and legend; the panel on screen is not changed.
+or below zero are not drawn), *Save data…*, *Export image…* and *Export on
+white*.  With *Export on white* on, *Export image…* writes a white background
+with dark axes, text and legend; the panel on screen is not changed.
+
+*Save data…* writes the numbers behind the plot shown, or behind every plot
+when *Overlay* is on: a pushed line profile and its fit, an FRC curve, a
+table plot.  HDF5 and Zarr hold each curve's x and y with its name, the axis
+labels and the plot's parameters (:ref:`improcess-saving-non-images`), and
+such a file reopens in ImProcess as a measurement; CSV holds the curves side
+by side, an x and a y column each.
 
 The Results table has the same compact toolbar: the filter, then *Copy*, *Save
 CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
@@ -2317,10 +2406,11 @@ the kind FRC makes:
   uncalibrated axis, or one called ``Frame`` or ``Index``, has none;
 * **Push to table** in the Graph panel puts one summary row (points, range, mean)
   in the Results dock; **Measure Δx** works on it as on any graph;
-* it saves as **CSV** (two columns, the axis then the values, with a
-  ``.provenance.json`` beside it), **HDF5** or **Zarr**, and not as TIFF: asking
-  for TIFF is refused before anything is written, and a workflow's ``save`` step
-  for a curve says ``fmt: csv``;
+* it saves as **HDF5**, **Zarr** or **CSV** (two columns, the axis then the
+  values, with a ``.provenance.json`` beside it), and not as TIFF: asking for
+  TIFF is refused before anything is written, and a workflow's ``save`` step
+  for a curve says ``fmt: hdf5``, ``zarr`` or ``csv``.  A saved curve reopens
+  as a curve;
 * no processor takes a curve as input (as for FRC's), so a curve is where a
   chain of steps ends.  A later step given one stops the run with ``'python'
   does not accept result … (kind 'curve' …)``; the workflow's validation cannot
@@ -2347,6 +2437,15 @@ the kinds ``points``, ``value`` and ``event``:
   result, a ``bool`` an event; an unwrapped one-dimensional array is still a
   curve.  A result of any other kind set on a port (``out = results[0]``) is
   refused: the code outputs arrays or what ``make_*`` made, never an input.
+* ``make_measurement(curves, table, x_label="", y_label="", **arrays)`` makes
+  one result out of curves, a table and arrays, for an answer that is not an
+  image: ``make_measurement({"raw": (t, counts), "fit": (t, model)},
+  table={"tau_s": tau}, x_label="t (s)", residuals=counts - model)``.  A curve
+  is its values or ``(x, y)``; the table is one row (a dict) or a list of
+  rows.  The curves are drawn in the Graph panel, the rows go to the Results
+  dock, and the result saves as HDF5, Zarr or CSV
+  (:ref:`improcess-saving-non-images`).  With curves its kind is ``curve``,
+  otherwise ``table``.
 * The ports line (and the step's *Output ports* field, the same text) may
   declare a kind per port: ``# ports: spots:points, score:value``.  The run
   checks each port's result against its declared kind; the step promises a
