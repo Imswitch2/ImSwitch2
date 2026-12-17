@@ -165,11 +165,14 @@ class FrozenOverview:
         layer = self._viewer.add_image(
             captured.data, name=self.LAYER_NAME, scale=(1.0, 1.0), affine=liveAffine @ matrix,
             colormap=captured.colormap, contrast_limits=captured.contrastLimits,
-            blending='additive', opacity=0.7, metadata={FROZEN_OVERVIEW_OF_KEY: captured.detector},
+            blending='translucent_no_depth', opacity=0.5, metadata={FROZEN_OVERVIEW_OF_KEY: captured.detector},
         )
-        # Under the live layer: the acquisition is drawn over the map it was
-        # chosen on.
-        layers.move(layers.index(layer), layers.index(live))
+        # At the bottom of the stack: the acquisition is drawn over the map it
+        # was chosen on. The live layer is additive (napari/GL adds it to what
+        # is below, whatever is there), so it cannot cover the map; a
+        # translucent base layer is only added to, never added to itself with
+        # other additive layers, so overlapping images keep their contrast.
+        layers.move(layers.index(layer), 0)
         if active is not None and active in layers:
             layers.selection.active = active     # showing it must not take the selection
         self._layer = layer

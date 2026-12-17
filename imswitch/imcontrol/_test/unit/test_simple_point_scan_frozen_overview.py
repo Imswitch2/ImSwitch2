@@ -106,6 +106,9 @@ def test_it_sits_under_the_live_layer_and_is_an_ordinary_layer(rig):
     names = layerNames(rig.viewer)
     assert names.index(FROZEN_OVERVIEW_LAYER) < names.index('Live: APD')
     layer = _frozen(rig)
+    assert names.index(FROZEN_OVERVIEW_LAYER) == 0              # the bottom of the stack
+    assert layer.blending == 'translucent_no_depth' and layer.opacity == pytest.approx(0.5)
+    assert rig.image.imgLayers['APD'].blending == 'additive'    # the live layer is left as it is
     assert not getattr(layer, 'protected', False)
     layer.visible = False                                  # hide it ...
     rig.viewer.layers.remove(layer)                        # ... or delete it
