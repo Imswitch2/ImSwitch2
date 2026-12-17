@@ -228,7 +228,7 @@ def test_display_layers(tmp_path):
     pts, axes = _grid(30.0)   # 6 x 6 grid
     run = MeasurementRunFile.load(write_run(tmp_path, pts, grid_axes=axes))
     layers = {spec.component: spec for spec in analyse_run(run, _params()).display_layers()}
-    assert set(layers) == {'sphere', 'axes', 'measured', 'lines', 'targets'}
+    assert set(layers) == {'sphere', 'axes', 'measured', 'lines', 'targets', 'model'}
     assert layers['measured'].kind == 'points' and layers['measured'].role == 'primary'
     assert np.asarray(layers['measured'].data).shape == (36, 3)
     assert np.asarray(layers['lines'].data).shape == (6, 6, 3)

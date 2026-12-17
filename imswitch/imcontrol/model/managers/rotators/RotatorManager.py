@@ -72,7 +72,7 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
         if angle is None or not math.isfinite(angle):
             return ()
         return tuple(key for key, pos in self.getNamedPositions().items()
-                     if self._withinTolerance(angle, pos.angleDeg))
+                     if pos.matchByAngle and self._withinTolerance(angle, pos.angleDeg))
 
     def _withinTolerance(self, measured, target):
         error = abs(measured - target)
