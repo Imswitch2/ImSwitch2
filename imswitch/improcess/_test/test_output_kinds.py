@@ -138,9 +138,26 @@ def _drifting_cloud(n_frames=40):
     })
 
 
-def _fixture(pid, processor, tmp_path, monkeypatch):
+def _fixture(pid, processor, tmp_path, monkeypatch, request=None):
     """``(inputs, params)`` a built-in can run on; skips only for a missing optional package."""
     params = dict(type(processor).default_params())
+    if pid == "fiji-macro":
+        # No Fiji here: the fake host stands in (its interpreter runs the role-model macro).
+        from imswitch.improcess.fiji import steps
+        from imswitch.improcess.fiji.protocol import HostLaunchConfig
+        from imswitch.improcess.fiji.session import FijiSession
+
+        config = HostLaunchConfig(fiji_dir=tmp_path, java_home=tmp_path, max_heap_mb=64, classpath_jars=())
+        provider = steps.HeadlessFiji(
+            factory=lambda: FijiSession(config, host_module="imswitch.improcess._test.fiji_fake_host",
+                                        temp_root=tmp_path, headless=True),
+            problem=lambda: "",
+        )
+        monkeypatch.setattr(steps, "_HEADLESS", provider)
+        if request is not None:
+            request.addfinalizer(provider.stop)
+        plane = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 5)
+        return [ArrayProcessingResult("plane", plane, ["Y", "X"], axis_scales=[0.1, 0.1], scale_unit="um")], params
     if pid == "channel-merge":
         return [_image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])], params
     if pid == "deconvolve-rl":
@@ -230,9 +247,10 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("pid", sorted(_AVAILABLE_PROCESSOR_CLASSES))
-def test_a_run_returns_the_declared_kind_and_does_not_modify_its_inputs(pid, registry, tmp_path, monkeypatch):
+def test_a_run_returns_the_declared_kind_and_does_not_modify_its_inputs(pid, registry, tmp_path, monkeypatch,
+                                                                         request):
     processor = registry.get_processor(pid)
-    inputs, params = _fixture(pid, processor, tmp_path, monkeypatch)
+    inputs, params = _fixture(pid, processor, tmp_path, monkeypatch, request)
     before = [_snapshot(item) for item in inputs]
     results, failures = run_processor(processor, inputs, params, _Logger())
     assert failures == [] and results, f"{pid} did not run on its fixture: {failures}"

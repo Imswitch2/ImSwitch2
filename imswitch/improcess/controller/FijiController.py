@@ -630,6 +630,14 @@ class FijiController(QtCore.QObject):
                 self._session.stop()
             except Exception:  # noqa: BLE001 - closing must go on to the thread
                 self._logger.exception("Stopping Fiji failed while closing")
+        try:
+            # The headless host the fiji-macro steps share closes with ImProcess too
+            # (atexit covers a process that ends without closing the window).
+            from imswitch.improcess.fiji.steps import stop_headless_fiji
+
+            stop_headless_fiji()
+        except Exception:  # noqa: BLE001 - closing must go on to the thread
+            self._logger.exception("Stopping the headless Fiji failed while closing")
         thread, worker = self._thread, self._worker
         if thread is None:
             return

@@ -384,6 +384,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "denoise",
     "drift-correct",
     "etsted-pipeline",
+    "fiji-macro",
     "filter",
     "frc",
     "image-calculator",

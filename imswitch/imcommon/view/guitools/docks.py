@@ -39,7 +39,7 @@ _PANEL_SYMBOLS = {
     'SMLM group/link': 'connect', 'SMLM render': 'points', 'Convert type': 'number',
     'Filter': 'panels/filter', 'Deconvolve (Richardson-Lucy)': 'panels/psf',
     'Label morphology': 'brush', 'Python step': 'code', 'Math': 'image-calculator',
-    'Track cells (ultrack)': 'connect',
+    'Track cells (ultrack)': 'connect', 'Fiji macro': 'code',
     'Scale/Resize': 'expand', 'Subtract background': 'contrast-range',
     'Table to localizations': 'points', 'Transform': 'rotate',
     'Merge channels': 'improcess/merge-channels', 'Split channels': 'improcess/split-channels',

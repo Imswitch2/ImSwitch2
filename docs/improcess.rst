@@ -3067,6 +3067,25 @@ and the end of its log are on the tracks (``ultrack_stages_s``,
 top level with ``if __name__ == "__main__":``, as any Python program that
 starts a child process this way.
 
+Fiji macro as a step
+--------------------
+
+**Fiji macro** (``fiji-macro``) runs an ImageJ1 macro on an image in a
+headless Fiji that ImProcess starts for its steps (never in your own Fiji),
+and returns the image the macro leaves current. It is to the Fiji link what
+*Track cells (ultrack)* is to napari plugins: the macro text and its
+arguments are the step's parameters (replayable), and the provenance node
+records the software (ImageJ, Java, the bridge packages, the update sites,
+the sha256 of ij.jar, all from the host that ran it) and the digests of the
+image in and out; a replay warns when the software changed (Fiji's own
+versions only while a headless host is running, see :doc:`improcess-fiji`). The output keeps the input's grid only when
+every statement of the macro is known to keep every pixel where it was.
+Parameters: *Macro* (the panel's default is the role-model example: median,
+fixed threshold, mask), *Arguments* (what ``getArgument()`` returns) and
+*Time limit* (600 s). It needs the ``fiji`` extra and a Fiji folder, as the
+Fiji link; without them the panel says how to configure it. Details,
+guarantees and limits: :doc:`improcess-fiji`, *Reproducible Fiji steps*.
+
 Localization precision versus PSF width
 ---------------------------------------
 

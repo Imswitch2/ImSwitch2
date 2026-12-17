@@ -18,6 +18,7 @@ from .deconvolution import RichardsonLucyProcessor
 from .denoise import DenoiseProcessor
 from .drift_correct import DriftCorrectProcessor
 from .etsted_pipeline import EtstedPipelineProcessor
+from .fiji_macro import FijiMacroProcessor
 from .filters import FilterProcessor
 from .frc import FRCProcessor
 from .image_calculator import ImageCalculatorProcessor
@@ -90,6 +91,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'smlm-drift': SmlmDriftProcessor,
     'smlm-drift-comet': SmlmCometDriftProcessor,
     'track-ultrack': UltrackTrackingProcessor,
+    'fiji-macro': FijiMacroProcessor,
     'smlm-filter': SmlmFilterProcessor,
     'smlm-group': SmlmGroupProcessor,
     'smlm-render': SmlmRenderProcessor,
