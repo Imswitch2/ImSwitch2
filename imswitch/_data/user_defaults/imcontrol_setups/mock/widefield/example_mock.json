@@ -32,7 +32,9 @@
                 "homeOnInit": false
             },
             "axes": ["X", "Y"],
-            "forPositioning": true
+            "forPositioning": true,
+            "forScanning": false,
+            "resetOnClose": false
         }
     },
     "rs232devices": {},

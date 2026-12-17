@@ -48,16 +48,39 @@ def test_unattended_answer_is_taken_when_the_countdown_runs_out(qtbot):
 
 
 def test_activity_inside_the_box_restarts_the_countdown(qtbot):
-    box = _box(qtbot, unattendedAfterS=3)
+    # Nothing here is measured in wall time: the countdown is long enough
+    # that the box cannot answer itself however slow the machine is, the
+    # test waits for the first tick itself (not for "about a second"), and
+    # the mouse move is delivered synchronously, so no tick can fall between
+    # it and the assertions. With a 3 s countdown and a fixed 1.1 s wait this
+    # failed under load.
+    box = _box(qtbot, unattendedAfterS=60)
     box.show()
-    qtbot.wait(1100)
-    assert box.remainingSeconds() < 3
+    qtbot.waitUntil(lambda: box.remainingSeconds() < 60, timeout=30000)
+    counted = box.remainingSeconds()
+    assert 0 < counted < 60
+    assert box.button(QtWidgets.QMessageBox.No).text().endswith(f'({counted} s)')
 
     qtbot.mouseMove(box.button(QtWidgets.QMessageBox.Yes))
-    QtWidgets.QApplication.processEvents()
 
-    assert box.remainingSeconds() == 3
-    assert box.button(QtWidgets.QMessageBox.No).text().endswith('(3 s)')
+    assert box.remainingSeconds() == 60
+    assert box.button(QtWidgets.QMessageBox.No).text().endswith('(60 s)')
+    assert box.isVisible()
+    box.reject()
+
+
+def test_activity_outside_the_box_does_not_restart_the_countdown(qtbot):
+    other = QtWidgets.QPushButton('elsewhere')
+    qtbot.addWidget(other)
+    other.show()
+    box = _box(qtbot, unattendedAfterS=60)
+    box.show()
+    qtbot.waitUntil(lambda: box.remainingSeconds() < 60, timeout=30000)
+    counted = box.remainingSeconds()
+
+    qtbot.mouseMove(other)
+
+    assert box.remainingSeconds() <= counted
     box.reject()
 
 

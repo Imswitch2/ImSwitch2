@@ -34,6 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Optional, Sequence, Tuple
 
+import math
 import numpy as np
 
 
@@ -464,18 +465,40 @@ class Stage:
 class PositionerStates:
     """Read-only view of where the positioners are.
 
-    The positioner controller publishes every axis's position as a shared
-    attribute (``("Positioner", <name>, <axis>, "Position")``) at start-up
-    and on every move; this reads it. Nothing is written. An axis with no
-    published position reads 0.
+    Given ``positionersManager`` (a callable that returns the positioners
+    manager, or None while there is none yet), the position is the manager's own: where
+    the axis was last sent, at once. Otherwise it is the shared attribute
+    (``("Positioner", <name>, <axis>, "Position")``) the positioner
+    controller publishes at start-up and from a GUI timer after moves, which
+    trails a move made off the GUI thread (an autofocus or tiling search)
+    by up to that timer's period, so a frame taken right after such a move
+    would show the previous plane. Nothing is written. An axis with no
+    known position reads 0.
     """
 
     CATEGORY = 'Positioner'
 
-    def __init__(self, attributes=None):
+    def __init__(self, attributes=None, positionersManager=None):
         self._attributes = attributes
+        self._managers = positionersManager
+
+    def _managerPosition(self, positioner: str, axis: str) -> Optional[float]:
+        if self._managers is None:
+            return None
+        try:
+            value = self._managers()[positioner].position[axis]
+        except Exception:
+            return None
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
 
     def position(self, positioner: str, axis: str) -> Optional[float]:
+        value = self._managerPosition(positioner, axis)
+        if value is not None:
+            return value
         if self._attributes is None:
             return None
         try:

@@ -166,7 +166,7 @@ def test_the_two_colour_setup_keeps_both_detectors_for_the_widget(qapp, qtbot):
             worker.sigFrameReady.connect(detector._on_frame_ready)
             worker.signal_done()
             worker.run()
-        qtbot.wait(100)
+        qtbot.waitUntil(lambda: 'FLIM_green › lifetime' in comm.layers, timeout=5000)
         assert 'FLIM_green › lifetime' in comm.layers and 'FLIM_red › lifetime' not in comm.layers
         green_decay = np.asarray(widget._decayCurve.getData()[1]).copy()
         assert green_decay.sum() > 0
