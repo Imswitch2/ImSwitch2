@@ -46,7 +46,7 @@ import numpy as np
 
 __all__ = [
     "BUILTIN_PROFILES", "CODECS", "DEFAULT_PROFILE", "DEFAULT_PROFILE_NAME", "FORMATS",
-    "MAX_CHUNK_BYTES", "MAX_CHUNK_FRAMES", "StorageProfile", "StorageProfileError",
+    "MAX_CHUNK_BYTES", "MAX_CHUNK_FRAMES", "StorageProfile", "StorageProfileError", "StorageRefusedError",
     "TARGET_CHUNK_BYTES", "all_profiles", "availability", "builtin_profile",
     "chunk_size_problem", "default_chunk_frames", "default_user_profiles_path",
     "hdf5_dataset_kwargs",
@@ -87,6 +87,12 @@ _MAX_CHUNK_BYTES_SETTABLE = 1 << 40
 class StorageProfileError(ValueError):
     """A profile is invalid, unknown or cannot be written here. The message
     names what is wrong and what to do about it."""
+
+
+class StorageRefusedError(RuntimeError):
+    """A recording or snap was refused before it started because the storage
+    profile cannot write it or a start check (the metadata template) says no.
+    The message is the reason, meant to be shown to the operator."""
 
 
 # --------------------------------------------------------------------------

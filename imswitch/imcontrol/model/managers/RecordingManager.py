@@ -2644,6 +2644,12 @@ class RecordingManager(SignalInterface):
         str, object, object, bool
     )  # (name, file, filePath, savedToDisk)
 
+    # Defaults of the storage-profile state, so that a manager built without
+    # __init__ (a test shell) behaves as one with the Default profile.
+    _storageProfileName = _storage.DEFAULT_PROFILE_NAME
+    _startChecks = ()
+    _lapseProfile = None
+
     def __init__(self, detectorsManager, storerMap: Optional[Dict[str, Type[Storer]]] = None):
         super().__init__()
         self.__logger = initLogger(self)
@@ -2714,37 +2720,51 @@ class RecordingManager(SignalInterface):
 
     def addStartCheck(self, check) -> None:
         """Ask ``check()`` before every recording or snap that writes a file;
-        a non-empty answer refuses it with that reason (RuntimeError), before
-        any detector is armed or file created."""
-        self._startChecks.append(check)
+        a non-empty answer refuses it with that reason
+        (:class:`~storage_profiles.StorageRefusedError`), before any detector
+        is armed or file created. Memory-only save modes (RAM, Numpy) write
+        no file and are not asked."""
+        self._startChecks = [*self._startChecks, check]
+
+    @staticmethod
+    def _writesAFile(saveMode) -> bool:
+        return saveMode not in (SaveMode.RAM, SaveMode.Numpy)
 
     def _runStartChecks(self) -> None:
         for check in list(self._startChecks):
             why = str(check() or "")
             if why:
                 self.__logger.warning(why)
-                raise RuntimeError(why)
+                raise _storage.StorageRefusedError(why)
 
-    def resolveStorageProfile(self, saveFormat, saveMode=None,
-                              detectorNames=None) -> '_storage.StorageProfile':
+    def resolveStorageProfile(self, saveFormat, saveMode=None, detectorNames=None,
+                              startChecked=False) -> '_storage.StorageProfile':
         """The profile to write a ``saveFormat`` file with, checked usable.
 
         Called before a recording or snap does anything, so an unusable choice
         (an unknown name, a codec this format or installation cannot write, a
         chunk size above the cap for one of ``detectorNames``) refuses it with
-        the reason and leaves no file. Raises RuntimeError.
+        the reason and leaves no file. Raises StorageRefusedError (a
+        RuntimeError).
+        The start checks (the metadata template) are asked here for a save
+        mode that writes a file, unless ``startChecked``: the caller asked once
+        for a whole series (a lapse, a tiling, an armed EtSTED run) and only
+        that outcome applies to its parts.
         ``saveMode`` RAM: HDF5 kept in memory is uncompressed, so needs no codec.
         ``detectorNames``: the detectors of a streaming recording; their frame
         shape and dtype are checked against the chunk cap
         (:data:`storage_profiles.MAX_CHUNK_BYTES`).
         """
-        self._runStartChecks()
+        if not startChecked and self._writesAFile(saveMode):
+            self._runStartChecks()
         try:
             profile = _storage.resolve_profile(self._storageProfileName)
             ok, why = _storage.availability(
                 profile, getattr(saveFormat, 'name', saveFormat),
                 ram=(saveMode == SaveMode.RAM))
-            if ok and detectorNames and saveMode != SaveMode.RAM:
+            # TIFF has no chunks: the cap concerns HDF5 and Zarr only.
+            if (ok and detectorNames and saveMode != SaveMode.RAM
+                    and getattr(saveFormat, 'name', saveFormat) != 'TIFF'):
                 why = self.__chunkSizeProblem(profile, detectorNames)
                 ok = not why
         except _storage.StorageProfileError as error:
@@ -2754,7 +2774,7 @@ class RecordingManager(SignalInterface):
             message = (f'{why} Choose another storage profile (the Default profile '
                        f'always works).')
             self.__logger.warning(message)
-            raise RuntimeError(message)
+            raise _storage.StorageRefusedError(message)
         return profile
 
     def __chunkSizeProblem(self, profile, detectorNames) -> str:
@@ -3203,16 +3223,17 @@ class RecordingManager(SignalInterface):
         # A lapse resolves it once, at its first timepoint, and keeps it: a
         # profile edited, switched or deleted meanwhile must not change the
         # codec between timepoints (or inside one single-file lapse).
+        detectorNames = self.__normalizeDetectorNames(detectorNames)
         pinned = self._lapseProfile
         if (recLapseTotal and recLapseTotal > 1 and recLapseIndex and pinned is not None
                 and pinned[:2] == (saveFormat, recLapseTotal)):
-            self._runStartChecks()
+            # later timepoint: the profile and the start checks (metadata
+            # template) were settled at the first one; only that outcome applies
             storageProfile = pinned[2]
         else:
             storageProfile = self.resolveStorageProfile(saveFormat, saveMode, detectorNames)
             self._lapseProfile = ((saveFormat, recLapseTotal, storageProfile)
                                   if recLapseTotal and recLapseTotal > 1 else None)
-        detectorNames = self.__normalizeDetectorNames(detectorNames)
         acquisitionLayouts = self.__normalizeAcquisitionLayouts(
             acquisitionLayouts,
             detectorNames,
