@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+from collections.abc import Mapping
 
 from qtpy import QtCore
 
@@ -547,9 +548,15 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
     def applyAcquisitionPlan(self, *, centres_um=None, length_um=None, step_um=None, dwell_s=None, lasers=None):
         """ Put the panel on the acquisition page with a region centred at
         ``centres_um`` (axis -> µm; axes not named keep their centre), of
-        ``length_um`` per axis at ``step_um``, the dwell and the one channel
-        of ``lasers`` when given. The region is clamped to the scanners'
-        range and the dwell to what the fast axis allows. """
+        ``length_um`` at ``step_um``, the dwell and the one channel of
+        ``lasers`` when given.
+
+        ``length_um`` and ``step_um`` are each a number, for the lateral axes
+        (those of the overview image a box is drawn on), or a mapping
+        axis -> µm. A number never changes another axis: a Z-stack keeps its
+        own length and step. The region is clamped to the scanners' range
+        (a length longer than the range becomes the range) and the dwell to
+        what the fast axis allows. """
         if self._isBusy():
             raise RuntimeError('the Scan panel is busy (a scan is running or being released)')
         state = self._simple()
@@ -557,11 +564,21 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         limits = state['limits']
         regions = dict(plan.regions)
         ranges = {axis.name: axis.range_um for axis in limits.axes if axis.range_um is not None}
+        lateral = set(getattr(limits, 'overview_axes', ()) or ())
+
+        def forAxis(value, device):
+            if isinstance(value, Mapping):
+                return value.get(device)
+            return value if device in lateral else None
+
         for device, region in regions.items():
             centre = float((centres_um or {}).get(device, region.center_um))
-            step = float(step_um) if step_um else region.step_um
-            length = float(length_um) if length_um else region.length_um
+            step = forAxis(step_um, device)
+            length = forAxis(length_um, device)
+            step = float(step) if step else region.step_um
+            length = float(length) if length else region.length_um
             low, high = ranges.get(device, (centre - length, centre + length))
+            length = min(length, high - low)
             centre = min(max(centre, low + length / 2), high - length / 2)
             regions[device] = dataclasses.replace(region, center_um=centre, length_um=length, step_um=step)
         changes = {'regions': regions}

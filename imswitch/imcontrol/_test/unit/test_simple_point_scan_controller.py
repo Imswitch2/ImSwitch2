@@ -421,6 +421,30 @@ def test_a_region_beyond_the_scanners_range_is_explained(rig):
     assert 'outside' in rig.widget.estimateNote.text()
 
 
+def test_a_pipeline_plan_sizes_the_lateral_axes_and_keeps_the_z_stack(rig):
+    """applyAcquisitionPlan's length and step are for the axes of the image a
+    box is drawn on; a Z-stack keeps its own (it became a 50-plane stack at
+    the lateral step, its centre moved)."""
+    regions = {'X': AxisRegion(0.0, 20.0, 0.5), 'Y': AxisRegion(0.0, 20.0, 0.5),
+               'Z': AxisRegion(2.0, 4.0, 1.0)}
+    _edit(rig, dims=('X', 'Y', 'Z'), regions=regions)
+    rig.scan.applyAcquisitionPlan(centres_um={'X': 5.0, 'Y': -5.0}, length_um=10.0, step_um=0.2)
+    plan = rig.scan._simple()['acquisition']
+    for axis, centre in (('X', 5.0), ('Y', -5.0)):
+        assert plan.regions[axis].center_um == pytest.approx(centre)
+        assert plan.regions[axis].length_um == pytest.approx(10.0)
+        assert plan.regions[axis].step_um == pytest.approx(0.2)
+    z = plan.regions['Z']
+    assert (z.center_um, z.length_um, z.step_um) == pytest.approx((2.0, 4.0, 1.0))
+    # per axis, Z can be set too; a length beyond the scanners' reach is the reach
+    rig.scan.applyAcquisitionPlan(length_um={'Z': 6.0, 'X': 1000.0}, step_um={'Z': 0.5})
+    plan = rig.scan._simple()['acquisition']
+    assert plan.regions['Z'].length_um == pytest.approx(6.0)
+    assert plan.regions['Z'].step_um == pytest.approx(0.5)
+    reach = rig.scan._simple()['limits'].axis('X').range_um
+    assert plan.regions['X'].length_um <= reach[1] - reach[0] + 1e-9
+
+
 def test_unscanned_positioners_stay_where_they_are(rig):
     rig.master.positionersManager['Z'].setPosition(3.0, 'Z')
     analog = rig.scan.currentPlan()
