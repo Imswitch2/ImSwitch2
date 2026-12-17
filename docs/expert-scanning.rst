@@ -492,6 +492,15 @@ by their planner (from a script or the Smart Pipeline), not from a
 from an overview's segmentation and runs it on this panel (see
 :ref:`the Smart Pipeline's Scan regions <gui-smart-pipeline-scan-regions>`).
 
+Unscanned pixels are drawn **gray** in the viewer: a live image with NaN is
+shown in the colormap **Hot, not scanned gray** (the signal in ``hot``, NaN in
+gray), which you can pick for any layer from napari's colormap list, and
+ImProcess's *Re-grid trajectory* result starts in it. The image still holds
+NaN, and a saved image still holds NaN and the coverage. A program whose path is
+a regions path is shown in the Expert panel as a read-only summary of its plan
+(regions, lines, pixels scanned, duration, fast axes, reach); to change it,
+plan it again.
+
 How much faster it is depends on the scanners: the gain approaches 1 / the
 fraction scanned only when a line is long compared with a turnaround. At
 short dwells and on slow galvos the turnarounds dominate and a plain raster

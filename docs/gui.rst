@@ -645,6 +645,15 @@ a 2-D scan, napari's 3D view, a Sum box).  It keeps its colours, levels,
 gamma, opacity and visibility, and the layer you had selected -- a markers
 layer in add mode, say -- stays selected.
 
+**Pixels that were not scanned** (NaN: a trajectory image of a *regions* scan,
+gridded onto the whole field) are drawn gray.  A live layer on its default
+colormap (or ``hot``) whose image has NaN switches to the colormap **Hot, not
+scanned gray** (``hotgray``: the signal in ``hot``, NaN in gray) and goes back
+when a frame without NaN arrives; a colormap you chose is left alone.  Choose
+``hotgray`` yourself in napari's colormap list (also in a detector's
+``colormap`` setting and in ImProcess's LUT list) to get it on any image; any
+other colormap draws NaN transparent.  The image values are never changed.
+
 
 Viewer tools
 ------------
