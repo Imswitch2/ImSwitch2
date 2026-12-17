@@ -43,7 +43,8 @@ _HDF5_FILTERS = {1: 'gzip', 2: 'shuffle', 32000: 'lzf', 32015: 'zstd', 32004: 'l
 # Only what is writable with the packages every installation has.
 PLAIN = {
     ('Default', 'HDF5'): ('gzip+shuffle', 'gzip'),
-    ('Default', 'ZARR'): ('blosc/lz4', None),          # the zarr library's own default
+    # the zarr library's own default: Blosc lz4 in zarr 2, zstd in zarr 3
+    ('Default', 'ZARR'): ('zstd' if ZARR3 else 'blosc/lz4', None),
     ('Default', 'TIFF'): ('NONE', 'none'),
     ('Uncompressed', 'HDF5'): ('none', 'none'),
     ('Uncompressed', 'ZARR'): ('none', 'none'),
@@ -110,9 +111,13 @@ def _hdf5_codec(dataset):
 
 
 def _zarr_codec(array):
-    compressor = array.compressors[0] if ZARR3 else array.compressor
+    compressor = (array.compressors[0] if array.compressors else None) if ZARR3 else array.compressor
     if compressor is None:
         return 'none'
+    if ZARR3:                       # zarr 3 codecs are classes: BloscCodec, GzipCodec, ...
+        name = type(compressor).__name__.lower().removesuffix('codec')
+        cname = getattr(compressor, 'cname', None)
+        return f"blosc/{getattr(cname, 'value', cname)}" if name == 'blosc' else name
     config = compressor.get_config() if hasattr(compressor, 'get_config') else {}
     name = config.get('id', type(compressor).__name__.lower())
     return f"{name}/{config['cname']}" if name == 'blosc' else name
@@ -301,10 +306,14 @@ def test_a_user_profile_is_used_by_name(qtbot, tmp_path, monkeypatch):
         assert json.loads(_text(data.attrs['recording:storage_written']))[
             'chunking']['chunk_frames'] == 4
     rm.setStorageProfile('Lab zlib')
-    _record(qtbot, tmp_path, rm, cam, SaveFormat.ZARR, frames, name='z')
-    array = zarr.open(str(tmp_path / 'z_CAM.zarr'), mode='r')['CAM/data']
-    assert array.chunks == (3, *SHAPE) and _zarr_codec(array) == ('gzip' if ZARR3 else 'zlib')
-    np.testing.assert_array_equal(np.asarray(array), frames)
+    if ZARR3:                       # zarr 3 has no zlib codec: refused, never written as gzip
+        with pytest.raises(sp.StorageRefusedError, match='zarr 3 has no zlib codec'):
+            _record(qtbot, tmp_path, rm, cam, SaveFormat.ZARR, frames, name='z')
+    else:
+        _record(qtbot, tmp_path, rm, cam, SaveFormat.ZARR, frames, name='z')
+        array = zarr.open(str(tmp_path / 'z_CAM.zarr'), mode='r')['CAM/data']
+        assert array.chunks == (3, *SHAPE) and _zarr_codec(array) == 'zlib'
+        np.testing.assert_array_equal(np.asarray(array), frames)
     rm.setStorageProfile('Lab zlib')
     _record(qtbot, tmp_path, rm, cam, SaveFormat.TIFF, frames, name='t')
     with tifffile.TiffFile(tmp_path / 't_CAM.ome.tiff') as tif:
