@@ -13,6 +13,7 @@ from imswitch.imcontrol.model.scan_frame import (
     ScanFrame,
 )
 from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
+from imswitch.imcommon.model.viewer_actions import ViewerActionRegistry
 from ._live_layer_controls import NapariLiveLayerControls
 from ._napari_live_layers import NapariLiveLayers, selection_kept
 
@@ -50,6 +51,11 @@ class ImageWidget(QtWidgets.QWidget):
         #self.NapariResetViewWidget = naparitools.NapariResetViewWidget.addToViewer(self.napariViewer, 'right')
         #self.NapariSumImageWidget = naparitools.NapariSumImageWidget.addToViewer(self.napariViewer, 'right')
         self._initViewerModel()
+        # Right-click, right-drag and Shift-right-drag on the live view: the
+        # menu offers whatever the panels registered in ``viewerActions``.
+        from imswitch.imcommon.view.guitools.viewer_gestures import ViewerGestureHandler
+        self.gestureHandler = ViewerGestureHandler(
+            self.napariViewer, self.viewerActions)
 
         self.viewCtrlLayout = QtWidgets.QVBoxLayout()
         self.viewCtrlLayout.setContentsMargins(0, 0, 0, 0)
@@ -79,6 +85,10 @@ class ImageWidget(QtWidgets.QWidget):
         docked ``sumAxesWidget`` first.
         """
         self.sigSumAxesChanged = self.sumAxesWidget.sigSumAxesChanged
+        #: The right-click actions of this viewer (see ``viewer_actions``);
+        #: controllers register theirs here, owner-tagged.
+        self.viewerActions = ViewerActionRegistry()
+        self.gestureHandler = None
         self.imgLayers = {}
         # Result layers other controllers keep in this viewer, updated in
         # place: {jobName: {layerName: layer}} -- see setResultLayers -- and
@@ -134,6 +144,18 @@ class ImageWidget(QtWidgets.QWidget):
         if controls is not None:
             controls.sigLockRequested.connect(self.sigLockRequested)
             controls.sigRemoveStaleRequested.connect(self.sigRemoveStaleRequested)
+
+    def detectorOfLayer(self, layer):
+        """The detector whose live layer ``layer`` is, or None."""
+        for name, live in self.imgLayers.items():
+            if live is layer:
+                return name
+        return None
+
+    def detachGestures(self):
+        """Stop reacting to the right button (closing)."""
+        if self.gestureHandler is not None:
+            self.gestureHandler.detach()
 
     # -- live layers: thin delegations to the adapter --------------------------
 

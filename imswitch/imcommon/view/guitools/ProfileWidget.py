@@ -654,6 +654,18 @@ class ProfileWidget(QtWidgets.QWidget):
         button.setChecked(True)
         self._modeChanged(button)
 
+    def drawLine(self, start, end) -> None:
+        """Plot the profile along a line given in world ``(row, col)``.
+
+        For a host that has the endpoints already (a right-drag in the
+        viewer): the panel switches to its line mode and the line is drawn as
+        if the user had drawn it, so it stays editable like any other.
+        """
+        if "line" not in self._modes:
+            raise ValueError("this panel has no line mode")
+        self.selectMode("line")
+        self._toolService.add_shape(self._toolToken, [tuple(start), tuple(end)], "line")
+
     def setCurrentResult(self, result) -> None:
         """Recompute the profile against the newly selected result.
 
