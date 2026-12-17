@@ -36,7 +36,9 @@ class SessionNotesDialog(QtWidgets.QDialog):
             'Free-text notes attached to the metadata of every recording and\n'
             'snapshot saved from now until ImSwitch is closed. Use it for what\n'
             'the rest of the GUI cannot capture, e.g. "measured 10 mW in the\n'
-            'BFP for the 405 laser".'
+            'BFP for the 405 laser".\n'
+            'Words starting with # (e.g. #mitochondria) become tags: ImProcess\n'
+            'can then find every recording with that tag, in all subfolders.'
         )
 
         self.notesEdit = QtWidgets.QPlainTextEdit()

@@ -273,3 +273,43 @@ def test_export_on_white_restores_the_screen_look(qapp, tmp_path):
     svg = widget.exportImage(tmp_path / "white.svg", white_background=True)
     assert "<svg" in open(svg, encoding="utf-8").read()
     widget.close()
+
+
+def test_save_data_writes_the_curves_shown_and_they_reopen(qapp, tmp_path):
+    from imswitch.improcess.model.measurement_result import MeasurementResult
+    from imswitch.improcess.model.saved_result import load_saved_result
+    from imswitch.improcess.view.GraphWidget import GraphWidget
+
+    widget = GraphWidget()
+    assert not widget.saveDataButton.isEnabled()
+    widget.setPlotPayloads([_payload("Profile A"), _payload("Profile B", x=[1.0, 2.0, 3.0, 4.0])])
+    assert widget.saveDataButton.isEnabled()
+
+    # One plot is shown, so one is saved; under Overlay both are.
+    widget.saveData(tmp_path / "one.h5")
+    widget.overlayButton.setChecked(True)
+    widget.saveData(tmp_path / "both.zarr")
+    widget.saveData(tmp_path / "both.csv")
+
+    one = load_saved_result(tmp_path / "one.h5")
+    both = load_saved_result(tmp_path / "both.zarr")
+    assert isinstance(one, MeasurementResult) and one.name == "Profile A" and one.kind == "curve"
+    assert [plot.title for plot in one.plot_payloads()] == ["Profile A"]
+    assert [plot.title for plot in both.plot_payloads()] == ["Profile A", "Profile B"]
+    series = both.plot_payloads()[1].series[0]
+    assert series.x.tolist() == [1.0, 2.0, 3.0, 4.0] and series.y.tolist() == [0.0, 4.0, 1.0, 3.0]
+    assert both.plot_payloads()[0].x_label == "Distance (µm)"
+    lines = (tmp_path / "both.csv").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "profile x [Distance (µm)],profile,profile x [Distance (µm)],profile"
+    assert lines[1] == "10.0,0.0,1.0,0.0"
+    widget.close()
+
+
+def test_save_data_with_nothing_shown_is_refused(qapp, tmp_path):
+    from imswitch.improcess.view.GraphWidget import GraphWidget
+
+    widget = GraphWidget()
+    with pytest.raises(ValueError, match="no plot to save"):
+        widget.saveData(tmp_path / "none.h5")
+    assert not (tmp_path / "none.h5").exists()
+    widget.close()

@@ -86,7 +86,8 @@ Settings and remembered state
        ``imcontrol_options.json`` (setup file, recordings folder),
        ``improcess_options.json``, ``modules.json``, the default tilt
        calibration per setup, focus lock state, positioner positions,
-       approved scan scripts, replay device choices and others.
+       approved scan scripts, replay device choices, the Profile panel's
+       custom fit formulas and others.
    * - ``imcontrol_widget_states/``
      - The panel settings restored at start, per setup.
    * - ``imcontrol_setup_modes/``

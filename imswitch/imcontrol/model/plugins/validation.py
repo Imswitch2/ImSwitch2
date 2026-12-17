@@ -654,6 +654,15 @@ def _builtin_improcess_ids() -> tuple[set | None, set | None]:
         return None, None
 
 
+#: Built-in ImProcess plugin ids that were retired, with what replaces them.
+#: ImProcess skips them with a logged warning, so a setup that still lists one
+#: loads; the editor says the same instead of calling the id unknown.
+RETIRED_PLUGIN_IDS = {
+    "monalisa-lattice": "monalisa",
+    "monalisa-legacy": "monalisa",
+}
+
+
 def _plugin_id_diagnostics(
     key: str, noun: str, listed: list, builtin: set | None, dropin: set,
 ) -> list[SetupDiagnostic]:
@@ -667,11 +676,26 @@ def _plugin_id_diagnostics(
     """
     builtin_ids = builtin or set()
     dropins = [i for i in listed if i not in builtin_ids and i in dropin]
+    retired = [i for i in listed if i not in builtin_ids and i not in dropin
+               and i in RETIRED_PLUGIN_IDS]
     unknown = (
-        [i for i in listed if i not in builtin_ids and i not in dropin]
+        [i for i in listed if i not in builtin_ids and i not in dropin
+         and i not in RETIRED_PLUGIN_IDS]
         if builtin_ids else []
     )
     found: list[SetupDiagnostic] = []
+    if retired:
+        replacements = sorted({RETIRED_PLUGIN_IDS[i] for i in retired})
+        found.append(SetupDiagnostic(
+            severity="warning",
+            code=f"xref.processing.retired-{noun}",
+            message=(
+                f"processing.{key} lists {retired}, which ImProcess no longer has; "
+                f"the setup loads without them. Remove them (use "
+                f"{', '.join(repr(r) for r in replacements)} instead)."
+            ),
+            path=("processing", key),
+        ))
     if dropins:
         found.append(SetupDiagnostic(
             severity="warning",

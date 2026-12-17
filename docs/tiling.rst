@@ -503,6 +503,13 @@ resulting pixel size and the pixel-centre offset ``(f−1)/2``. The mosaic's nam
 says ``(1/f resolution)``. Parameter sets recorded before the option existed
 replay at full resolution.
 
+**Saving the mosaic.** The reassembled mosaic, flat or volumetric, saves as
+OME-TIFF, HDF5 or OME-Zarr like any other image result
+(:ref:`improcess-saving`): the file name's suffix picks the format. Each carries
+the pixel size, the Z step of a volume, and the provenance summary above: in
+the OME description of a TIFF, and in the attributes of an HDF5 file or a
+Zarr group.
+
 
 A timelapse of tilings
 ----------------------

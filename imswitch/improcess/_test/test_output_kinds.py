@@ -77,8 +77,6 @@ def test_only_the_python_step_is_declared_nondeterministic(registry):
 _RECONSTRUCTOR_RESULTS = {
     "beadrec": ("imswitch.improcess.model.array_result", "ArrayProcessingResult"),
     "monalisa": ("imswitch.improcess.reconstructors.monalisa.result", "MonalisaProcessingResult"),
-    "monalisa-legacy": ("imswitch.improcess.reconstructors.monalisa.result", "MonalisaProcessingResult"),
-    "monalisa-lattice": ("imswitch.improcess.reconstructors.monalisa_lattice.result", "MonalisaLatticeResult"),
     "linestep-sum": ("imswitch.improcess.reconstructors.linestep_sum.reconstructor", "LineStepSumResult"),
     "polarisation-map": ("imswitch.improcess.reconstructors.polarisation_map.reconstructor", "PolarisationMapResult"),
     "smlm-localizer": ("imswitch.improcess.model.localization_result", "LocalizationResult"),
@@ -213,6 +211,16 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
             lambda *args, **kwargs: _identity_alignment(),
         )
         return [volume], {**params, "x_bounds": "0,2,4,6"}
+    if pid == "smlm-drift-apply":
+        # It takes the drift from a file (or a second, drift-corrected, result).
+        from imswitch.improcess.analysis.smlm_comet import DriftModel
+        from imswitch.improcess.model import LocalizationResult
+
+        path = tmp_path / "drift.h5"
+        DriftModel.from_trace([0, 39], [0.0, 40.0], [0.0, -20.0]).save(path)
+        return [LocalizationResult("storm", _drifting_cloud(), pixel_size_nm=100.0)], {
+            **params, "drift_file": str(path),
+        }
     if pid == "tile-spots":
         # It counts on the tiles behind a mosaic, so it needs a saved run.
         from test_spot_count import _write_tiling_run
