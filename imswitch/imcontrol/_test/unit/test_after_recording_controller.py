@@ -193,13 +193,14 @@ def test_the_states_the_controller_checks_hold_a_script(qtbot, rig, monkeypatch)
         participant.end()
         assert controller._busyReason() is None
         # BFTimelapse and Autofocus register nowhere: asked directly
-        bf = NS(_BFTimelapseController__running=True)
+        running = [True]
+        bf = NS(isRunning=lambda: running[0])
         controller.setControllers({'BFTimelapse': bf})
         assert 'brightfield' in controller._busyReason()
-        bf._BFTimelapseController__running = False
-        controller.setControllers({'Autofocus': NS(_focusing=True)})
+        running[0] = False
+        controller.setControllers({'Autofocus': NS(isFocusing=lambda: True)})
         assert 'autofocus' in controller._busyReason()
-        controller.setControllers({'Autofocus': NS(_focusing=False)})
+        controller.setControllers({'Autofocus': NS(isFocusing=lambda: False)})
         assert controller._busyReason() is None
     finally:
         set_acquisition_gate(previous)
@@ -373,3 +374,48 @@ def test_N1_the_copy_outcome_feeds_the_next_job_on_the_gui_thread(qtbot, rig, mo
     _wait(qtbot, lambda: len(os.listdir(rig.nas)) == 3 if rig.nas.exists() else False)
     qtbot.wait(100)
     assert seen and all(seen[1:]) , 'the feed after an outcome runs on the GUI thread'
+
+
+def test_the_hold_reads_the_public_state_of_the_real_bftimelapse_and_autofocus_controllers():
+    """A rename of a private flag must break this test, not silently stop holding scripts."""
+    from imswitch.imcontrol.controller.controllers.AutofocusController import AutofocusController
+    from imswitch.imcontrol.controller.controllers.BFTimelapseController import BFTimelapseController
+
+    # BFTimelapse: drive the real initiate() with the parts it touches stubbed (as other tests build controllers)
+    bf = BFTimelapseController.__new__(BFTimelapseController)
+    timer = SimpleNamespace(start=lambda ms: None, stop=lambda: None)
+    bf._BFTimelapseController__timerThread = SimpleNamespace(timer=timer, quit=lambda: None, wait=lambda: None)
+    bf._BFTimelapseController__running = False
+    bf._widget = SimpleNamespace(interval_edit=SimpleNamespace(text=lambda: '5'),
+                                 initiateButton=SimpleNamespace(setText=lambda text: None))
+    assert bf.isRunning() is False
+    bf.initiate()
+    assert bf.isRunning() is True
+    bf.initiate()
+    assert bf.isRunning() is False
+
+    # Autofocus: the real focus() path sets and clears the flag; the public reader follows it
+    af = AutofocusController.__new__(AutofocusController)
+    assert af.isFocusing() is False  # a controller that never started one
+    import inspect
+    source = inspect.getsource(AutofocusController)
+    assert 'self._focusing = True' in source  # the flag isFocusing() reads is the one focus() sets
+    af._focusing = True
+    assert af.isFocusing() is True
+
+    controller = AfterRecordingController.__new__(AfterRecordingController)
+    controller._controllers = {'BFTimelapse': bf, 'Autofocus': af}
+    controller._commChannel = None
+    controller._otherScripts = set()
+    controller._hookParticipant = None
+    controller._moduleCommChannel = None
+    from imswitch.imcontrol.model.devices.acquisition_gate import AcquisitionGate, set_acquisition_gate
+    previous = set_acquisition_gate(AcquisitionGate())
+    try:
+        assert 'autofocus' in controller._busyReason()
+        af._focusing = False
+        assert controller._busyReason() is None
+        bf.initiate()
+        assert 'brightfield' in controller._busyReason()
+    finally:
+        set_acquisition_gate(previous)

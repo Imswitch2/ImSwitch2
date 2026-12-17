@@ -34,7 +34,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .recording_actions import (
-    KIND_COPY, KIND_OPEN_IN_IMPROCESS, KIND_SCRIPT, AfterRecordingAction, FilesWritten, LoadResult, expandDestination, validate,
+    KIND_COPY, KIND_OPEN_IN_IMPROCESS, KIND_SCRIPT, AfterRecordingAction, FilesWritten, LoadResult,
+    callWithTimeout, expandDestination, scriptProblems, validate,
 )
 from .recording_copy import CopyJob, CopyOutcome, CopyQueue
 
@@ -42,6 +43,9 @@ Report = Callable[[str, str], None]
 
 #: A hold is said on the status line again this often (seconds) while it lasts.
 HOLD_REPEAT_S = 60.0
+
+#: A script file is looked for on a worker; the release waits this long (seconds) for its answer.
+SCRIPT_CHECK_TIMEOUT_S = 1.0
 
 #: "Open in ImProcess" opens at most this many files at once; of a bigger
 #: merged batch the last ones are opened and the rest are reported.
@@ -120,15 +124,21 @@ class ActionRunner:
         loaded = self._loadActions()
         for problem in loaded.problems:
             self._reportOnce('error', problem)
+        seen: Set[Tuple[str, str]] = set()
         for action in loaded.actions:
             if not action.enabled or not action.appliesToKind(record.kind):
                 continue
+            if _key(action, record.kind) in seen:
+                continue  # an identical action runs once
+            seen.add(_key(action, record.kind))
             if action.kind == KIND_SCRIPT and self._scriptRequest is not None:
                 # Written while one of OUR hook scripts runs (from its request
                 # to its end): a script that records or snaps would otherwise
                 # start itself again for ever. Copies and opening still apply.
-                self._report('info', f'After recording: {action.describe()} not run: '
-                                     f'written by an after-recording script.')
+                # Whose recording it was cannot be told (the user may have
+                # started one meanwhile), so the message says only what is known.
+                self._report('info', f'After recording: {action.describe()} not run: an '
+                                     f'after-recording script was running.')
                 continue
             if (record.stoppedEarly and action.kind in (KIND_SCRIPT, KIND_OPEN_IN_IMPROCESS)
                     and not action.includeStoppedEarly):
@@ -311,7 +321,22 @@ class ActionRunner:
             return
         waiting = self._heldScripts.popitem(last=False)[1]
         action, paths = waiting.action, list(waiting.paths)
-        problems = validate(action, setup=self._setup)
+        problems = validate(action, setup=self._setup, probe=False)
+        if not problems:
+            # the file system is asked on a worker: a share that hangs must not freeze the window
+            finished, found = callWithTimeout(lambda: scriptProblems(action.script),
+                                              SCRIPT_CHECK_TIMEOUT_S, 'AfterRecordingScriptCheck')
+            if not finished:
+                self._report('error', f'After recording: {action.describe()} not run: script not '
+                                      f'reachable (no answer within {SCRIPT_CHECK_TIMEOUT_S:g} s); '
+                                      f'files: {_names(paths)}.')
+                return self._releaseScript()
+            problems = [f'The script file {action.script!r} could not be checked: {found}']\
+                if isinstance(found, Exception) else list(found)
+            if problems:  # the same text every time: said once
+                self._reportOnce('error', f'After recording: {action.describe()} was not run. '
+                                          f'{" ".join(problems)}')
+                return self._releaseScript()
         if not self._scriptModuleLoaded():
             problems.append('The Scripting module is not loaded.')
         if problems or self._runScript is None:

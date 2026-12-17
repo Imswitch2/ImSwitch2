@@ -27,6 +27,10 @@ The rules, all pinned by ``test_recording_copy.py``:
   folder, ``.imswitch-copy-XXXXXXXX``, in the destination. Each copy to a
   destination first removes the scratch folders of this feature that nothing
   has written to for an hour, and says which.
+* While a copy is verified the scratch folder's modification time is renewed
+  every ``SCRATCH_TOUCH_S``, so that no other computer's clean-up takes it.
+* Closing never waits for a hung share: a scratch folder that cannot be removed
+  within a second is named in the report ("remove by hand").
 * The destination is probed here, on the worker, never on the window's thread:
   a share that does not answer must not freeze the window.
 """
@@ -263,9 +267,29 @@ def _firstDifference(original: Dict[str, Tuple[int, str]],
     return None
 
 
+def _scratchKeeper(scratch: str, shouldStop, every: float, clock) -> Callable[[], bool]:
+    """A ``shouldStop`` that also renews the scratch folder's modification time
+    every ``every`` seconds (it is called between blocks)."""
+    last = [clock()]
+
+    def keep() -> bool:
+        now = clock()
+        if now - last[0] >= every:
+            last[0] = now
+            try:
+                os.utime(scratch)
+            except OSError:
+                pass  # the copy fails by itself if the destination is gone
+        return bool(shouldStop is not None and shouldStop())
+
+    return keep
+
+
 def copyVerified(job: CopyJob, *, copyFile: Optional[Callable[[str, str], object]] = None,
                  shouldStop: Callable[[], bool] = lambda: False,
-                 onScratch: Callable[[Optional[str]], None] = lambda path: None) -> CopyOutcome:
+                 onScratch: Callable[[Optional[str]], None] = lambda path: None,
+                 touchEvery: float = SCRATCH_TOUCH_S,
+                 clock: Callable[[], float] = time.monotonic) -> CopyOutcome:
     """Copy ``job.source`` (file or directory) into ``job.destinationFolder``,
     verified, never overwriting. Never raises: a failure is an outcome with a
     reason. ``copyFile(src, dst)`` is the byte mover (replaceable in tests;
@@ -297,8 +321,11 @@ def copyVerified(job: CopyJob, *, copyFile: Optional[Callable[[str, str], object
         partial = os.path.join(scratch, name)
         _copyTree(source, partial, copyFile, shouldStop)
         _checkStop(shouldStop)
-        partialManifest = _manifest(partial, shouldStop)
-        difference = _firstDifference(_manifest(source, shouldStop), partialManifest)
+        # the verify reads every byte again (minutes to hours for a big store):
+        # renew the scratch folder's time so that nobody takes it for abandoned
+        keepFresh = _scratchKeeper(scratch, shouldStop, touchEvery, clock)
+        partialManifest = _manifest(partial, keepFresh)
+        difference = _firstDifference(_manifest(source, keepFresh), partialManifest)
         if difference is not None:
             if not os.path.isdir(job.destinationFolder):
                 raise OSError(errno.ENOENT, 'the destination folder is gone')

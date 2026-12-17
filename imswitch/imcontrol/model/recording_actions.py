@@ -280,11 +280,12 @@ def validate(action: AfterRecordingAction, *, setup: Optional[str] = None,
              probe: bool = True) -> List[str]:
     """Why ``action`` cannot work now, as readable sentences; empty when it can.
 
-    Looks at the file system (script present, destination writable), so the
-    answer is for this moment; the runner asks again each time it would run.
-    ``probe=False`` leaves the destination's file system alone (it may be a
-    network share that hangs) and checks only what the text says; the copy
-    worker and the dialog's background check do the probing.
+    With ``probe=True`` it looks at the file system (script present,
+    destination writable), so the answer is for this moment: call it on a
+    worker thread only. ``probe=False`` leaves the file system alone (a script
+    or destination may be on a network share that hangs) and checks only what
+    the text says; the dialog's background check, the release of a script run
+    and the copy worker do the probing.
     """
     problems: List[str] = []
     if action.kind not in KINDS:
@@ -311,6 +312,6 @@ def validate(action: AfterRecordingAction, *, setup: Optional[str] = None,
     elif action.kind == KIND_SCRIPT:
         if not action.script.strip():
             problems.append('The script action has no script file.')
-        elif not os.path.isfile(os.path.expanduser(action.script)):
-            problems.append(f'The script file {action.script!r} does not exist.')
+        elif probe:
+            problems.extend(scriptProblems(action.script))
     return problems

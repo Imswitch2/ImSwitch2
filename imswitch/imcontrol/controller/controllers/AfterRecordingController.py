@@ -109,11 +109,10 @@ class AfterRecordingController(ImConWidgetController):
             if names:
                 return f'the running {", ".join(dict.fromkeys(names))}'
         bfTimelapse = self._controllers.get('BFTimelapse')
-        if bfTimelapse is not None and getattr(
-                bfTimelapse, '_BFTimelapseController__running', False):
+        if bfTimelapse is not None and bfTimelapse.isRunning():
             return 'the running brightfield timelapse'
         autofocus = self._controllers.get('Autofocus')
-        if autofocus is not None and getattr(autofocus, '_focusing', False):
+        if autofocus is not None and autofocus.isFocusing():
             return 'the running autofocus'
         if self._otherScripts:
             return 'the running script'

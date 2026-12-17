@@ -217,3 +217,23 @@ def test_reviewer_N3_probe_threads_do_not_pile_up_on_a_dead_share(qtbot, monkeyp
         assert len(alive) <= 1, f'{len(alive)} probe threads hang on one dead destination'
     finally:
         release.set()
+
+
+def test_a_script_file_is_looked_for_on_a_worker_and_a_hung_share_reads_not_reachable(dialog, tmp_path, qtbot,
+                                                                                      monkeypatch):
+    seen, release = [], threading.Event()
+
+    def hung(script):
+        seen.append(threading.current_thread().name)
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(ra, 'scriptProblems', hung)
+    dialog.checkTimeoutMs = 100
+    dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script='/nas/hook.py')])
+    label = dialog.table.cellWidget(0, 6)
+    assert 'checking' in label.text()
+    qtbot.waitUntil(lambda: 'not reachable (still checking)' in label.text(), timeout=5000)
+    assert seen == ['AfterRecordingDestinationCheck']
+    release.set()
+    qtbot.waitUntil(lambda: label.text() == '', timeout=5000)

@@ -349,8 +349,10 @@ def test_a_hook_scripts_own_files_do_not_retrigger_it(tmp_path):
     for _ in range(5):
         runner.scriptFinished(runs[-1], True)
     assert len(runs) == 1, f'the hook ran {len(runs)} times on its own output (unbounded loop)'
-    assert any('written by an after-recording script' in text and 'not run' in text
-               for _level, text in reports)
+    skipped = [text for _level, text in reports if 'not run' in text and 'script was running' in text]
+    assert skipped
+    # a recording the USER started meanwhile looks the same: nothing claims who wrote it
+    assert not any('written by' in text for _level, text in reports)
     # after it has ended, files are announced as usual
     runner.onFilesWritten(ra.FilesWritten(paths=(str(tmp_path / 'next.h5'),)))
     assert len(runs) == 2
@@ -485,6 +487,44 @@ def test_N1_a_copy_that_may_run_while_acquiring_is_not_held_back(tmp_path):
     assert sorted(os.listdir(tmp_path / 'nas')) == ['a.h5', 'b.h5']
 
 
+# -- nits: the script file is looked for on a worker, with a bound -------------------------------------
+
+
+def test_the_script_file_is_looked_for_on_a_worker_and_a_hung_share_is_reported_not_waited_for(
+        tmp_path, monkeypatch):
+    import threading
+    import time
+    from imswitch.imcontrol.model import recording_action_runner as rar
+    seen, release = [], threading.Event()
+
+    def hung(script):
+        seen.append(threading.current_thread().name)
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(rar, 'scriptProblems', hung)
+    monkeypatch.setattr(rar, 'SCRIPT_CHECK_TIMEOUT_S', 0.2)
+    reports, runs = [], []
+    runner = _scriptRunner(tmp_path, reports, runScript=lambda *a: runs.append(a))
+    start = time.monotonic()
+    try:
+        runner.onFilesWritten(ra.FilesWritten(paths=('/x/a.h5',)))
+        assert time.monotonic() - start < 3
+    finally:
+        release.set()
+    assert runs == [] and seen == ['AfterRecordingScriptCheck']
+    assert any('script not reachable' in text and 'not run' in text for _l, text in reports)
+
+
+def test_validate_does_not_look_at_the_script_file_unless_asked_to(tmp_path, monkeypatch):
+    touched = []
+    monkeypatch.setattr(ra.os.path, 'isfile', lambda p: touched.append(p) or True)
+    action = ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script='/nas/hook.py')
+    assert ra.validate(action, probe=False) == [] and touched == []
+    ra.validate(action)
+    assert touched == ['/nas/hook.py']
+
+
 # N1 (S7 partly open): released copies are all submitted to the queue at once;
 # the queue never asks isBusy() again, so when the next recording starts the
 # rest of the batch still competes with it for the disk.
@@ -519,3 +559,12 @@ def test_reviewer_N1_queued_copies_wait_when_a_new_acquisition_starts(tmp_path):
     state['busy'] = 'the running recording'   # user starts the next recording
     q.waitUntilIdle(10)
     assert copiedWhileBusy == [], f'copies started while acquiring: {copiedWhileBusy}'
+
+
+def test_identical_actions_run_once_also_when_they_copy_while_acquiring(tmp_path):
+    action = ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'),
+                                     copyWhileAcquiring=True)
+    rig = _Rig(tmp_path, [action, ra.AfterRecordingAction(**{**action.__dict__})])
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    assert rig.runner.waitForCopies(20)
+    assert os.listdir(tmp_path / 'nas') == ['a.h5'] and rig.errors() == []

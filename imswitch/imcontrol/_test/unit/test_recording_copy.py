@@ -359,6 +359,32 @@ def test_N2_the_runner_reports_the_scratch_folder_it_could_not_remove(tmp_path):
                for level, text in reports)
 
 
+# -- the scratch folder is touched while the copy is verified ----------------------------------------
+
+
+def test_the_scratch_folder_is_touched_during_the_verify_phase(tmp_path):
+    src = tmp_path / 'a.h5'
+    src.write_bytes(b'y' * 4096)
+    seen = []
+    now = [0.0]
+
+    def clock():
+        now[0] += 400.0  # each look at the stop flag is "400 s" later
+        return now[0]
+
+    real = os.utime
+
+    def spy(path, *a, **k):
+        seen.append(path)
+        return real(path, *a, **k)
+
+    import unittest.mock as mock
+    with mock.patch.object(rc.os, 'utime', spy):
+        outcome = rc.copyVerified(CopyJob(str(src), str(tmp_path / 'nas')), clock=clock, touchEvery=600.0)
+    assert outcome.ok
+    assert seen and all(os.path.basename(p).startswith(rc.SCRATCH_PREFIX) for p in seen)
+
+
 # N2 (close not bounded): the copy worker is stuck in a write on a dead share,
 # so shutdown() removes the scratch folder from the calling (GUI) thread; that
 # rmtree hits the same dead share and blocks the close with no bound.
