@@ -223,7 +223,8 @@ def trajectory_scan_info(realized, labels) -> Dict[str, object]:
     info[TRAJECTORY_KEY] = {
         'window_start': realized.window_start.copy(),
         'window_ticks': realized.window_ticks.copy(),
-        'bin': grid.flat_index(realized.centres_um),
+        # -1: a window of the stream binned nowhere (a pattern's inactive part).
+        'bin': realized.window_bins(),
         'grid': grid.as_dict(),
         'rate_hz': realized.rate_hz,
         'provenance_counts': realized.provenance('counts'),

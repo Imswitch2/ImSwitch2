@@ -62,13 +62,26 @@ class Pattern:
     """A path pattern: ``path(params, t, duration)`` gives, for times ``t``
     (s, from the start of the path), one row of µm per device. ``source``
     says where it came from: built in, or a drop-in file and its SHA-256
-    (``pattern_plugins``)."""
+    (``pattern_plugins``).
+
+    Two optional parts let a path measure only part of its time and grid onto
+    a field it does not cover everywhere (the ``regions`` pattern):
+
+    - ``active(params, t, duration)``: True where a window centred at ``t``
+      is measured. A window outside stays in the stream -- detectors read
+      windows back to back -- but is binned nowhere; a recorded measurement
+      still keeps it, at its commanded centre.
+    - ``extent(params)``: ``(first_um, shape)`` of the grid, one value per
+      device, instead of the box the windows' centres span. Bins no window
+      reached are NaN, as everywhere."""
     id: str
     title: str
     dimensions: int
     parameters: Tuple[Tuple[str, str, str], ...]     # (name, label, kind)
     path: Callable[[Mapping, np.ndarray, float], np.ndarray]
     source: str = 'built-in'
+    active: Optional[Callable[[Mapping, np.ndarray, float], np.ndarray]] = None
+    extent: Optional[Callable[[Mapping], Tuple[Tuple[float, ...], Tuple[int, ...]]]] = None
 
 
 def _pair(params, name):
@@ -223,9 +236,14 @@ class GridAccumulator:
 
     def add(self, flat_index, values, seconds):
         """``values``: counts per window (counts), or each window's mean
-        (mean); ``seconds``: each window's realized integration time."""
+        (mean); ``seconds``: each window's realized integration time. A window
+        whose bin is negative is binned nowhere (a pattern's inactive window)."""
+        flat_index = np.asarray(flat_index)
         values = np.asarray(values, dtype=float)
         seconds = np.asarray(seconds, dtype=float)
+        keep = flat_index >= 0
+        if not np.all(keep):
+            flat_index, values, seconds = flat_index[keep], values[keep], seconds[keep]
         weighted = values if self.measurement == COUNTS else values * seconds
         np.add.at(self._sum, flat_index, weighted)
         np.add.at(self._seconds, flat_index, seconds)
@@ -262,6 +280,26 @@ class RealizedTrajectory:
     digital: Dict[str, np.ndarray]
     grid: Grid
     sources: List[Dict[str, object]] = field(default_factory=list)
+    #: Which windows are measured (the pattern's ``active``); all when None.
+    window_active: Optional[np.ndarray] = None
+
+    @property
+    def active(self) -> np.ndarray:
+        if self.window_active is None:
+            return np.ones(len(self.window_ticks), dtype=bool)
+        return self.window_active
+
+    def window_bins(self) -> np.ndarray:
+        """Each window's flat bin on the grid; -1 for a window binned nowhere."""
+        bins = self.grid.flat_index(self.centres_um)
+        bins[~self.active] = -1
+        return bins
+
+    def active_ranges(self) -> List[List[int]]:
+        """The measured windows as ``[first, stop)`` index pairs."""
+        edges = np.diff(np.concatenate(([0], self.active.astype(np.int8), [0])))
+        return [[int(a), int(b)] for a, b in zip(np.nonzero(edges == 1)[0],
+                                                 np.nonzero(edges == -1)[0])]
 
     @property
     def total_ticks(self) -> int:
@@ -290,7 +328,7 @@ class RealizedTrajectory:
     def provenance(self, measurement: str) -> Dict[str, object]:
         """What the gridded image is, recorded with it (plan §6)."""
         rule, unit = MEASUREMENTS[measurement]
-        return {
+        out = {
             'reduction': 'gridded from a trajectory',
             'pattern': self.program.trajectory.pattern,
             'pattern_source': PATTERNS[self.program.trajectory.pattern].source,
@@ -302,6 +340,12 @@ class RealizedTrajectory:
             'assumptions': list(ASSUMPTIONS),
             'raw_measurements_stored': bool(self.program.trajectory.record_measurements),
         }
+        if self.window_active is not None and not np.all(self.window_active):
+            # The windows binned; the others (turnarounds, moves between
+            # regions) are in the stream and in recorded measurements only.
+            out['active_windows'] = self.active_ranges()
+            out['windows_binned'] = int(np.count_nonzero(self.window_active))
+        return out
 
 
 def _hermite(s, p0, v0, p1, v1, duration):
@@ -381,11 +425,27 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     for event, start, end in edges:
         line = digital.setdefault(event.device, np.zeros(total, dtype=bool))
         line[approach + start:approach + end] = True
-    grid = Grid.covering(trajectory.devices, centres, float(trajectory.pixel_um))
+    pattern = PATTERNS[trajectory.pattern]
+    active = None
+    if pattern.active is not None:
+        active = np.asarray(pattern.active(trajectory.params, centres_t,
+                                           float(trajectory.duration_s)), dtype=bool)
+        if active.shape != centres_t.shape:
+            raise ProgramError(f'The {pattern.title} pattern marked {active.shape} windows '
+                               f'active of {centres_t.shape}.')
+        if not active.any():
+            raise ScheduleRefused([f'The {pattern.title} path measures in none of its windows.'])
+    if pattern.extent is not None:
+        first, shape = pattern.extent(trajectory.params)
+        grid = Grid(tuple(trajectory.devices), tuple(float(v) for v in first),
+                    float(trajectory.pixel_um), tuple(int(n) for n in shape))
+    else:
+        grid = Grid.covering(trajectory.devices, centres if active is None else centres[active],
+                             float(trajectory.pixel_um))
     return RealizedTrajectory(
         program, rate, policy, approach, path_ticks, starts + approach, lengths, centres,
         positions, digital, grid,
-        sources=[{'quantity': 'rate', 'value': rate}])
+        sources=[{'quantity': 'rate', 'value': rate}], window_active=active)
 
 
 def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping]) -> List[str]:
