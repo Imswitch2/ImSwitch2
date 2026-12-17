@@ -212,6 +212,7 @@ class ImConMainController(MainController):
             setupName=getattr(options, 'setupFileName', None),
         )
         self.afterRecordingController.setStatusLine(self.__mainView.showStatusLine)
+        self.afterRecordingController.setControllers(self.controllers)
 
         # Calibrations window (Hardware → Calibrations…): swaps go through the
         # Laser panel's controller, which owns the swap rules.

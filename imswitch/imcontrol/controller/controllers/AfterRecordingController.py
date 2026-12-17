@@ -1,9 +1,13 @@
 import time
 
-from imswitch.imcommon.framework import Signal
+from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcontrol.model import recording_actions
 from imswitch.imcontrol.model.recording_action_runner import ActionRunner
+from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
 from ..basecontrollers import ImConWidgetController
+
+#: How often held scripts ask whether the instrument is idle yet.
+HELD_POLL_MS = 1000
 
 #: How long closing ImSwitch waits for queued copies before reporting them.
 CLOSE_WAIT_S = 10.0
@@ -26,17 +30,76 @@ class AfterRecordingController(ImConWidgetController):
     def __init__(self, *args, setupName=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._statusLine = None
+        self._controllers = {}
+        self._otherScripts = set()  # ids of script runs somebody else started
         self._closeDeadline = None
         self._closed = False
         self.sigReport.connect(self._deliver)
         self.runner = ActionRunner(
             loadActions=recording_actions.loadActions, setup=setupName,
-            report=self.sigReport.emit, openInImProcess=self._openInImProcess)
+            report=self.sigReport.emit, openInImProcess=self._openInImProcess,
+            runScript=self._runScript, isBusy=self._busyReason)
+        self._heldPoll = Timer()
+        self._heldPoll.setInterval(HELD_POLL_MS)
+        self._heldPoll.timeout.connect(self._releaseScripts)
         self._master.recordingManager.sigFilesWritten.connect(self._onFilesWritten)
+        if self._moduleCommChannel is not None:
+            self._moduleCommChannel.sigScriptRunStarted.connect(self._onScriptStarted)
+            self._moduleCommChannel.sigScriptRunFinished.connect(self._onScriptFinished)
 
     def setStatusLine(self, show):
         """``show(text, error)`` puts a message on the main window's status line."""
         self._statusLine = show
+
+    def setControllers(self, controllers):
+        """The panel controllers (read only): which of them is recording or
+        tiling decides whether a script may start."""
+        self._controllers = controllers
+
+    def _busyReason(self):
+        """What is acquiring now, or None. Read-only: asks the acquisition
+        gate (every scan and recording holds a ticket for its whole run), the
+        Recording panel (a lapse is busy between its timepoints too), the
+        Tiling panel, and a running script."""
+        active = get_acquisition_gate().active()
+        if active:
+            return f'the running {", ".join(active)}'
+        recording = self._controllers.get('Recording')
+        if recording is not None and (
+                getattr(recording, 'recording', False)
+                or getattr(recording, 'lapseCurrent', -1) >= 0
+                or getattr(recording, 'specLapseCurrent', -1) >= 0):
+            return 'the recording or lapse'
+        tiling = self._controllers.get('Tiling')
+        if tiling is not None and tiling.isTilingRunning():
+            return 'the tiling run'
+        if self._otherScripts:
+            return 'the running script'
+        return None
+
+    def _runScript(self, path, inputs, requestId):
+        self._moduleCommChannel.sigRunScriptFile.emit(path, inputs, requestId)
+
+    def _onScriptStarted(self, result):
+        if result.request_id != self.runner._scriptRequest:
+            self._otherScripts.add(result.id)
+
+    def _onScriptFinished(self, result):
+        self._otherScripts.discard(result.id)
+        ok = getattr(getattr(result, 'status', None), 'value', '') == 'succeeded'
+        self.runner.scriptFinished(result.request_id, ok, result.error or '')
+        self._syncPoll()
+
+    def _releaseScripts(self):
+        self.runner.releaseScripts()
+        self._syncPoll()
+
+    def _syncPoll(self):
+        wanted = self.runner.heldScripts() > 0
+        if wanted and not self._heldPoll.isActive():
+            self._heldPoll.start()
+        elif not wanted and self._heldPoll.isActive():
+            self._heldPoll.stop()
 
     def _openInImProcess(self, paths):
         """ Asks ImProcess to open ``paths``; False when it is not loaded. """
@@ -49,6 +112,7 @@ class AfterRecordingController(ImConWidgetController):
     def _onFilesWritten(self, record):
         try:
             self.runner.onFilesWritten(record)
+            self._syncPoll()
         except Exception:
             self._logger.error('After-recording actions failed', exc_info=True)
             self.sigReport.emit('error', 'After recording: the actions could not be run '
@@ -66,6 +130,7 @@ class AfterRecordingController(ImConWidgetController):
     def closeEvent(self):
         if self._closeDeadline is None:
             self._closeDeadline = time.monotonic() + CLOSE_WAIT_S
+            self._heldPoll.stop()
             self.runner.beginClose()
 
     def shutdownComplete(self):

@@ -120,3 +120,127 @@ def test_open_in_improcess_hands_the_paths_over_and_reports_once_when_improcess_
     loaded.append(True)  # ImProcess loaded now
     runner.onFilesWritten(record)
     assert opened[-1] == list(record.paths) and len(reports) == 1
+
+
+# -- scripts are held while anything acquires -------------------------------------------------
+
+
+class _ScriptRig:
+    """A runner with a script action, a switchable busy state and a log of
+    the script runs it asked for."""
+
+    def __init__(self, tmp_path):
+        self.script = tmp_path / 'analyse.py'
+        self.script.write_text('pass\n')
+        self.busy = None
+        self.runs = []
+        self.reports = []
+        self.immediate = None  # (ok, detail) to finish a run before the request returns
+        action = ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(self.script))
+        self.runner = ActionRunner(
+            loadActions=lambda: ra.LoadResult([action]), setup=None,
+            report=lambda level, text: self.reports.append((level, text)),
+            runScript=self._run, isBusy=lambda: self.busy)
+
+    def _run(self, path, inputs, requestId):
+        self.runs.append((path, inputs, requestId))
+        if self.immediate is not None:
+            self.runner.scriptFinished(requestId, *self.immediate)
+
+    def finishLast(self, ok=True, detail=''):
+        self.runner.scriptFinished(self.runs[-1][2], ok, detail)
+
+
+def test_a_script_is_held_while_busy_and_released_after_with_paths_and_kind(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the running recording'
+    record = _files(tmp_path, 'a.h5', 'b.h5')
+    rig.runner.onFilesWritten(record)
+    rig.runner.releaseScripts()
+    assert rig.runs == [] and rig.runner.heldScripts() == 1
+    assert [text for _, text in rig.reports if 'held until the running recording' in text]
+    rig.busy = None
+    rig.runner.releaseScripts()
+    (path, inputs, _), = rig.runs
+    assert path == str(rig.script)
+    assert inputs == {'paths': list(record.paths), 'kind': 'recording'}
+    assert rig.runner.heldScripts() == 0
+
+
+def test_scripts_never_run_between_lapse_timepoints_and_then_run_in_order_one_at_a_time(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the lapse'
+    records = [_files(tmp_path, f't{i}.h5') for i in range(3)]
+    for record in records:  # the lapse announces one timepoint after the other
+        rig.runner.onFilesWritten(record)
+        rig.runner.releaseScripts()
+        assert rig.runs == []  # not between timepoints
+    assert rig.runner.heldScripts() == 3
+    rig.busy = None  # the lapse has ended
+    rig.runner.releaseScripts()
+    assert len(rig.runs) == 1  # one at a time
+    rig.runner.releaseScripts()
+    assert len(rig.runs) == 1
+    for n in (1, 2):
+        rig.finishLast()
+        assert len(rig.runs) == n + 1
+    rig.finishLast()
+    assert [inputs['paths'] for _, inputs, _ in rig.runs] == [list(r.paths) for r in records]
+    assert rig.runner.heldScripts() == 0
+
+
+def test_a_script_started_by_an_acquisition_that_begins_meanwhile_waits_again(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    rig.runner.onFilesWritten(_files(tmp_path, 'b.h5'))
+    assert len(rig.runs) == 1
+    rig.busy = 'the running scan'  # the next acquisition starts while script 1 runs
+    rig.finishLast()
+    assert len(rig.runs) == 1 and rig.runner.heldScripts() == 1
+
+
+def test_a_refused_or_failed_run_is_reported_and_does_not_block_the_queue(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.immediate = (False, 'Another script is running; stop it first.')
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    rig.runner.onFilesWritten(_files(tmp_path, 'b.h5'))
+    assert len(rig.runs) == 2
+    errors = [text for level, text in rig.reports if level == 'error']
+    assert len(errors) == 2 and 'Another script is running' in errors[0]
+
+
+def test_a_script_that_vanished_while_held_is_reported_and_the_next_one_runs(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the running recording'
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    rig.script.unlink()
+    rig.busy = None
+    rig.runner.releaseScripts()
+    assert rig.runs == []
+    assert any('does not exist' in text for level, text in rig.reports if level == 'error')
+
+
+def test_copy_and_open_are_not_held_while_busy(tmp_path):
+    reports, opened = [], []
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas')),
+               ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)]
+    runner = ActionRunner(
+        loadActions=lambda: ra.LoadResult(actions), setup=None,
+        report=lambda level, text: reports.append(text),
+        openInImProcess=lambda paths: opened.append(paths) or True,
+        isBusy=lambda: 'the running lapse')
+    runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    assert runner._copy.waitUntilIdle(20)
+    assert opened and os.listdir(tmp_path / 'nas') == ['a.h5']
+
+
+def test_closing_drops_held_scripts_and_says_so(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the running recording'
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    rig.runner.beginClose()
+    assert rig.runner.heldScripts() == 0
+    assert any('closed before 1 script run' in text for _, text in rig.reports)
+    rig.busy = None
+    rig.runner.releaseScripts()
+    assert rig.runs == []

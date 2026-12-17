@@ -120,3 +120,79 @@ def test_open_in_improcess_goes_over_the_module_channel_only_when_improcess_is_l
     rig.manager.snap([NAME], str(rig.tmp / 'three'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
     _wait(qtbot, lambda: sent)
     assert [os.path.basename(p) for p in sent[0]] == [f'three_{NAME}.h5']
+
+
+# -- scripts through the real module channel and the busy state the app exposes ----------------
+
+
+def _scriptRig(rig, tmp_path):
+    from imswitch.imcommon.controller import ModuleCommunicationChannel
+    channel = ModuleCommunicationChannel()
+    rig.controller._moduleCommChannel = channel
+    channel.sigScriptRunStarted.connect(rig.controller._onScriptStarted)
+    channel.sigScriptRunFinished.connect(rig.controller._onScriptFinished)
+    rig.recordingPanel = SimpleNamespace(recording=False, lapseCurrent=-1, specLapseCurrent=-1)
+    rig.tiling = SimpleNamespace(running=False, isTilingRunning=lambda: rig.tiling.running)
+    rig.controller.setControllers({'Recording': rig.recordingPanel, 'Tiling': rig.tiling})
+    script = tmp_path / 'on_file.py'
+    script.write_text('pass\n')
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script)))
+    runs = []
+    channel.sigRunScriptFile.connect(lambda path, inputs, requestId: runs.append((path, inputs, requestId)))
+    rig.channel, rig.runs = channel, runs
+    return script
+
+
+def _result(requestId, status='succeeded'):
+    return SimpleNamespace(id=f'run-{requestId}', request_id=requestId, error=None,
+                           status=SimpleNamespace(value=status))
+
+
+def test_every_state_the_app_exposes_holds_a_script(qtbot, rig, monkeypatch):
+    from imswitch.imcontrol.model.devices.acquisition_gate import AcquisitionGate, set_acquisition_gate
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    gate = AcquisitionGate()
+    previous = set_acquisition_gate(gate)
+    try:
+        _scriptRig(rig, rig.tmp)
+        controller = rig.controller
+        assert controller._busyReason() is None
+        ticket = gate.admit('scan')
+        assert 'scan' in controller._busyReason()
+        gate.release(ticket)
+        rig.recordingPanel.recording = True
+        assert 'recording' in controller._busyReason()
+        rig.recordingPanel.recording = False
+        rig.recordingPanel.lapseCurrent = 2  # between two timepoints of a lapse
+        assert 'lapse' in controller._busyReason()
+        rig.recordingPanel.lapseCurrent = -1
+        rig.tiling.running = True
+        assert 'tiling' in controller._busyReason()
+        rig.tiling.running = False
+        controller._onScriptStarted(_result('someone-elses'))
+        assert 'script' in controller._busyReason()
+        controller._onScriptFinished(_result('someone-elses'))
+        assert controller._busyReason() is None
+    finally:
+        set_acquisition_gate(previous)
+
+
+def test_a_snap_during_a_lapse_runs_its_script_only_after_the_lapse(qtbot, rig, monkeypatch):
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    script = _scriptRig(rig, rig.tmp)
+    rig.recordingPanel.lapseCurrent = 1  # a lapse is running
+    for n in range(2):
+        rig.manager.snap([NAME], str(rig.tmp / f'tp{n}'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.lines)
+    qtbot.wait(200)
+    assert rig.runs == []  # never between timepoints
+    rig.recordingPanel.lapseCurrent = -1  # the lapse has ended
+    _wait(qtbot, lambda: rig.runs)
+    path, inputs, requestId = rig.runs[0]
+    assert path == str(script) and inputs['kind'] == 'snap'
+    assert [os.path.basename(p) for p in inputs['paths']] == [f'tp0_{NAME}.h5']
+    qtbot.wait(200)
+    assert len(rig.runs) == 1  # the second waits for the first to end
+    rig.channel.sigScriptRunFinished.emit(_result(requestId))
+    _wait(qtbot, lambda: len(rig.runs) == 2)
+    assert [os.path.basename(p) for p in rig.runs[1][1]['paths']] == [f'tp1_{NAME}.h5']
