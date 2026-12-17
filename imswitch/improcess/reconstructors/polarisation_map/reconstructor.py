@@ -28,7 +28,10 @@ from imswitch.imcommon.algorithms.polarisation import (
     PASS,
     aggregate_polarisation,
     default_targets,
+    fit_two_plate_model,
     match_targets,
+    model_directions,
+    solve_angles,
 )
 from imswitch.imcommon.model.measurement_run import MeasurementRunFile
 from imswitch.improcess.model.core_dims import WHOLE_INPUT
@@ -267,11 +270,16 @@ def analyse_run(run: MeasurementRunFile, params: Dict[str, Any]) -> 'Polarisatio
                             float(params['threshold_deg']))
 
     values = {name: run.control_values(name) for name in controls}
+    model_fit = _fit_model(run, controls, values, directions, eligible)
     rows_dirs, props = [], {'target': [], 'status': []}
     for name in controls:
         props[f'{name} ({run.control_unit(name)})'] = []
     props.update({'distance (°)': [], 'DOP (instrument)': [], 'DOP (aggregate)': [],
                   'power': [], 'dispersion (°)': [], 'angles': [], 'point': []})
+    if model_fit is not None:
+        for name in controls:
+            props[f'model {name} ({run.control_unit(name)})'] = []
+        props['model error (°)'] = []
     for target, match in zip(targets, matches):
         rows_dirs.append(target.direction)
         props['target'].append(match.target)
@@ -289,6 +297,11 @@ def analyse_run(run: MeasurementRunFile, params: Dict[str, Any]) -> 'Polarisatio
             'measured' if idx is not None and all(values[c][1][idx] for c in controls)
             else ('commanded' if idx is not None else ''))
         props['point'].append(int(run.points['point'][idx]) if idx is not None else -1)
+        if model_fit is not None:
+            solution = _solve_for(model_fit, target.direction)
+            for name in controls:
+                props[f'model {name} ({run.control_unit(name)})'].append(solution[name])
+            props['model error (°)'].append(solution['error'])
 
     summary = {
         'run_id': run.run_id,
@@ -302,6 +315,12 @@ def analyse_run(run: MeasurementRunFile, params: Dict[str, Any]) -> 'Polarisatio
         'acquisition': run.acquisition.value,
         'targets': len(matches),
     }
+    if model_fit is not None:
+        summary['model_rms_deg'] = model_fit['fit'].rms_deg
+        summary['model_max_deg'] = model_fit['fit'].max_deg
+        summary['model_beam_order'] = ' then '.join(model_fit['order'])
+    else:
+        summary['model'] = 'not fitted (needs two rotators in degrees and at least 8 eligible points)'
     result = PolarisationMapResult(
         'Polarisation map', np.array(rows_dirs),
         axis_names=['s1', 's2', 's3'], properties=props, scale_unit='',
@@ -314,7 +333,32 @@ def analyse_run(run: MeasurementRunFile, params: Dict[str, Any]) -> 'Polarisatio
     result.point_eligible = eligible
     result.point_committed = committed
     result.controls = controls
+    result.model_fit = model_fit
     return result
+
+
+def _fit_model(run, controls, values, directions, eligible):
+    """A two-waveplate model of the eligible points, or ``None``. The plates'
+    beam order is not in the run file, so both orders are fitted."""
+    if len(controls) != 2 or any(run.control_unit(c) not in ('deg', '°') for c in controls):
+        return None
+    use = eligible & np.all(np.isfinite(directions), axis=1)
+    if int(use.sum()) < 8:
+        return None
+    a1, a2 = values[controls[0]][0][use], values[controls[1]][0][use]
+    try:
+        fits = [(fit_two_plate_model(a1, a2, directions[use]), list(controls)),
+                (fit_two_plate_model(a2, a1, directions[use]), list(reversed(controls)))]
+    except ValueError:
+        return None
+    fit, order = min(fits, key=lambda f: f[0].rms_deg)
+    return {'fit': fit, 'order': order, 'controls': list(controls)}
+
+
+def _solve_for(model_fit, direction) -> Dict[str, float]:
+    sol = solve_angles(model_fit['fit'].model, direction)
+    first, second = model_fit['order']
+    return {first: sol.angle1_deg, second: sol.angle2_deg, 'error': sol.predicted_error_deg}
 
 
 def _choose_instrument(run: MeasurementRunFile, requested: Optional[str]) -> str:
@@ -369,6 +413,16 @@ class PolarisationMapResult(PointsTableResult):
                 'Measured states', dirs[keep], labels, kind='points', role='primary',
                 component='measured', metadata=dict(meta3d),
                 layer_kwargs={'size': 0.03, 'face_color': colours, 'border_width': 0}))
+        fit = getattr(self, 'model_fit', None)
+        if fit is not None:
+            axis = np.arange(0.0, 180.0, 6.0)
+            g1, g2 = np.meshgrid(axis, axis, indexing='ij')
+            reach = model_directions(fit['fit'].model, g1.ravel(), g2.ravel())
+            layers.append(DisplayLayerSpec(
+                'Fitted model: reachable states', reach, labels, kind='points',
+                role='overlay', component='model', metadata=dict(meta3d),
+                layer_kwargs={'size': 0.015, 'face_color': [0.7, 0.7, 0.7, 0.35],
+                              'border_width': 0}))
         lines = self._grid_lines()
         if lines is not None:
             paths, colours = lines
@@ -487,7 +541,22 @@ class PolarisationMapResult(PointsTableResult):
             'controls': controls,
             'created': meta.get('created'),
             'targets': targets,
+            'model': self._model_export(),
         }
+
+    def _model_export(self) -> Optional[Dict[str, Any]]:
+        fit = getattr(self, 'model_fit', None)
+        if fit is None:
+            return None
+        m = fit['fit'].model
+        return {'kind': 'two-retarders', 'beam_order': fit['order'],
+                'retardance_deg': [math.degrees(m.retardance1), math.degrees(m.retardance2)],
+                'offset_deg': [m.offset1_deg, m.offset2_deg],
+                'input_stokes': list(m.input_stokes),
+                'rms_deg': fit['fit'].rms_deg, 'max_deg': fit['fit'].max_deg,
+                'points': fit['fit'].n_points}
+
+
 
 
 def _finite_or_none(value):

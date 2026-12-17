@@ -716,3 +716,16 @@ def test_setup_mode_rotator_explicit_follow_and_fallback_lifecycle(registry):
     assert warnings and again == updated
     entry = ctrl.getSetupModeBindingItems(again)[item]
     assert compareBinding(entry.binding, 12, entry.spec).status == ComparisonStatus.UNVERIFIED
+
+
+def test_command_only_positions_may_share_an_angle_and_are_never_read_back(registry):
+    from imswitch.imcontrol.model.SetupInfo import RotatorNamedPositionInfo
+    cmd = lambda label, angle: RotatorNamedPositionInfo(label=label, angleDeg=angle,
+                                                        matchByAngle=False)
+    positions = {'a': cmd('A', 10.0), 'b': cmd('B', 10.0), 'c': position('C', 10.05)}
+    info = RotatorInfo(managerName='Fake', namedPositions=positions)    # no overlap error
+    mount = FakeMount(info)
+    mount.measured = 10.0
+    assert mount.getCurrentNamedPosition() == 'c'       # only the recognised one matches
+    with pytest.raises(ValueError, match='unique'):
+        RotatorInfo(managerName='Fake', namedPositions={'a': cmd('A', 1), 'b': cmd('a', 2)})

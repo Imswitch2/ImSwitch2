@@ -224,6 +224,7 @@ class WorkflowController(QtCore.QObject):
         # The raw dataset ImProcess shows, for the editor's "use the open recording".
         self._currentData = None
         for name, slot in (("sigExportWorkflowRequested", self.exportWorkflow),
+                           ("sigReproducibilityRequested", self.showReproducibility),
                            ("sigRunWorkflowRequested", self.runWorkflow),
                            ("sigRunWorkflowOnResultsRequested", self.runWorkflowOnResults),
                            ("sigRunWorkflowOverFilesRequested", self.runWorkflowOverFiles),
@@ -287,6 +288,52 @@ class WorkflowController(QtCore.QObject):
         self._status(f"Wrote workflow {written.name} ({steps}).")
         self._explainInteractiveSteps(replay.interactive, replay.inputs, "Export workflow")
         return written
+
+    def showReproducibility(self):
+        """The methods text, software, citations and a rerun check of the current result."""
+        import threading
+
+        from imswitch.improcess.model.methods_report import methods_report
+        from imswitch.improcess.model.provenance import graph_of, output_node
+        from imswitch.improcess.view.ReproducibilityDialog import ReproducibilityDialog
+        from imswitch.improcess.workflows.verify import verify_result
+
+        result = self._reconstructionController.getActiveResult()
+        if result is None:
+            self._status("No result selected.")
+            return None
+        graph = graph_of(result)
+        node = output_node(result)
+        node_id = next((key for key, value in ((graph or {}).get("nodes") or {}).items() if value is node), None)
+        if graph is None or node_id is None:
+            self._status(f"'{getattr(result, 'name', 'result')}' carries no provenance.")
+            return None
+        report = methods_report(graph, node_id)
+        registry = self._registry()
+
+        def check(deliver):
+            # Off the GUI thread: a recipe can take minutes. The dialog's
+            # signal brings the answer back to the GUI thread.
+            def work():
+                try:
+                    outcome = verify_result(result, registry=registry)
+                except Exception as error:  # noqa: BLE001 - the dialog must always get an answer
+                    from imswitch.improcess.workflows.verify import VerifyReport
+
+                    outcome = VerifyReport(str(getattr(result, "name", "result")), "unverifiable",
+                                           reason=f"the check failed: {error}")
+                try:
+                    deliver(outcome)
+                except RuntimeError:
+                    pass        # the dialog was closed (and deleted) while the check ran
+
+            threading.Thread(target=work, name="reproducibility-check", daemon=True).start()
+
+        parent = self._mainView if isinstance(self._mainView, QtWidgets.QWidget) else None
+        dialog = ReproducibilityDialog(str(getattr(result, "name", "result")), report, parent, check=check)
+        dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dialog.show()
+        return dialog
 
     def _explainInteractiveSteps(self, warnings, inputs, title: str) -> None:
         """Tell the user what was left out of a workflow and what to bind.
