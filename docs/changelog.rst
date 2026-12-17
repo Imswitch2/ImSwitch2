@@ -84,6 +84,7 @@ v0.4.1 (Unreleased)
 - **The z-stack and defocus workflows and the recording inventory use the real travel of a BSC203 or Piezoconcept (new firmware) stage.** They read a range only from the Jena piezo's ``posRangeUm`` and fell back to 0-100 µm for every other stage. Every positioner with a range now reports it the same way (``rangeUm``). Simulated only.
 - **KDC101: setting the acceleration in units works.** It used the velocity conversion factor. The two conversion factors are optional now: only the velocity and acceleration setters need them. Simulated only.
 - **Flip mirrors honour** ``invert`` **and state names written inside** ``managerProperties``**.** The empty device-level defaults (``false``, no names) won over them, so such a mirror ran uninverted with the default names. They are now moved to the device-level fields on load. Simulated only.
+- **Auto levels work for images whose values are all negative.** The Auto button of the ImControl viewer set the levels to ``(0, max + 2)``, an empty or inverted range when every value was below zero (and the napari contrast dialog's Auto did the same). The lower level now follows the data down below zero; non-negative images are unchanged.
 
 **Developer / Internal**
 
