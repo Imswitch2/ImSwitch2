@@ -684,9 +684,7 @@ class WorkflowController(QtCore.QObject):
         if files is None:
             from imswitch.improcess.model.dataset_sources import SOURCE_SPECS, file_dialog_filter
 
-            files, _filter = QtWidgets.QFileDialog.getOpenFileNames(
-                self._mainView, "Recordings to run the workflow over", "", file_dialog_filter(SOURCE_SPECS),
-            )
+            files = self._askRecordings(file_dialog_filter(SOURCE_SPECS))
             if not files:
                 return False
         try:
@@ -695,6 +693,42 @@ class WorkflowController(QtCore.QObject):
             self._status(f"Cannot bind the chosen files: {exc}")
             return False
         return self._runBatch(path, bindings_list, out_dir=out_dir, overwrite=overwrite, workflow=workflow)
+
+    def _askRecordings(self, name_filter: str) -> list:
+        """Ask for recordings: HDF5/TIFF files, or Zarr stores.
+
+        A Zarr store is a directory, which a file dialog cannot select, so
+        the question offers both and the Zarr one is a folder picker that
+        takes several stores.
+        """
+        parent = self._mainView if isinstance(self._mainView, QtWidgets.QWidget) else None
+        box = QtWidgets.QMessageBox(parent)
+        box.setWindowTitle("Recordings to run the workflow over")
+        box.setText("Which kind of recordings?")
+        files_button = box.addButton("HDF5 / TIFF files...", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        zarr_button = box.addButton("Zarr folders...", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is files_button:
+            files, _filter = QtWidgets.QFileDialog.getOpenFileNames(
+                self._mainView, "Recordings to run the workflow over", "", name_filter,
+            )
+            return list(files)
+        if clicked is zarr_button:
+            return self._askZarrFolders()
+        return []
+
+    def _askZarrFolders(self) -> list:
+        dialog = QtWidgets.QFileDialog(self._mainView, "Zarr recordings to run the workflow over")
+        dialog.setFileMode(QtWidgets.QFileDialog.FileMode.Directory)
+        dialog.setOption(QtWidgets.QFileDialog.Option.ShowDirsOnly, True)
+        dialog.setOption(QtWidgets.QFileDialog.Option.DontUseNativeDialog, True)
+        for view in dialog.findChildren((QtWidgets.QListView, QtWidgets.QTreeView)):
+            view.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        if not dialog.exec():
+            return []
+        return list(dialog.selectedFiles())
 
     def _loadWorkflow(self, path, *, title: str):
         from imswitch.improcess.workflows.steps import Workflow, WorkflowError
