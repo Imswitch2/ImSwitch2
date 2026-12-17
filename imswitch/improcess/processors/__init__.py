@@ -21,6 +21,7 @@ from .etsted_pipeline import EtstedPipelineProcessor
 from .filters import FilterProcessor
 from .frc import FRCProcessor
 from .image_calculator import ImageCalculatorProcessor
+from .placement_overlay import PlacementOverlayProcessor
 from .label_morphology import LabelMorphologyProcessor
 from .make_composite import MakeCompositeProcessor
 from .make_rgb import MakeRGBProcessor
@@ -73,6 +74,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'denoise': DenoiseProcessor,
     'deconvolve-rl': RichardsonLucyProcessor,
     'pick': PickProcessor,
+    'placement-overlay': PlacementOverlayProcessor,
     'projection': ProjectionProcessor,
     'psf-bead-select': PSFBeadSelectProcessor,
     'python': PythonStepProcessor,
@@ -309,6 +311,7 @@ __all__ = [
     "FilterProcessor",
     "FRCProcessor",
     "ImageCalculatorProcessor",
+    "PlacementOverlayProcessor",
     "LabelMorphologyProcessor",
     "MakeCompositeProcessor",
     "MakeRGBProcessor",

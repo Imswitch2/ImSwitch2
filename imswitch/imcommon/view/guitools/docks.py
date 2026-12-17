@@ -42,7 +42,7 @@ _PANEL_SYMBOLS = {
     'Scale/Resize': 'expand', 'Subtract background': 'contrast-range',
     'Table to localizations': 'points', 'Transform': 'rotate',
     'Merge channels': 'improcess/merge-channels', 'Split channels': 'improcess/split-channels',
-    'Image calculator': 'improcess/image-calculator', 'Make composite': 'improcess/make-composite',
+    'Image calculator': 'improcess/image-calculator', 'Overlay by placement': 'improcess/register', 'Make composite': 'improcess/make-composite',
     'Make RGB': 'improcess/make-rgb', 'Stack/Combine': 'improcess/stack-combine',
     'Split stack': 'improcess/split-stack', 'Crop/Substack': 'improcess/crop-substack',
 }

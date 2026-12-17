@@ -395,6 +395,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "multicolor-apply",
     "multicolor-registration",
     "pick",
+    "placement-overlay",
     "projection",
     "psf-bead-select",
     "psf-resolution",

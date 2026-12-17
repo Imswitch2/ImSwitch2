@@ -143,6 +143,14 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
     params = dict(type(processor).default_params())
     if pid == "channel-merge":
         return [_image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])], params
+    if pid == "placement-overlay":
+        # Two placed recordings in one sample frame: a camera and a coarser scan over it.
+        from imswitch.imcommon.algorithms.transforms.recorded_placement import SamplePlacement
+
+        first, second = _image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])
+        first.sample_placement = SamplePlacement((1, 0, 0, 0, 1, 0, 0, 0, 1), "rig/APD")
+        second.sample_placement = SamplePlacement((0.5, 0, 1, 0, 0.5, 1, 0, 0, 1), "rig/APD")
+        return [first, second], params
     if pid == "deconvolve-rl":
         calibrated = ArrayProcessingResult("plane", _gaussian(), ["Y", "X"], axis_scales=[0.1, 0.1], scale_unit="um")
         return [calibrated], params
