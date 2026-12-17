@@ -14,6 +14,8 @@ from qtpy import QtCore
 from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
+from imswitch.imcontrol.model import storage_profile_editor as _profile_editor
+from imswitch.imcontrol.model import storage_profiles as _storage_profiles
 from imswitch.imcontrol.model.acquisition_result import (
     AcquisitionResult, acquisitionResultFromFiles,
 )
@@ -394,6 +396,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigSpecFileToggled.connect(self._widget.setCustomFilenameEnabled)
 
         self._widget.sigSnapSaveModeChanged.connect(self.snapSaveModeChanged)
+        self._storageProfileWarning = ''
+        self._widget.sigStorageProfileChanged.connect(self.storageProfileChosen)
+        self._widget.sigsaveFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigRecSaveModeChanged.connect(self.refreshStorageProfiles)
+        self.refreshStorageProfiles()
 
         self._widget.sigSpecFramesPicked.connect(self.specFrames)
         self._widget.sigSpecTimePicked.connect(self.specTime)
@@ -550,6 +557,50 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         publish = getattr(workflow, 'publish_scan_series_activity', None)
         if callable(publish):
             publish(source, bool(active))
+
+    # -- storage profile ----------------------------------------------------
+
+    def refreshStorageProfiles(self):
+        """List the profiles in the Storage combo for the chosen file format,
+        greying those this format cannot write here. A chosen profile that is
+        not writable stays chosen and the panel says so: the recording would
+        be refused at start, so nothing is switched behind the operator's back."""
+        manager = self._master.recordingManager
+        current = getattr(manager, 'storageProfileName', _storage_profiles.DEFAULT_PROFILE_NAME)
+        saveFormat = SaveFormat(self._widget.getSaveFormat())
+        ram = self._widget.getRecSaveMode() == SaveMode.RAM.value
+        choices = _profile_editor.profile_choices(saveFormat, ram=ram, current=current)
+        self._widget.setStorageProfiles(choices, current)
+        chosen = next((c for c in choices if c.name == current), None)
+        if chosen is not None and not chosen.enabled:
+            self._storageProfileWarning = chosen.tooltip
+            RecordingController._showRecordingStatus(self, chosen.tooltip, 'warning')
+        elif self._storageProfileWarning:
+            # Only clear what this method put there.
+            if self._widget.getRecordingStatus()[0] == self._storageProfileWarning:
+                RecordingController._showRecordingStatus(self, '')
+            self._storageProfileWarning = ''
+
+    def storageProfileChosen(self, name):
+        """The operator picked ``name``: use it from the next recording or
+        snap on and keep it as this computer's choice (``Options.recording``)."""
+        self._master.recordingManager.setStorageProfile(name)
+        try:
+            from imswitch.imcontrol.model import configfiletools
+            from imswitch.imcontrol.model.Options import RecordingOptions
+            import dataclasses
+            options, _ = configfiletools.loadOptions()
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                storageProfile=str(name))
+            configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
+        except Exception as e:
+            self.__logger.error(f'Could not save the storage profile choice: {e}', exc_info=True)
+            RecordingController._showRecordingStatus(
+                self, f'The storage profile {name!r} is used now but could not be '
+                      f'saved as this computer\'s choice: {e}', 'warning')
+            return
+        self.refreshStorageProfiles()
 
     def snapSaveModeChanged(self):
         saveMode = SaveMode(self._widget.getSnapSaveMode())

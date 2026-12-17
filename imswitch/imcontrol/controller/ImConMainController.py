@@ -80,6 +80,9 @@ class ImConMainController(MainController):
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
+        self.__mainView.sigOpenStorageProfiles.connect(self.openStorageProfiles)
+        self.__mainView.storageProfilesDialog.sigProfilesChanged.connect(
+            self.storageProfilesChanged)
         self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
         self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
         self.__mainView.sessionNotesDialog.sigNotesChanged.connect(self.setSessionNote)
@@ -884,6 +887,18 @@ class ImConMainController(MainController):
         dialog = self.__mainView.recordingFolderDialog
         dialog.setValues(getattr(options, 'recording', None))
         self.__mainView.showRecordingFolderDialog()
+
+    def openStorageProfiles(self):
+        """Show the storage-profile editor, seeded from the profiles file."""
+        self.__mainView.storageProfilesDialog.reload()
+        self.__mainView.showStorageProfilesDialog()
+
+    def storageProfilesChanged(self):
+        """The profiles file was saved: the Recording panel lists the new set."""
+        recordingController = self.controllers.get('Recording')
+        refresh = getattr(recordingController, 'refreshStorageProfiles', None)
+        if callable(refresh):
+            refresh()
 
     def saveRecordingFolder(self, values):
         """Save the default recordings folder and point the Recording widget at it.
