@@ -1107,20 +1107,38 @@ class ImageWidget(QtWidgets.QWidget):
         else:
             metadata[SCAN_GEOMETRY_METADATA_KEY] = scanGeometry
 
-    def setImage(self, name, im, scale, scanGeometry=None):
+    def setImage(self, name, im, scale, scanGeometry=None, axisLabels=None):
         """Show ``im`` in ``name``'s live layer, created if it has none yet.
         napari moving the sliders while it takes the frame (a rebuild, a new
-        range) is not the user moving them."""
+        range) is not the user moving them. ``axisLabels``: what the frame's
+        axes are called (one per axis of ``im``), for the viewer's sliders and
+        for finding z, y and x in 3D."""
         liveLayers = self.__dict__.get('liveLayers')
         if liveLayers is None:            # a bare widget (tests): no adapter
-            self._setImage(name, im, scale, scanGeometry)
+            self._setImage(name, im, scale, scanGeometry, axisLabels)
             return
         if name not in self.imgLayers:
             liveLayers.ensure(name)
         with liveLayers.programmatic():
-            self._setImage(name, im, scale, scanGeometry)
+            self._setImage(name, im, scale, scanGeometry, axisLabels)
 
-    def _setImage(self, name, im, scale, scanGeometry=None):
+    def _applyAxisLabels(self, axisLabels):
+        """The viewer's axis labels, the last ones ours; leading ones other
+        layers have (a padded 3D frame) keep what they are. Set only on a
+        change: napari redraws its sliders for each."""
+        if not axisLabels:
+            return
+        dims = self.napariViewer.dims
+        ndim = int(dims.ndim)
+        labels = tuple(str(label) for label in axisLabels)[-ndim:]
+        current = tuple(str(label) for label in dims.axis_labels)
+        wanted = current[:ndim - len(labels)] + labels
+        if wanted != current:
+            dims.axis_labels = wanted
+        # In 3D z, y, x are drawn whatever order the viewer had.
+        self.viewer3d.refresh()
+
+    def _setImage(self, name, im, scale, scanGeometry=None, axisLabels=None):
         layer = self.imgLayers[name]
         scale = tuple(scale)
         if isinstance(im, ScanFrame):
@@ -1160,6 +1178,7 @@ class ImageWidget(QtWidgets.QWidget):
         if layer.data.ndim != im.ndim:
             self._recreateLiveLayer(name, im, scale)
             self._setScanGeometry(name, scanGeometry)
+            self._applyAxisLabels(axisLabels)
             return
 
         # Same-ndim update: scale-before-data is safe because the scale setter
@@ -1170,6 +1189,7 @@ class ImageWidget(QtWidgets.QWidget):
         layer.data = im
         self._setScanGeometry(name, scanGeometry)
         self._applyLiveSourceRegistration(name)
+        self._applyAxisLabels(axisLabels)
 
     def clearImage(self, name):
         self.setImage(name, np.zeros((1, 1)))

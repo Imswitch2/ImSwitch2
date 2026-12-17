@@ -13,6 +13,7 @@ from ..display_transform import (
 from imswitch.imcontrol.model.scan_frame import (
     DisplayedScanGeometry, LINE_STEPS_AXIS, frame_geometry_of, live_plane_of,
 )
+from imswitch.imcontrol.model.live_axes import drop_axes, live_axes
 from imswitch.imcontrol.model.live_layers import DEFAULT_SNAPSHOT_WARN_MB, LiveLayerModel
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.managers._scan_execution import (
@@ -158,11 +159,17 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             geometry = frame_geometry_of(im)
             published = im
             published_shape = tuple(np.shape(im))
+            # What the axes are called (z, y, x ...) and the z step where the
+            # frame's geometry gives one; the labels travel with the frame to
+            # the viewer, which needs them to find z, y and x in 3D.
+            axisLabels, scale = live_axes(
+                np.ndim(im), self._detectorAxisNames(detectorName, im), scale, geometry)
             # The view's sum over extra dimensions, before the transform (the
             # transform acts on the image axes) and before the levels, so
             # they are those of what is shown.
-            im, scale = sum_axes_for_display(
-                im, scale, self._summedAxesOf(detectorName, im, scale, isCurrentDetector))
+            summedAxes = self._summedAxesOf(detectorName, im, scale, isCurrentDetector)
+            im, scale = sum_axes_for_display(im, scale, summedAxes)
+            axisLabels = drop_axes(axisLabels, summedAxes)
             transform = self._getDisplayTransform(detectorName)
             plane, fastAxes = self._livePlaneOf(detectorName, published, published_shape, im)
             # A stack being filled transforms only the planes written since
@@ -190,8 +197,12 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 actions = model.frame(detectorName, shape=np.shape(display_im),
                                       scale=display_scale, plane=plane, fast=fastAxes, geometry=shown)
                 self._applyLayerActions(actions)
+            labelKwargs = {}
+            if isCurrentDetector and len(axisLabels) == np.ndim(display_im):
+                labelKwargs['axisLabels'] = axisLabels   # the viewer has one set of labels
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
+                **labelKwargs,
             )
             if levelAfterShow:
                 # The first live view of a session showed the image against
@@ -488,6 +499,14 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         actions = model.removeStale()
         self._applyLayerActions(actions)
         return [action.detector for action in actions]
+
+    def _detectorAxisNames(self, detectorName, im):
+        """The detector's own name for every axis of ``im``, or None."""
+        try:
+            names = getattr(self._master.detectorsManager[detectorName], 'displayAxisNames', None)
+        except Exception:
+            return None
+        return tuple(names) if names and len(names) == np.ndim(im) else None
 
     def _axisLabels(self, detectorName, im):
         """What to call each dimension of a frame beyond its image, outermost

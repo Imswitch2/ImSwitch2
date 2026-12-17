@@ -191,3 +191,36 @@ def test_the_preset_is_saved_with_the_viewer_state_only_when_it_is_not_the_defau
         {'layers': {}, 'liveLayers': {}}, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
     assert rig.widget.getViewPreset() == Preset3D()
     assert any('translucent' in line for line in rig.controller.describeComponentState(state))
+
+
+# -- axis labels and the z step ---------------------------------------------------
+
+def test_a_live_stack_names_its_axes_and_z_is_found_in_3d(rig):
+    rig.controller.update('Camera', stack(planes=4), True, [0.5, 0.1, 0.1], True)
+    assert tuple(rig.viewer.dims.axis_labels) == ('z', 'y', 'x')
+    assert tuple(rig.widget.imgLayers['Camera'].scale) == (0.5, 0.1, 0.1)
+    rig.viewer.dims.ndisplay = 3
+    assert tuple(rig.viewer.dims.order) == (0, 1, 2)
+
+
+def test_a_z_step_that_is_not_known_stays_one_and_the_label_says_pixels(rig):
+    rig.controller.update('Camera', stack(planes=4), True, [0.1, 0.1], True)    # no z step given
+    assert tuple(rig.viewer.dims.axis_labels) == ('z (px)', 'y', 'x')
+    assert tuple(rig.widget.imgLayers['Camera'].scale) == (1.0, 0.1, 0.1)
+    rig.viewer.dims.ndisplay = 3
+    assert tuple(rig.viewer.dims.order) == (0, 1, 2)              # "z (px)" is still z
+
+
+def test_only_the_current_detector_names_the_axes(rig):
+    rig.controller.update('APDred', stack(planes=4), True, [0.5, 0.1, 0.1], False)
+    assert tuple(rig.viewer.dims.axis_labels) != ('z', 'y', 'x')
+    rig.controller.update('Camera', stack(planes=4), True, [0.5, 0.1, 0.1], True)
+    assert tuple(rig.viewer.dims.axis_labels) == ('z', 'y', 'x')
+
+
+def test_a_plain_frame_in_3d_is_padded_and_keeps_natural_order(rig):
+    rig.controller.update('Camera', np.ones((32, 32), np.uint16), True, [0.1, 0.1], True)
+    assert tuple(rig.viewer.dims.axis_labels) == ('y', 'x')
+    rig.viewer.dims.ndisplay = 3
+    assert rig.widget.imgLayers['Camera'].ndim == 3
+    assert tuple(rig.viewer.dims.order) == (0, 1, 2)
