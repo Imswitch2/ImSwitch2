@@ -485,3 +485,56 @@ def test_a_directory_or_missing_cfg_is_not_found(adapter_dir, tmp_path):
     for name in (str(tmp_path / "nope.cfg"), str(tmp_path)):
         with pytest.raises(MMConfigFileNotFoundError):
             MMCoreHost("nf", config_file=name, adapter_paths=(adapter_dir,)).connect()
+
+
+# ------------------------------- the value that was checked is the value that is sent (relative moves)
+class RecordingCore:
+    """Delegates to the real core and records every move command that reaches it."""
+
+    MOVES = ("setPosition", "setRelativePosition", "setXYPosition", "setRelativeXYPosition")
+
+    def __init__(self, core):
+        self._real, self.sent = core, []
+
+    def __getattr__(self, name):
+        attr = getattr(self._real, name)
+        if name in self.MOVES:
+            def recorded(*args):
+                self.sent.append((name, args))
+                return attr(*args)
+            return recorded
+        return attr
+
+
+def test_a_relative_z_move_is_sent_as_the_absolute_target_that_was_checked(hub):
+    stage = make_stage(hub, Z, ["Z"], [-100, 100])
+    try:
+        stage.setPosition(25.0, "Z")
+        recording = RecordingCore(hub.host.core)
+        hub.host._core = recording
+        stage.move(10.0, "Z")
+        assert recording.sent == [("setPosition", (Z, 35.0))]                       # absolute, = 25 + 10, never relative
+        assert hub.host._core.getPosition(Z) == 35.0
+    finally:
+        hub.host._core = recording._real
+        stage.finalize()
+
+
+def test_a_relative_xy_move_is_sent_as_the_absolute_target_and_the_other_axis_is_held(hub):
+    stage = make_stage(hub, XY, ["X", "Y"], {"X": [-500, 500], "Y": [-100, 100]})
+    try:
+        stage.setPosition(200.0, "X")
+        stage.setPosition(50.0, "Y")
+        x0, y0 = hub.host.core.getXYPosition(XY)
+        recording = RecordingCore(hub.host.core)
+        hub.host._core = recording
+        stage.move(100.0, "X")
+        x_mid, y_mid = hub.host.core.getXYPosition(XY)                   # the demo stage quantises its position
+        stage.move(-20.0, "Y")
+        (n1, (_, x1, y1)), (n2, (_, x2, y2)) = recording.sent
+        assert (n1, n2) == ("setXYPosition", "setXYPosition")
+        assert (x1, y1) == (x0 + 100.0, y0) and (x2, y2) == (x_mid, y_mid - 20.0)
+        assert not any(name.startswith("setRelative") for name, _ in recording.sent)
+    finally:
+        hub.host._core = recording._real
+        stage.finalize()

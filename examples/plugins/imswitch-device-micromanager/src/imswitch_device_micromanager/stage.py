@@ -312,27 +312,23 @@ class MicroManagerStageManager(MicroManagerDeviceMixin, PositionerManager):
         host, label = self._use('move')
         with host.lock:
             core = host.core
-            # The bound is checked under the hub lock, against the device's own position, before any command.
+            # The bound is checked under the hub lock, against the device's own position, before any command,
+            # and the value that was checked is the value that is sent: a relative move becomes the absolute
+            # target (position read + distance) and goes out as an absolute move, so the stage cannot end
+            # up anywhere else than the target that was bounded.
+            here = self._read_position(core)
             if relative:
-                current = self._read_position(core)[axis]
-                self._check_target(axis, current + value, f'target (position {current:g} um + {value:g} um)')
+                target = here[axis] + value
+                self._check_target(axis, target, f'target (position {here[axis]:g} um + {value:g} um)')
             else:
-                self._check_target(axis, value, 'target')
+                target = value
+                self._check_target(axis, target, 'target')
             if not self._is_xy:
-                if relative:
-                    core.setRelativePosition(label, value)
-                else:
-                    core.setPosition(label, value)
-            elif relative:
-                core.setRelativeXYPosition(label, value if axis == self.axes[0] else 0.0,
-                                           value if axis == self.axes[1] else 0.0)
+                core.setPosition(label, target)
             else:
-                x, y = core.getXYPosition(label)          # the other axis stays where the device has it
-                if axis == self.axes[0]:
-                    x = value
-                else:
-                    y = value
-                core.setXYPosition(label, x, y)
+                other = self.axes[1] if axis == self.axes[0] else self.axes[0]
+                x, y = (target, here[other]) if axis == self.axes[0] else (here[other], target)
+                core.setXYPosition(label, x, y)           # the other axis stays where the device has it
         if self._wait_for_device:
             self._wait_until_idle(host, label)
             with host.lock:
