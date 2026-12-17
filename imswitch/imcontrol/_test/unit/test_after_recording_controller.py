@@ -1,0 +1,101 @@
+"""AfterRecordingController: a real snap and a real recording, copied to a
+folder, with the outcome on the status line; and what closing does while
+copies are queued."""
+import os
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from imswitch.imcommon.model import dirtools
+from imswitch.imcontrol.controller.controllers.AfterRecordingController import AfterRecordingController
+from imswitch.imcontrol.model import (
+    DetectorsManager, RecMode, RecordingManager, SaveFormat, SaveMode,
+)
+from imswitch.imcontrol.model import recording_actions as ra
+from . import detectorInfosBasic
+
+NAME = next(iter(detectorInfosBasic))
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    config = tmp_path / 'config'
+    config.mkdir()
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Config', str(config))
+    manager = RecordingManager(DetectorsManager(detectorInfosBasic, updatePeriod=100))
+    controller = AfterRecordingController(
+        None, None, SimpleNamespace(recordingManager=manager), widget=None, factory=None,
+        moduleCommChannel=None, setupName='bench.json')
+    lines = []
+    controller.setStatusLine(lambda text, error: lines.append((text, error)))
+    return SimpleNamespace(manager=manager, controller=controller, lines=lines,
+                           tmp=tmp_path, nas=tmp_path / 'nas')
+
+
+def _save(rig, *actions):
+    ra.saveActions(list(actions))
+
+
+def _wait(qtbot, condition, timeout=20000):
+    qtbot.waitUntil(lambda: bool(condition()), timeout=timeout)
+
+
+def test_a_snap_is_copied_verified_and_the_status_line_says_so(qtbot, rig):
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(rig.nas)))
+    rig.manager.snap([NAME], str(rig.tmp / 'snap'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.lines)
+    assert os.listdir(rig.nas) == [f'snap_{NAME}.h5']
+    text, error = rig.lines[0]
+    assert 'verified' in text and not error
+    assert os.path.exists(rig.tmp / f'snap_{NAME}.h5')  # the original stays
+
+
+def test_a_recording_is_copied_from_a_worker_thread_not_the_gui_thread(qtbot, rig):
+    seen = set()
+    original = rig.controller.runner._copy._copy
+
+    def spy(job, **kwargs):
+        seen.add(threading.current_thread().name)
+        return original(job, **kwargs)
+
+    rig.controller.runner._copy._copy = spy
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(rig.nas),
+                                       appliesTo=ra.APPLIES_RECORDINGS))
+    with qtbot.waitSignal(rig.manager.sigRecordingEndedDetailed, timeout=30000):
+        rig.manager.startRecording(
+            detectorNames=[NAME], recMode=RecMode.SpecFrames, savename=str(rig.tmp / 'rec'),
+            saveMode=SaveMode.Disk, saveFormat=SaveFormat.ZARR, attrs={NAME: {}}, recFrames=3)
+    _wait(qtbot, lambda: rig.lines)
+    assert os.path.isdir(rig.nas / f'rec_{NAME}.zarr') and seen == {'AfterRecordingCopy'}
+
+
+def test_a_failure_is_shown_on_the_status_line_as_an_error(qtbot, rig):
+    _save(rig, ra.AfterRecordingAction(kind='teleport'))
+    rig.manager.snap([NAME], str(rig.tmp / 'snap'), SaveMode.Disk, SaveFormat.TIFF, {NAME: {}})
+    _wait(qtbot, lambda: rig.lines)
+    text, error = rig.lines[0]
+    assert error and 'teleport' in text
+
+
+def test_closing_waits_for_queued_copies_then_reports_the_rest(qtbot, rig, monkeypatch):
+    release = threading.Event()
+    queue = rig.controller.runner._copy
+    original = queue._copy
+
+    def slow(job, **kwargs):
+        release.wait(30)
+        return original(job, **kwargs)
+
+    queue._copy = slow
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(rig.nas)))
+    rig.manager.snap([NAME], str(rig.tmp / 'snap'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.controller.runner.copyPending())
+    rig.controller.closeEvent()
+    assert rig.controller.shutdownComplete() is False  # still inside the bounded wait
+    monkeypatch.setattr(time, 'monotonic', lambda t=time.monotonic() + 60: t)
+    assert rig.controller.shutdownComplete() is True
+    release.set()
+    qtbot.waitUntil(lambda: any('closed before 1 file' in text for text, _ in rig.lines), timeout=5000)
+    assert not (rig.nas / f'snap_{NAME}.h5').exists()

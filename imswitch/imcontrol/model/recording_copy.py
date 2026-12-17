@@ -223,6 +223,11 @@ class CopyQueue:
                 self._idle.wait(remaining)
         return True
 
+    def close(self) -> None:
+        """Take no more jobs; the queued ones still run."""
+        with self._lock:
+            self._closed = True
+
     def shutdown(self, timeout: float = 10.0) -> List[CopyJob]:
         """Stop taking jobs and wait up to ``timeout`` seconds for the queued
         ones. Returns the jobs that were not copied (a running one is stopped

@@ -205,6 +205,14 @@ class ImConMainController(MainController):
         self.replayController.setSetupName(getattr(options, 'setupFileName', None))
         self.replayController.publishSetupMetadata()
 
+        # After recording (Preferences > After recording…): follows the files a
+        # recording or snap wrote and runs the user's actions on them. API-only.
+        self.afterRecordingController = self.__factory.createController(
+            resolve_controller('AfterRecordingController'), widget=None,
+            setupName=getattr(options, 'setupFileName', None),
+        )
+        self.afterRecordingController.setStatusLine(self.__mainView.showStatusLine)
+
         # Calibrations window (Hardware → Calibrations…): swaps go through the
         # Laser panel's controller, which owns the swap rules.
         self.calibrationsController = self.__factory.createController(

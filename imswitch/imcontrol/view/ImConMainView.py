@@ -733,6 +733,26 @@ class ImConMainView(QtWidgets.QMainWindow):
         if key != self._hardwareNoticeDismissedKey:
             bar.show()
 
+    def showStatusLine(self, text, error=False):
+        """Say what a background job did (a verified copy, a refused action).
+
+        Uses the status bar, which stays hidden while there is nothing to say:
+        a success shows for a few seconds, an error stays until the next
+        message or until it is dismissed. A hardware notice that is showing
+        keeps the bar; it is hidden again only when nothing else is shown.
+        """
+        bar = self.statusBar()
+        if not self.__dict__.get('_statusLineWired'):
+            self._statusLineWired = True
+            bar.messageChanged.connect(self._hideStatusBarIfIdle)
+        bar.showMessage(('\u26a0 ' if error else '') + str(text), 0 if error else 8000)
+        bar.show()
+
+    def _hideStatusBarIfIdle(self, message):
+        key = self.__dict__.get('_hardwareNoticeKey')
+        if not message and (key is None or key == self.__dict__.get('_hardwareNoticeDismissedKey')):
+            self.statusBar().hide()
+
     def setStartupMessages(self, rows):
         """Show the start-up messages (``(level, title, text, detail)``,
         errors first) on the Image viewer's welcome background and in the
