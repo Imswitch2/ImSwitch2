@@ -640,6 +640,36 @@ class ROIManagerWidget(QtWidgets.QWidget):
         except Exception as exc:
             self.summaryLabel.setText(str(exc))
 
+    def add_roi_from_pixels(self, vertices, shape_type: str = "rectangle", layer=None):
+        """Add one ROI given in *image pixels* ``(row, col)``, as if drawn.
+
+        For hosts that already know the pixels (the viewer's right-click
+        actions), so nothing has to be drawn and captured. ``layer`` is the
+        image the pixels belong to; it becomes the panel's measured image so
+        the ROI is recorded against the frame the user pointed at. Returns the
+        record added, or None (the reason is in the summary line).
+        """
+        try:
+            if layer is not None:
+                self._toolService.target_image_layer = layer
+            frame = self._current_frame()
+            if frame is not None:
+                self._set = self._set.with_frame(frame)
+            roi = roi_from_shape(
+                np.asarray(vertices, dtype=np.float64),
+                shape_type=shape_type,
+                name=self._model.unique_name("ROI"),
+                position=self._current_position(frame),
+                frame_uid=frame.frame_uid if frame is not None else "",
+            )
+            command = AddROI(roi)
+            self._commands.run(command)
+            self.refresh_stats()
+            return roi
+        except Exception as exc:
+            self.summaryLabel.setText(str(exc))
+            return None
+
     def closeEvent(self, event):  # noqa: N802 - Qt naming
         """Release the drawing tool and our viewer callbacks on close."""
         try:
