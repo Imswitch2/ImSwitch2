@@ -2651,6 +2651,11 @@ class RecordingManager(SignalInterface):
         # The name of the storage profile recordings and snaps are written with
         # (Options.recording.storageProfile); resolved when one starts.
         self._storageProfileName = _storage.DEFAULT_PROFILE_NAME
+        # Callables returning why no file may be written now ("" when it may),
+        # asked where the storage profile is resolved: before any recording or
+        # snap that writes a file does anything (the metadata template's
+        # required fields, say).
+        self._startChecks = []
         self._memRecordings = {}  # { filePath: bytesIO }
         # Where the current single-file lapse is writing, resolved once at its
         # first timepoint: { requested base path: path actually opened }.
@@ -2703,6 +2708,19 @@ class RecordingManager(SignalInterface):
         replaced by another profile."""
         self._storageProfileName = str(name).strip() if name else _storage.DEFAULT_PROFILE_NAME
 
+    def addStartCheck(self, check) -> None:
+        """Ask ``check()`` before every recording or snap that writes a file;
+        a non-empty answer refuses it with that reason (RuntimeError), before
+        any detector is armed or file created."""
+        self._startChecks.append(check)
+
+    def _runStartChecks(self) -> None:
+        for check in list(self._startChecks):
+            why = str(check() or "")
+            if why:
+                self.__logger.warning(why)
+                raise RuntimeError(why)
+
     def resolveStorageProfile(self, saveFormat, saveMode=None) -> '_storage.StorageProfile':
         """The profile to write a ``saveFormat`` file with, checked usable.
 
@@ -2711,6 +2729,7 @@ class RecordingManager(SignalInterface):
         refuses it with the reason and leaves no file. Raises RuntimeError.
         ``saveMode`` RAM: HDF5 kept in memory is uncompressed, so needs no codec.
         """
+        self._runStartChecks()
         try:
             profile = _storage.resolve_profile(self._storageProfileName)
             ok, why = _storage.availability(

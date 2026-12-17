@@ -384,6 +384,36 @@ Where the note ends up depends on the format:
 with the rest of the widget state, because a note about this morning's
 alignment would be a lie tomorrow.
 
+.. _metadata-template:
+
+Metadata template: fields every recording must carry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A lab that wants the same facts in every file -- the sample, the operator,
+the project, the condition -- describes them once in
+``config/metadata_template.json`` in the user folder::
+
+    {"fields": [
+      {"key": "sample", "label": "Sample", "required": true},
+      {"key": "user", "label": "Operator", "required": true},
+      {"key": "condition", "label": "Condition", "choices": ["control", "treated"]},
+      {"key": "notebook", "label": "Notebook page", "help": "Where the protocol is"}
+    ]}
+
+The fields then appear at the top of **File → Session notes…**, required ones
+marked with ``*``. Each value is written into every recording and snapshot as
+``notes:<key>`` (HDF5 and Zarr: ``metadata/notes/<key>``; OME-TIFF: a map
+annotation of that name). While a required field is empty, a recording or a
+snapshot that writes a file is refused before anything starts, and the
+message names the fields to fill in; a snapshot kept only in memory is not
+affected. Like the note, the values hold until ImSwitch2 is closed. Scripts
+use ``api.imcontrol.setSessionField(key, value)`` and ``getSessionField(key)``.
+
+A key is letters, digits and ``_`` (``session`` is the note's own); ``choices``
+makes a drop-down; ``help`` is the tooltip. The file is read at startup: a
+broken file or entry is reported in the log and left out, never a reason not
+to start.
+
 
 .. _load-settings-from-recording:
 

@@ -109,6 +109,17 @@ class ImConMainController(MainController):
         if hasattr(recordingManager, 'setStorageProfile'):
             recordingManager.setStorageProfile(
                 getattr(getattr(options, 'recording', None), 'storageProfile', None))
+        # The lab's metadata template (user folder): its fields are filled in
+        # under Session notes, and a required one left empty refuses a file.
+        from imswitch.imcontrol.model import metadata_template as _template
+        self.__metadataTemplate = _template.load_template()
+        for problem in self.__metadataTemplate.problems:
+            self.__logger.warning(f'Metadata template: {problem}')
+        if hasattr(recordingManager, 'addStartCheck') and self.__metadataTemplate.required:
+            recordingManager.addStartCheck(
+                lambda: _template.refusal(self.__metadataTemplate, dict(self.__commChannel.sharedAttrs)))
+        self.__mainView.sessionNotesDialog.setTemplate(self.__metadataTemplate)
+        self.__mainView.sessionNotesDialog.sigFieldChanged.connect(self.__commChannel.setSessionField)
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImConWidgetControllerFactory(
@@ -838,6 +849,8 @@ class ImConMainController(MainController):
         """
         dialog = self.__mainView.sessionNotesDialog
         dialog.setNotes(self.__commChannel.getSessionNote())
+        dialog.setFieldValues({item.key: self.__commChannel.getSessionField(item.key)
+                               for item in self.__metadataTemplate.fields})
         self.__mainView.showSessionNotesDialog()
 
     def openMemoryLimits(self):
