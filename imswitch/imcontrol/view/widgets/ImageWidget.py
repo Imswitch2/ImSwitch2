@@ -1129,6 +1129,8 @@ class ImageWidget(QtWidgets.QWidget):
         if not axisLabels:
             return
         dims = self.napariViewer.dims
+        if getattr(dims, 'ndim', None) is None:
+            return                      # a stub viewer without named axes
         ndim = int(dims.ndim)
         labels = tuple(str(label) for label in axisLabels)[-ndim:]
         current = tuple(str(label) for label in dims.axis_labels)
