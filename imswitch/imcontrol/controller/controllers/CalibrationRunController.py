@@ -359,6 +359,18 @@ class CalibrationRunController(ImConWidgetController):
             props = getattr(info, 'managerProperties', None)
             if isinstance(props, dict):
                 props['conversionFactor'] = float(result.new_conversion)
+            # A scan panel keeps what it built from the old factor (a cached
+            # design in volts, the Simple page's reach in µm): tell it.
+            channel = self.__dict__.get('_commChannel')
+            registry = getattr(channel, 'controllerRegistry', None)
+            for controller in list((registry() if callable(registry) else {}).values()):
+                changed = getattr(controller, 'positionerScaleChanged', None)
+                if callable(changed):
+                    try:
+                        changed(result.positioner)
+                    except Exception:
+                        self.__logger.warning(
+                            f'{type(controller).__name__} did not take the new scale')
             done['applied'] = True
         if save:
             write_conversion_to_setup(self._setupFilePath(), result.positioner,

@@ -386,6 +386,32 @@ def test_an_applied_scale_reaches_the_scans_too(monkeypatch, tmp_path):
     assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)
 
 
+def test_an_applied_scale_makes_the_scan_panels_design_anew(monkeypatch, tmp_path):
+    """A scan panel's cached design is in volts under parameters in µm: the
+    same next scan reused the old factor's volts until something else changed."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.ScanControllerAdvanced import (
+        ScanControllerAdvanced)
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    scan = ScanControllerAdvanced.__new__(ScanControllerAdvanced)
+    scan.__dict__['_designCache'] = ('params', 'volts from 8 µm/V', 'info')
+    told = []
+    other = SimpleNamespace(positionerScaleChanged=told.append)
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    controller.__dict__['_commChannel'] = SimpleNamespace(
+        controllerRegistry=lambda: {'Scan': scan, 'Other': other, 'Plain': object()})
+    controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0, apply=True)
+    assert scan.__dict__['_designCache'] is None
+    assert told == ['stageX']
+
+
 def test_measuring_without_apply_changes_neither(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
