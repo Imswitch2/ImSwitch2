@@ -78,6 +78,13 @@ ships with it.  ImSwitch2 has no headless mode and no command-line option
 that runs a script and exits.  For work away from the microscope, use a
 remote desktop.
 
+The REST routes are served on the Pyro port plus 1000.  A user error (an
+unknown name, a bad value) answers ``400`` with its message, not a bare
+``500``; a result that cannot be sent answers ``501``; failures are logged.
+Arrays are returned as lists and NaN as ``null``.  ``/openapi.json`` lists the
+routes; the interactive ``/docs`` page loads its scripts from a CDN and needs
+internet access on the machine that opens it.
+
 **Panels that ship unfinished.**  Rotation scan, BF timelapse and the
 correction collar (``MotCorr``) panels are experimental and do not work as
 they stand; :doc:`gui` says what fails in each.  The Config Studio's widget

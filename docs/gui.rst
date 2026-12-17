@@ -243,6 +243,15 @@ finished it names where the data went.  The line is hidden while there is
 nothing to say and cleared when the next recording starts; the log keeps
 the same messages.
 
+When a recording ends the log also gets one line, *Memory after the
+recording: …*.  It gives the memory the ImSwitch process holds (on Windows
+also the most it has held), the memory free on the computer, and what the
+recording side accounts for: per detector the frames waiting for a reader, the
+latest frame and, for a Hamamatsu camera, the driver's reserved frame ring,
+plus the recordings kept in memory for ImProcess.  Memory the process holds
+beyond that sum is held somewhere else (a driver, another library); the line
+is there to tell the two apart when RAM stays high after a series of scans.
+
 Single images can also be saved after a scan via the **Snap** button —
 this is typical when working with point detectors as in confocal or
 STED imaging.
@@ -1004,6 +1013,84 @@ exported and annotated.
    :align: center
    :width: 700px
 
+
+.. _measure-calibration-window:
+
+Measure calibration window
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Hardware → Measure calibration…** runs the measurements that make a
+calibration, from ImControl instead of a script.  It has three tabs.  Each run
+is on a background thread, shows its progress and can be stopped with **Stop**;
+the window only starts it, so everything it does is also available to scripts
+(``api.imcontrol...``) and the window and the scripts use the same code.  What
+it needs (a power meter, a polarimeter, rotators) are the *instruments* of the
+setup, see :doc:`devices/instruments`.
+
+**Laser power.**  Measures a laser's power against its drive.  Choose the
+*Laser*, the *Power meter*, the drive range (*Drive from* / *Drive to*, in the
+laser's own drive unit, starting from the laser's own range), the *Number of
+drive values* and *Samples per value*, and press **Measure**.  A dialog asks
+you to confirm that the beam is dark except for the laser being measured.  The
+result is imported into the calibration store and appears in the
+:ref:`Calibrations window <calibrations-window>`, where it is activated like
+any other.  The same run is ``api.imcontrol.measureLaserPowerLut``.  The box
+*Accept ... timing not yet verified on hardware* lets a run go on with a
+meter whose timing has not been confirmed on a real rig; the calibration is
+marked as such.
+
+**Polarisation.**  Calibrates a pair of waveplate rotators so that a
+polarisation state can be asked for.
+
+1. *Measure the waveplates.*  Choose the *First waveplate (in beam)*, the
+   *Second waveplate*, the *Polarimeter*, the *Light source (laser)* whose
+   wavelength is recorded, the *Angle step* (both rotators step over 0 to
+   180°; a smaller step takes longer and fits better) and the *Samples per
+   angle pair*.  **Measure** reads the polarimeter at every pair of angles,
+   fits a two-waveplate (retarder, retarder) model (retardances, zero offsets
+   and the input polarisation), and saves the calibration beside the laser
+   power calibrations.  The fit residual is shown.  The two tick boxes accept a
+   polarimeter whose timing is not yet verified on hardware and simulated
+   rotators (mock setups); a calibration made that way is marked *unverified*
+   or *simulated*.  Script: ``measurePolarisationCalibration``.
+2. *Set a polarisation.*  Choose the calibration, enter the azimuth ψ (0° is
+   horizontal) and ellipticity χ (0° linear, +45° right and −45° left
+   circular) or press a preset (horizontal, vertical, ±45°, right and left
+   circular), and **Turn the waveplates**.  The model finds the two angles, the
+   rotators move and the polarimeter reads the result back; the distance from
+   the target is shown.  A state that the plates cannot reach within the
+   tolerance (5° on the Poincaré sphere by default) is refused and nothing
+   moves.  Script: ``setPolarisation(id, azimuth_deg, ellipticity_deg)``;
+   ``getPolarisationCalibrations()`` lists the saved ones.
+
+The Calibrations window lists polarisation calibrations in their own group
+with the fit in the details pane.  In ImProcess the *polarisation map*
+reconstructor fits the same model and shows the reachable states.  Only
+two-waveplate systems are fitted.  On real hardware the handedness
+convention and the polarimeter's timing are still to be checked; until then
+use the unverified-timing box knowingly.
+
+**Positioner scale.**  Measures how far a positioner really moves, with a
+camera.  Choose the *Positioner*, the *Camera* (an area detector looking at
+a sample with structure; a scan-driven detector is refused, because its
+pixel size derives from the positioner) and the *Step* (0 means 5 % of the
+field of view).  The positioner is stepped by ±1 and ±2 times the step (those
+its range allows), an image is taken at each, and the shift of the image,
+measured by phase correlation and converted with the camera's calibrated
+pixel size, gives the distance per commanded distance and the corrected
+``conversionFactor``.  The result also reports the direction of the axis in
+the image and how linear the movement was; a run is refused when the image
+stops being recognisable, the step leaves the range or the camera delivers no
+new frames.  **Use for this session** applies the factor (the voltage stays,
+the reported position is re-expressed); **Use and save in setup file** also
+writes ``managerProperties.conversionFactor`` into the setup file in one
+atomic edit.  Applying is available for NI-DAQ positioners; others get the
+measured factor only.  A two-axis positioner is measured one axis at a time.
+Scripts: ``measurePositionerScale`` and ``applyPositionerScale``.
+
+Not yet checked on a rig: the polarimeter and rotator timing and
+handedness, a power calibration on a real NI-DAQ or AOTF laser with a real
+PM100, and the positioner scale with a real camera and stage.
 
 SLMs widget
 -----------

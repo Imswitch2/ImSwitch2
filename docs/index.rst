@@ -148,6 +148,7 @@ start-up, managers, signal buses, the recording path — see
     :caption: Process data
 
     improcess
+    improcess-session
     Hdf5datafile
 
 .. toctree::
@@ -194,6 +195,7 @@ start-up, managers, signal buses, the recording path — see
     adding-device-support
     mock-infrastructure
     virtual-microscope
+    virtual-rig
     no-hardware-validation
     packaging
     agent-task-templates

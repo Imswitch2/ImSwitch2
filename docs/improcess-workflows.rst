@@ -1618,7 +1618,8 @@ and publishing on its own so one failure does not hide the rest:
   any reconstruct, consolidate or process step, and ``report.bound`` lists
   the ports that were handed in rather than produced.)
 * **Workflows → Run workflow over files…** runs a one-source workflow once per
-  chosen recording, the GUI counterpart of ``run --input``.
+  chosen recording, the GUI counterpart of ``run --input``.  Each result of the batch carries the name of its input, for
+  example ``w:p.out (a0.tif)``.
 
 A row that fails — a result a step refuses (an image handed to a
 localization-only step), a processor that raises, a save that clashes —

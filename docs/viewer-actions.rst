@@ -24,7 +24,11 @@ Customize
 
 *Shortcuts > Configure* has a **Right-click actions** tab: hide entries, move them
 up or down, and bind a gesture straight to one action ("Menu" shows the menu).
-The result is ``viewer_actions.json`` in the ImSwitchConfig folder::
+The shortcut editor lists the shortcuts in collapsible groups per area, with a
+search box and an **All / Changed / Conflicts / Unbound** filter; a conflict
+(two actions on one key) is marked in a colour that follows the light or dark
+theme.  The right-click settings are saved as ``viewer_actions.json`` in the
+ImSwitchConfig folder::
 
     {"hidden": ["measure.distance"],
      "order": ["camera.roiFromRect"],
