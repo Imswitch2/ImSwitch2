@@ -179,64 +179,34 @@ def test_dialog_lists_all_actions(qapp, qtbot, mock_main_view, shortcut_manager)
     """Test that dialog lists all actions from the manager."""
     dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
     qtbot.addWidget(dialog)
-    
-    # Check table has correct number of rows
-    assert dialog._table.rowCount() == 4
-    
-    # Check all action IDs are present
-    actionIds = []
-    for row in range(dialog._table.rowCount()):
-        idItem = dialog._table.item(row, 1)
-        if idItem:
-            actionIds.append(idItem.data(QtCore.Qt.UserRole))
-    
-    assert 'app.test1' in actionIds
-    assert 'app.test2' in actionIds
-    assert 'widget.action1' in actionIds
-    assert 'mode.test-mode' in actionIds
+
+    assert sorted(dialog._items) == [
+        'app.test1', 'app.test2', 'mode.test-mode', 'widget.action1']
+    # Action ID only as tooltip
+    assert dialog._items['app.test1'].toolTip(0) == 'app.test1'
 
 
 def test_dialog_shows_effective_bindings(qapp, qtbot, mock_main_view, shortcut_manager):
     """Test that dialog shows effective bindings correctly."""
     dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
     qtbot.addWidget(dialog)
-    
-    # Find app.test1 row
-    for row in range(dialog._table.rowCount()):
-        idItem = dialog._table.item(row, 1)
-        if idItem and idItem.data(QtCore.Qt.UserRole) == 'app.test1':
-            # Check Current Key column
-            currentItem = dialog._table.item(row, 4)
-            assert currentItem.text() == 'Ctrl+T'
-            
-            # Check Default Key column
-            defaultItem = dialog._table.item(row, 3)
-            assert defaultItem.text() == 'Ctrl+T'
-            break
-    else:
-        pytest.fail('app.test1 not found in dialog')
+
+    item = dialog._items['app.test1']
+    assert item.text(2) == 'Ctrl+T'  # default
+    assert dialog._editors['app.test1'].keySequence().toString() == 'Ctrl+T'
+    assert item.text(3) == 'Default'
 
 
 def test_dialog_rebind_action(qapp, qtbot, mock_main_view, shortcut_manager):
     """Test rebinding an action via the dialog."""
     dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
     qtbot.addWidget(dialog)
-    
-    # Simulate rebinding app.test1 to Ctrl+Z
+
     dialog._pendingChanges['app.test1'] = 'Ctrl+Z'
     dialog._updateRowDisplay('app.test1')
-    
-    # Check pending change is reflected
-    assert 'app.test1' in dialog._pendingChanges
+
     assert dialog._pendingChanges['app.test1'] == 'Ctrl+Z'
-    
-    # Check status shows pending
-    for row in range(dialog._table.rowCount()):
-        idItem = dialog._table.item(row, 1)
-        if idItem and idItem.data(QtCore.Qt.UserRole) == 'app.test1':
-            statusItem = dialog._table.item(row, 5)
-            assert 'pending' in statusItem.text().lower()
-            break
+    assert 'pending' in dialog._items['app.test1'].text(3).lower()
 
 
 def test_dialog_reset_action(qapp, qtbot, mock_main_view, shortcut_manager):
@@ -448,29 +418,89 @@ def test_mode_shortcuts_are_readonly(qapp, qtbot, mock_main_view, shortcut_manag
     """Test that mode shortcuts are displayed as read-only."""
     dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
     qtbot.addWidget(dialog)
-    
-    # Find mode.test-mode row
-    for row in range(dialog._table.rowCount()):
-        idItem = dialog._table.item(row, 1)
-        if idItem and idItem.data(QtCore.Qt.UserRole) == 'mode.test-mode':
-            # Get the edit widget
-            editWidget = dialog._table.cellWidget(row, 6)
-            assert editWidget is not None
-            
-            # Check that editor and buttons are disabled (or labeled as read-only)
-            # The dialog creates disabled editors for mode shortcuts
-            # Let's check the layout children
-            found_mode_note = False
-            for i in range(editWidget.layout().count()):
-                widget = editWidget.layout().itemAt(i).widget()
-                if isinstance(widget, QtWidgets.QLabel) and 'Setup Modes' in widget.text():
-                    found_mode_note = True
-                    break
-            
-            assert found_mode_note, "Mode shortcut should have '(Setup Modes)' label"
-            break
-    else:
-        pytest.fail('mode.test-mode not found in dialog')
+
+    assert not dialog._editors['mode.test-mode'].isEnabled()
+    assert dialog._editors['app.test1'].isEnabled()
+    editWidget = dialog._tree.itemWidget(dialog._items['mode.test-mode'], 1)
+    labels = [w.text() for w in editWidget.findChildren(QtWidgets.QLabel)]
+    assert any('Setup Modes' in t for t in labels)
+
+
+def _explicit_backgrounds(dialog):
+    out = []
+    for item in dialog._items.values():
+        for col in range(dialog._tree.columnCount()):
+            value = item.data(col, QtCore.Qt.BackgroundRole)
+            if value is not None:
+                out.append((item.data(0, QtCore.Qt.UserRole), col, value))
+    return out
+
+
+def test_edit_without_conflict_leaves_no_explicit_background(qapp, qtbot, mock_main_view, shortcut_manager):
+    """Regression: cells were painted white after an edit (unreadable on dark themes)."""
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+
+    dialog._editors['app.test1'].setKeySequence(QtGui.QKeySequence('Ctrl+Q'))
+    assert dialog._pendingChanges['app.test1'] == 'Ctrl+Q'
+    assert _explicit_backgrounds(dialog) == []
+
+
+def test_grouping_and_titles(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+
+    assert set(dialog._groupItems) == {'Application', 'Widgets', 'Setup modes'}
+    assert dialog._items['app.test1'].parent() is dialog._groupItems['Application']
+    assert dialog._items['mode.test-mode'].parent() is dialog._groupItems['Setup modes']
+    assert ShortcutEditorDialog.groupTitle('file.open') == 'File'
+    assert ShortcutEditorDialog.groupTitle('grbl.x') == 'Grbl'
+    assert ShortcutEditorDialog.groupTitle('plain') == 'Other'
+
+
+def test_search_filter_hides_non_matching(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+    assert len(dialog.visibleActionIds()) == 4
+
+    dialog._searchBox.setText('Widget Action')
+    assert dialog.visibleActionIds() == ['widget.action1']
+    dialog._searchBox.setText('ctrl+y')  # by key
+    assert dialog.visibleActionIds() == ['app.test2']
+    dialog._searchBox.setText('app.test')  # by action id
+    assert sorted(dialog.visibleActionIds()) == ['app.test1', 'app.test2']
+    dialog._searchBox.setText('')
+    assert len(dialog.visibleActionIds()) == 4
+
+
+def test_filter_combo_modes(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+
+    dialog._filterCombo.setCurrentText('Unbound')
+    assert dialog.visibleActionIds() == ['widget.action1']
+    dialog._onDisable('app.test2')
+    dialog._filterCombo.setCurrentText('Changed')
+    assert dialog.visibleActionIds() == ['app.test2']
+    dialog._filterCombo.setCurrentText('Conflicts')
+    assert dialog.visibleActionIds() == []
+
+
+def test_conflict_marking_appears_and_clears(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+
+    dialog._editors['app.test1'].setKeySequence(QtGui.QKeySequence('Ctrl+Y'))  # clashes with test2
+    marked = {a for a, _, _ in _explicit_backgrounds(dialog)}
+    assert marked == {'app.test1', 'app.test2'}
+    assert not dialog._conflictLabel.isHidden()
+    dialog._filterCombo.setCurrentText('Conflicts')
+    assert sorted(dialog.visibleActionIds()) == ['app.test1', 'app.test2']
+
+    dialog._onReset('app.test1')
+    assert _explicit_backgrounds(dialog) == []
+    assert dialog._conflictLabel.isHidden()
+    assert dialog._editors['app.test1'].keySequence().toString() == 'Ctrl+T'
 
 
 # Copyright (C) 2020-2021 ImSwitch developers
@@ -488,3 +518,91 @@ def test_mode_shortcuts_are_readonly(qapp, qtbot, mock_main_view, shortcut_manag
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+# -- right-click actions tab ------------------------------------------------
+
+@pytest.fixture
+def viewer_registry(tmp_path):
+    from imswitch.imcommon.model import viewer_actions as va
+
+    path = str(tmp_path / 'viewer_actions.json')
+    registry = va.ViewerActionRegistry(configLoader=lambda: va.ViewerActionConfig.load(path))
+    for actionId, label, gestures, group in [
+            ('stage.move', 'Move here', (va.POINT,), 'Stage'),
+            ('stage.center', 'Center here', (va.POINT,), 'Stage'),
+            ('camera.roi', 'Camera ROI', (va.RECT,), 'Camera'),
+            ('measure.profile', 'Line profile', (va.LINE,), 'Measure')]:
+        registry.register(va.ViewerAction(actionId, label, gestures, lambda c: None, group=group))
+    return registry, path
+
+
+def test_no_tab_without_registry(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+    assert dialog._tabs is None
+    assert dialog.windowTitle() == 'Configure Keyboard Shortcuts'
+
+
+def test_actions_tab_saves_on_ok(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    from imswitch.imcommon.model.viewer_actions import ViewerActionConfig
+
+    registry, path = viewer_registry
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    assert dialog._tabs.count() == 2
+    assert dialog.windowTitle() == 'Shortcuts and right-click actions'
+    assert set(dialog._actionGroups) == {'Stage', 'Camera', 'Measure'}
+
+    dialog._actionItems['camera.roi'].setCheckState(0, QtCore.Qt.Unchecked)
+    dialog._actionTree.setCurrentItem(dialog._actionItems['stage.move'])
+    dialog._moveAction(-1)
+    combo = dialog._directCombos['point']
+    combo.setCurrentIndex(combo.findData('stage.move'))
+    # 'rect' offers Menu and the rect action only
+    assert [dialog._directCombos['rect'].itemData(i) for i in range(2)] == [None, 'camera.roi']
+    assert dialog._directCombos['rect'].count() == 2
+
+    # nothing written before OK
+    assert ViewerActionConfig.load(path) == ViewerActionConfig()
+    dialog._onApply()
+    assert ViewerActionConfig.load(path) == ViewerActionConfig()
+    dialog._onOk()
+
+    saved = ViewerActionConfig.load(path)
+    assert saved.hidden == ['camera.roi']
+    assert saved.direct == {'point': 'stage.move'}
+    assert saved.order[:2] == ['stage.move', 'stage.center']
+
+
+def test_actions_tab_cancel_discards(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    import os
+
+    registry, path = viewer_registry
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    dialog._actionItems['stage.move'].setCheckState(0, QtCore.Qt.Unchecked)
+    dialog._onCancel()
+    assert not os.path.exists(path)
+
+
+def test_actions_tab_loads_existing_config(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    from imswitch.imcommon.model.viewer_actions import ViewerActionConfig
+
+    registry, path = viewer_registry
+    ViewerActionConfig(hidden=['measure.profile', 'gone.action'], order=['stage.center'],
+                       direct={'rect': 'camera.roi'}).save(path)
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    assert dialog._actionItems['measure.profile'].checkState(0) == QtCore.Qt.Unchecked
+    assert dialog._actionItems['stage.move'].checkState(0) == QtCore.Qt.Checked
+    stage = dialog._actionGroups['Stage']
+    assert stage.child(0).data(0, QtCore.Qt.UserRole) == 'stage.center'
+    assert dialog._directCombos['rect'].currentData() == 'camera.roi'
+    dialog._onOk()
+    saved = ViewerActionConfig.load(path)
+    assert 'gone.action' in saved.hidden and 'measure.profile' in saved.hidden
+    assert saved.order == ['stage.center'] and saved.direct == {'rect': 'camera.roi'}

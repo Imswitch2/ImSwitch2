@@ -264,6 +264,18 @@ class ViewerToolService(QtCore.QObject):
             except Exception:
                 pass
 
+    def add_shape(self, token: ToolToken, vertices, shape_type: str = "line") -> None:
+        """Draw a shape for this owner programmatically (world ``(row, col)``
+        vertices), exactly as if the user had drawn it: the owner's handlers
+        run and the shape is attributed to the owner."""
+        self._check(token)
+        import numpy as np
+
+        manager = self._manager
+        manager._ensure_shapes_layer()
+        manager._shapes_layer.add([np.asarray(vertices, dtype=float)], shape_type=shape_type)
+        self._claim(token.owner_key)
+
     def points(self, token: ToolToken) -> list:
         """``(row, col)`` for every point currently drawn (P-P).
 
