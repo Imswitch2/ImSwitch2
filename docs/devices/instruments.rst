@@ -186,7 +186,36 @@ A calibration is only valid for the wavelength it was measured at (saved
 with it when ``laser`` is given) and for the optical path in front of the
 polarimeter: recalibrate after changing either.
 
-``getPolarisationCalibrations()`` lists the saved ones.
+``getPolarisationCalibrations()`` lists the saved ones; **Hardware →
+Calibrations…** lists them too, with the fit and the model. In ImProcess the
+*Polarisation map* also fits the same model to the run: a grey layer shows the
+states the two plates can reach, and the target table gets, per target, the
+angles the model says make it and how far off that is.
+
+
+Positioner scale: micrometres per volt, measured with a camera
+==============================================================
+
+**Hardware → Measure calibration… → Positioner scale** (or
+``api.imcontrol.measurePositionerScale(positioner, detector)``) checks how far
+a positioner really moves for a commanded distance. It steps the positioner by
+±1 and ±2 times a step (default 5 % of the field of view), takes an image
+after each step, measures how far the image moved by phase correlation (to a
+fraction of a pixel) and converts that with the camera's pixel size. The
+slope of *moved against commanded* is the factor by which the configured
+conversion is off; for NI-DAQ positioners the corrected ``conversionFactor``
+(µm per volt) is the old one times that factor. The result also gives the
+direction the positioner moves in the image and how linear it is, and is
+saved in ``ImSwitchConfig/calibrations/positioner_scale``. *Use for this
+session* sets the new conversion at once (the stage stays where it is; its
+reported position is re-expressed); *Use and save in setup file* also writes
+``managerProperties.conversionFactor`` of that positioner into the setup file.
+
+It needs the camera's live view on a sample with structure. It is refused for
+a scanning detector (a point detector whose image is made by moving this very
+positioner): its pixel size comes from the scale being measured. The
+positioner returns to where it was, also after an error, and steps its range
+does not allow are left out.
 
 
 Laser power LUT

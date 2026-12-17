@@ -44,6 +44,8 @@ class CalibrationRunWidget(Widget):
     sigStopRequested = QtCore.Signal()
     sigSetPolarisation = QtCore.Signal(str, float, float)       # calibration id, ψ, χ
     sigLaserStart = QtCore.Signal(dict)
+    sigScaleStart = QtCore.Signal(dict)
+    sigScaleApply = QtCore.Signal(bool)                         # also save to the setup file
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -54,6 +56,7 @@ class CalibrationRunWidget(Widget):
         layout.addWidget(self.tabs)
         self.tabs.addTab(self._buildPolarisationTab(), 'Polarisation')
         self.tabs.addTab(self._buildLaserTab(), 'Laser power')
+        self.tabs.addTab(self._buildScaleTab(), 'Positioner scale')
         self.statusLabel = QtWidgets.QLabel('')
         self.statusLabel.setWordWrap(True)
         layout.addWidget(self.statusLabel)
@@ -196,6 +199,52 @@ class CalibrationRunWidget(Widget):
             'allow_unverified_timing': self.laserUnverifiedCheck.isChecked(),
         })
 
+    # --------------------------------------------------------- positioner scale
+    def _buildScaleTab(self):
+        page = QtWidgets.QWidget()
+        outer = QtWidgets.QVBoxLayout(page)
+        box = QtWidgets.QGroupBox('Distance per drive unit, measured with a camera')
+        form = QtWidgets.QFormLayout(box)
+        self.scalePositionerCombo, self.scaleDetectorCombo = _combo(), _combo()
+        self.scaleStepSpin = _spin(0.0, 1000.0, 0.0, 3, 0.5, ' µm')
+        self.scaleStepSpin.setToolTip('0 = 5 % of the field of view.')
+        form.addRow('Positioner', self.scalePositionerCombo)
+        form.addRow('Camera', self.scaleDetectorCombo)
+        form.addRow('Step', self.scaleStepSpin)
+        self.scaleStartButton = QtWidgets.QPushButton('Measure')
+        form.addRow(self.scaleStartButton)
+        self.scaleResultLabel = QtWidgets.QLabel('')
+        self.scaleResultLabel.setWordWrap(True)
+        form.addRow(self.scaleResultLabel)
+        row = QtWidgets.QHBoxLayout()
+        self.scaleApplyButton = QtWidgets.QPushButton('Use for this session')
+        self.scaleSaveButton = QtWidgets.QPushButton('Use and save in setup file')
+        for b in (self.scaleApplyButton, self.scaleSaveButton):
+            b.setEnabled(False)
+            row.addWidget(b)
+        row.addStretch(1)
+        form.addRow(row)
+        hint = QtWidgets.QLabel(
+            'Needs the camera’s live view on a sample with structure (beads, a test target). '
+            'The positioner steps ±1× and ±2× the step and returns. Not possible with a '
+            'scanning detector whose image is made by this same positioner.')
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        outer.addWidget(box)
+        outer.addStretch(1)
+        self.scaleStartButton.clicked.connect(lambda: self.sigScaleStart.emit({
+            'positioner': self.scalePositionerCombo.currentText(),
+            'detector': self.scaleDetectorCombo.currentText(),
+            'step_um': self.scaleStepSpin.value()}))
+        self.scaleApplyButton.clicked.connect(lambda: self.sigScaleApply.emit(False))
+        self.scaleSaveButton.clicked.connect(lambda: self.sigScaleApply.emit(True))
+        return page
+
+    def setScaleResult(self, text, applicable):
+        self.scaleResultLabel.setText(text)
+        self.scaleApplyButton.setEnabled(applicable)
+        self.scaleSaveButton.setEnabled(applicable)
+
     # ---------------------------------------------------------------- feeding
     @staticmethod
     def _fill(combo, items, keep=True):
@@ -210,7 +259,7 @@ class CalibrationRunWidget(Widget):
             combo.setCurrentIndex(index)
         combo.blockSignals(False)
 
-    def setChoices(self, *, rotators, polarimeters, meters, lasers):
+    def setChoices(self, *, rotators, polarimeters, meters, lasers, positioners=(), detectors=()):
         self._fill(self.rotator1Combo, rotators)
         self._fill(self.rotator2Combo, rotators)
         if self.rotator2Combo.count() > 1 and \
@@ -220,6 +269,8 @@ class CalibrationRunWidget(Widget):
         self._fill(self.polLaserCombo, [''] + list(lasers))
         self._fill(self.laserCombo, lasers)
         self._fill(self.meterCombo, meters)
+        self._fill(self.scalePositionerCombo, positioners)
+        self._fill(self.scaleDetectorCombo, detectors)
 
     def setCalibrations(self, items):
         """``items``: ``(label, id)`` pairs, newest first."""
@@ -232,7 +283,8 @@ class CalibrationRunWidget(Widget):
         self.driveUnitLabel.setText(unit)
 
     def setBusy(self, busy, *, canStop=False):
-        for widget in (self.polStartButton, self.laserStartButton, self.setPolButton):
+        for widget in (self.polStartButton, self.laserStartButton, self.setPolButton,
+                       self.scaleStartButton):
             widget.setEnabled(not busy)
         self.stopButton.setEnabled(busy and canStop)
 

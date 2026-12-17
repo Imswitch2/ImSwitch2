@@ -239,6 +239,33 @@ class PolarisationCalibration:
         except TypeError as exc:
             raise PolarisationCalibrationError(f'unreadable: {exc}') from exc
 
+    def detail_lines(self) -> List[str]:
+        m = self.model
+        wl = f'{self.wavelength_nm:g} nm' if self.wavelength_nm else 'not recorded'
+        ident = ' '.join(str(self.instrument_identity.get(k, ''))
+                         for k in ('model', 'serial')).strip()
+        order = (f'{self.controls[1]} then {self.controls[0]}' if self.swapped
+                 else f'{self.controls[0]} then {self.controls[1]}')
+        return [
+            f'Polarisation calibration {self.id}',
+            f'Waveplates (in beam order): {order}',
+            f'Wavelength: {wl}; plane: {self.plane_label or "not recorded"}',
+            f'Polarimeter: {self.instrument}' + (f' ({ident})' if ident else ''),
+            f'Measured states: {len(self.points)}; fit {self.fit_rms_deg:.2f}° rms, '
+            f'worst {self.fit_max_deg:.2f}°',
+            f'Model: retardance {math.degrees(m["retardance1"]):.1f}° and '
+            f'{math.degrees(m["retardance2"]):.1f}°; zero offsets '
+            f'{m["offset1_deg"]:.1f}° and {m["offset2_deg"]:.1f}°',
+            f'Convention: {self.convention}',
+            'Simulated rotators: ' + ('yes' if self.simulated else 'no')
+            + '; polarimeter timing ' + ('verified' if self.verified else 'NOT verified'),
+            f'Run file: {self.run_file}',
+            f'Created: {self.created}',
+            f'Comment: {self.comment or "-"}',
+            'Use: api.imcontrol.setPolarisation(id, azimuth_deg, ellipticity_deg) or '
+            'Hardware → Measure calibration….',
+        ]
+
     def describe(self) -> str:
         wl = f'{self.wavelength_nm:g} nm' if self.wavelength_nm else 'wavelength unknown'
         flags = ', simulated' if self.simulated else ''
@@ -271,15 +298,19 @@ class PolarisationCalibrationStore:
         os.replace(tmp, path)
         return path
 
-    def list(self) -> List[PolarisationCalibration]:
+    def entries(self) -> List[Tuple[PolarisationCalibration, Path]]:
         out = []
         if self.root.is_dir():
             for path in sorted(self.root.glob('*' + SUFFIX)):
                 try:
-                    out.append(PolarisationCalibration.from_json(path.read_text('utf-8')))
+                    out.append((PolarisationCalibration.from_json(path.read_text('utf-8')),
+                                path))
                 except (OSError, CalibrationError):
                     continue
         return out
+
+    def list(self) -> List[PolarisationCalibration]:
+        return [cal for cal, _ in self.entries()]
 
     def get(self, calibration_id: str) -> PolarisationCalibration:
         for cal in self.list():

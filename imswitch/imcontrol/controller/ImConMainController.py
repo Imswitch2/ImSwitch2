@@ -244,7 +244,7 @@ class ImConMainController(MainController):
             + [self.setupModeController, self.__commChannel,
                self.workflowFacadeController, self.reservationController,
                self.replayController,
-               self.calibrationsController]
+               self.calibrationsController, self.calibrationRunController]
             + ([self.instrumentsController]
                if self.instrumentsController not in self.controllers.values() else [])
         )
