@@ -41,7 +41,7 @@ from imswitch.imcontrol.model.scan_program.engine import (
 )
 from imswitch.imcontrol.model.scan_program.interpreter import RunContext, expand
 from imswitch.imcontrol.model.scan_program.scan_info import (
-    scan_info_for, trajectory_scan_info,
+    TRAJECTORY_KEY, scan_info_for, trajectory_scan_info,
 )
 from imswitch.imcontrol.model.scan_program.schedule import ScheduleRefused, realize
 from imswitch.imcontrol.model.scan_program.trajectory import (
@@ -395,6 +395,46 @@ class NidaqScanEngine(ScanEngine):
                     lags[device] = value
         return lags
 
+    def _positionFeedback(self, program, report):
+        """The trajectory devices' ``positionFeedback`` (setup): an analog
+        input that reads where the scanner is, so an analog detector bins
+        each window at its measured position. Malformed ones are refused."""
+        out = []
+        for row, device in enumerate(program.trajectory.devices):
+            props = self._positionerProps(device)
+            spec = props.get('positionFeedback')
+            if not spec:
+                continue
+            feature = f'position feedback {device}'
+            if not isinstance(spec, dict) or not isinstance(spec.get('channel'), str) \
+                    or not spec['channel'].strip():
+                report.add(feature, IMPOSSIBLE, f'{device}\'s positionFeedback needs a channel, '
+                           'such as {"channel": "Dev1/ai2", "umPerVolt": 5}.')
+                continue
+            try:
+                um_per_volt = float(spec.get('umPerVolt'))
+                offset = float(spec.get('offsetUm', 0.0))
+                low, high = float(spec.get('minVolt', -10.0)), float(spec.get('maxVolt', 10.0))
+                lag = float(spec.get('simulatedLagUs', 0.0)) * 1e-6
+            except (TypeError, ValueError):
+                report.add(feature, IMPOSSIBLE, f'{device}\'s positionFeedback umPerVolt, offsetUm, '
+                           'minVolt, maxVolt and simulatedLagUs are numbers.')
+                continue
+            if not (np.isfinite(um_per_volt) and um_per_volt != 0 and np.isfinite(offset)
+                    and np.isfinite(low) and np.isfinite(high) and low < high
+                    and np.isfinite(lag) and lag >= 0):
+                report.add(feature, IMPOSSIBLE, f'{device}\'s positionFeedback needs a finite non-zero '
+                           'umPerVolt, a finite offsetUm, minVolt below maxVolt and a simulatedLagUs '
+                           'of 0 or more.')
+                continue
+            command = props.get('conversionFactor')
+            out.append({'device': device, 'column': row, 'channel': spec['channel'].strip(),
+                        'um_per_volt': um_per_volt, 'offset_um': offset,
+                        'min_volt': low, 'max_volt': high,
+                        'command_um_per_volt': None if command is None else float(command),
+                        'simulated_lag_s': lag})
+        return out
+
     def _factor(self, device, report, feature):
         """A positioner's µm per volt, or ``None`` with the reason in the
         report: an undeclared factor is unknown, never taken as 1."""
@@ -451,6 +491,11 @@ class NidaqScanEngine(ScanEngine):
             label = axes[0].lower() if axes and axes[0].lower() in ('x', 'y', 'z') else device
             labels.append(label)
         info = trajectory_scan_info(realized, labels)
+        feedback = self._positionFeedback(program, report)
+        if not report.runnable:
+            raise ScanEngineRefused(report)
+        if feedback:
+            info[TRAJECTORY_KEY]['feedback'] = feedback
         info['minmaxes'] = [[float(v.min()), float(v.max())] for v in analog.values()]
         samples = len(next(iter(analog.values())))
         signals = {'scanSignalsDict': analog,

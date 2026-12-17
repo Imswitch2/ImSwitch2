@@ -1128,6 +1128,14 @@ class ScanWorker(Worker):
         self._manager = manager
         self._name = self._manager._name
         self._channel = self._manager._channel
+        # A trajectory whose scanners are read back: their feedback channels
+        # join this detector's task, on its clock, each in its own range.
+        self._feedback = list(((scanInfoDict or {}).get('trajectory') or {}).get('feedback') or [])
+        if self._feedback:
+            low, high = self._manager._aiVoltageRange
+            self._channel = [(self._manager._channel, low, high)] + [
+                (entry['channel'], entry['min_volt'], entry['max_volt'])
+                for entry in self._feedback]
         self.scanGeneration = int(
             getattr(manager, '_preparedScanGeneration', 0) or 0
         )
@@ -1479,7 +1487,17 @@ class TrajectoryScanWorker(ScanWorker):
 
     def __init__(self, manager, scanInfoDict, signalDict):
         super().__init__(manager, scanInfoDict, signalDict)
-        self._trajectory = TrajectoryMeasurement(scanInfoDict, self._frac_scan_det_rate, 'mean')
+        self._trajectory = TrajectoryMeasurement(scanInfoDict, self._frac_scan_det_rate, 'mean',
+                                                 reads_feedback=bool(self._feedback))
+        # Simulated feedback: the commanded volts, as µm, a lag later.
+        self._feedbackCommand = {}
+        if self._feedback and self._manager._simulation_mode:
+            scan = (signalDict or {}).get('scanSignalsDict') or {}
+            for entry in self._feedback:
+                volts = scan.get(entry['device'])
+                factor = entry.get('command_um_per_volt')
+                if volts is not None and factor is not None:
+                    self._feedbackCommand[entry['device']] = np.asarray(volts, float) * float(factor)
 
     def _runAcquisition(self):
         run_trajectory(self, self._windowMeans, self._publishTrajectory)
@@ -1487,9 +1505,43 @@ class TrajectoryScanWorker(ScanWorker):
     def _plannedSamples(self):
         return None                    # windows, not the raster plan: the task's count
 
+    def _fetchSamples(self, count, kind):
+        data = super()._fetchSamples(count, kind)
+        if self._feedback and not self._manager._simulation_mode:
+            # the driver reads one row per channel: make it (samples, channels)
+            data = np.asarray(data, dtype=float).T
+        return data
+
+    def randomInput(self, datalen, start=None):
+        signal = super().randomInput(datalen, start)
+        if not self._feedback:
+            return signal
+        first = int(self._samples_read if start is None else start)
+        rows = np.arange(first, first + len(signal))
+        columns = [signal.astype(float)]
+        rate = self._manager._detection_samplerate
+        for entry in self._feedback:
+            command = self._feedbackCommand.get(entry['device'])
+            if command is None or not len(command):
+                columns.append(np.full(len(signal), np.nan))
+                continue
+            lag = int(round(float(entry.get('simulated_lag_s', 0.0)) * rate))
+            index = np.clip((rows - lag) // self._frac_scan_det_rate, 0, len(command) - 1)
+            columns.append((command[index] - entry['offset_um']) / entry['um_per_volt'])
+        return np.column_stack(columns)
+
     def _windowMeans(self, data, offsets, lengths):
-        volts = np.asarray(data, dtype=float) - float(self._manager._offset_v)
-        return np.add.reduceat(volts, offsets) / lengths
+        data = np.asarray(data, dtype=float)
+        if not self._feedback:
+            volts = data - float(self._manager._offset_v)
+            return np.add.reduceat(volts, offsets) / lengths
+        # column 0 the detector, then each scanner's feedback in volts
+        means = np.add.reduceat(data, offsets, axis=0) / np.asarray(lengths)[:, None]
+        values = means[:, 0] - float(self._manager._offset_v)
+        positions = np.column_stack([
+            means[:, 1 + k] * entry['um_per_volt'] + entry['offset_um']
+            for k, entry in enumerate(self._feedback)])
+        return values, positions
 
     def _publishTrajectory(self, measurement):
         accumulator = measurement.accumulator

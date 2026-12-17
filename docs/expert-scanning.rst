@@ -552,6 +552,27 @@ not a number, or not shorter than the path is refused. The gridded image records
 take the lag at which the two passes agree -- the **Trajectory regrid**
 reconstructor's lag fit does this offline from recorded measurements.
 
+.. _trajectory-position-feedback:
+
+**A scanner that reports its position.** Many galvo drivers output a
+voltage proportional to the mirror's measured angle. Wire it to an analog
+input of the same NI card and declare it on the positioner::
+
+    "positionFeedback": {"channel": "Dev1/ai2", "umPerVolt": 5.0,
+                         "offsetUm": 0.0, "minVolt": -10, "maxVolt": 10}
+
+A PMT measuring a trajectory then reads those channels in its own task, on
+the same clock as its signal, and bins each window at the mean position it
+read -- for that scanner; the others stay at their command (lagged, if set).
+A window read more than half a pixel off the grid is binned nowhere. The
+image records which scanners were read back (``measurement:reduction``:
+``positions``), and with recorded measurements every window's measured
+position per frame (``measured_centre_um``). An APD has no analog input in
+its counter task and keeps binning at the command. Simulated only: the
+mock's feedback is the command delayed by ``simulatedLagUs``. On a card with
+one analog-input converter, the PMT's task is the only analog input the scan
+may use.
+
 
 The report
 ==========

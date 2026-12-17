@@ -15,7 +15,11 @@ detector -- and bins it (``scan_program.trajectory.GridAccumulator``):
 - when the program asks for it (``record_measurements``, M6), every window's
   measurement too, in acquisition order: one row per recorded frame, kept
   with the scan that took it, with each window's integration time and
-  commanded centre beside them.
+  commanded centre beside them;
+- with a scanner's position feedback (``trajectory['feedback']``, an analog
+  detector reading the feedback channels in its own task), each window at
+  its *measured* mean position instead of the commanded one, and, recorded,
+  every window's measured position per frame.
 
 The detector's worker keeps everything else of a scan: its task, its
 lifecycle, its end-of-scan acknowledgement.
@@ -39,7 +43,8 @@ def is_trajectory(scanInfoDict) -> bool:
 class TrajectoryMeasurement:
     """The windows of one trajectory, in a detector's own samples."""
 
-    def __init__(self, scanInfoDict, detector_per_scan_sample: int, measurement: str):
+    def __init__(self, scanInfoDict, detector_per_scan_sample: int, measurement: str,
+                 reads_feedback: bool = False):
         info = scanInfoDict[TRAJECTORY_KEY]
         grid = info['grid']
         self.grid = Grid(tuple(grid['devices']), tuple(grid['first_um']), float(grid['pixel_um']),
@@ -54,10 +59,27 @@ class TrajectoryMeasurement:
         self.total = int(scanInfoDict['scan_samples_total']) * per
         self.provenance = dict(info[f'provenance_{measurement}'])
         self.record = bool(info.get('record_measurements', False))
-        self.centres_um = np.asarray(info['centres_um'], dtype=float) if self.record else None
+        self.centres_um = np.asarray(info['centres_um'], dtype=float)
+        # where each window is binned without feedback: the command, a lag earlier
+        self.binned_um = np.asarray(info.get('binned_centres_um', info['centres_um']), dtype=float)
         self.devices = list(info.get('devices') or self.grid.devices)
         # Filled in place as windows are read; a window not read stays NaN.
         self.values = np.full(len(self.start), np.nan) if self.record else None
+        #: The scanners read back (``feedback`` entries) by a detector that
+        #: reads them (``reads_feedback``: an analog one), and every window's
+        #: centre as binned: measured for those, the lagged command for the
+        #: others, NaN until the window is read. A counter reads none.
+        self.feedback = list(info.get('feedback') or []) if reads_feedback else []
+        self.measured_um = None
+        if self.feedback:
+            self.measured_um = np.full(self.centres_um.shape, np.nan)
+            self.provenance['positions'] = {
+                'measured': [f['device'] for f in self.feedback],
+                'how': 'each window binned at its mean position read back by the scanner\'s '
+                       'position feedback; the other scanners at their command, lagged as set',
+                'channels': {f['device']: f['channel'] for f in self.feedback},
+                'um_per_volt': {f['device']: f['um_per_volt'] for f in self.feedback},
+            }
         # Read a grid row's worth of windows at a time: the live image then
         # grows about a row per read, whatever the path.
         self.per_read = max(1, self.grid.shape[0])
@@ -67,8 +89,19 @@ class TrajectoryMeasurement:
         for first in range(0, len(self.start), self.per_read):
             yield slice(first, first + self.per_read)
 
-    def add(self, windows: slice, values: np.ndarray):
-        self.accumulator.add(self.bin[windows], values, self.seconds[windows])
+    def add(self, windows: slice, values: np.ndarray, feedback_um: Optional[np.ndarray] = None):
+        """Bin the windows' ``values``; with ``feedback_um`` (one column per
+        ``feedback`` entry, µm) at their measured positions: a window the
+        pattern does not measure stays unbinned, and one measured more than
+        half a pixel off the grid is binned nowhere."""
+        bins = self.bin[windows]
+        if feedback_um is not None and self.measured_um is not None:
+            centres = self.binned_um[windows].copy()
+            for k, entry in enumerate(self.feedback):
+                centres[:, int(entry['column'])] = np.asarray(feedback_um)[:, k]
+            self.measured_um[windows] = centres
+            bins = np.where(bins >= 0, self.grid.bins_within(centres), -1)
+        self.accumulator.add(bins, values, self.seconds[windows])
         if self.values is not None:
             self.values[windows] = values
 
@@ -86,7 +119,11 @@ def run_trajectory(worker, window_values: Callable, publish: Callable):
         lengths = measurement.length[windows]
         data = worker.readdata(int(lengths.sum()))
         offsets = np.concatenate(([0], np.cumsum(lengths)[:-1]))
-        measurement.add(windows, window_values(data, offsets, lengths))
+        values = window_values(data, offsets, lengths)
+        if isinstance(values, tuple):           # (values, measured positions in µm)
+            measurement.add(windows, *values)
+        else:
+            measurement.add(windows, values)
         publish(measurement)
     rest = measurement.total - int(worker._samples_read)
     if worker.scanning and rest > 0:
@@ -138,7 +175,10 @@ class TrajectoryDetectorMixin:
                                  'provenance': measurement.provenance,
                                  'generation': generation, 'measurement': measurement}
         if measurement.values is not None:
-            self.__dict__['_trajectoryMeasurements'] = (generation, measurement.values.copy())
+            measured = getattr(measurement, 'measured_um', None)
+            measured = None if measured is None else measured.copy()
+            self.__dict__['_trajectoryMeasurements'] = (generation, measurement.values.copy(),
+                                                       measured)
         self._publishTrajectoryImage()
 
     def _rawFrameAuxiliary(self, generation):
@@ -147,7 +187,10 @@ class TrajectoryDetectorMixin:
         kept = self.__dict__.get('_trajectoryMeasurements')
         if kept is None or kept[0] != generation:
             return None
-        return [{'measurements': kept[1]}]
+        rows = {'measurements': kept[1]}
+        if len(kept) > 2 and kept[2] is not None:
+            rows['measured_centre_um'] = kept[2]
+        return [rows]
 
     def _publishTrajectoryImage(self):
         """Hand the image to the live view (throttled), as a line would."""
@@ -187,6 +230,16 @@ class TrajectoryDetectorMixin:
                     'meaning': _RAW_MEANINGS[measurement.measurement],
                     'missing': 'NaN: a frame whose measurements did not arrive'}),
             }
+            if getattr(measurement, 'measured_um', None) is not None:
+                out['streams']['measured_centre_um'] = (
+                    measurement.measured_um.shape, 'float64', {
+                        'unit': 'um', 'auxiliary': True, 'order': order,
+                        'axes': json.dumps(measurement.devices),
+                        'frames': 'one row per recorded frame',
+                        'meaning': 'each window\'s centre as binned: the mean position read '
+                                   'back by position feedback, the command for the others '
+                                   '(a trajectoryLagUs earlier where one is set)',
+                        'missing': 'NaN: a window not read'})
         return out
 
 
