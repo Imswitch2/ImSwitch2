@@ -33,7 +33,9 @@ is drawn on) while that image shows a scan.
 * *Zoom scan region to this rectangle* (drag): the region becomes the rectangle
   and keeps its number of pixels: the pixel size is the rectangle's longer side
   divided by the pixels the region's longer axis has now, on the panel's 1 nm
-  grid.
+  grid, but never finer than the panel's Nyquist pixel (the message then says
+  it was limited to Nyquist). Each axis takes the whole pixels that cover its
+  side of the rectangle, so the region always contains the rectangle.
 * *Acquire this rectangle* (drag): sets the region, then starts the acquisition,
   so lasers and scanners run on that menu choice. It is greyed ("stop the
   overview first") while a scan runs, and also if the rectangle reaches beyond

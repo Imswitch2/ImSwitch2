@@ -47,6 +47,7 @@ from imswitch.imcommon.model.viewer_actions import (
 )
 from imswitch.imcontrol.model.simple_scan import AxisRegion, snap_length_um
 from .scan_region_mapping import (
+    covering_pixels,
     FROZEN_OVERVIEW_OF_KEY, centred_extents, extents_to_rectangle, rectangle_to_extents, world_to_scanner,
     zoomed_step_um,
 )
@@ -649,19 +650,22 @@ class ImControlViewerActions:
         if not lengths or max(lengths.values()) <= 0:
             raise ActionRefused('the rectangle does not cover a lateral axis of the acquisition')
         pixels = plan.regions[longest].pixels
-        step = zoomed_step_um(list(lengths.values()), pixels)
-        # The step is on the 1 nm grid, so the rectangle's longer side is not
-        # always a whole number of steps: it takes exactly the pixel count
-        # (at most half a step off the rectangle).
-        widest = max(lengths, key=lengths.get)
-        lengths[widest] = pixels * step
-        return controller, vertices, lengths, step
+        # No finer than the panel's finest useful pixel (Nyquist): a tiny
+        # rectangle would otherwise ask for a pixel the optics cannot resolve.
+        finest = controller._pixelRange(plan.channels)[1]
+        wanted = zoomed_step_um(list(lengths.values()), pixels)
+        step = zoomed_step_um(list(lengths.values()), pixels, finest_um=finest)
+        # The step is on the 1 nm grid, so a side is not always a whole number
+        # of steps: each axis takes the whole pixels that cover its side, so
+        # the region always contains the drawn rectangle (at most one step more).
+        lengths = {device: covering_pixels(length, step) * step for device, length in lengths.items()}
+        return controller, vertices, lengths, step, step > wanted
 
     def _canZoomScanRegion(self, context):
         return self._checked(self._zoomPlan)(context)
 
     def _zoomScanRegion(self, context):
-        controller, vertices, lengths, step = self._zoomPlan(context)
+        controller, vertices, lengths, step, limited = self._zoomPlan(context)
         # The region first, through the path every drawn rectangle takes (the
         # mode, the message); then the pixel size, through the panel's own edit.
         controller._onRegionDrawn(vertices)
@@ -671,8 +675,11 @@ class ImControlViewerActions:
             regions[device] = AxisRegion(
                 regions[device].center_um, snap_length_um(length, step), step)
         controller._onAcquisitionEdited(dataclasses.replace(plan, regions=regions))
-        self._notify(f'Scan region set, pixel size {step * 1000:.0f} nm '
-                     f'({max(r.pixels for d, r in regions.items() if d in lengths)} px)')
+        text = (f'Scan region set, pixel size {step * 1000:.0f} nm '
+                f'({max(r.pixels for d, r in regions.items() if d in lengths)} px)')
+        if limited:
+            text += '; limited to Nyquist, the finest useful pixel'
+        self._notify(text)
 
     # Acquire
     def _acquirePlan(self, context):

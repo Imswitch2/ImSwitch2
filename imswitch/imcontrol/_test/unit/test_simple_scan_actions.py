@@ -63,15 +63,34 @@ def test_zoom_keeps_the_pixel_count_on_the_real_panel(rig):
     plan = rig.scan._simple()['acquisition']
     longest = max(plan.regions.values(), key=lambda r: r.length_um)
     pixels = longest.pixels
-    context = _rect(rig, {'X': (-6.0, -2.0), 'Y': (-1.0, 1.0)})
+    fine = rig.scan._pixelRange(plan.channels)[1]
+    assert 12.0 / pixels > fine                       # a rectangle that needs no clamp
+    context = _rect(rig, {'X': (-12.0, 0.0), 'Y': (-3.0, 3.0)})
     assert _run(rig, 'scan.zoomToRect', context)
     plan = rig.scan._simple()['acquisition']
     assert rig.scan._simple()['mode'] == 'acquisition'
-    assert plan.regions['X'].center_um == pytest.approx(-4.0, abs=0.002)
-    assert plan.regions['X'].length_um == pytest.approx(4.0, abs=plan.regions['X'].step_um)
-    assert plan.regions['X'].pixels == pixels
+    assert plan.regions['X'].center_um == pytest.approx(-6.0, abs=0.002)
+    assert plan.regions['X'].length_um == pytest.approx(12.0, abs=plan.regions['X'].step_um)
+    assert plan.regions['X'].pixels == pytest.approx(pixels, abs=1)
     assert plan.regions['Y'].step_um == plan.regions['X'].step_um
-    assert plan.regions['Y'].length_um == pytest.approx(2.0, abs=plan.regions['Y'].step_um)
+    assert plan.regions['Y'].length_um == pytest.approx(6.0, abs=plan.regions['Y'].step_um)
+    assert not any('Nyquist' in m for m in rig.messages)
+
+
+def test_a_tiny_drag_zooms_no_finer_than_the_panels_nyquist_and_covers_both_axes(rig):
+    plan = rig.scan._simple()['acquisition']
+    fine = rig.scan._pixelRange(plan.channels)[1]
+    sides = (4.0, 2.0)                                 # 137 px would be ~29 nm, below Nyquist
+    assert max(sides) / plan.regions['X'].pixels < fine
+    context = _rect(rig, {'X': (-6.0, -6.0 + sides[0]), 'Y': (-1.0, -1.0 + sides[1])})
+    assert _run(rig, 'scan.zoomToRect', context)
+    plan = rig.scan._simple()['acquisition']
+    for device, side in zip(('X', 'Y'), sides):
+        region = plan.regions[device]
+        assert region.step_um >= fine - 1e-9           # never finer than the slider's Nyquist end
+        assert region.length_um >= side - 1e-9 and region.length_um - side < region.step_um + 1e-9
+    assert plan.regions['X'].step_um == pytest.approx(fine, abs=0.0011)
+    assert 'limited to Nyquist' in rig.messages[-1]
 
 
 def test_centre_here_moves_the_region_without_changing_its_size(rig):

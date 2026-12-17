@@ -13,6 +13,7 @@ axis, columns the first (fast) axis.
 
 from __future__ import annotations
 
+import math
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -167,18 +168,30 @@ def centred_extents(extents: Mapping[str, Tuple[float, float]],
     return moved
 
 
-def zoomed_step_um(lengths_um: Sequence[float], pixels: int) -> float:
+def zoomed_step_um(lengths_um: Sequence[float], pixels: int,
+                   finest_um: Optional[float] = None) -> float:
     """The pixel size that gives the longest of ``lengths_um`` ``pixels``
     pixels, on the 1 nm grid the panel keeps its steps on (``Zoom here``:
-    the region shrinks, the pixel count stays)."""
+    the region shrinks, the pixel count stays). With ``finest_um`` (the
+    panel's finest useful pixel, the Nyquist end of its slider) the step is
+    never finer than that, rounded up to the grid."""
     longest = max(float(length) for length in lengths_um)
-    return quantize_step_um(longest / max(1, int(pixels)))
+    step = quantize_step_um(longest / max(1, int(pixels)))
+    if finest_um is not None and step < finest_um:
+        step = quantize_step_um(math.ceil(float(finest_um) * 1000.0 - 1e-6) / 1000.0)
+    return step
+
+
+def covering_pixels(length_um: float, step_um: float) -> int:
+    """The fewest whole pixels of ``step_um`` that cover ``length_um``."""
+    return max(1, int(math.ceil(float(length_um) / float(step_um) - 1e-6)))
 
 
 __all__ = [
     'FROZEN_OVERVIEW_LAYER',
     'FROZEN_OVERVIEW_OF_KEY',
     'centred_extents',
+    'covering_pixels',
     'extents_to_rectangle',
     'rectangle_to_extents',
     'registration_affine',

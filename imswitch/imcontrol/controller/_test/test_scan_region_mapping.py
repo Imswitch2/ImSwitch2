@@ -22,6 +22,7 @@ from imswitch.imcontrol.controller.scan_region_mapping import (
     scan_placement,
     scanner_to_world,
     world_to_scanner,
+    covering_pixels,
     zoomed_step_um,
 )
 from imswitch.imcontrol.model.scan_frame import (
@@ -143,6 +144,19 @@ def test_zoomed_step_is_the_longest_side_over_the_pixel_count_on_the_nm_grid():
     assert zoomed_step_um([8.0, 4.0], 100) == pytest.approx(0.08)
     assert zoomed_step_um([4.0], 137) == pytest.approx(0.029)       # 29.197 nm, snapped
     assert zoomed_step_um([0.0004], 1000) == pytest.approx(0.001)   # never below 1 nm
+
+
+def test_zoomed_step_is_never_finer_than_the_finest_useful_pixel_rounded_up_to_the_grid():
+    assert zoomed_step_um([4.0], 137, finest_um=0.0375) == pytest.approx(0.038)   # up, not down to 0.037
+    assert zoomed_step_um([4.0], 137, finest_um=0.02) == pytest.approx(0.029)     # not limited
+    assert zoomed_step_um([4.0], 137, finest_um=0.038) == pytest.approx(0.038)    # on the grid already
+
+
+def test_covering_pixels_never_leave_a_side_of_the_rectangle_uncovered():
+    assert covering_pixels(0.685, 0.005) == 137
+    assert covering_pixels(0.73, 0.005) == 146
+    assert covering_pixels(6.81, 0.073) == 94 and 93 * 0.073 < 6.81      # rounding gave 93
+    assert covering_pixels(0.0001, 0.005) == 1
 
 
 # -- registering one scan's image into another's world (the frozen overview) ----------

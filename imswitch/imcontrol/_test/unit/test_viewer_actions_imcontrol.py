@@ -350,7 +350,8 @@ def _scanRig(busy=False, mode='overview', reference='Camera'):
         scanPage=lambda: 'simple', cloakOwnsBackend=lambda: True,
         runScan=lambda: calls.started.append(state['mode']),
         _pointDetectorNames=lambda: ['Camera', 'Other'],
-        setReferenceDetector=lambda name: calls.reference.append(name))
+        setReferenceDetector=lambda name: calls.reference.append(name),
+        _pixelRange=lambda channels: (0.5, 0.05))
     rig.actions._controllers['Scan'] = scan
     rig.shown, rig.state, rig.calls, rig.scan = shown, state, calls, scan
     return rig
@@ -392,6 +393,37 @@ def test_zoom_sets_the_rectangle_and_keeps_the_pixel_count_of_the_longer_axis():
     assert plan.regions['Y'].length_um == pytest.approx(4.0)
     assert plan.regions['X'].center_um == pytest.approx(-10.75)
     assert rig.calls.started == []
+
+
+def test_a_tiny_drag_zooms_no_finer_than_nyquist_and_says_so():
+    rig = _scanRig()
+    context = ctx(rig, RECT, (10.0, 10.0), (14.0, 16.0))   # Y 4 um x X 6 um: 60 nm / 100 px would be wanted
+    rig.scan._pixelRange = lambda channels: (0.5, 0.2)     # finest useful pixel 200 nm
+    rig.registry.run(rig.registry._actions['scan.zoomToRect'], context)
+    plan = rig.state['acquisition']
+    assert plan.regions['X'].step_um == pytest.approx(0.2)
+    assert plan.regions['Y'].step_um == pytest.approx(0.2)
+    assert plan.regions['X'].pixels == 30 and plan.regions['Y'].pixels == 20   # fewer than the panel's 100 px
+    assert 'limited to Nyquist' in rig.messages[-1] and '200 nm' in rig.messages[-1]
+
+
+def test_zoom_covers_the_rectangle_on_both_axes_when_a_side_is_not_a_whole_number_of_steps():
+    """Y 7.3 um sets the step to 73 nm; X 6.81 um is 93.3 steps. Rounding gave
+    93 px (6.789 um, short of the rectangle); the region takes 94."""
+    rig = _scanRig()
+    context = ctx(rig, RECT, (10.0, 10.0), (17.3, 16.81))      # rows 7.3 um (Y), columns 6.81 um (X)
+    rig.registry.run(rig.registry._actions['scan.zoomToRect'], context)
+    plan = rig.state['acquisition']
+    drawn = rectangle_to_extents(rig.calls.drawn[0], rig.shown)
+    assert plan.regions['Y'].step_um == pytest.approx(0.073)
+    for device in ('X', 'Y'):
+        region = plan.regions[device]
+        low, high = drawn[device]
+        assert region.length_um >= (high - low) - 1e-9                       # covers the rectangle
+        assert region.length_um - (high - low) < region.step_um + 1e-9       # by less than a step
+        assert region.length_um == pytest.approx(region.pixels * region.step_um)
+    assert plan.regions['X'].pixels == 94 and plan.regions['Y'].pixels == 100
+    assert 'Nyquist' not in rig.messages[-1]
 
 
 def test_zoom_refuses_a_rectangle_that_is_too_small_with_the_reason():
