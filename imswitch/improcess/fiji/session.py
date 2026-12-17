@@ -49,6 +49,7 @@ from typing import Callable, Mapping
 
 import numpy as np
 
+from imswitch.imcommon.model.tool_environment import array_digest
 from imswitch.improcess.fiji.convert import PROP_RESULT_UID, SentRecord
 from imswitch.improcess.fiji.protocol import (
     REQUEST_TIMEOUTS_S,
@@ -615,6 +616,9 @@ class FijiSession:
         with self._lock:
             self._require_ready()
             path = self._scratch("send")
+            # What went out, in the layout it went out in, so an import can
+            # compare it with what comes back (one pass over the pixels).
+            digest = array_digest(plan.data)
             try:
                 np.save(path, plan.data)
                 image_id = int(self.request(Send.from_plan(plan, path))["image_id"])
@@ -626,6 +630,7 @@ class FijiSession:
                 source_axes=tuple(plan.source_axes),
                 shape_tzcyx=tuple(int(n) for n in plan.data.shape),
                 notes=tuple(plan.notes),
+                digest=digest,
             )
             return image_id
 

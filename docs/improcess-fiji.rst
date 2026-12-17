@@ -448,7 +448,12 @@ Provenance
 
 An imported result records one step, **external import** with tool ``fiji``,
 holding the Fiji image id and title, the ImageJ and Java versions, the metadata
-notes and the Fiji history above. When the result's source is known (it was
+notes and the Fiji history above. It also holds the **environment** the host
+reports (the same manifest a *Fiji macro* step records, see *Reproducible
+Fiji steps* below) and the **digests** (sha256) of the pixels as they were
+sent and as they were fetched, both in Fiji's ``T, Z, C, Y, X`` layout; for an
+image that was itself sent, ``unchanged_in_fiji`` says whether the two are
+equal, which is proof that Fiji left its pixels alone (or did not). When the result's source is known (it was
 sent from ImProcess, or its lineage hint matches a result), that result is the
 step's input. The step is **not replayable**: what happened inside Fiji cannot
 be run again by a workflow.
@@ -502,7 +507,11 @@ its reason, and the notes on what calibration could not be carried.
 
 A workflow replay compares the recorded environment with the current one and
 warns with one line per difference, for example ``fiji.ij1: '1.54f' then,
-'1.54g' now``.
+'1.54g' now``. Building a replay never starts Fiji, so the ImageJ, Java,
+ij.jar and update-site lines appear only while a headless host is already
+running (after a *Fiji macro* run in this session); otherwise only the bridge
+packages are compared, and the replayed result records the environment of the
+host it started, so the two nodes can be compared.
 
 What is guaranteed, and what is not
 -----------------------------------

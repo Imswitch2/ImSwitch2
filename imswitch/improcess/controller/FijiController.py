@@ -35,7 +35,7 @@ from imswitch.improcess.fiji.preferences import (
     load_fiji_preferences,
     save_fiji_preferences,
 )
-from imswitch.improcess.fiji.protocol import FijiLinkError, HostError
+from imswitch.improcess.fiji.protocol import FijiLinkError, HostError, ProtocolError
 from imswitch.improcess.fiji.tracker import GRID_POLICY_VERSION, grid_preserved, history_for
 from imswitch.improcess.fiji.session import (
     FijiDied,
@@ -127,6 +127,46 @@ def sent_record_for(image_id, desc, sent: dict):
         return sent[image_id]
     uid = desc.properties.get(PROP_RESULT_UID, "") if desc is not None else ""
     return next((record for record in sent.values() if uid and record.result_uid == uid), None)
+
+
+#: The parent-side bridge packages, as the fiji-macro step names them.
+_BRIDGE_PACKAGES = ("pyimagej", "scyjava", "jpype1")
+
+
+def session_environment(session) -> dict | None:
+    """The environment manifest of the software behind ``session`` (as a fiji-macro node records it).
+
+    ``None`` when the host cannot say (an older or a fake host without the
+    ``environment`` request): the import goes on without it.
+    """
+    ask = getattr(session, "environment", None)
+    if not callable(ask):
+        return None
+    try:
+        reply = ask()
+    except (HostError, ProtocolError):
+        return None
+    from imswitch.imcommon.model.tool_environment import environment_manifest
+    from imswitch.improcess.fiji.steps import environment_extra
+
+    return environment_manifest(_BRIDGE_PACKAGES, environment_extra(reply))
+
+
+def import_digests(image_id, sent, data) -> dict:
+    """sha256 of what was sent and of what was fetched, both as (T,Z,C,Y,X).
+
+    ``sent`` is the send this image belongs to (its own, or the one its
+    lineage hint names); ``unchanged_in_fiji`` is said only for the image that
+    was itself sent, where equal digests prove Fiji left its pixels alone.
+    """
+    from imswitch.imcommon.model.tool_environment import array_digest
+
+    fetched = array_digest(data)
+    sent_digest = getattr(sent, "digest", None) if sent is not None else None
+    out = {"layout": "T,Z,C,Y,X", "sent": sent_digest, "fetched": fetched}
+    if sent is not None and sent.image_id == image_id and sent_digest is not None:
+        out["unchanged_in_fiji"] = sent_digest == fetched
+    return out
 
 
 class FijiController(QtCore.QObject):
@@ -522,14 +562,19 @@ class FijiController(QtCore.QObject):
             )
             preserves, reason = grid_preserved(history)
             details = {"imagej": ping.imagej, "java": ping.java} if ping else {}
+            sent = sent_record_for(image_id, desc, session.sent)
             details.update({
                 "fiji_history": history.to_details(),
                 "grid_policy": GRID_POLICY_VERSION,
                 "grid_policy_reason": reason,
+                "digests": import_digests(image_id, sent, data),
             })
+            environment = session_environment(session)
+            if environment is not None:
+                details["environment"] = environment
             imported = import_fiji_image(
                 desc, data, source,
-                sent=sent_record_for(image_id, desc, session.sent),
+                sent=sent,
                 preserves_grid=preserves,
                 details=details,
             )
