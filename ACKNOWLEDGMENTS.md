@@ -93,6 +93,10 @@ No code copied — but these shaped how Imswitch2 works, and deserve credit.
   [Corrections & contact](#corrections--contact).
 - **[napari](https://napari.org/)** — the viewer Imswitch2 embeds, and the
   source of our layer/display-model thinking.
+- **[SLMcore](https://github.com/Imswitch2/slmcore)** (Guillaume Minet;
+  GPL-3.0-only; `slmcore-microscopy` on PyPI) — the SLM control, pattern
+  generation and CGH framework the SLM widget, its controller and the config
+  editor's SLM authoring build on; a dependency, not vendored.
 - **[pySTED](https://github.com/FLClab/pySTED)** (Bilodeau et al., FLClab) —
   the virtual microscope's STED and photobleaching model and its dye
   constants (`imswitch/imcontrol/model/virtual_microscope/sted.py`,
@@ -139,6 +143,29 @@ original methods — this matters more to the authors than a mention here.
   [doi:10.1038/s42256-024-00903-w](https://doi.org/10.1038/s42256-024-00903-w)
 - **SMIS** — Bourgeois, *Communications Biology* (2023).
   [doi:10.1038/s42003-023-04432-x](https://doi.org/10.1038/s42003-023-04432-x)
+- **Time-gated STED** — the gated-STED workflow and the Lifetime widget's
+  gate views (`imswitch/imcontrol/model/workflows/time_resolved.py`) —
+  Vicidomini et al., *Nature Methods* 8, 571–573 (2011),
+  [doi:10.1038/nmeth.1624](https://doi.org/10.1038/nmeth.1624); Moffitt,
+  Osseforth & Michaelis, *Optics Express* 19, 4242 (2011),
+  [doi:10.1364/oe.19.004242](https://doi.org/10.1364/oe.19.004242).
+- **τ-STED** — the name and the idea of a lifetime-based STED image come from
+  Leica Microsystems' TauSTED: Alvarez et al., *Nature Methods* application
+  note (June 2021),
+  [PDF](https://media.nature.com/original/magazine-assets/d42473-021-00241-0/d42473-021-00241-0.pdf).
+  Imswitch2's tau-STED workflow fits a lifetime per pixel; it does not
+  implement Leica's phasor method.
+- **STED donut focus** — the vortex focus of the virtual microscope
+  (`imswitch/imcontrol/model/virtual_microscope/psf.py`) — Xie et al.,
+  *JOSA A* 30, 1640 (2013).
+  [doi:10.1364/josaa.30.001640](https://doi.org/10.1364/josaa.30.001640)
+- **Tile stitching hand-off** — the `TileConfiguration.txt` written with
+  every tiling (`imswitch/imcontrol/model/workflows/tile_dataset.py`) is the
+  format of Fiji's Grid/Collection stitching, Preibisch, Saalfeld & Tomancak,
+  *Bioinformatics* 25, 1463–1465 (2009),
+  [doi:10.1093/bioinformatics/btp184](https://doi.org/10.1093/bioinformatics/btp184),
+  which BigStitcher also reads, Hörl et al., *Nature Methods* 16, 870–874
+  (2019), [doi:10.1038/s41592-019-0501-0](https://doi.org/10.1038/s41592-019-0501-0).
 - **Virtual microscope and virtual samples** — the physics papers the virtual
   microscope follows are listed under *References* in
   [`docs/virtual-microscope.rst`](https://github.com/Imswitch2/Imswitch2/blob/main/docs/virtual-microscope.rst); each virtual

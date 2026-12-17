@@ -5,7 +5,9 @@
   profiles from the Richards-Wolf / Debye integrals. The focus is exact for
   an aplanatic lens in the scalar-plus-polarisation approximation; the donut
   is the scalar vortex focus, a stand-in for the vectorial one pySTED
-  computes (Bilodeau et al. 2024; Xie et al., JOSA A 30, 1640 (2013)).
+  computes (Bilodeau et al. 2024; Xie et al., "Analytical description of
+  high-aperture STED resolution with 0-2pi vortex phase modulation", JOSA A
+  30, 1640 (2013), doi:10.1364/josaa.30.001640).
 * :func:`widefield_sigma` / :func:`confocal_sigma` -- Gaussian widths of the
   same, after Zhang, Zerubia and Olivo-Marin, Appl. Opt. 46, 1819 (2007).
 * :func:`detection_sigma` -- the emission PSF behind a pinhole as one
