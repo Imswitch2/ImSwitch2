@@ -444,6 +444,21 @@ def test_another_detector_is_refused_naming_the_reference_and_can_become_it():
     assert rig.calls.reference == ['Other']
 
 
+def test_the_frozen_overview_under_the_pointer_counts_as_its_detectors_image():
+    from imswitch.imcontrol.controller.scan_region_mapping import FROZEN_OVERVIEW_OF_KEY
+    rig = _scanRig()
+    frozen = _Layer((100, 100), scale=(0.5, 0.5))
+    frozen.metadata = {FROZEN_OVERVIEW_OF_KEY: 'Camera'}
+    context = GestureContext(gesture=RECT, points=[(10.0, 10.0), (20.0, 30.0)], layer=frozen)
+    assert offered(rig, context)['scan.regionFromRect'] == (True, '')
+    rig.state['reference'] = 'Other'
+    ok, reason = offered(rig, context)['scan.regionFromRect']
+    assert not ok and "'Other'" in reason and 'Use Camera as the scan reference' in reason
+    # a layer that is neither a live image nor a frozen overview is still refused
+    plain = GestureContext(gesture=RECT, points=[(10.0, 10.0), (20.0, 30.0)], layer=_Layer((9, 9)))
+    assert not offered(rig, plain)['scan.regionFromRect'][0]
+
+
 def test_the_reference_entry_is_greyed_on_the_reference_itself():
     rig = _scanRig()
     ok, reason = offered(rig, ctx(rig, POINT, (5.0, 5.0)))['scan.useReference']

@@ -47,7 +47,7 @@ from imswitch.imcommon.model.viewer_actions import (
 )
 from imswitch.imcontrol.model.simple_scan import AxisRegion, snap_length_um
 from .scan_region_mapping import (
-    centred_extents, extents_to_rectangle, rectangle_to_extents, world_to_scanner,
+    FROZEN_OVERVIEW_OF_KEY, centred_extents, extents_to_rectangle, rectangle_to_extents, world_to_scanner,
     zoomed_step_um,
 )
 from .display_transform import (
@@ -535,11 +535,22 @@ class ImControlViewerActions:
             raise ActionRefused('this setup has no simple point scan panel')
         return controller
 
+    def _scanDetector(self, context: GestureContext) -> str:
+        """The detector whose scan the image under the pointer shows: its live
+        layer, or the frozen overview kept from it (placed in the same world)."""
+        name = self._image.detectorOfLayer(context.layer)
+        if name is None:
+            metadata = getattr(context.layer, 'metadata', None)
+            name = metadata.get(FROZEN_OVERVIEW_OF_KEY) if isinstance(metadata, Mapping) else None
+        if name is None:
+            raise ActionRefused('this needs a live camera image under the pointer')
+        return name
+
     def _scanPlan(self, context):
         """The panel, if the live image under the pointer is the one its
         regions are drawn on (the reference detector) and shows a scan."""
         controller = self._scanController()
-        detector = self._liveDetector(context)
+        detector = self._scanDetector(context)
         reference = controller._simple()['reference']
         if detector != reference:
             raise ActionRefused(
@@ -687,7 +698,7 @@ class ImControlViewerActions:
     # Reference detector
     def _referenceChoice(self, context):
         controller = self._scanController()
-        detector = self._liveDetector(context)
+        detector = self._scanDetector(context)
         self._useReference.label = f'Use {detector} as the scan reference'
         if detector not in controller._pointDetectorNames():
             raise ActionRefused(f'{detector!r} is not a scanned point detector')

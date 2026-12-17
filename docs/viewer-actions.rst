@@ -38,6 +38,8 @@ is drawn on) while that image shows a scan.
   so lasers and scanners run on that menu choice. It is greyed ("stop the
   overview first") while a scan runs, and also if the rectangle reaches beyond
   the scanners instead of being cut there.
+* The ``Overview (frozen)`` layer of the panel (the last overview, kept under the
+  acquisition) counts as its detector's image for all of these.
 * *Use <detector> as the scan reference* (click or drag): on a detector other
   than the reference, every scan entry above is refused and names the reference;
   this entry makes the clicked detector the reference.

@@ -1863,6 +1863,15 @@ its header switches between the two, on the same scan.
   its layer off the viewer; the region stays as the last edit left it, and
   going back to Overview hides it too. The right-click menu on the image has
   the quicker forms (centre, zoom, acquire; see :doc:`viewer-actions`).
+- **The overview stays as a map.** After an overview, when the panel goes to
+  **Acquisition** and the acquired region shows, the last overview frame
+  stays in the viewer as the layer ``Overview (frozen)``, under the live image
+  and placed where it was scanned (both scans' positions are in scanner
+  micrometres, so no calibration is involved). Right-click entries and the
+  drawn rectangle work on it as on the live image. The next overview replaces
+  it; hide or delete it like any layer (a deleted one is not brought back). It
+  is a copy for looking at: it changes nothing a detector records. Not kept if
+  the acquisition is over other axes than the overview.
 - Live overview frames overwrite the previous frame line by line, as a
   repeated Advanced scan does; the image starts blank only when the field
   changes.

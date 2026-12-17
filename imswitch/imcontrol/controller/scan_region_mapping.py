@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+
 from imswitch.imcontrol.model.scan_frame import AxisGeometry, DisplayedScanGeometry
 from imswitch.imcontrol.model.simple_scan import quantize_step_um
 from .display_transform import display_to_raw_point, raw_to_display_point
@@ -99,6 +101,57 @@ def extents_to_rectangle(extents: Mapping[str, Tuple[float, float]],
     return [list(scanner_to_world(corner, shown)) for corner in corners]
 
 
+#: Name of the viewer layer that keeps the last overview frame, and the key of
+#: its ``metadata`` that names the detector whose scan geometry places it.
+FROZEN_OVERVIEW_LAYER = 'Overview (frozen)'
+FROZEN_OVERVIEW_OF_KEY = 'imswitch.frozenOverviewOf'
+
+
+def scan_placement(shown: Optional[DisplayedScanGeometry]):
+    """Where a shown image's pixels are, without which run or iteration it
+    came from (None for no geometry). Equal placements need no re-registration."""
+    if shown is None:
+        return None
+    return shown.geometry.axes, shown.display_transform, tuple(shown.raw_shape)
+
+
+def registration_affine(source: DisplayedScanGeometry,
+                        target: DisplayedScanGeometry) -> Optional[np.ndarray]:
+    """The 3 x 3 matrix that puts ``source``'s image into ``target``'s world.
+
+    It maps the *displayed data pixel* ``(row, col, 1)`` of the source image
+    to the *world* point ``(row, col, 1)`` the target's live layer uses, so a
+    layer with scale 1 and this ``affine`` lies exactly over the scanner
+    positions it was scanned at: (target grid)^-1 after (source grid). Both
+    grids are in scanner micrometres, so no calibration enters; an offset, a
+    different pixel size, a rotation or a flip of either display all land in
+    the matrix.
+
+    None if the two scans are not over the same two devices (an XY image
+    cannot be placed in an XZ one).
+    """
+    sourceAxes = shown_devices(source)
+    if len(sourceAxes) != 2 or set(sourceAxes) != set(shown_devices(target)):
+        return None
+    rowScale, columnScale = _displayScale(source)
+
+    def toTargetWorld(row, column):
+        positions = world_to_scanner((row * rowScale, column * columnScale), source)
+        return scanner_to_world(positions, target)
+
+    origin = np.array(toTargetWorld(0.0, 0.0))
+    down = np.array(toTargetWorld(1.0, 0.0)) - origin
+    right = np.array(toTargetWorld(0.0, 1.0)) - origin
+    matrix = np.eye(3)
+    matrix[:2, 0], matrix[:2, 1], matrix[:2, 2] = down, right, origin
+    return matrix
+
+
+def shown_devices(shown: DisplayedScanGeometry) -> Tuple[str, ...]:
+    """The devices a shown image's axes were scanned by, fast axis first."""
+    return tuple(axis.device for axis in shown.geometry.axes)
+
+
 def centred_extents(extents: Mapping[str, Tuple[float, float]],
                     positions: Mapping[str, float]) -> Dict[str, Tuple[float, float]]:
     """``extents`` (per device, (low, high)) moved so each device named in
@@ -123,10 +176,15 @@ def zoomed_step_um(lengths_um: Sequence[float], pixels: int) -> float:
 
 
 __all__ = [
+    'FROZEN_OVERVIEW_LAYER',
+    'FROZEN_OVERVIEW_OF_KEY',
     'centred_extents',
     'extents_to_rectangle',
     'rectangle_to_extents',
+    'registration_affine',
+    'scan_placement',
     'scanner_to_world',
+    'shown_devices',
     'world_to_scanner',
     'zoomed_step_um',
 ]
