@@ -80,6 +80,12 @@ class ImConMainController(MainController):
         self.__mainView.sigOpenMemoryLimits.connect(self.openMemoryLimits)
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
+        self.__mainView.sigOpenAfterRecording.connect(self.openAfterRecording)
+        self.__mainView.sigSaveLayoutAs.connect(self.saveLayoutAs)
+        self.__mainView.sigSwitchLayout.connect(self.switchLayout)
+        self.__mainView.sigDeleteLayout.connect(self.deleteLayout)
+        self.__mainView.afterRecordingDialog.sigSaveRequested.connect(self.saveAfterRecording)
+        self.__mainView.afterRecordingDialog.sigDiscardHeldRequested.connect(self.discardHeldScripts)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
         self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
         self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
@@ -205,6 +211,17 @@ class ImConMainController(MainController):
         self.replayController.setControllers(self.controllers)
         self.replayController.setSetupName(getattr(options, 'setupFileName', None))
         self.replayController.publishSetupMetadata()
+
+        # After recording (Preferences > After recording…): follows the files a
+        # recording or snap wrote and runs the user's actions on them. API-only.
+        self.afterRecordingController = self.__factory.createController(
+            resolve_controller('AfterRecordingController'), widget=None,
+            setupName=getattr(options, 'setupFileName', None),
+        )
+        self.afterRecordingController.setStatusLine(
+            self.__mainView.showStatusLine, self.__mainView.showPersistentStatus)
+        self.afterRecordingController.setControllers(self.controllers)
+        self.refreshLayoutsMenu()
 
         # Calibrations window (Hardware → Calibrations…): swaps go through the
         # Laser panel's controller, which owns the swap rules.
@@ -945,6 +962,125 @@ class ImConMainController(MainController):
             recordingController.setRecFolder(recording.folderFor())
         self.__logger.info(f'Recordings folder set to {recording.outputFolder}'
                            f'{" (dated subfolders)" if recording.includeDateInOutputFolder else ""}')
+        dialog.setStatus('')
+        dialog.accept()
+
+    # -- View > Layouts: named panel arrangements, per setup ---------------------
+
+    def refreshLayoutsMenu(self):
+        from imswitch.imcontrol.model import named_layouts
+
+        self.__mainView.setNamedLayouts(
+            named_layouts.listLayouts(getattr(self.__options, 'setupFileName', None)))
+
+    def saveLayoutAs(self):
+        """Keep the present arrangement of the panels under a name the user
+        chooses (replacing a layout of that name when they agree). Passive."""
+        from imswitch.imcontrol.model import named_layouts
+
+        setup = getattr(self.__options, 'setupFileName', None)
+        view = self.__mainView
+        message = ''
+        while True:
+            name = view.askLayoutName(message)
+            if name is None:
+                return
+            try:
+                name = named_layouts.checkedName(name)
+            except ValueError as e:
+                message = str(e)
+                continue
+            if name in named_layouts.listLayouts(setup) and not view.askToReplaceLayout(name):
+                message = ''
+                continue
+            break
+        kept = []
+        try:
+            named_layouts.saveLayout(setup, name, view.getLayoutState(),
+                                     onKeptUnreadable=kept.append)
+        except (OSError, ValueError, TypeError) as e:
+            self.__logger.error(f'Could not save the layout {name!r}: {e}', exc_info=True)
+            view.showStatusLine(f'Could not save the layout “{name}”: {e}', error=True)
+            return
+        self.__logger.info(f'Layout {name!r} saved for {setup}')
+        self.refreshLayoutsMenu()
+        if kept:
+            self.__logger.warning(f'The layouts file could not be read; kept as {kept[0]}')
+            view.showStatusLine(
+                f'Layout “{name}” saved. The old layouts file could not be read and was kept '
+                f'as {kept[0]}; the layouts in it are not in the menu.', error=True)
+            return
+        view.showStatusLine(f'Layout “{name}” saved.')
+
+    def switchLayout(self, name):
+        """Arrange the panels as the saved layout ``name`` has them. Panels
+        the layout does not mention go where a fresh layout puts them, and one
+        it names that this setup lacks is ignored (``setLayoutState``)."""
+        from imswitch.imcontrol.model import named_layouts
+
+        setup = getattr(self.__options, 'setupFileName', None)
+        state = named_layouts.loadLayout(setup, name)
+        if state is None:
+            self.refreshLayoutsMenu()
+            self.__mainView.showStatusLine(f'The layout “{name}” could not be read.', error=True)
+            return
+        self.__mainView.setLayoutState(state)
+
+    def deleteLayout(self):
+        from imswitch.imcontrol.model import named_layouts
+
+        setup = getattr(self.__options, 'setupFileName', None)
+        names = named_layouts.listLayouts(setup)
+        if not names:
+            return
+        name = self.__mainView.askLayoutToDelete(names)
+        if name is None:
+            return
+        try:
+            named_layouts.deleteLayout(setup, name)
+        except OSError as e:
+            self.__logger.error(f'Could not delete the layout {name!r}: {e}', exc_info=True)
+            self.__mainView.showStatusLine(f'Could not delete the layout “{name}”: {e}', error=True)
+            return
+        self.refreshLayoutsMenu()
+        self.__mainView.showStatusLine(f'Layout “{name}” deleted.')
+
+    def openAfterRecording(self):
+        """Show the after-recording actions editor, seeded with the saved list."""
+        from imswitch.imcontrol.model import recording_actions
+
+        loaded = recording_actions.loadActions()
+        self.__mainView.afterRecordingDialog.setActions(
+            loaded.actions, loaded.problems,
+            setup=getattr(self.__options, 'setupFileName', None))
+        self.__mainView.afterRecordingDialog.setHeldRuns(self._heldScriptRuns())
+        self.__mainView.showAfterRecordingDialog()
+
+    def _heldScriptRuns(self):
+        controller = self.__dict__.get('afterRecordingController')
+        return controller.runner.heldScripts() if controller is not None else 0
+
+    def discardHeldScripts(self):
+        """After recording dialog: drop the script runs that are held."""
+        controller = self.__dict__.get('afterRecordingController')
+        if controller is not None:
+            controller.discardHeld()
+        self.__mainView.afterRecordingDialog.setHeldRuns(self._heldScriptRuns())
+
+    def saveAfterRecording(self, actions):
+        """Save the after-recording actions. They apply to the next files
+        written: the runner reads the file each time. A file that cannot be
+        written keeps the dialog open with the reason."""
+        from imswitch.imcontrol.model import recording_actions
+
+        dialog = self.__mainView.afterRecordingDialog
+        try:
+            recording_actions.saveActions(list(actions))
+        except OSError as e:
+            self.__logger.error(f'Could not save the after-recording actions: {e}', exc_info=True)
+            dialog.setStatus(f'Could not save the after-recording actions: {e}')
+            return
+        self.__logger.info(f'After-recording actions saved ({len(actions)} action(s))')
         dialog.setStatus('')
         dialog.accept()
 

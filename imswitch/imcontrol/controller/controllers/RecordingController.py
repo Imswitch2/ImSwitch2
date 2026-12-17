@@ -3408,6 +3408,24 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                                 exc_info=True,
                             )
 
+        # A lapse into one Zarr store that is stopped before its last timepoint
+        # announced nothing (a point announces only the last one): announce the
+        # store now, marked stopped early, so after-recording actions can copy it.
+        if (
+            self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse)
+            and recordingArgs.get('singleLapseFile')
+            and recordingArgs.get('saveFormat') == SaveFormat.ZARR
+            and recordingArgs.get('saveMode') in (SaveMode.Disk, SaveMode.DiskAndRAM)
+            and not self.__dict__.get('_recordingFailedCurrent', False)
+        ):
+            announce = getattr(self._master.recordingManager, 'announceStoppedLapseFile', None)
+            if callable(announce):
+                try:
+                    announce(generation=self.__dict__.get('_recordingManagerGeneration'))
+                except Exception:
+                    self.__logger.error('Could not announce the stopped Zarr lapse',
+                                        exc_info=True)
+
         # A scan recording's public recordingEnded is published here, once,
         # when the writer has drained and the scan has ended. The worker
         # publishes only the detailed terminal in the scan modes: it has held
