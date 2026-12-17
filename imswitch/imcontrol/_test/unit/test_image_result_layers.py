@@ -69,6 +69,11 @@ class _WidgetStub:
     _on_ndisplay_changed = ImageWidget._on_ndisplay_changed
     _padResultLayersToNdisplay = ImageWidget._padResultLayersToNdisplay
     _padResultLayersToNdisplayImpl = ImageWidget._padResultLayersToNdisplayImpl
+    _unpadResultLayers = ImageWidget._unpadResultLayers
+    _unpadResultLayersImpl = ImageWidget._unpadResultLayersImpl
+    _notePadding = ImageWidget._notePadding
+    _layerTranslate = staticmethod(ImageWidget._layerTranslate)
+    _layerAffineMatrix = staticmethod(ImageWidget._layerAffineMatrix)
     _carriedLayerProperties = staticmethod(ImageWidget._carriedLayerProperties)
     _padToNdisplay = staticmethod(ImageWidget._padToNdisplay)
     _ndisplay = ImageWidget._ndisplay
@@ -84,6 +89,8 @@ class _WidgetStub:
         self.imgLayers = {}
         self.resultLayers = {}
         self.resultLayerTypes = {}
+        self._paddedResultLayers = {}
+        self._layerRegistrationBaselines = {}
 
 
 def _image(value, shape=(4, 5)):

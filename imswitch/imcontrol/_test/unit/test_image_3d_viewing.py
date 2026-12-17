@@ -58,3 +58,80 @@ def test_the_widget_resets_through_the_camera_rule(rig):
     rig.viewer.camera.angles = (5.0, 6.0, 7.0)
     rig.widget.resetView()
     assert tuple(rig.viewer.camera.angles) == (5.0, 6.0, 7.0)
+
+
+# -- padded result layers keep their transform ---------------------------------
+
+from imswitch.imcommon.algorithms.transforms.conventions import (  # noqa: E402
+    embed_affine_leading_axes,
+)
+from ._napari_model_viewer import layerNames  # noqa: E402,F401
+
+REGISTRATION = np.array([[0.0, -1.0, 12.0], [1.0, 0.0, -3.0], [0.0, 0.0, 1.0]])
+
+
+@pytest.fixture
+def widget(qapp):
+    widget = HeadlessImageWidget()
+    yield widget
+    widget.close()
+
+
+def _registered_result(widget):
+    plane = np.arange(24, dtype=np.float32).reshape(4, 6)
+    widget.setResultLayers('job', [
+        (plane, {'name': 'res', 'scale': (0.5, 0.25), 'translate': (5.0, 7.0)}, 'image')])
+    widget.setLayerRegistration('res', REGISTRATION)
+    return widget.resultLayers['job']['res']
+
+
+def test_a_padded_registered_layer_keeps_its_affine_and_translate_in_3d(widget):
+    layer = _registered_result(widget)
+    flat = layer.affine.affine_matrix.copy()
+    assert not np.allclose(flat, np.eye(3))                       # a real registration
+
+    widget.napariViewer.dims.ndisplay = 3
+
+    padded = widget.resultLayers['job']['res']
+    assert padded is not layer and padded.ndim == 3
+    assert np.allclose(padded.affine.affine_matrix, embed_affine_leading_axes(flat))
+    assert tuple(padded.translate) == (0.0, 5.0, 7.0)
+    assert tuple(padded.scale)[1:] == (0.5, 0.25)
+
+
+def test_the_padding_comes_off_on_return_to_2d_and_the_transform_is_intact(widget):
+    layer = _registered_result(widget)
+    flat = layer.affine.affine_matrix.copy()
+    data = np.asarray(layer.data).copy()
+    widget.napariViewer.dims.ndisplay = 3
+    widget.napariViewer.dims.ndisplay = 2
+
+    back = widget.resultLayers['job']['res']
+    assert back.ndim == 2 and back.data.shape == (4, 6)
+    assert np.array_equal(np.asarray(back.data), data)
+    assert np.allclose(back.affine.affine_matrix, flat)
+    assert tuple(back.translate) == (5.0, 7.0)
+    assert tuple(back.scale) == (0.5, 0.25)
+    # the registration can still be taken off: the baseline followed the layer
+    widget.clearLayerRegistration('res')
+    assert np.allclose(widget.resultLayers['job']['res'].affine.affine_matrix, np.eye(3))
+
+
+def test_a_2d_result_arriving_in_3d_is_padded_and_leaves_with_the_padding(widget):
+    widget.napariViewer.dims.ndisplay = 3
+    plane = np.ones((4, 6), np.float32)
+    widget.setResultLayers('job', [(plane, {'name': 'res', 'scale': (0.5, 0.25)}, 'image')])
+    assert widget.resultLayers['job']['res'].ndim == 3
+    widget.setResultLayers('job', [(plane * 2, {'name': 'res', 'scale': (0.5, 0.25)}, 'image')])
+    assert widget.resultLayers['job']['res'].ndim == 3            # updated in place
+    widget.napariViewer.dims.ndisplay = 2
+    assert widget.resultLayers['job']['res'].ndim == 2
+
+
+def test_a_real_stack_is_not_cut_down_on_return_to_2d(widget):
+    _registered_result(widget)
+    widget.napariViewer.dims.ndisplay = 3
+    stack3d = np.ones((3, 4, 6), np.float32)
+    widget.setResultLayers('job', [(stack3d, {'name': 'res', 'scale': (1.0, 0.5, 0.25)}, 'image')])
+    widget.napariViewer.dims.ndisplay = 2
+    assert widget.resultLayers['job']['res'].data.shape == (3, 4, 6)
