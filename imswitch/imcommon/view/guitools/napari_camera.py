@@ -181,6 +181,9 @@ RENDERINGS = (
 PERSPECTIVE_ON = 45.0
 
 
+_OVERLAYS = ('axes', 'scale_bar')
+
+
 @dataclass(frozen=True)
 class Preset3D:
     """What the 3D view looks like. The defaults change nothing but the
@@ -320,6 +323,10 @@ class Viewer3D:
         #: Results that need the 3D canvas take it here (see ThreeDLoan).
         self.loan = ThreeDLoan(viewer)
         self._preset = Preset3D()
+        #: The overlays ('axes', 'scale_bar') the user picked in the preset:
+        #: only those are set on the viewer, never a default over what the
+        #: user set on it by hand.
+        self._chosenOverlays = set()
         #: Called with the preset when it changes (a control follows it).
         self.onPresetChanged = []
         #: What the viewer had before the preset took over, for the way back.
@@ -358,6 +365,7 @@ class Viewer3D:
         self.refresh()
         self._save_viewer_state()
         self.apply_preset()
+        self._apply_overlays(self._chosenOverlays)     # only what was picked
 
     def leave3d(self) -> None:
         """Back in 2D the order the 2D view had comes back (a Bottom view is
@@ -379,9 +387,13 @@ class Viewer3D:
         """Take ``preset``; it is applied now when in 3D, else on entering 3D."""
         if preset == self._preset:
             return
+        changed = {name for name in _OVERLAYS
+                   if getattr(preset, name) != getattr(self._preset, name)}
+        self._chosenOverlays |= changed
         self._preset = preset
         if self.in3d:
             self.apply_preset()
+            self._apply_overlays(changed)
         for callback in list(self.onPresetChanged):
             callback(preset)
 
@@ -415,12 +427,15 @@ class Viewer3D:
             return
         viewer, preset = self.viewer, self._preset
         viewer.camera.perspective = PERSPECTIVE_ON if preset.perspective else 0.0
-        if getattr(viewer, 'axes', None) is not None:
-            viewer.axes.visible = preset.axes
-        if getattr(viewer, 'scale_bar', None) is not None:
-            viewer.scale_bar.visible = preset.scale_bar
         self._applied = weakref.WeakSet()
         self.apply_to_new_layers()
+
+    def _apply_overlays(self, names) -> None:
+        """The axes and scale bar the user picked in the preset (``names``)."""
+        for name in names:
+            overlay = getattr(self.viewer, name, None)
+            if overlay is not None:
+                overlay.visible = getattr(self._preset, name)
 
     def apply_to_new_layers(self) -> None:
         """The preset on the image layers that have not had it yet: a layer

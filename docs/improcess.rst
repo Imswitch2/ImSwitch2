@@ -206,7 +206,8 @@ follows the rules of the live view's 3D view (see "The 3D view" in
   turned volume; in 3D it instead **aims the camera**: *Standard* looks along z,
   *Bottom* along y (the z-x plane in front) and *Left* along x (the z-y plane in
   front), with the handedness of the default view.  Rotate freely afterwards;
-  the camera is aimed again only when the mode changes.  The remembered
+  the camera is aimed again only when the plane changes (a result without
+  spatial labels, or ``Y`` for ``y``, does not turn it).  The remembered
   per-result axis order is for 2D only and is put back when the viewer returns
   to 2D.
 * Entering 3D looks down z; rotations are kept while in 3D, and re-fitting the
@@ -215,7 +216,9 @@ follows the rules of the live view's 3D view (see "The 3D view" in
 * The **3D rendering** box under *Choose view* sets how volumes are drawn in
   3D: *Attenuated MIP* (the default), *MIP*, *Iso*, *Translucent*, *Average*,
   plus a movable *Slice plane*, *Perspective*, *Axes* and *Scale bar*.  It applies
-  in 3D only and is kept for the session (not saved with the setup).
+  in 3D only and is kept for the session (not saved with the setup).  *Axes* and
+  *Scale bar* are set only when you change them there; entering 3D leaves the
+  overlays as you had them.
 * A result that is 3D geometry (a localization cloud in 3D, the Poincaré
   sphere of a polarisation map) takes the 3D canvas and gives it back when the
   next result is not one; a viewer you turned to 3D yourself stays 3D.

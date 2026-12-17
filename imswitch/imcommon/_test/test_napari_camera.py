@@ -169,14 +169,14 @@ def test_the_preset_applies_to_image_layers_in_3d_only():
     viewer = _viewer()
     rule = Viewer3D(viewer)
     layer = viewer.layers[0]
-    rule.set_preset(Preset3D(rendering='iso', perspective=True, axes=True, scale_bar=True))
+    rule.set_preset(Preset3D(rendering='iso', perspective=True, axes=True, scale_bar=False))
     assert layer.rendering == 'mip'                    # 2D: nothing touched
     assert viewer.camera.perspective == 0.0
     assert viewer.axes.visible is False
     viewer.dims.ndisplay = 3
     assert layer.rendering == 'iso'
     assert viewer.camera.perspective == PERSPECTIVE_ON
-    assert viewer.axes.visible is True and viewer.scale_bar.visible is True
+    assert viewer.axes.visible is True and viewer.scale_bar.visible is False   # both were picked
     viewer.dims.ndisplay = 2                           # and handed back
     assert viewer.camera.perspective == 0.0
     assert viewer.axes.visible is False
@@ -229,6 +229,36 @@ def test_2d_layers_and_rgb_are_left_alone_in_3d():
     assert rule.in3d
 
 
+def test_entering_3d_leaves_the_overlays_the_user_set_alone():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    viewer.axes.visible = True                       # the user's, in 2D
+    viewer.scale_bar.visible = True
+    viewer.dims.ndisplay = 3                         # the default preset: no pick
+    assert viewer.axes.visible is True and viewer.scale_bar.visible is True
+    rule.set_preset(Preset3D(rendering='mip'))       # not an overlay change either
+    assert viewer.axes.visible is True and viewer.scale_bar.visible is True
+    rule.set_preset(Preset3D(rendering='mip', scale_bar=False))     # the user unticks it
+    assert viewer.scale_bar.visible is False and viewer.axes.visible is True
+    viewer.scale_bar.visible = True                  # then by hand again
+    rule.set_preset(Preset3D(rendering='iso', scale_bar=False))     # a rendering change
+    assert viewer.scale_bar.visible is True
+    viewer.dims.ndisplay = 2                         # the 2D state comes back
+    assert viewer.axes.visible is True and viewer.scale_bar.visible is True
+
+
+def test_the_slice_plane_of_a_layer_with_fewer_dims_than_the_viewer_is_placed_by_its_own_axes():
+    viewer = ViewerModel()
+    viewer.add_image(np.random.rand(3, 6, 20, 30), name='4d')
+    volume = viewer.add_image(np.random.rand(6, 20, 30), name='volume')
+    rule = Viewer3D(viewer)
+    rule.set_preset(Preset3D(slice_plane=True))
+    viewer.dims.ndisplay = 3
+    assert volume.depiction == 'plane'
+    # the middle of the volume's own z, y, x (not of the viewer's axes 1..3)
+    assert tuple(volume.plane.position) == pytest.approx((2.5, 9.5, 14.5), abs=1.0)
+
+
 # -- the camera is aimed again only when the plane changes ---------------------
 
 def _labelled(labels, shape=(6, 20, 30)):
@@ -271,15 +301,3 @@ def test_a_new_plane_still_aims_the_camera():
     viewer.dims.axis_labels = ('y', 'z', 'x')        # Bottom
     rule.refresh()
     assert tuple(viewer.camera.angles) != (10.0, 20.0, 30.0)
-
-
-def test_the_slice_plane_of_a_layer_with_fewer_dims_than_the_viewer_is_placed_by_its_own_axes():
-    viewer = ViewerModel()
-    viewer.add_image(np.random.rand(3, 6, 20, 30), name='4d')
-    volume = viewer.add_image(np.random.rand(6, 20, 30), name='volume')
-    rule = Viewer3D(viewer)
-    rule.set_preset(Preset3D(slice_plane=True))
-    viewer.dims.ndisplay = 3
-    assert volume.depiction == 'plane'
-    # the middle of the volume's own z, y, x (not of the viewer's axes 1..3)
-    assert tuple(volume.plane.position) == pytest.approx((2.5, 9.5, 14.5), abs=1.0)

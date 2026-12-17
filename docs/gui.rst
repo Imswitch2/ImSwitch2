@@ -865,6 +865,9 @@ everything, angles included.
 These apply to image layers in the 3D view only: 2-D is unchanged, and the
 overlays and perspective are put back when you return to it.  A layer gets the
 choice once, so what you then set on that layer in napari's own controls stays.
+**Axes** and **Scale bar** are set only when you tick or untick them here: entering
+3D leaves the overlays as you had them, and the preset never turns one on or off
+by itself.
 The choice is saved with the viewer state (``view3d``, only when it differs from
 the default) and so comes back with the next start and in setup modes.
 
