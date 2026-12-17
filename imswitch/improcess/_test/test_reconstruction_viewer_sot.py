@@ -920,3 +920,24 @@ def test_apply_named_view_clears_active_custom_napari_roll():
     assert view.getViewName() == "Standard"
     assert view.getDimensionOrder() == (0, 1, 2)
     assert view.getDisplayedPlaneAxes() == ("Y", "X")
+
+
+def test_a_display_layer_whose_axis_labels_do_not_match_its_data_is_not_drawn():
+    """napari raised from its thumbnail code on every redraw for such a layer."""
+    view = _FakeReconstructionView()
+    controller = ReconstructionViewController.__new__(ReconstructionViewController)
+    controller._widget = view
+    warnings = []
+    controller._logger = SimpleNamespace(debug=lambda *a, **k: None,
+                                         warning=lambda *a, **k: warnings.append(a))
+    controller._transposeOrder = [0, 1]
+    controller._displayedAxisLabels = []
+
+    layer = SimpleNamespace(name='rgb', data=np.zeros((4, 5, 3)), axis_labels=['Y', 'X'])
+    result = _FakeResult("odd", np.ones((4, 5), dtype=np.float32))
+    result.display_layers = lambda: [layer]
+
+    controller._setProcessingResultSlice(result)
+
+    assert view.clear_image_calls == 1 and warnings
+    assert controller._transposeOrder == []

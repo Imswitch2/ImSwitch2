@@ -643,6 +643,21 @@ class ReconstructionViewController(ImProcessWidgetController):
         # DisplayLayerSpec_i(name=..., data=array(...))
         display_layers = result.display_layers() if hasattr(result, "display_layers") else []
         if display_layers:
+            # A layer whose axis labels do not match its data cannot be drawn:
+            # napari raises from inside its thumbnail and canvas code, over and
+            # over. Refuse it here, and say which result it was.
+            usable = [layer for layer in display_layers
+                      if len(layer.axis_labels) == getattr(layer.data, "ndim", len(layer.axis_labels))]
+            if len(usable) != len(display_layers):
+                self._logger.warning(
+                    "Result %r has display layers whose axis labels do not match their data; "
+                    "those are not shown", getattr(result, "name", result))
+                if not usable:
+                    self._transposeOrder = []
+                    self._displayedAxisLabels = []
+                    self._widget.clearImage()
+                    return
+                display_layers = usable
             if hasattr(result, "applyDisplayLayerSettings"):
                 display_layers = result.applyDisplayLayerSettings(display_layers)
             mode = self._processingViewMode(result)

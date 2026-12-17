@@ -6,7 +6,7 @@ import sys
 
 import numpy as np
 
-from imswitch.imcommon.model import dirtools, initLogger
+from imswitch.imcommon.model import dirtools, initLogger, userfolder
 from . import setup_patch, setupfolder
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
@@ -61,8 +61,20 @@ def loadSetupInfo(options, setupInfoType):
     :mod:`setup_file_values`). The file on disk is left as written.
     """
     # UTF-8 whatever the locale: the Config Studio writes setups as UTF-8.
-    with open(getSetupFilePath(options.setupFileName, options), encoding='utf-8') as setupFile:
-        data = json.loads(setupFile.read())
+    path = getSetupFilePath(options.setupFileName, options)
+    with open(path, encoding='utf-8') as setupFile:
+        try:
+            data = json.loads(setupFile.read())
+        except json.JSONDecodeError as error:
+            # The start-up error page shows this text: it must name the file.
+            raise ValueError(
+                f'The setup file {path} is not valid JSON ({error.msg} at line '
+                f'{error.lineno}, column {error.colno}). Fix it in the Config '
+                f'Studio or a text editor, or pick another setup.') from error
+    if not isinstance(data, dict):
+        raise ValueError(
+            f'The setup file {path} does not hold a setup: it must be a JSON '
+            f'object ({{...}}), not {type(data).__name__}. Pick another setup.')
     fixes = []
     data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName, fixes)
     setupInfo = setupInfoType.from_dict(data, infer_missing=True)
@@ -143,6 +155,16 @@ def saveSetupInfo(options, setupInfo, *, sections=None):
     """
     path = getSetupFilePath(options.setupFileName, options)
     data = _plainJson(pruneDefaultSetupInfoFields(setupInfo))
+    try:
+        _saveSetupInfoTo(path, data, sections)
+    except OSError as error:
+        if not userfolder.isWriteError(error):
+            raise
+        userfolder.reportUnwritable(error, f'the setup {options.setupFileName}',
+                                    folder=os.path.dirname(path))
+
+
+def _saveSetupInfoTo(path, data, sections):
     if sections is None or not os.path.isfile(path):
         setup_patch.writeTextAtomically(path, json.dumps(data, indent=4, ensure_ascii=False))
         return
@@ -324,7 +346,12 @@ def _writeOptionsFile(options):
                 return
     except (OSError, ValueError):
         pass
-    setup_patch.writeTextAtomically(_optionsFilePath, text)
+    try:
+        setup_patch.writeTextAtomically(_optionsFilePath, text)
+    except OSError as error:
+        if not userfolder.isWriteError(error):
+            raise
+        userfolder.reportUnwritable(error, 'the options')
 
 
 def resolveSetupArgument(value):
