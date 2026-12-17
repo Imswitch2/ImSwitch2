@@ -92,7 +92,7 @@ class CommunicationChannel(SignalInterface):
     notices (a result with no image to show) arrive through it too, wired up
     by ``ImProcessMainController``.
 
-    Emitters: DataFrameController, FileIOController, ImProcessMainController, ReconstructionViewController
+    Emitters: DataFrameController, FileIOController, ImProcessMainController, ReconstructionViewController, ReconstructorManagerController
     Listeners: ImProcessMainController
     """
 

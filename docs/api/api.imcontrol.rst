@@ -1505,8 +1505,8 @@ api.imcontrol
 
    .. method:: setPositionerStepSize(positionerName: str, stepSize: float) -> None
 
-      Sets the step size of the specified positioner to the specified
-      number of micrometers.
+      Sets the step size of every axis of the specified positioner to
+      the specified number of micrometers.
 
       Needs *Positioner* in ``availableWidgets``.
 
