@@ -542,7 +542,7 @@ class ReconstructorManagerController(ImProcessWidgetController):
         try:
             self._widget.setReconstructionActionsVisible(
                 reconstruct_current=not is_pass_through,
-                update_reconstruction=(reconstructor.id in ('monalisa', 'monalisa-legacy')),
+                update_reconstruction=(reconstructor.id == 'monalisa'),
                 reconstruct_multidata=True,
                 multidata_consolidate=(
                     'hidden' if is_pass_through
@@ -589,16 +589,6 @@ class ReconstructorManagerController(ImProcessWidgetController):
                 'Could not update Directory watcher availability', exc_info=True
             )
 
-        # The classic SignalExtractor path remains on the legacy parameter tree
-        # until its standalone UI is completed.  The unified Gaussian MoNaLISA
-        # plugin now uses the normal plugin-owned fixed parameter widget.
-        if reconstructor.id == "monalisa-legacy":
-            try:
-                self._widget.setLegacyMonalisaParameterWidget()
-            except Exception:
-                pass
-            self._refreshSessionStreamingCapability()
-            return
         widget = reconstructor.make_param_widget(self._widget)
         self._widget.setParameterWidget(widget)
         for signal_name in (
@@ -779,9 +769,6 @@ class ReconstructorManagerController(ImProcessWidgetController):
             return
         reconstructor = self._main._activeReconstructor
         if reconstructor is None:
-            return
-        if reconstructor.id == "monalisa-legacy":
-            self._main.monalisaController.updateScanParams(applyOnCurrentRecon=True)
             return
         updater = getattr(reconstructor, "update_reconstruction", None)
         if not callable(updater):
@@ -980,13 +967,6 @@ class ReconstructorManagerController(ImProcessWidgetController):
             )
             return
         if self._main._activeReconstructor is None:
-            return
-        # The classic SignalExtractor is already registered as its own plugin,
-        # but its standalone parameter widget/controller cleanup belongs to the
-        # Legacy consolidation pass.  Preserve the proven legacy execution path
-        # while allowing ``monalisa`` itself to use the normal plugin API now.
-        if self._main._activeReconstructor.id == "monalisa-legacy":
-            self._main.monalisaController.runLegacyReconstruct(dataObjs, consolidate)
             return
         self._reconstruct_with_plugin(dataObjs, consolidate)
 

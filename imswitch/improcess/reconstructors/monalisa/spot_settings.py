@@ -5,7 +5,10 @@ from __future__ import annotations
 import math
 
 GAUSSIAN_FWHM_TO_SIGMA = 2.3548200450309493
-DEFAULT_SPOT_FWHM_NM = 320.0
+# Gaussian FWHM of one lattice spot at 488 nm excitation / 405 nm activation
+# (diffraction limited, about 0.51 * 488 nm / NA 1.4 for the readout). A
+# setup may override it per detector (``spotFwhmNm``).
+DEFAULT_SPOT_FWHM_NM = 200.0
 
 
 def fwhm_to_sigma_px(value: float, unit: str, pixel_size_nm: float | None) -> float:
