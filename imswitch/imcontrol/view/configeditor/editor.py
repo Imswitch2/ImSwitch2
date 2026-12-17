@@ -366,8 +366,6 @@ IMPROCESS_RECONSTRUCTOR_FALLBACK = [
     "beadrec",
     "linestep-sum",
     "monalisa",
-    "monalisa-lattice",
-    "monalisa-legacy",
     "polarisation-map",
     "smlm-localizer",
     "snouty",
