@@ -12,7 +12,9 @@ simply not be mounted yet -- and is reported when it would have run.
 """
 from __future__ import annotations
 
+import itertools
 import os
+import threading
 from typing import List, Optional
 
 from qtpy import QtCore, QtWidgets
@@ -40,6 +42,11 @@ class AfterRecordingDialog(QtWidgets.QDialog):
     sigSaveRequested = QtCore.Signal(list)
     #: The operator asked to drop the script runs that are held.
     sigDiscardHeldRequested = QtCore.Signal()
+    #: (ticket, problems): a background check of a copy destination has answered.
+    _sigDestinationChecked = QtCore.Signal(int, list)
+    #: How long a background check of a destination may take before the row says
+    #: it has not answered (a share that hangs must not freeze the dialog).
+    checkTimeoutMs = 3000
 
     def __init__(self, parent=None, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
@@ -47,6 +54,13 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         self.setModal(True)
         self._setup: Optional[str] = None
         self._extras: List[dict] = []  # per row: what the file holds that the dialog does not edit
+        self._tickets = itertools.count(1)
+        self._checking = {}  # ticket -> problem label awaiting that check
+        self._checkTimer = QtCore.QTimer(self)
+        self._checkTimer.setSingleShot(True)
+        self._checkTimer.setInterval(400)
+        self._checkTimer.timeout.connect(self._startChecks)
+        self._sigDestinationChecked.connect(self._onDestinationChecked)
 
         intro = QtWidgets.QLabel(
             'What to do with the files a recording or a snapshot has written, as soon '
@@ -159,13 +173,20 @@ class AfterRecordingDialog(QtWidgets.QDialog):
                                 'ImProcess" skips it unless this is ticked.')
         optionsLayout.addWidget(stoppedEarly)
         options.stoppedEarly = stoppedEarly
+        whileAcquiring = QtWidgets.QCheckBox('Also while acquiring')
+        whileAcquiring.setChecked(action.copyWhileAcquiring)
+        whileAcquiring.setToolTip('By default a copy waits until nothing acquires, so that it does '
+                                  'not compete with the next recording for the disk. Tick this to '
+                                  'copy at once.')
+        optionsLayout.addWidget(whileAcquiring)
+        options.whileAcquiring = whileAcquiring
 
         for column, widget in ((_C_ON, on), (_C_KIND, kind), (_C_APPLIES, applies),
                                (_C_TARGET, target), (_C_BROWSE, browse), (_C_OPTIONS, options),
                                (_C_PROBLEM, problem)):
             self.table.setCellWidget(row, column, widget)
         for signal in (on.toggled, kind.currentIndexChanged, applies.currentIndexChanged,
-                       target.textChanged, stoppedEarly.toggled):
+                       target.textChanged, stoppedEarly.toggled, whileAcquiring.toggled):
             signal.connect(self._refreshRows)
         browse.clicked.connect(lambda _checked=False, w=browse: self._browse(w))
         self._refreshRows()
@@ -200,6 +221,7 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             script=text if kind == ra.KIND_SCRIPT else '',
             appliesTo=cell(row, _C_APPLIES).currentData(),
             includeStoppedEarly=cell(row, _C_OPTIONS).stoppedEarly.isChecked(),
+            copyWhileAcquiring=cell(row, _C_OPTIONS).whileAcquiring.isChecked(),
             extra=extra)
 
     def _refreshRows(self, *_args) -> None:
@@ -208,17 +230,103 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             usesTarget = action.kind in (ra.KIND_COPY, ra.KIND_SCRIPT)
             self.table.cellWidget(row, _C_OPTIONS).stoppedEarly.setVisible(
                 action.kind in (ra.KIND_SCRIPT, ra.KIND_OPEN_IN_IMPROCESS))
+            self.table.cellWidget(row, _C_OPTIONS).whileAcquiring.setVisible(
+                action.kind == ra.KIND_COPY)
             self.table.cellWidget(row, _C_TARGET).setEnabled(usesTarget)
             self.table.cellWidget(row, _C_BROWSE).setEnabled(usesTarget)
             self.table.cellWidget(row, _C_TARGET).setPlaceholderText(
                 'Folder, e.g. /nas/group/{setup}/{date}' if action.kind == ra.KIND_COPY else
                 'Script file (.py)' if action.kind == ra.KIND_SCRIPT else '')
-            problems = ra.validate(action, setup=self._setup) if '_raw' not in action.extra else [
-                'This entry of the file is not an action; it is kept as it is and not run.']
             label = self.table.cellWidget(row, _C_PROBLEM)
-            label.setText(' '.join(problems))
-            label.setToolTip(' '.join(problems))
-            label.setStyleSheet('color: #b00020;' if problems else '')
+            if '_raw' in action.extra:
+                problems = ['This entry of the file is not an action; it is kept as it is and not run.']
+            else:
+                # no file system on this thread: a share may hang; destinations are checked below
+                problems = ra.validate(action, setup=self._setup, probe=False)
+            label._wanted = None
+            if (not problems and action.kind == ra.KIND_COPY and action.destination.strip()
+                    and '_raw' not in action.extra):
+                try:
+                    label._wanted = ra.expandDestination(action.destination, setup=self._setup)
+                except ValueError:
+                    pass
+            label._syntax = problems
+            self._showProblems(label)
+        if any(self.table.cellWidget(r, _C_PROBLEM)._wanted is not None
+               and self.table.cellWidget(r, _C_PROBLEM)._wanted != getattr(
+                   self.table.cellWidget(r, _C_PROBLEM), '_checked', (None,))[0]
+               for r in range(self.table.rowCount())):
+            self._checkTimer.start()
+
+    def _showProblems(self, label) -> None:
+        """The row's problems: what the text says, then the destination check
+        (``checking...``, its answer, or that it did not answer in time)."""
+        problems = list(label._syntax)
+        wanted = label._wanted
+        if wanted is not None:
+            checked = getattr(label, '_checked', None)
+            if checked is not None and checked[0] == wanted:
+                problems.extend(checked[1])
+            else:
+                problems.append('checking the destination…')
+        text = ' '.join(problems)
+        label.setText(text)
+        label.setToolTip(text)
+        failed = [p for p in problems if p != 'checking the destination…']
+        label.setStyleSheet('color: #b00020;' if failed else '')
+
+    def _startChecks(self) -> None:
+        """Ask a worker thread about each copy destination not checked yet."""
+        for row in range(self.table.rowCount()):
+            label = self.table.cellWidget(row, _C_PROBLEM)
+            wanted = getattr(label, '_wanted', None)
+            if wanted is None or getattr(label, '_checked', (None,))[0] == wanted \
+                    or getattr(label, '_inFlight', None) == wanted:
+                continue
+            ticket = next(self._tickets)
+            label._inFlight = wanted
+            label._ticket = ticket
+            self._checking[ticket] = label
+            threading.Thread(target=self._probe, args=(ticket, wanted), daemon=True,
+                             name='AfterRecordingDestinationCheck').start()
+            QtCore.QTimer.singleShot(self.checkTimeoutMs, lambda t=ticket: self._onCheckTimeout(t))
+
+    def _probe(self, ticket: int, folder: str) -> None:
+        try:
+            problems = ra.destinationProblems(folder)
+        except Exception as error:  # noqa: BLE001
+            problems = [f'The destination {folder!r} could not be checked: {error}']
+        try:
+            self._sigDestinationChecked.emit(ticket, problems)
+        except RuntimeError:
+            pass  # the dialog is gone
+
+    def _onDestinationChecked(self, ticket: int, problems: list) -> None:
+        label = self._checking.pop(ticket, None)
+        if label is None:
+            return
+        try:
+            if getattr(label, '_ticket', None) != ticket:
+                return
+            label._checked = (label._inFlight, list(problems))
+            label._inFlight = None
+            self._showProblems(label)
+        except RuntimeError:
+            pass  # the row was removed meanwhile
+
+    def _onCheckTimeout(self, ticket: int) -> None:
+        label = self._checking.get(ticket)
+        if label is None:
+            return
+        try:
+            if getattr(label, '_ticket', None) != ticket:
+                return
+            label._checked = (label._inFlight,
+                              [f'The destination did not answer within {self.checkTimeoutMs / 1000:g} s '
+                               f'(is the share mounted?). The copy will try when it runs.'])
+            self._showProblems(label)
+        except RuntimeError:
+            pass
 
     def _browse(self, button) -> None:
         row = next((r for r in range(self.table.rowCount())

@@ -59,16 +59,16 @@ def test_adding_editing_and_removing_rows(dialog, tmp_path):
     assert [a.kind for a in dialog.actions()] == [ra.KIND_COPY]
 
 
-def test_every_row_says_why_it_cannot_run(dialog, tmp_path):
+def test_every_row_says_why_it_cannot_run(dialog, tmp_path, qtbot):
     dialog.setActions([
         ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(tmp_path / 'missing.py')),
         ra.AfterRecordingAction(kind='teleport'),
         ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'ok')),
     ])
+    qtbot.waitUntil(lambda: dialog.table.cellWidget(2, 6).text() == '', timeout=5000)  # the destination check
     problems = [dialog.table.cellWidget(r, 6).text() for r in range(3)]
     assert 'does not exist' in problems[0]
     assert 'teleport' in problems[1]
-    assert problems[2] == ''
     assert dialog.table.cellWidget(2, 3).isEnabled()
     # the unknown kind is kept in the list and survives a round trip
     assert [a.kind for a in dialog.actions()] == [ra.KIND_SCRIPT, 'teleport', ra.KIND_COPY]
@@ -153,3 +153,45 @@ def test_the_stopped_early_box_is_shown_for_scripts_and_opening_and_round_trips(
     assert dialog.actions() == actions
     box(0).setChecked(False)
     assert dialog.actions()[0].includeStoppedEarly is False
+
+
+def test_destinations_are_checked_on_a_worker_not_on_the_gui_thread(dialog, tmp_path, qtbot, monkeypatch):
+    import threading
+    seen = []
+    real = ra.destinationProblems
+
+    def spy(folder):
+        seen.append(threading.current_thread().name)
+        return real(folder)
+
+    monkeypatch.setattr(ra, 'destinationProblems', spy)
+    blocker = tmp_path / 'file'
+    blocker.write_text('not a folder')
+    dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(blocker / 'sub'))])
+    label = dialog.table.cellWidget(0, 6)
+    assert 'checking' in label.text()  # at once, before any answer
+    qtbot.waitUntil(lambda: 'not a folder' in label.text(), timeout=5000)
+    assert seen == ['AfterRecordingDestinationCheck']
+    assert 'checking' not in label.text()
+
+
+def test_a_destination_that_does_not_answer_is_said_not_waited_for(dialog, tmp_path, qtbot, monkeypatch):
+    import threading
+    release = threading.Event()
+    monkeypatch.setattr(ra, 'destinationProblems', lambda folder: release.wait(10) and [])
+    dialog.checkTimeoutMs = 100
+    dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'))])
+    label = dialog.table.cellWidget(0, 6)
+    qtbot.waitUntil(lambda: 'did not answer' in label.text(), timeout=5000)
+    release.set()
+    qtbot.waitUntil(lambda: label.text() == '', timeout=5000)  # the late answer replaces it
+
+
+def test_the_while_acquiring_box_belongs_to_copy_rows_and_round_trips(dialog, tmp_path):
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path), copyWhileAcquiring=True),
+               ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(tmp_path / 's.py'))]
+    dialog.setActions(actions)
+    dialog.show()
+    box = lambda row: dialog.table.cellWidget(row, 5).whileAcquiring  # noqa: E731
+    assert box(0).isChecked() and box(0).isVisible() and not box(1).isVisible()
+    assert dialog.actions() == actions

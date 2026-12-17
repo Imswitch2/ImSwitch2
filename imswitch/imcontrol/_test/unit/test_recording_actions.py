@@ -119,3 +119,17 @@ def test_includeStoppedEarly_defaults_to_false_and_is_kept_when_set():
     on = ra.AfterRecordingAction.fromDict({'kind': 'script', 'script': 'a.py', 'includeStoppedEarly': True})
     assert on.includeStoppedEarly is True and on.toDict()['includeStoppedEarly'] is True
     assert ra.AfterRecordingAction.fromDict({'kind': 'script', 'includeStoppedEarly': 'yes'}).includeStoppedEarly is False
+
+
+def test_copyWhileAcquiring_defaults_to_false_and_validate_can_skip_the_file_system(tmp_path, monkeypatch):
+    plain = ra.AfterRecordingAction.fromDict({'kind': 'copy', 'destination': '/x'})
+    assert plain.copyWhileAcquiring is False and 'copyWhileAcquiring' not in plain.toDict()
+    assert ra.AfterRecordingAction.fromDict(
+        {'kind': 'copy', 'destination': '/x', 'copyWhileAcquiring': True}).toDict()['copyWhileAcquiring'] is True
+    touched = []
+    monkeypatch.setattr(ra, 'destinationProblems', lambda folder: touched.append(folder) or [])
+    action = ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'))
+    assert ra.validate(action, probe=False) == [] and touched == []
+    ra.validate(action)
+    assert touched == [str(tmp_path / 'nas')]
+    assert ra.validate(ra.AfterRecordingAction(kind=ra.KIND_COPY, destination='relative/x'), probe=False)

@@ -95,6 +95,9 @@ class AfterRecordingAction:
     #: ``script``: path of the script file.
     script: str = ''
     appliesTo: str = APPLIES_BOTH
+    #: ``copy``: also copy while anything acquires (default: wait until it has
+    #: ended, so the copy does not compete with the next recording for the disk).
+    copyWhileAcquiring: bool = False
     #: ``script`` and ``open_in_improcess``: also act on a recording that
     #: stopped early (default: skip it, and say so).
     includeStoppedEarly: bool = False
@@ -129,13 +132,16 @@ class AfterRecordingAction:
             content['script'] = self.script
         if self.includeStoppedEarly:
             content['includeStoppedEarly'] = True
+        if self.copyWhileAcquiring:
+            content['copyWhileAcquiring'] = True
         return content
 
     @classmethod
     def fromDict(cls, content: Any) -> 'AfterRecordingAction':
         if not isinstance(content, dict):
             return cls(kind='', enabled=False, extra={'_raw': content})
-        known = {'kind', 'enabled', 'destination', 'script', 'appliesTo', 'includeStoppedEarly'}
+        known = {'kind', 'enabled', 'destination', 'script', 'appliesTo', 'includeStoppedEarly',
+                 'copyWhileAcquiring'}
         return cls(
             kind=str(content.get('kind', '')),
             enabled=bool(content.get('enabled', True)),
@@ -143,6 +149,7 @@ class AfterRecordingAction:
             script=str(content.get('script') or ''),
             appliesTo=str(content.get('appliesTo', APPLIES_BOTH)),
             includeStoppedEarly=content.get('includeStoppedEarly') is True,
+            copyWhileAcquiring=content.get('copyWhileAcquiring') is True,
             extra={key: value for key, value in content.items() if key not in known},
         )
 
@@ -223,21 +230,32 @@ def expandDestination(template: str, *, setup: Optional[str] = None,
     return os.path.expanduser(template.format(**values))
 
 
-def _nearestExisting(path: str) -> str:
-    path = os.path.abspath(path)
-    while path and not os.path.exists(path):
-        parent = os.path.dirname(path)
-        if parent == path:
+def destinationProblems(folder: str) -> List[str]:
+    """Why files cannot be copied into ``folder`` now, as sentences; empty
+    when they can. Touches the file system, and a share can be slow or hang:
+    call it on a worker thread, never on the window's thread."""
+    anchor = os.path.abspath(folder)
+    while anchor and not os.path.exists(anchor):
+        parent = os.path.dirname(anchor)
+        if parent == anchor:
             break
-        path = parent
-    return path
+        anchor = parent
+    if not os.path.isdir(anchor):
+        return [f'The destination {folder!r} would be inside {anchor!r}, which is not a folder.']
+    if not os.access(anchor, os.W_OK | os.X_OK):
+        return [f'The destination {folder!r} cannot be written: {anchor!r} is not writable by this user.']
+    return []
 
 
-def validate(action: AfterRecordingAction, *, setup: Optional[str] = None) -> List[str]:
+def validate(action: AfterRecordingAction, *, setup: Optional[str] = None,
+             probe: bool = True) -> List[str]:
     """Why ``action`` cannot work now, as readable sentences; empty when it can.
 
     Looks at the file system (script present, destination writable), so the
     answer is for this moment; the runner asks again each time it would run.
+    ``probe=False`` leaves the destination's file system alone (it may be a
+    network share that hangs) and checks only what the text says; the copy
+    worker and the dialog's background check do the probing.
     """
     problems: List[str] = []
     if action.kind not in KINDS:
@@ -259,13 +277,8 @@ def validate(action: AfterRecordingAction, *, setup: Optional[str] = None) -> Li
         if not os.path.isabs(folder):
             problems.append(f'The destination {folder!r} is not an absolute path.')
             return problems
-        anchor = _nearestExisting(folder)
-        if not os.path.isdir(anchor):
-            problems.append(f'The destination {folder!r} would be inside {anchor!r}, '
-                            f'which is not a folder.')
-        elif not os.access(anchor, os.W_OK | os.X_OK):
-            problems.append(f'The destination {folder!r} cannot be written: '
-                            f'{anchor!r} is not writable by this user.')
+        if probe:
+            problems.extend(destinationProblems(folder))
     elif action.kind == KIND_SCRIPT:
         if not action.script.strip():
             problems.append('The script action has no script file.')

@@ -32,10 +32,10 @@ The rules, all pinned by ``test_recording_copy.py``:
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import os
-import errno
 import queue
 import re
 import shutil
@@ -44,6 +44,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
+
+from .recording_actions import destinationProblems
 
 logger = logging.getLogger(__name__)
 
@@ -252,23 +254,6 @@ def _firstDifference(original: Dict[str, Tuple[int, str]],
         if sha != copySha:
             return f'the sha256 of {label} differs (original {sha[:12]}..., copy {copySha[:12]}...)'
     return None
-
-
-def destinationProblems(folder: str) -> List[str]:
-    """Why files cannot be copied into ``folder`` now, as sentences; empty
-    when they can. Touches the file system (a share may be slow): call it on a
-    worker, never on the window's thread."""
-    anchor = os.path.abspath(folder)
-    while anchor and not os.path.exists(anchor):
-        parent = os.path.dirname(anchor)
-        if parent == anchor:
-            break
-        anchor = parent
-    if not os.path.isdir(anchor):
-        return [f'The destination {folder!r} would be inside {anchor!r}, which is not a folder.']
-    if not os.access(anchor, os.W_OK | os.X_OK):
-        return [f'The destination {folder!r} cannot be written: {anchor!r} is not writable by this user.']
-    return []
 
 
 def copyVerified(job: CopyJob, *, copyFile: Optional[Callable[[str, str], object]] = None,

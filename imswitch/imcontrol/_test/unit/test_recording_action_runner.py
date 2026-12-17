@@ -156,37 +156,61 @@ def test_a_script_is_held_while_busy_and_released_after_with_paths_and_kind(tmp_
     rig.busy = 'the running recording'
     record = _files(tmp_path, 'a.h5', 'b.h5')
     rig.runner.onFilesWritten(record)
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     assert rig.runs == [] and rig.runner.heldScripts() == 1
     assert [text for _, text in rig.reports if 'held until the running recording' in text]
     rig.busy = None
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     (path, inputs, _), = rig.runs
     assert path == str(rig.script)
     assert inputs == {'paths': list(record.paths), 'kind': 'recording'}
     assert rig.runner.heldScripts() == 0
 
 
-def test_scripts_never_run_between_lapse_timepoints_and_then_run_in_order_one_at_a_time(tmp_path):
+def test_scripts_never_run_between_lapse_timepoints_and_then_run_once_with_every_path_in_order(tmp_path):
     rig = _ScriptRig(tmp_path)
     rig.busy = 'the lapse'
     records = [_files(tmp_path, f't{i}.h5') for i in range(3)]
     for record in records:  # the lapse announces one timepoint after the other
         rig.runner.onFilesWritten(record)
-        rig.runner.releaseScripts()
+        rig.runner.releaseHeld()
         assert rig.runs == []  # not between timepoints
-    assert rig.runner.heldScripts() == 3
+    assert rig.runner.heldScripts() == 1  # merged: one run per (action, kind)
     rig.busy = None  # the lapse has ended
-    rig.runner.releaseScripts()
-    assert len(rig.runs) == 1  # one at a time
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     assert len(rig.runs) == 1
-    for n in (1, 2):
-        rig.finishLast()
-        assert len(rig.runs) == n + 1
+    assert rig.runs[0][1]['paths'] == [p for r in records for p in r.paths]  # may span acquisitions
+    rig.runner.releaseHeld()
+    assert len(rig.runs) == 1  # not again while it runs
     rig.finishLast()
-    assert [inputs['paths'] for _, inputs, _ in rig.runs] == [list(r.paths) for r in records]
-    assert rig.runner.heldScripts() == 0
+    assert rig.runner.heldScripts() == 0 and len(rig.runs) == 1
+
+
+def test_runs_of_different_kinds_of_files_are_not_merged_and_start_one_at_a_time(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the lapse'
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    rig.runner.onFilesWritten(_files(tmp_path, 's.h5', kind=ra.FILES_SNAP))
+    rig.runner.onFilesWritten(_files(tmp_path, 'b.h5'))
+    assert rig.runner.heldScripts() == 2
+    rig.busy = None
+    rig.runner.releaseHeld()
+    assert len(rig.runs) == 1 and rig.runs[0][1]['kind'] == 'recording'
+    assert [os.path.basename(p) for p in rig.runs[0][1]['paths']] == ['a.h5', 'b.h5']
+    rig.finishLast()
+    assert len(rig.runs) == 2 and rig.runs[1][1]['kind'] == 'snap'
+
+
+def test_a_failed_merged_run_names_every_path(tmp_path):
+    rig = _ScriptRig(tmp_path)
+    rig.busy = 'the lapse'
+    for name in ('a.h5', 'b.h5', 'c.h5'):
+        rig.runner.onFilesWritten(_files(tmp_path, name))
+    rig.busy = None
+    rig.runner.releaseHeld()
+    rig.finishLast(False, 'boom')
+    error = [t for level, t in rig.reports if level == 'error'][0]
+    assert 'boom' in error and all(n in error for n in ('a.h5', 'b.h5', 'c.h5'))
 
 
 def test_a_script_started_by_an_acquisition_that_begins_meanwhile_waits_again(tmp_path):
@@ -195,7 +219,7 @@ def test_a_script_started_by_an_acquisition_that_begins_meanwhile_waits_again(tm
     rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
     rig.runner.onFilesWritten(_files(tmp_path, 'b.h5', kind=ra.FILES_SNAP))
     rig.busy = None
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     assert len(rig.runs) == 1
     rig.busy = 'the running scan'  # the next acquisition starts while script 1 runs
     rig.finishLast()
@@ -218,23 +242,69 @@ def test_a_script_that_vanished_while_held_is_reported_and_the_next_one_runs(tmp
     rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
     rig.script.unlink()
     rig.busy = None
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     assert rig.runs == []
     assert any('does not exist' in text for level, text in rig.reports if level == 'error')
 
 
-def test_copy_and_open_are_not_held_while_busy(tmp_path):
+def _copyOpenRunner(tmp_path, busy, **copyFlags):
     reports, opened = [], []
-    actions = [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas')),
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'), **copyFlags),
                ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)]
+    state = {'busy': busy}
     runner = ActionRunner(
         loadActions=lambda: ra.LoadResult(actions), setup=None,
-        report=lambda level, text: reports.append(text),
+        report=lambda level, text: reports.append((level, text)),
         openInImProcess=lambda paths: opened.append(paths) or True,
-        isBusy=lambda: 'the running lapse')
+        isBusy=lambda: state['busy'])
+    return runner, state, reports, opened
+
+
+def test_copies_and_opening_are_held_while_busy_and_merged_then_released(tmp_path):
+    runner, state, reports, opened = _copyOpenRunner(tmp_path, 'the running lapse')
+    for name in ('a.h5', 'b.h5'):
+        runner.onFilesWritten(_files(tmp_path, name))
+    assert runner._copy.waitUntilIdle(1) and not (tmp_path / 'nas').exists()
+    assert opened == [] and runner.heldCount() == 2  # one copy entry, one open entry
+    assert any('held until the running lapse' in t and 'copy job' in t for _l, t in reports)
+    state['busy'] = None
+    runner.releaseHeld()
+    assert runner._copy.waitUntilIdle(20)
+    assert sorted(os.listdir(tmp_path / 'nas')) == ['a.h5', 'b.h5']
+    assert len(opened) == 1 and [os.path.basename(p) for p in opened[0]] == ['a.h5', 'b.h5']
+    assert runner.heldCount() == 0
+
+
+def test_a_copy_that_opts_in_runs_while_acquiring(tmp_path):
+    runner, _state, _reports, opened = _copyOpenRunner(tmp_path, 'the running lapse', copyWhileAcquiring=True)
     runner.onFilesWritten(_files(tmp_path, 'a.h5'))
     assert runner._copy.waitUntilIdle(20)
-    assert opened and os.listdir(tmp_path / 'nas') == ['a.h5']
+    assert os.listdir(tmp_path / 'nas') == ['a.h5'] and opened == []  # opening still waits
+
+
+def test_a_merged_open_of_many_files_opens_the_last_twenty_and_says_how_many_were_not(tmp_path):
+    runner, state, reports, opened = _copyOpenRunner(tmp_path, 'the running lapse')
+    runner._loadActions = lambda: ra.LoadResult([ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)])
+    names = [f't{i:02d}.h5' for i in range(25)]
+    for name in names:
+        runner.onFilesWritten(_files(tmp_path, name))
+    state['busy'] = None
+    runner.releaseHeld()
+    assert len(opened) == 1 and [os.path.basename(p) for p in opened[0]] == names[-20:]
+    assert any('5 earlier file(s) were not opened' in t for _l, t in reports)
+
+
+def test_held_copies_are_queued_at_close_when_the_instrument_is_idle_and_reported_when_not(tmp_path):
+    runner, state, reports, _opened = _copyOpenRunner(tmp_path, 'the running lapse')
+    runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    state['busy'] = None
+    runner.beginClose()
+    assert runner._copy.waitUntilIdle(20) and os.listdir(tmp_path / 'nas') == ['a.h5']
+    busy, bstate, breports, _ = _copyOpenRunner(tmp_path / 'b', 'the running lapse')
+    (tmp_path / 'b').mkdir()
+    busy.onFilesWritten(_files(tmp_path / 'b', 'x.h5'))
+    busy.beginClose()
+    assert any('closed before 1 copy job' in t and 'x.h5' in t for _l, t in breports)
 
 
 def test_closing_drops_held_scripts_and_says_so(tmp_path):
@@ -245,7 +315,7 @@ def test_closing_drops_held_scripts_and_says_so(tmp_path):
     assert rig.runner.heldScripts() == 0
     assert any('closed before 1 script run' in text for _, text in rig.reports)
     rig.busy = None
-    rig.runner.releaseScripts()
+    rig.runner.releaseHeld()
     assert rig.runs == []
 
 
@@ -288,12 +358,12 @@ def test_the_hold_is_said_again_every_minute_not_every_poll(tmp_path):
                            isBusy=lambda: 'the running scan', clock=lambda: now[0])
     runner.onFilesWritten(ra.FilesWritten(paths=('/x/a.h5',)))
     for _ in range(5):
-        runner.releaseScripts()
+        runner.releaseHeld()
     held = lambda: [t for _l, t in reports if 'held until the running scan' in t]  # noqa: E731
     assert len(held()) == 1
     now[0] += 61
-    runner.releaseScripts()
-    runner.releaseScripts()
+    runner.releaseHeld()
+    runner.releaseHeld()
     assert len(held()) == 2
 
 
@@ -334,3 +404,26 @@ def test_includeStoppedEarly_lets_scripts_and_opening_act_on_it(tmp_path):
                           openInImProcess=lambda p: opened.append(p) or True)
     runner.onFilesWritten(_stoppedEarly(tmp_path))
     assert len(runs) == 1 and len(opened) == 1
+
+
+def test_a_destination_is_never_probed_on_the_calling_thread_and_its_problem_comes_from_the_worker(tmp_path, monkeypatch):
+    import threading
+    from imswitch.imcontrol.model import recording_actions, recording_copy
+    seen = []
+    real = recording_actions.destinationProblems
+
+    def spy(folder):
+        seen.append(threading.current_thread().name)
+        return real(folder)
+
+    monkeypatch.setattr(recording_actions, 'destinationProblems', spy)
+    monkeypatch.setattr(recording_copy, 'destinationProblems', spy)
+    blocker = tmp_path / 'file'
+    blocker.write_text('not a folder')
+    action = ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(blocker / 'sub'))
+    rig = _Rig(tmp_path, [action])
+    rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
+    assert seen == []  # the window's thread touched nothing
+    assert rig.runner._copy.waitUntilIdle(20)
+    assert seen == ['AfterRecordingCopy']
+    assert len(rig.errors()) == 1 and 'not a folder' in rig.errors()[0] and 'a.h5' in rig.errors()[0]

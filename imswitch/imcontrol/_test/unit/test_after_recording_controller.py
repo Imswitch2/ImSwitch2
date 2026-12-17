@@ -75,8 +75,9 @@ def test_a_recording_is_copied_from_a_worker_thread_not_the_gui_thread(qtbot, ri
         rig.manager.startRecording(
             detectorNames=[NAME], recMode=RecMode.SpecFrames, savename=str(rig.tmp / 'rec'),
             saveMode=SaveMode.Disk, saveFormat=SaveFormat.ZARR, attrs={NAME: {}}, recFrames=3)
-    _wait(qtbot, lambda: rig.lines)
-    assert os.path.isdir(rig.nas / f'rec_{NAME}.zarr') and seen == {'AfterRecordingCopy'}
+    _wait(qtbot, lambda: os.path.isdir(rig.nas / f'rec_{NAME}.zarr'))  # held until the gate is released
+    _wait(qtbot, lambda: any('verified' in text for text, _ in rig.lines))
+    assert seen == {'AfterRecordingCopy'}
 
 
 def test_a_failure_is_shown_on_the_status_line_as_an_error(qtbot, rig):
@@ -217,12 +218,10 @@ def test_a_snap_during_a_lapse_runs_its_script_only_after_the_lapse(qtbot, rig, 
     _wait(qtbot, lambda: rig.runs)
     path, inputs, requestId = rig.runs[0]
     assert path == str(script) and inputs['kind'] == 'snap'
-    assert [os.path.basename(p) for p in inputs['paths']] == [f'tp0_{NAME}.h5']
+    # merged: one run, every timepoint's file, in the order they were written
+    assert [os.path.basename(p) for p in inputs['paths']] == [f'tp0_{NAME}.h5', f'tp1_{NAME}.h5']
     qtbot.wait(200)
-    assert len(rig.runs) == 1  # the second waits for the first to end
-    rig.channel.sigScriptRunFinished.emit(_result(requestId))
-    _wait(qtbot, lambda: len(rig.runs) == 2)
-    assert [os.path.basename(p) for p in rig.runs[1][1]['paths']] == [f'tp1_{NAME}.h5']
+    assert len(rig.runs) == 1
 
 
 def test_a_script_is_held_while_a_common_stop_activity_runs(qtbot, rig, monkeypatch):

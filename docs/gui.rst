@@ -317,16 +317,32 @@ apply to the next files written.
        overwrites**: a file that already exists there is refused, with that
        reason.  It never moves or deletes the original.  The result of every
        copy is in the log and on the status line at the bottom of the
-       window; a failure stays there until the next message.
+       window; a failure stays there until the next message.  The
+       destination is checked by the background worker, never on the
+       window's thread, so a share that does not answer cannot freeze the
+       window (the dialog also checks it in the background and shows
+       "checking…", then the answer, or that none came within 3 s).  **A copy
+       waits while anything acquires**, because it would compete with the
+       next recording for the disk; tick **Also while acquiring**
+       (``copyWhileAcquiring`` in the file) to copy at once.
    * - Open in ImProcess
      - Opens the files in ImProcess as **File → Quick load data** does with
        files you pick (the first becomes Current data).  When ImProcess is
-       not loaded this is said once and nothing is opened.
+       not loaded this is said once and nothing is opened.  It waits while
+       anything acquires, like a script, and the waiting files are opened in
+       one go: of a batch of more than 20 files the last 20 are opened and
+       the status line says how many were not.
    * - Run script
      - Runs a script file with the inputs ``paths`` (the list of written
        files) and ``kind`` (``"recording"`` or ``"snap"``), read in the
        script with ``scriptInput('paths', [])`` and
-       ``scriptInput('kind', 'recording')``.
+       ``scriptInput('kind', 'recording')``.  ``paths`` may span several
+       acquisitions: files written while a run waits join it, in the order
+       they were written, so the script starts once.  If the Scripting module
+       is not loaded the status line says "not run: the Scripting module is
+       not loaded" and nothing is held.  Files that a script itself writes
+       (it records or snaps) never start a script action again; copies and
+       "open in ImProcess" still apply to them.
 
 .. warning::
 
@@ -335,8 +351,18 @@ apply to the next files written.
    is running, or another script is, and **during a lapse it never runs
    between two timepoints**: the runs are queued, in the order their files
    were written, and start only when the lapse has ended, one at a time.  The
-   status line says when runs are held.  A script that was held when ImSwitch2
+   status line says when runs are held, and repeats it every minute while
+   they are.  If a hold will not end, **Preferences → After recording… →
+   Discard held script runs (N)** drops the held script runs (the status
+   line says which files they would have run on).  A script that was held when ImSwitch2
    closes is not run, and the log says so.
+
+Runs that wait are merged per action and kind of files (recording or
+snapshot): after a lapse of 200 timepoints a script action runs once, not 200
+times, on all of its files.  (Later: announcing once per recording run, with a
+run identity, is the proper way to give a script one acquisition at a time;
+the merge is the safety net until then.)  If a merged run fails, the status
+line names every file it was run on.
 
 What "anything acquires" covers: every scan and recording (they hold an
 acquisition ticket), a lapse (also between its timepoints), the Tiling run,

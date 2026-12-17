@@ -173,11 +173,11 @@ class AfterRecordingController(ImConWidgetController):
         self._syncPoll()
 
     def _releaseScripts(self):
-        self.runner.releaseScripts()
+        self.runner.releaseHeld()
         self._syncPoll()
 
     def _syncPoll(self):
-        wanted = self.runner.heldScripts() > 0
+        wanted = self.runner.heldCount() > 0
         if wanted and not self._heldPoll.isActive():
             self._heldPoll.start()
         elif not wanted and self._heldPoll.isActive():

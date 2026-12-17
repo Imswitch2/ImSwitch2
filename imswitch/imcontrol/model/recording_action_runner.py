@@ -6,13 +6,23 @@ receives readable messages through ``report(level, text)``, where level is
 ``'info'``, ``'warning'`` or ``'error'``. The rule that holds for every kind:
 an action that cannot run says why through ``report``; nothing is dropped
 silently.
+
+While anything acquires (``isBusy()``), the three kinds wait, so that nothing
+competes with the acquisition: a script can move hardware, a copy takes disk
+and network bandwidth the next recording needs, and opening data in ImProcess
+takes memory and CPU. A copy action opts out with ``copyWhileAcquiring``.
+Waiting runs are **merged** per (action, kind of files): when released, a
+script is started once with every path in order, a copy job is queued per
+path, and ImProcess is asked once to open all of them.
 """
 from __future__ import annotations
 
+import json
 import time
 import uuid
-from collections import deque
-from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .recording_actions import (
     KIND_COPY, KIND_OPEN_IN_IMPROCESS, KIND_SCRIPT, AfterRecordingAction, FilesWritten, LoadResult, expandDestination, validate,
@@ -23,6 +33,32 @@ Report = Callable[[str, str], None]
 
 #: A hold is said on the status line again this often (seconds) while it lasts.
 HOLD_REPEAT_S = 60.0
+
+#: "Open in ImProcess" opens at most this many files at once; of a bigger
+#: merged batch the last ones are opened and the rest are reported.
+MAX_OPEN_FILES = 20
+
+
+@dataclass
+class _Waiting:
+    """Files waiting for one (action, kind of files)."""
+    action: AfterRecordingAction
+    kind: str
+    paths: List[str] = field(default_factory=list)
+    #: ``copy``: the destination folder as it was expanded when the files were written.
+    folder: str = ''
+
+    def add(self, paths) -> None:
+        self.paths = list(dict.fromkeys([*self.paths, *paths]))
+
+
+def _key(action: AfterRecordingAction, kind: str) -> Tuple[str, str]:
+    return json.dumps(action.toDict(), sort_keys=True, default=str), kind
+
+
+def _names(paths: List[str], limit: int = 5) -> str:
+    shown = ', '.join(paths[:limit])
+    return shown + (f' and {len(paths) - limit} more' if len(paths) > limit else '')
 
 
 class ActionRunner:
@@ -38,15 +74,18 @@ class ActionRunner:
         self._open = openInImProcess
         #: ``runScript(path, inputs, requestId)`` asks for a script run.
         self._runScript = runScript
-        #: ``isBusy() -> reason or None``: why scripts must wait (read-only).
+        #: ``isBusy() -> reason or None``: why runs must wait (read-only).
         self._isBusy = isBusy
-        #: Script runs waiting for the instrument to be idle, in order.
         #: ``isScriptModuleLoaded() -> bool``: whether anything answers a script request.
         self._scriptModuleLoaded = isScriptModuleLoaded
         self._clock = clock
         self._holdReportedAt: Optional[float] = None
-        self._held: Deque[Tuple[AfterRecordingAction, FilesWritten]] = deque()
+        #: Waiting for the instrument to be idle, merged per (action, kind), in order.
+        self._heldScripts: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
+        self._heldCopies: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
+        self._heldOpens: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
         self._scriptRequest: Optional[str] = None  # the run in flight
+        self._scriptPaths: List[str] = []  # its files
         self._setup = setup
         self._report = report
         self._copy = copyQueue or CopyQueue(self._onCopyOutcome)
@@ -80,7 +119,8 @@ class ActionRunner:
                                      f'stopped early (tick "Also for recordings stopped early" '
                                      f'on the action to include them).')
                 continue
-            problems = validate(action, setup=self._setup)
+            # No file system is probed here: this runs on the window's thread.
+            problems = validate(action, setup=self._setup, probe=False)
             if problems:
                 self._reportOnce('error', f'After recording: {action.describe()} was not '
                                           f'run. {" ".join(problems)}')
@@ -90,93 +130,163 @@ class ActionRunner:
             except Exception as error:  # noqa: BLE001 -- one action must not stop the rest
                 self._report('error', f'After recording: {action.describe()} failed: '
                                       f'{type(error).__name__}: {error}')
+        self.releaseHeld()
 
     def _run(self, action: AfterRecordingAction, record: FilesWritten) -> None:
         if action.kind == KIND_COPY:
             folder = expandDestination(action.destination, setup=self._setup)
-            for path in record.paths:
-                if not self._copy.submit(CopyJob(path, folder, action.describe())):
-                    self._report('error', f'After recording: {path} was not copied to '
-                                          f'{folder}: ImSwitch is closing.')
+            if action.copyWhileAcquiring:
+                self._submitCopies(action, folder, list(record.paths))
+            else:
+                self._wait(self._heldCopies, action, record, folder)
         elif action.kind == KIND_SCRIPT:
             if not self._scriptModuleLoaded():
                 self._reportOnce('error', f'After recording: {action.describe()} not run: the '
                                           f'Scripting module is not loaded.')
                 return
-            self._held.append((action, record))
-            self.releaseScripts()
+            self._wait(self._heldScripts, action, record)
         elif action.kind == KIND_OPEN_IN_IMPROCESS:
-            if self._open is None or not self._open(list(record.paths)):
-                self._reportOnce('warning', 'After recording: "open in ImProcess" is set, '
-                                            'but ImProcess is not loaded, so nothing is opened.')
+            self._wait(self._heldOpens, action, record)
+
+    @staticmethod
+    def _wait(table, action: AfterRecordingAction, record: FilesWritten, folder: str = '') -> None:
+        key = _key(action, record.kind)
+        waiting = table.get(key)
+        if waiting is None:
+            waiting = table[key] = _Waiting(action, record.kind, folder=folder)
+        waiting.add(record.paths)
+
+    # -- holding and releasing ---------------------------------------------------
+
+    def heldScripts(self) -> int:
+        """Script runs waiting (merged: one per action and kind of files)."""
+        return len(self._heldScripts)
+
+    def heldCount(self) -> int:
+        """Everything waiting for the instrument to be idle (runs, not files)."""
+        return len(self._heldScripts) + len(self._heldCopies) + len(self._heldOpens)
+
+    def discardHeld(self) -> int:
+        """Drop every held script run (the escape from a hold that will not end);
+        returns how many. Said on the status line, never silent."""
+        count = len(self._heldScripts)
+        files = [p for waiting in self._heldScripts.values() for p in waiting.paths]
+        self._heldScripts.clear()
+        if not self.heldCount():
+            self._holdReportedAt = None
+        if count:
+            self._report('warning', f'After recording: {count} held script run(s) were discarded '
+                                    f'at your request; they were not run on {_names(files)}.')
+        return count
+
+    def releaseHeld(self) -> None:
+        """Start what was waiting if nothing acquires: queue the copies, open
+        the files, start the next script run (one at a time). Cheap; safe to
+        call as often as you like."""
+        if self._closing or not self.heldCount():
+            return
+        busy = self._isBusy()
+        if busy:
+            self._reportHold(busy)
+            return
+        self._holdReportedAt = None
+        while self._heldCopies:
+            self._submitCopies(*self._take(self._heldCopies))
+        while self._heldOpens:
+            action, _folder, paths = self._take(self._heldOpens)
+            self._openMerged(action, paths)
+        self._releaseScript()
+
+    @staticmethod
+    def _take(table):
+        _key_, waiting = table.popitem(last=False)
+        return waiting.action, waiting.folder, list(waiting.paths)
+
+    def _reportHold(self, busy: str) -> None:
+        now = self._clock()
+        if self._holdReportedAt is not None and now - self._holdReportedAt < HOLD_REPEAT_S:
+            return
+        self._holdReportedAt = now
+        parts = []
+        for table, what in ((self._heldScripts, 'script run(s)'), (self._heldCopies, 'copy job(s)'),
+                            (self._heldOpens, '"open in ImProcess" request(s)')):
+            if table:
+                parts.append(f'{len(table)} {what}')
+        self._report('info', f'After recording: {", ".join(parts)} held until {busy} has ended '
+                             f'(scripts can move hardware; copies would compete with the '
+                             f'recording for the disk).')
+
+    def _submitCopies(self, action: AfterRecordingAction, folder: str, paths: List[str]) -> None:
+        for path in paths:
+            if not self._copy.submit(CopyJob(path, folder, action.describe())):
+                self._report('error', f'After recording: {path} was not copied to '
+                                      f'{folder}: ImSwitch is closing.')
+
+    def _openMerged(self, action: AfterRecordingAction, paths: Optional[List[str]] = None) -> None:
+        paths = list(paths or [])
+        notOpened = max(0, len(paths) - MAX_OPEN_FILES)
+        if notOpened:
+            paths = paths[-MAX_OPEN_FILES:]
+        if self._open is None or not self._open(paths):
+            self._reportOnce('warning', 'After recording: "open in ImProcess" is set, '
+                                        'but ImProcess is not loaded, so nothing is opened.')
+            return
+        if notOpened:
+            self._report('warning', f'After recording: "open in ImProcess" opened the last '
+                                    f'{MAX_OPEN_FILES} files; {notOpened} earlier file(s) were '
+                                    f'not opened (open them from File > Quick load data).')
 
     # -- scripts --------------------------------------------------------------
     #
     # A script can move hardware, so a script action never starts while
     # anything acquires: a recording, a lapse (also between its timepoints),
-    # a tiling run or a scan. The runs wait here, in the order their files
-    # were written, and start one at a time once ``isBusy()`` says nothing is
-    # running; the caller asks again (``releaseScripts``) as the state changes.
+    # a tiling run or a scan. The runs wait here and start one at a time once
+    # ``isBusy()`` says nothing is running; the caller asks again
+    # (``releaseHeld``) as the state changes. Files written while a run waits
+    # join it: it runs once with every path, in the order they were written
+    # (the ``paths`` may span several acquisitions).
 
-    def heldScripts(self) -> int:
-        return len(self._held)
-
-    def discardHeld(self) -> int:
-        """Drop every held script run (the escape from a hold that will not end);
-        returns how many. Said on the status line, never silent."""
-        count = len(self._held)
-        self._held.clear()
-        self._holdReportedAt = None
-        if count:
-            self._report('warning', f'After recording: {count} held script run(s) were discarded '
-                                    f'at your request; they were not run.')
-        return count
-
-    def releaseScripts(self) -> None:
-        """Start the next held script run if nothing acquires and no run of
-        ours is in flight. Cheap; safe to call as often as you like."""
-        if self._closing or not self._held or self._scriptRequest is not None:
+    def _releaseScript(self) -> None:
+        if not self._heldScripts or self._scriptRequest is not None:
             return
-        busy = self._isBusy()
-        if busy:
-            now = self._clock()
-            if self._holdReportedAt is None or now - self._holdReportedAt >= HOLD_REPEAT_S:
-                self._holdReportedAt = now
-                self._report('info', f'After recording: {len(self._held)} script run(s) are '
-                                     f'held until {busy} has ended; scripts can move hardware.')
-            return
-        self._holdReportedAt = None
-        action, record = self._held.popleft()
+        waiting = self._heldScripts.popitem(last=False)[1]
+        action, paths = waiting.action, list(waiting.paths)
         problems = validate(action, setup=self._setup)
+        if not self._scriptModuleLoaded():
+            problems.append('The Scripting module is not loaded.')
         if problems or self._runScript is None:
-            self._report('error', f'After recording: {action.describe()} was not run. '
+            self._report('error', f'After recording: {action.describe()} was not run on '
+                                  f'{_names(paths)}. '
                                   f'{" ".join(problems) or "No script runner is available."}')
-            return self.releaseScripts()
-        inputs = {'paths': list(record.paths), 'kind': record.kind}
+            return self._releaseScript()
+        inputs = {'paths': paths, 'kind': waiting.kind}
         # The id is ours before the request leaves: a run refused at once
         # finishes before the call returns.
         requestId = uuid.uuid4().hex
         self._scriptRequest = requestId
+        self._scriptPaths = paths
         self._report('info', f'After recording: running {action.script} on '
-                             f'{len(record.paths)} {record.kind} file(s).')
+                             f'{len(paths)} {waiting.kind} file(s).')
         try:
             self._runScript(action.script, inputs, requestId)
         except Exception as error:  # noqa: BLE001
             if self._scriptRequest == requestId:
                 self._scriptRequest = None
-            self._report('error', f'After recording: could not start {action.describe()}: '
-                                  f'{type(error).__name__}: {error}')
-            self.releaseScripts()
+            self._report('error', f'After recording: could not start {action.describe()} on '
+                                  f'{_names(paths)}: {type(error).__name__}: {error}')
+            self._releaseScript()
 
     def scriptFinished(self, requestId: Optional[str], ok: bool, detail: str = '') -> None:
         """A script run ended (any run; only ours is acted on)."""
         if requestId is None or requestId != self._scriptRequest:
             return
         self._scriptRequest = None
+        paths, self._scriptPaths = self._scriptPaths, []
         self._report('info' if ok else 'error',
                      'After recording: the script run ended.' if ok else
-                     f'After recording: the script run did not succeed: {detail or "failed"}')
-        self.releaseScripts()
+                     f'After recording: the script run did not succeed: {detail or "failed"} '
+                     f'(it was run on {len(paths)} file(s): {", ".join(paths)}).')
+        self.releaseHeld()
 
     # -- copy -----------------------------------------------------------------
 
@@ -189,13 +299,21 @@ class ActionRunner:
     # -- closing --------------------------------------------------------------
 
     def beginClose(self) -> None:
-        """No new work is taken; copies already queued may finish."""
+        """No new work is taken; copies already queued may finish. Held copies
+        are queued first when nothing acquires any more; what is still held is
+        reported, not run."""
+        if self._heldCopies and not self._isBusy():
+            while self._heldCopies:
+                self._submitCopies(*self._take(self._heldCopies))
         self._closing = True
         self._copy.close()
-        if self._held:
-            self._report('error', f'ImSwitch closed before {len(self._held)} script run(s) '
-                                  f'were started; they were not run.')
-            self._held.clear()
+        for table, what in ((self._heldScripts, 'script run(s) were not started'),
+                            (self._heldCopies, 'copy job(s) were not made; copy the files by hand'),
+                            (self._heldOpens, '"open in ImProcess" request(s) were not made')):
+            if table:
+                files = [p for waiting in table.values() for p in waiting.paths]
+                self._report('error', f'ImSwitch closed before {len(table)} {what}: {_names(files, 10)}.')
+                table.clear()
 
     def finishClose(self) -> List[CopyJob]:
         """Give up on what is still queued; returns the copies not made, after
