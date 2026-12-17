@@ -118,6 +118,47 @@ pixels of one detector to another's, or to sample µm when ``toDetector`` is
 empty; ``setDetectorOverlay(enabled)`` turns the live overlay on or off. See
 :doc:`scripting`.
 
+In ImProcess
+============
+
+A recording opened in ImProcess knows where its pixels are in the sample:
+the placement its file states (a camera's ``pixel_to_sample`` as recorded; a
+point scan's rebuilt from the recording's own ``ScanStage:*`` scan; a camera
+without a recorded matrix from its ROI and binning). The placement belongs to
+the pixel grid: a step that keeps the grid (a filter, a threshold, a
+projection) keeps it, a step that makes a new grid (a crop, a resize) does not,
+and a result saved as HDF5 or Zarr reopens with it (a TIFF save keeps neither
+the grid identity nor the placement). Two recordings are related only when they
+were placed in the same **sample frame**: the same setup (``setup:hash``; the
+setup's name is not enough, many rigs share one) and reference detector. A
+point scan is rebuilt from the recording's own scan, with the scanner axes and
+whether each scan device sweeps as the setup declared them when it was
+recorded; a camera's recorded matrix is used only for an image of the frame
+size it was written for. The sample frame is the microscope's field, so recordings
+made at different stage positions are related as if the stage had not moved.
+
+**Overlay by placement** (*Tools > Registration*) puts recordings of different
+detectors on one grid. Select the result whose grid you want first, then the
+others:
+
+- *Overlay (channels)*: every input as a channel on the first one's grid, ready
+  for *Make composite*: a camera image over a point scan, say;
+- *Second input on the first's grid*: only the second input, resampled, to
+  compare, subtract or measure pixel by pixel.
+
+The output is on the first input's grid, so ROIs drawn on it measure the same
+pixels. Where an input has no pixels the output is NaN (or 0, as chosen), and
+the result's metadata says how much of the grid each input covered. Inputs
+without a placement, from another setup or that do not overlap are refused
+with the reason. Labels keep their ids (nearest neighbour). The step is
+replayable like any other.
+
+**ROIs across detectors.** An ROI drawn on one detector's recording is shown as
+*registered* on another detector's recording of the same setup. Measuring
+through a transform is never done silently: select the ROIs, show the other
+result and use *Rescale to this result…* in the ROI manager; the ROIs are then
+rewritten in its pixels, exactly for rectangles and polygons.
+
 Limits
 ======
 
@@ -132,6 +173,9 @@ Limits
   and the lag of a swept axis (a changed dwell time may move the image).
 - The smart pipeline still refuses to run a calibration on another camera
   grid than it was measured on; it does not use placements yet.
-- ImProcess does not read the placements of recordings yet.
+- ImProcess overlays by resampling into one result; the viewer does not yet
+  show several results placed in the sample at once.
+- A recording whose placement was a polynomial calibration has no placement in
+  ImProcess (only affine placements are recorded).
 
 Simulated only; not yet tried on a rig.
