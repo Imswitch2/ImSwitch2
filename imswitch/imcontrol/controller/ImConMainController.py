@@ -99,6 +99,13 @@ class ImConMainController(MainController):
         self.__factory = None
         self.__masterController = MasterController(self.__setupInfo, self.__commChannel,
                                                    self._moduleCommChannel)
+        # The storage profile is a property of this computer (Options.recording),
+        # adopted by the recorder; it is resolved, and refused if unusable, when
+        # a recording or snap starts.
+        recordingManager = getattr(self.__masterController, 'recordingManager', None)
+        if hasattr(recordingManager, 'setStorageProfile'):
+            recordingManager.setStorageProfile(
+                getattr(getattr(options, 'recording', None), 'storageProfile', None))
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImConWidgetControllerFactory(
@@ -896,12 +903,15 @@ class ImConMainController(MainController):
             dialog.setStatus(str(e))
             return
 
-        recording = RecordingOptions(
-            outputFolder=folder,
-            includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
-        )
         try:
             options, _ = configfiletools.loadOptions()
+            # Replace the two fields this dialog owns; the others (the storage
+            # profile) are the computer's choice and stay as they are.
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                outputFolder=folder,
+                includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
+            )
             configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
         except Exception as e:
             self.__logger.error(f'Could not save the recordings folder: {e}', exc_info=True)
