@@ -83,6 +83,24 @@ def test_shrinking_a_panel_does_not_shrink_what_it_asks_to_open_with(
                - bare.sizeHint().height()) <= HINT_TOLERANCE
 
 
+def _settleLayout():
+    """Deliver every pending event, and the ones those post in turn.
+
+    A layout change travels upwards one posted event at a time (the panel's
+    ``LayoutRequest``, the scroll wrapper's, the container's), so it takes
+    several passes of the event loop to arrive. Waiting a few milliseconds
+    for that is a race against the machine: under load the wait ended after
+    one pass, and a panel was measured before it had been laid out (48 px
+    where 148 was due). Nothing here is timed -- neither the panels nor
+    pyqtgraph's dock containers use a delayed timer -- so a fixed number of
+    passes is exact, and far more than the depth of any layout in this file.
+    """
+    app = QtWidgets.QApplication.instance()
+    for _ in range(20):
+        app.sendPostedEvents()
+        app.processEvents()
+
+
 def _inTallContainer(widget, qtbot, height=700):
     """Returns the host -- pytest-qt only weak-refs it, so callers must hold it."""
     host = QtWidgets.QWidget()
@@ -94,7 +112,7 @@ def _inTallContainer(widget, qtbot, height=700):
     host.resize(400, height)
     host.show()
     qtbot.waitExposed(host)
-    qtbot.wait(10)
+    _settleLayout()
     return host
 
 
@@ -114,7 +132,7 @@ def test_a_panel_filled_in_after_wrapping_asks_for_its_real_height(factory, qtbo
 
     for name in ('Illumination', 'DetectionTilt', 'DetectionPath'):
         widget.addFlipMirror(name, {0: 'Out', 1: 'In'})
-    qtbot.wait(10)
+    _settleLayout()
 
     assert widget.sizeHint().height() > emptyHint
     assert widget.height() >= widget.panelContentSizeHint().height() - HINT_TOLERANCE
@@ -271,6 +289,7 @@ def _threeColumnArea(qtbot):
     area.resize(900, 600)
     area.show()
     qtbot.waitExposed(area)
+    _settleLayout()
     return area, docks
 
 
@@ -288,13 +307,13 @@ def test_rearranging_one_column_leaves_the_others_where_they_were(qtbot):
     # What the user does first: drag the splitter to widen the left column.
     widened = [360, 340, 200]
     top.setSizes(widened)
-    qtbot.wait(10)
+    _settleLayout()
     before = top.sizes()
     assert before[0] > 300, 'setup: the left column should now be the wide one'
 
     # ...and then rearranges something on the far side of the window.
     area.moveDock(docks['RightBottom'], 'top', docks['RightTop'])
-    qtbot.wait(10)
+    _settleLayout()
 
     assert top.sizes() == before
 
@@ -312,11 +331,11 @@ def test_tabbing_a_column_together_leaves_the_other_columns_alone(qtbot):
     area, docks = _threeColumnArea(qtbot)
     top = area.topContainer
     top.setSizes([360, 340, 200])
-    qtbot.wait(10)
+    _settleLayout()
     before = top.sizes()
 
     area.moveDock(docks['RightBottom'], 'above', docks['RightTop'])
-    qtbot.wait(10)
+    _settleLayout()
 
     assert docks['RightTop'].container().type() == 'tab'
     assert area.topContainer.sizes() == before
@@ -326,14 +345,14 @@ def test_splitting_a_tab_group_leaves_the_other_columns_alone(qtbot):
     """...and the same the other way round, when a tab container dissolves."""
     area, docks = _threeColumnArea(qtbot)
     area.moveDock(docks['RightBottom'], 'above', docks['RightTop'])
-    qtbot.wait(10)
+    _settleLayout()
     top = area.topContainer
     top.setSizes([360, 340, 200])
-    qtbot.wait(10)
+    _settleLayout()
     before = top.sizes()
 
     area.moveDock(docks['RightBottom'], 'bottom', docks['RightTop'])
-    qtbot.wait(10)
+    _settleLayout()
 
     assert docks['RightTop'].container().type() == 'vertical'
     assert area.topContainer.sizes() == before
@@ -350,11 +369,11 @@ def test_floating_a_dock_leaves_the_other_columns_alone(qtbot):
     area, docks = _threeColumnArea(qtbot)
     top = area.topContainer
     top.setSizes([360, 340, 200])
-    qtbot.wait(10)
+    _settleLayout()
     before = top.sizes()
 
     area.floatDock(docks['RightBottom'])
-    qtbot.wait(10)
+    _settleLayout()
 
     try:
         assert [type(a) for a in area.tempAreas] == [_LayoutPreservingDockArea]
@@ -368,14 +387,14 @@ def test_docking_a_floated_dock_back_leaves_the_other_columns_alone(qtbot):
     """The return trip, which tears the temporary area down as it goes."""
     area, docks = _threeColumnArea(qtbot)
     area.floatDock(docks['RightBottom'])
-    qtbot.wait(10)
+    _settleLayout()
     top = area.topContainer
     top.setSizes([360, 340, 200])
-    qtbot.wait(10)
+    _settleLayout()
     before = top.sizes()
 
     area.moveDock(docks['RightBottom'], 'bottom', docks['RightTop'])
-    qtbot.wait(10)
+    _settleLayout()
 
     assert docks['RightBottom'].area is area
     assert area.topContainer.sizes() == before
@@ -394,7 +413,7 @@ def test_a_new_column_is_still_given_room(qtbot):
     # Beside Middle, which sits directly in the top splitter -- so this is a
     # new column rather than a split inside the existing one.
     area.moveDock(docks['RightTop'], 'right', docks['Middle'])
-    qtbot.wait(10)
+    _settleLayout()
 
     top = area.topContainer
     assert top.count() == columnsBefore + 1
@@ -408,7 +427,7 @@ def test_a_container_that_gains_a_dock_still_makes_room_for_it(qtbot):
 
     rightColumn = docks['RightTop'].container()
     area.moveDock(docks['Left'], 'bottom', docks['RightBottom'])
-    qtbot.wait(10)
+    _settleLayout()
 
     assert docks['Left'].container() is rightColumn
     assert docks['Left'].height() > 0
@@ -421,7 +440,7 @@ def test_stretch_values_still_travel_up_past_a_suppressed_resize(qtbot):
     rightColumn = docks['RightTop'].container()
 
     docks['RightTop'].setStretch(rightColumn.stretch()[0] + 500, 400)
-    qtbot.wait(10)
+    _settleLayout()
 
     assert rightColumn.stretch()[0] >= 500
     assert top.stretch()[0] >= rightColumn.stretch()[0]
