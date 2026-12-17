@@ -90,8 +90,8 @@ class ThorlabsMFFManager:
     """Thorlabs MFF101/MFF102 flip mirror manager using pylablib.
 
     pylablib's MFF support is serial-number based. If a setup needs legacy
-    COM-port selection, add an explicit APT backend that honors ``serial_port``
-    instead of passing COM-port names into ``Thorlabs.MFF``.
+    COM-port selection, add an explicit APT backend that honors a ``port``
+    key (the format 2 identity key) instead of passing COM-port names into ``Thorlabs.MFF``.
     """
 
     def __init__(self, deviceInfo, name, **lowLevelManagers):
@@ -99,12 +99,13 @@ class ThorlabsMFFManager:
 
         self.name = name
         self.deviceInfo = deviceInfo
-        self.serial_number = self._read_info("serial_number")
-        self.invert = bool(self._read_info("invert", False))
-        self.initial_state = self._read_info("initial_state", None)
-        self.state_names = self._normalize_state_names(
-            self._read_info("state_names", None)
-        )
+        # Setup format 2 names (``FlipMirrorInfo``); the upgrade of an old
+        # file has already renamed ``serial_number`` / ``initial_state`` /
+        # ``state_names`` and lifted them out of ``managerProperties``.
+        self.serial = deviceInfo.serial
+        self.invert = bool(deviceInfo.invert)
+        self.initial_state = deviceInfo.initialState
+        self.state_names = self._normalize_state_names(deviceInfo.stateNames)
         self._device = None
         self._connected = False
         self._last_error = None
@@ -116,22 +117,13 @@ class ThorlabsMFFManager:
         if self.initial_state is not None and self.is_connected():
             self.move_to(int(self.initial_state))
 
-    def _read_info(self, key, default=None):
-        if hasattr(self.deviceInfo, key):
-            value = getattr(self.deviceInfo, key)
-            if value is not None:
-                return value
-
-        manager_properties = getattr(self.deviceInfo, "managerProperties", None) or {}
-        return manager_properties.get(key, default)
-
     def _connect(self):
         self._last_error = None
 
-        if not self.serial_number:
+        if not self.serial:
             self._connected = False
-            self._last_error = "Missing serial_number"
-            self.__logger.error(f"{self.name}: missing serial_number")
+            self._last_error = "Missing serial"
+            self.__logger.error(f"{self.name}: missing serial")
             return
 
         try:
@@ -145,11 +137,11 @@ class ThorlabsMFFManager:
                     message=r"model number .* doesn't match the device ID prefix.*",
                     category=UserWarning,
                 )
-                self._device = Thorlabs.MFF(str(self.serial_number))
+                self._device = Thorlabs.MFF(str(self.serial))
 
             self._connected = True
             self.__logger.info(
-                f"{self.name}: connected to Thorlabs MFF serial {self.serial_number}"
+                f"{self.name}: connected to Thorlabs MFF serial {self.serial}"
             )
 
         except Exception as e:
@@ -158,7 +150,7 @@ class ThorlabsMFFManager:
             self._last_error = str(e)
             self.__logger.error(
                 f"{self.name}: failed to connect to Thorlabs MFF "
-                f"serial {self.serial_number}: {e}"
+                f"serial {self.serial}: {e}"
             )
 
     def _normalize_state_names(self, state_names):

@@ -6,7 +6,7 @@
       "homeOnInit": true,
       "invertJogAxes": [],
       "port": "example",
-      "travelRangeUm": 1
+      "rangeUm": []
     }
   }
 }

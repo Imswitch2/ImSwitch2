@@ -85,6 +85,16 @@ defines ``move`` and ``setPosition`` as abstract, plus a no-op
 ``finalize``.  It does **not** define ``jog_start`` / ``jog_stop`` —
 those are an optional extension implemented by individual managers.
 
+Travel range
+------------
+
+Every positioner that enforces a travel range names it ``rangeUm``,
+``[minUm, maxUm]`` (a single number ``x`` is read as ``[0, x]``): Jena,
+BSC203 and Piezoconcept2.  The manager exposes it as the ``rangeUm``
+property of ``PositionerManager`` (``None`` for a manager without one), which
+the z-stack and defocus workflows (clamping, 0-100 µm when there is none) and
+the recording inventory read.
+
 Choosing between Piezoconcept variants
 --------------------------------------
 
@@ -93,8 +103,8 @@ Piezoconcept Z-piezo over RS-232 using the identical command set
 (``MOVRZ`` / ``MOVEZ`` / ``GET_Z``) and identical reply parsing.  The
 only behavioural differences in the source are at construction time:
 ``PiezoconceptZManager2`` reads an additional ``rangeUm``
-``managerProperty`` and centers the stage to ``rangeUm // 2`` on
-startup; ``PiezoconceptZManager`` does not.  ``PiezoconceptZManager2``'s
+``managerProperty`` (``[minUm, maxUm]``) and centers the stage to
+``(min + max) // 2`` on startup; ``PiezoconceptZManager`` does not.  ``PiezoconceptZManager2``'s
 docstring describes it as "Adapted to new Firmware as of 2026."
 
 
@@ -114,7 +124,7 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
             "managerProperties": {
                 "port": "COM9",
                 "homeOnInit": false,
-                "travelRangeUm": 8000
+                "rangeUm": [0, 8000]
             },
             "axes": ["X", "Y", "Z"],
             "forPositioning": true,
@@ -140,10 +150,10 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
      - bool
      - ``false``
      - When ``true``, perform an APT homing operation on startup.  Homing parks each axis at its end-stop (position 0).
-   * - ``travelRangeUm``
-     - int or float
-     - ``8000``
-     - Full travel per axis in µm (``8000`` for DRV208 8 mm actuators).  Absolute coordinates run ``0..travelRangeUm`` and every move is clamped to that range.
+   * - ``rangeUm``
+     - list[float]
+     - ``[0, 8000]``
+     - Travel per axis in µm, ``[min, max]`` (``[0, 8000]`` for DRV208 8 mm actuators; a single number ``x`` means ``[0, x]``).  Absolute coordinates run ``0..max`` and every move is clamped to that range (the minimum is always 0: the firmware's position field is unsigned).  Format 1 called it ``travelRangeUm``.
    * - ``invertJogAxes``
      - list[str]
      - ``[]``
@@ -164,7 +174,7 @@ end-stop at full speed ("the negative direction runs away").  This fires for
 target alone never fixed it.  The jog command takes a positive size and an
 explicit direction, which the firmware handles correctly both ways.
 
-The target is pre-clamped to ``[0, travelRangeUm]`` so a jog can never drive
+The target is pre-clamped to ``[0, rangeUm[1]]`` so a jog can never drive
 past an end-stop, and the displacement is taken from the *live* encoder so
 repeated moves self-correct.  A forward jog is assumed to increase the encoder
 (so ``+target`` increases the displayed position); if an axis moves the wrong
@@ -224,7 +234,7 @@ Jena piezo Z-stage driven over RS-232.
             "managerName": "JenaPiezoZManager",
             "managerProperties": {
                 "rs232device": "JenaCOM",
-                "posRangeUm": [0, 100],
+                "rangeUm": [0, 100],
                 "waitForSettle": true,
                 "settleToleranceUm": 0.1,
                 "settleTimeoutS": 1.0
@@ -249,11 +259,11 @@ Jena piezo Z-stage driven over RS-232.
      - str
      - **required**
      - Name of the RS-232 channel registered in ``rs232sManager``.
-   * - ``posRangeUm``
+   * - ``rangeUm``
      - list[float]
      - ``[0, 100]``
      - Allowed position range in µm, ``[min, max]``.  ``setPosition``
-       refuses values outside this range.
+       refuses values outside this range.  Format 1 called it ``posRangeUm``.
    * - ``waitForSettle``
      - bool
      - ``true``
@@ -319,8 +329,6 @@ rotator.
             "managerProperties": {
                 "port": "COM15",
                 "countsPerUnit": 1919.6418578623391,
-                "velocityCountsPerUnit": 1.0,
-                "accelerationCountsPerUnit": 1.0,
                 "positionUnit": "deg",
                 "homeOnInit": false
             },
@@ -352,12 +360,15 @@ rotator.
      - Encoder counts per ImSwitch position unit.
    * - ``velocityCountsPerUnit``
      - float
-     - **required**
-     - Encoder velocity conversion factor.
+     - optional
+     - Encoder velocity conversion factor.  Only the jog/move velocity
+       setters (``setJogVelocityInUnits``, ``setMoveVelocityInUnits``) use
+       it; without it they raise ``ValueError``.  Positioning does not need it.
    * - ``accelerationCountsPerUnit``
      - float
-     - **required**
-     - Encoder acceleration conversion factor.
+     - optional
+     - Encoder acceleration conversion factor.  Only the acceleration setters
+       use it; without it they raise ``ValueError``.
    * - ``positionUnit``
      - str
      - ``"um"``
@@ -759,10 +770,25 @@ Beta scan designers also read ``minVolt`` / ``maxVolt`` of each scanned
 positioner and refuse a scan whose signal would leave that range
 (*Signal voltages outside scanner ranges*).
 
-``settleTimeS`` (seconds, optional) is read by the galvo scan designer, not
-by this manager: on a slice axis, every slice of a 3-D scan starts after it
-(the longest declaration wins; :doc:`../setupinfo-reference`). Absent, no
-slice pause.
+The scan layer reads these optional keys from the same ``managerProperties``
+(this manager ignores them; they are documented by their readers, not in the
+table above):
+
+- ``maxVelocityUmPerUs``, ``maxAccelerationUmPerUs2`` (float): axis limits in
+  µm/µs and µm/µs².  Required on an axis that ``GalvoScanDesigner`` sweeps
+  smoothly; they also bound the scan-stop ramp and expert scan paths.  Format 1
+  called them ``vel_max`` / ``acc_max``.
+- ``maxJerkUmPerUs3`` (float): optional jerk limit in µm/µs³ (format 1:
+  ``jerk_max``).
+- ``smoothScan`` (bool): sweep the axis smoothly (galvo) or step it (``false``
+  for a piezo or stage).  Absent: swept unless the device name contains
+  ``mock``.
+- ``settleTimeS`` (float): seconds the axis needs to settle; every slice of a
+  3-D scan starts after it (the longest declaration wins;
+  :doc:`../setupinfo-reference`).  Absent, no slice pause.
+- ``returnToCenterAfterScan`` (bool), ``returnToCenterAfterScanAxis`` (str):
+  move the axis back to its centre when a scan ends (default ``false``; axis
+  default: the positioner's first axis).
 
 **PositionerInfo fields used**
 
@@ -962,7 +988,7 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
             "managerName": "PiezoconceptZManager2",
             "managerProperties": {
                 "rs232device": "PiezoCOM",
-                "rangeUm": 300
+                "rangeUm": [0, 300]
             },
             "axes": ["Z"],
             "forPositioning": true,
@@ -984,9 +1010,11 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
    * - ``rangeUm``
-     - number
-     - Total travel range in µm.  Required for the auto-centering
-       step on init; if missing or if the centering write fails the
+     - list[float]
+     - Travel range in µm, ``[min, max]``; a single number ``x`` means
+       ``[0, x]``.  Moves outside it are refused.  Required for the
+       auto-centering step on init, which moves once to
+       ``(min + max) // 2``; if missing or if the centering write fails the
        manager logs a warning and continues without centering.
 
 **PositionerInfo fields used**

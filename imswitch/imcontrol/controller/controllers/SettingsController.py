@@ -21,7 +21,7 @@ from ..setup_mode_bindings import (
 from ..setup_mode_apply_refusal import ComponentStateRefusal
 
 from ..display_transform import (
-    DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
+    DisplayTransform, display_rect_to_raw_rect, display_transform_of,
 )
 from ..basecontrollers import (
     ComponentStateApplyMode,
@@ -387,12 +387,9 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         try:
             name = self._master.detectorsManager.getCurrentDetectorName()
             info = self._setupInfo.detectors.get(name)
-            properties = getattr(info, 'managerProperties', None)
         except Exception:
             return DisplayTransform()
-        if not isinstance(properties, Mapping):
-            return DisplayTransform()
-        return display_transform_from_properties(properties)
+        return display_transform_of(info)
 
     def _currentRawFrameShape(self) -> Tuple[int, int]:
         """ (rows, columns) of the frame the displayed detector delivers. """

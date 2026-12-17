@@ -16,17 +16,17 @@
       ]}
     ]
   },
-  "requires": ["vel_max", "acc_max"],
+  "requires": ["maxVelocityUmPerUs", "maxAccelerationUmPerUs2"],
   "reads": [
     {"key": "conversionFactor", "fallback": "a conversion factor of 1 (V per um)"},
-    {"key": "jerk_max"}
+    {"key": "maxJerkUmPerUs3"}
   ],
-  "message": "GalvoScanDesigner requires 'vel_max' (µm/µs) and 'acc_max' (µm/µs^2) in managerProperties for scanning positioner(s) {names}. Add realistic values (example_sted uses vel_max=0.1, acc_max=0.0001); without them the smooth-scan spline degenerates.",
+  "message": "GalvoScanDesigner requires 'maxVelocityUmPerUs' (µm/µs) and 'maxAccelerationUmPerUs2' (µm/µs^2) in managerProperties for scanning positioner(s) {names}. Add realistic values (example_sted uses maxVelocityUmPerUs=0.1, maxAccelerationUmPerUs2=0.0001); without them the smooth-scan spline degenerates.",
   "properties": {
-    "vel_max": {"x-imswitch-kind": "number", "description": "Maximum axis velocity in µm/µs; GalvoScanDesigner builds the smooth-scan spline to it and refuses a scan whose fast-axis sweep (step / dwell) would exceed it. Use the measured value."},
-    "acc_max": {"x-imswitch-kind": "number", "description": "Maximum axis acceleration in µm/µs²."},
-    "jerk_max": {"x-imswitch-kind": "number", "description": "Optional maximum jerk in µm/µs³; sets the jerk-transition time of the spline."},
+    "maxVelocityUmPerUs": {"x-imswitch-kind": "number", "description": "Maximum axis velocity in µm/µs; GalvoScanDesigner builds the smooth-scan spline to it and refuses a scan whose fast-axis sweep (step / dwell) would exceed it. Use the measured value."},
+    "maxAccelerationUmPerUs2": {"x-imswitch-kind": "number", "description": "Maximum axis acceleration in µm/µs²."},
+    "maxJerkUmPerUs3": {"x-imswitch-kind": "number", "description": "Optional maximum jerk in µm/µs³; sets the jerk-transition time of the spline."},
     "conversionFactor": {"x-imswitch-kind": "number", "description": "Micrometres per volt for this axis; GalvoScanDesigner assumes 1 when it is absent."},
-    "smoothScan": {"x-imswitch-kind": "boolean", "x-imswitch-widget": "bool_auto", "description": "Whether GalvoScanDesigner sweeps this axis continuously (galvo) or steps and holds it per pixel (piezo, stage). Absent: decided by the device name -- 'mock' devices are stepped, everything else sweeps. A stepped axis needs no vel_max/acc_max."}
+    "smoothScan": {"x-imswitch-kind": "boolean", "x-imswitch-widget": "bool_auto", "description": "Whether GalvoScanDesigner sweeps this axis continuously (galvo) or steps and holds it per pixel (piezo, stage). Absent: decided by the device name -- 'mock' devices are stepped, everything else sweeps. A stepped axis needs no maxVelocityUmPerUs/maxAccelerationUmPerUs2."}
   }
 }

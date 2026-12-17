@@ -5,11 +5,11 @@
     "managerProperties": {
       "cameraPixelSizeUm": 1.5,
       "cameraSettings": {
-        "exposure_us": 1,
-        "frame_rate": 1,
+        "exposureUs": 1,
+        "frameRateHz": 1,
         "gain": 1,
-        "operation_mode": "example",
-        "trigger_polarity": "example"
+        "operationMode": "example",
+        "triggerPolarity": "example"
       },
       "dllLocation": "example",
       "flushFrameLimit": 1,

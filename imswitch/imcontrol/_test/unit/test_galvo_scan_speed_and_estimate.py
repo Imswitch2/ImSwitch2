@@ -1,8 +1,8 @@
 """GalvoScanDesigner: the fast-axis speed limit, and the scan-time estimate.
 
 Speed: a smoothly swept fast axis moves one step per dwell. The designer built
-the turnaround to ``vel_max`` but never compared the sweep itself against it:
-on the STED-like mock, 2 µm pixels at 10 µs (twice vel_max) overshot a 100 µm
+the turnaround to ``maxVelocityUmPerUs`` but never compared the sweep itself against it:
+on the STED-like mock, 2 µm pixels at 10 µs (twice maxVelocityUmPerUs) overshot a 100 µm
 line to ±250 µm, and only the voltage check stopped it, with a reason that did
 not name the cause. ``make_signal`` now refuses such a design with
 ScanDesignRefusedError, naming the axis, the limit and a dwell or pixel size
@@ -46,7 +46,7 @@ from .test_scan_design_refusal import (
     _facade,
 )
 
-# GalvoX on the STED-like mock: vel_max 0.1 µm/µs, 17.44 µm/V.
+# GalvoX on the STED-like mock: maxVelocityUmPerUs 0.1 µm/µs, 17.44 µm/V.
 X_VEL_MAX = 0.1
 
 
@@ -75,12 +75,12 @@ def _peakSpeedUmPerUs(signalVolts, conversionFactor, sampleRate):
 # --------------------------------------------------------------------------
 
 def test_a_sweep_faster_than_vel_max_is_refused_with_what_would_pass():
-    params = _xScan(100.0, 2.0, 10e-6)  # 0.2 µm/µs, twice vel_max
+    params = _xScan(100.0, 2.0, 10e-6)  # 0.2 µm/µs, twice maxVelocityUmPerUs
     designer = GalvoScanDesigner()
 
     reason = designer.scanSpeedRefusal(params, _setup_sted_like())
     assert reason == (
-        'Fast axis GalvoX would sweep at 0.2 µm/µs, above its vel_max of '
+        'Fast axis GalvoX would sweep at 0.2 µm/µs, above its maxVelocityUmPerUs of '
         '0.1 µm/µs. Use a dwell of at least 20 µs for 2 µm pixels, or pixels '
         'of at most 1 µm at a 10 µs dwell.'
     )
@@ -90,7 +90,7 @@ def test_a_sweep_faster_than_vel_max_is_refused_with_what_would_pass():
 
 
 @pytest.mark.parametrize('step, dwell_s', [
-    (2.0, 20e-6),   # exactly vel_max
+    (2.0, 20e-6),   # exactly maxVelocityUmPerUs
     (1.0, 20e-6),
     (0.1, 20e-6),   # the Advanced widget's defaults
     (0.5, 10e-3),
@@ -100,7 +100,7 @@ def test_an_accepted_sweep_never_exceeds_vel_max(step, dwell_s):
     faster than its configured limit, turnaround included.
 
     The turnaround spline rounds the corners of its velocity profile; at a
-    sweep of exactly vel_max that peaks 0.25 % above it. Before the rule the
+    sweep of exactly maxVelocityUmPerUs that peaks 0.25 % above it. Before the rule the
     peak was the sweep speed itself, 2x and more."""
     setup = _setup_sted_like()
     params = _xScan(20.0, step, dwell_s, lengthY=3 * step, stepY=step)
@@ -132,7 +132,7 @@ def test_a_stepped_fast_axis_is_exempt():
     """A piezo or stage holds each position for the dwell; it is not swept."""
     setup = _setup_sted_like()
     setup.positioners["PiezoZ"].managerProperties.update(
-        vel_max=1e-6, smoothScan=False)
+        maxVelocityUmPerUs=1e-6, smoothScan=False)
     params = _params(["PiezoZ", "GalvoX", "GalvoY"],
                      [6.0, 1.0, 1.0], [0.5, 1.0, 1.0], centers=[5.0, 0, 0])
     params["sequence_time"] = 10e-6
@@ -143,11 +143,11 @@ def test_a_stepped_fast_axis_is_exempt():
 
 def test_a_missing_vel_max_is_left_to_the_missing_limits_error():
     setup = _setup_sted_like()
-    del setup.positioners["GalvoX"].managerProperties["vel_max"]
+    del setup.positioners["GalvoX"].managerProperties["maxVelocityUmPerUs"]
     params = _xScan(100.0, 2.0, 10e-6)
 
     assert GalvoScanDesigner().scanSpeedRefusal(params, setup) == ''
-    with pytest.raises(ValueError, match="requires 'vel_max'"):
+    with pytest.raises(ValueError, match="requires 'maxVelocityUmPerUs'"):
         GalvoScanDesigner().make_signal(params, setup)
 
 
@@ -232,7 +232,7 @@ def test_an_api_scan_too_fast_for_the_galvo_is_rejected_with_the_reason(qtbot):
         _facade(channel).runScan()
 
     assert str(rejected.value).startswith(
-        'Fast axis X would sweep at 0.2 µm/µs, above its vel_max of 0.1 µm/µs.'
+        'Fast axis X would sweep at 0.2 µm/µs, above its maxVelocityUmPerUs of 0.1 µm/µs.'
     )
     assert ctrl._scanCoordinator.activeRunToken is None
     assert ctrl.isRunning is False

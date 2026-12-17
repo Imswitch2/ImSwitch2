@@ -164,7 +164,7 @@
     },
     {
       "constrained": 2,
-      "keys": 7,
+      "keys": 8,
       "name": "HamamatsuManager",
       "refs": 0,
       "required": 1,
@@ -208,11 +208,11 @@
       "unresolved": 0
     },
     {
-      "constrained": 3,
+      "constrained": 1,
       "keys": 6,
       "name": "KDC101PositionerManager",
       "refs": 0,
-      "required": 3,
+      "required": 1,
       "uncertain": 0,
       "unresolved": 0
     },
@@ -473,7 +473,7 @@
       "keys": 2,
       "name": "RS232Manager",
       "refs": 0,
-      "required": 2,
+      "required": 1,
       "uncertain": 0,
       "unresolved": 0
     },
@@ -596,7 +596,7 @@
     },
     {
       "constrained": 0,
-      "keys": 4,
+      "keys": 0,
       "name": "ThorlabsMFFManager",
       "refs": 0,
       "required": 0,
@@ -605,7 +605,7 @@
     },
     {
       "constrained": 0,
-      "keys": 2,
+      "keys": 0,
       "name": "ThorlabsMFFMockManager",
       "refs": 0,
       "required": 0,
@@ -632,10 +632,10 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 1,
       "name": "TriggerScopeLaserManager",
       "refs": 0,
-      "required": 2,
+      "required": 0,
       "uncertain": 0,
       "unresolved": 0
     },
@@ -651,23 +651,23 @@
   ],
   "totals": {
     "alias_spellings": 1,
-    "constrained": 56,
-    "docs_agree": 183,
-    "docs_documented": 183,
-    "keys": 261,
+    "constrained": 54,
+    "docs_agree": 184,
+    "docs_documented": 184,
+    "keys": 254,
     "managers": 72,
-    "none_default_only": 64,
-    "none_only": 16,
-    "optional": 203,
-    "reads_any": 66,
+    "none_default_only": 62,
+    "none_only": 11,
+    "optional": 201,
+    "reads_any": 64,
     "refs": 14,
-    "required": 58,
-    "typed_by_code": 116,
+    "required": 53,
+    "typed_by_code": 113,
     "typed_with_docs": 205,
     "typed_with_examples": 154,
     "uncertain": 0,
     "unresolved_reads": 0,
-    "with_keys": 66,
+    "with_keys": 64,
     "writes": 0
   }
 }

@@ -76,15 +76,9 @@ class TestConfigEditorSchemaDefaults:
         # Check props fields
         props = result["managerProperties"]
         assert props["index"] == ""  # no implicit fallback for identity-only selection
-        # A default the template states as a value keeps its kind. These used
-        # to come out as the strings "0" and "False"; display_transform.py had
-        # grown parsers to absorb exactly that, which is how the quirk survived
-        # long enough to be pinned here as "byte-identical" behaviour.
-        assert props["displayRotation"] == 0
-        assert isinstance(props["displayRotation"], int)
-        assert props["displayFlipX"] is False
-        assert props["displayFlipY"] is False
-        
+        # The display orientation is a detector field now, not a manager property.
+        assert not any(k.startswith("display") for k in props)
+
         # Check nested dict
         assert "cameraSettings" in props
         hamamatsu = props["cameraSettings"]
@@ -709,7 +703,7 @@ class TestBoolAutoTriState:
             "NidaqPositionerManager", template=template, json_schema=None)
         assert "smoothScan" not in result["managerProperties"]
         # The other advanced defaults still materialize as before.
-        assert result["managerProperties"]["vel_max"] == 0.5
+        assert result["managerProperties"]["maxVelocityUmPerUs"] == 0.5
 
     def test_merge_drops_bool_auto_key_the_user_reset_to_automatic(self):
         """Selecting Automatic omits the key from the edited dict; the merge

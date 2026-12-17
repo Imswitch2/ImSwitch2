@@ -125,6 +125,15 @@
         "example:object"
       ]
     },
+    "mockSensorSizePx": {
+      "description": "Simulation only: ``[width, height]`` of the mock camera's sensor in pixels. Absent: sized from ``cameraSettings`` (``image_width``/``image_height`` or the ``subarray_*`` extent), else 2048 x 2048.",
+      "x-imswitch-kind": "array",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "example:array"
+      ]
+    },
     "serial": {
       "description": "Optional DCAM camera ID/serial number, e.g. ``\"001234\"`` or ``\"S/N: 001234\"``. Use a string to preserve leading zeros.",
       "type": "string",

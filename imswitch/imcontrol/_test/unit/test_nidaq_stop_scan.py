@@ -4,7 +4,7 @@ A run is armed on the hardware path with stand-in tasks that play until they
 are stopped, so their waiter threads block as on the driver. Stop must end it
 at once: every task of the run stopped and closed, every line at its off
 level (an active-low one high), a laser's analog power at its off, each
-scanner ramped back to its start within its vel_max and acc_max, a scanner
+scanner ramped back to its start within its maxVelocityUmPerUs and maxAccelerationUmPerUs2, a scanner
 without limits left where it is -- and the run ends stopped, then done.
 """
 import json
@@ -19,7 +19,7 @@ from imswitch.imcontrol.model import SetupInfo
 from imswitch.imcontrol.model.managers.NidaqManager import NidaqManager
 from imswitch.imcontrol.model.scan_stop import axis_limits_volts
 
-GALVO = {'conversionFactor': 17.44, 'vel_max': 0.1, 'acc_max': 1e-4}
+GALVO = {'conversionFactor': 17.44, 'maxVelocityUmPerUs': 0.1, 'maxAccelerationUmPerUs2': 1e-4}
 SAMPLES = 1000
 STOPPED_AT = 600
 
@@ -159,7 +159,7 @@ def test_a_stop_ends_the_run_now_and_brings_every_output_to_rest():
     stop = manager.lastStop()
     assert stop['found']['GalvoX'] == pytest.approx(found)
     assert stop['left'] == {'GalvoX': GALVO_WAVE[0], 'AOM775': 0.0, 'StageY': 0.2}
-    assert 'no vel_max' in stop['held']['StageY']
+    assert 'no maxVelocityUmPerUs' in stop['held']['StageY']
     assert stop['errors'] == []
 
     assert manager.stopScan() is False              # nothing left to stop

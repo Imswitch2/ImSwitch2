@@ -12,7 +12,7 @@ from imswitch.imcommon.algorithms.transforms import AcquisitionContext
 from imswitch.imcommon.model import dirtools, initLogger
 from imswitch.imcommon.view import guitools
 from imswitch.imcontrol.controller.display_transform import (
-    display_transform_from_properties,
+    display_transform_of,
 )
 from imswitch.imcontrol.model import configfiletools, transform_store
 from imswitch.imcontrol.model.SetupInfo import (
@@ -285,9 +285,7 @@ class TransformCalibrationController(ImConWidgetController):
 
     def _displayTransformDict(self, detector_name):
         info = self._setupInfo.detectors.get(detector_name)
-        transform = display_transform_from_properties(
-            None if info is None else info.managerProperties
-        )
+        transform = display_transform_of(info)
         return {
             "rotation": int(transform.rotation),
             "flip_x": bool(transform.flip_x),

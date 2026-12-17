@@ -16,6 +16,7 @@ import pytest
 
 from imswitch.imcontrol.controller.controllers.ImageController import ImageController
 from imswitch.imcontrol.controller.display_transform import DisplayTransform
+from imswitch.imcontrol.model.SetupInfo import DetectorInfo
 from imswitch.imcontrol.model.scan_frame import (
     AxisGeometry,
     DisplayedScanGeometry,
@@ -107,7 +108,8 @@ def _controller(widget, managerProperties):
     controller.__dict__.update(
         _widget=widget,
         _setupInfo=SimpleNamespace(detectors={
-            'APD': SimpleNamespace(managerProperties=managerProperties),
+            'APD': DetectorInfo(managerName='MockDetector', forAcquisition=True,
+                                managerProperties=dict(managerProperties)),
         }),
         _shouldResetView=False,
         _shownScanGeometry={},

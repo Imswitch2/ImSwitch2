@@ -61,7 +61,8 @@ def test_hamamatsu_reads_the_upgraded_keys():
                                       'hamamatsu': {'subarray_hsize': 640, 'subarray_vsize': 480}})
     manager = HamamatsuManager(info, 'ham')
     try:
-        assert manager._cameraId == 'mock'
+        assert manager._cameraId == ''  # the sentinel index is gone
+        assert info.simulate == 'always'
         assert manager._cameraSerialSelector == '001'
         assert tuple(manager.fullShape) == (2048, 2048)
     finally:
@@ -82,6 +83,7 @@ def test_picam_reads_the_upgraded_keys(monkeypatch):
     info = _info('PiCamManager', {'cameraHost': '192.0.2.1', 'cameraPort': 1, 'picam': {}},
                  simulate='always')
     assert info.managerProperties['host'] == '192.0.2.1'
+    assert info.managerProperties['port'] == 1 and 'cameraPort' not in info.managerProperties
     assert info.managerProperties['cameraSettings'] == {}
     assert PiCamManager(info, 'cam').runtimeMode.name == 'MOCK'
 
@@ -97,8 +99,12 @@ def test_tis_reads_the_upgraded_keys():
 
 def test_thorcam_reads_the_upgraded_keys():
     info = _info('ThorCamTSIManager', {'cameraSerial': 'MOCK_TSI',
-                                       'defaults': {'operation_mode': 'Hardware'}})
+                                       'defaults': {'operation_mode': 'Hardware', 'exposure_us': 2000,
+                                                    'trigger_polarity': 'Active Low',
+                                                    'frame_rate': 12, 'gain': 3}})
     assert info.managerProperties['serial'] == 'MOCK_TSI'
-    assert info.managerProperties['cameraSettings'] == {'operation_mode': 'Hardware'}
+    assert info.managerProperties['cameraSettings'] == {
+        'operationMode': 'Hardware', 'exposureUs': 2000, 'triggerPolarity': 'Active Low',
+        'frameRateHz': 12, 'gain': 3}
     manager = ThorCamTSIManager(info, 'cam')
     assert manager.getChunk().ndim == 3 and len(manager.getChunk()) == 0  # Hardware mode read from cameraSettings

@@ -98,7 +98,7 @@ How format 1 settings are read:
      - KDC101, Kinesis stage and rotator, Elliptec (the ThorCam serial is kept whole)
    * - ``"cameraListIndex": "mock"``, ``"cameraHost": "mock..."``
      - ``"simulate": "always"``, the index removed
-     - AV, Photometrics, TIS, PiCam (Hamamatsu keeps its index, which sizes its mock sensor)
+     - AV, Photometrics, TIS, PiCam, Hamamatsu (``"mock"`` exactly: ``mockSensorSizePx: [2048, 2048]``)
    * - ``"port": "simulated"``
      - ``"simulate": "always"``
      - ``StepProtocolScanEngine``
@@ -112,13 +112,66 @@ the unit in the name where there is one:
 - which device: ``index`` (its place in the driver's list), ``serial``,
   ``host``, ``port`` / ``ports``, ``baudrate``;
 - a camera's own settings block: ``cameraSettings``;
-- units: ``...Um``, ``...Ms``, ``...S``, ``...Volt``, ``countsPer...``.
+- units in the name: ``...Um``, ``...Ms`` or ``...S``, ``...Hz``, ``...Volt``,
+  ``...Deg``, ``countsPer...``, rates as ``...UmPerUs``;
+- a travel range: ``rangeUm: [min, max]``;
+- booleans and numbers as JSON booleans and numbers, never as text;
+- a setting that is not the manager's (a detector's display orientation, a
+  flip mirror's serial number) at the top level of the entry, beside
+  ``managerName``, not in ``managerProperties``.
 
 Kept on purpose: ``conversionFactor`` (the same name on every analog stage,
 read by the scan code) and the time tagger's settings (one block shared
-with the lifetime pipeline and the tutorial scripts).
+with the lifetime pipeline and the tutorial scripts). Scale factors of
+stages with their own driver units (``countsPerUnit``, ``physFactor``,
+``physToGrblFactor``, ``driverUnitsPerPositionUnit``) keep their names:
+they convert to different units and are not one setting.
 
-The renames, per manager:
+The upgrade also removes settings nothing reads (listed below), so a file
+says only what the program uses.
+
+Every device of a section:
+
+.. list-table::
+   :widths: 30 70
+   :header-rows: 1
+
+   * - Section
+     - Format 1 → format 2
+   * - ``detectors``
+     - ``managerProperties.displayRotation`` → top-level ``displayRotation``
+
+       ``managerProperties.displayFlipX`` → top-level ``displayFlipX``
+
+       ``managerProperties.displayFlipY`` → top-level ``displayFlipY``
+
+       top-level ``displayRotation``: a number written as text is written as the number
+
+       top-level ``displayFlipX``: ``"true"``/``"false"`` written as a boolean
+
+       top-level ``displayFlipY``: ``"true"``/``"false"`` written as a boolean
+
+       The nested ``displayTransform: {rotation, flipX, flipY}`` spelling of the detector display orientation, as the three top-level keys.
+   * - ``flipMirrors``
+     - ``managerProperties.serial_number`` → top-level ``serial_number``
+
+       ``managerProperties.initial_state`` → top-level ``initial_state``
+
+       ``managerProperties.state_names`` → top-level ``state_names``
+
+       ``managerProperties.invert`` → top-level ``invert``
+
+       top-level ``serial_number`` → ``serial``
+
+       top-level ``initial_state`` → ``initialState``
+
+       top-level ``state_names`` → ``stateNames``
+
+       top-level ``invert``: ``"true"``/``"false"`` written as a boolean
+
+       top-level ``initialState``: a number written as text is written as the number
+
+Per manager:
 
 .. list-table::
    :widths: 30 70
@@ -131,7 +184,7 @@ The renames, per manager:
    * - ``AVManager``
      - ``cameraListIndex`` → ``index``, ``avcam`` → ``cameraSettings``
    * - ``BSC203StageManager``
-     - ``home`` → ``homeOnInit``
+     - ``home`` → ``homeOnInit``, ``travelRangeUm`` → ``rangeUm``, ``rangeUm``: a single number x is written as [0, x]
    * - ``Cobolt0601LaserManager``
      - ``digitalPorts`` → ``ports``
    * - ``Cobolt0601NewLaserManager``
@@ -153,45 +206,122 @@ The renames, per manager:
    * - ``GRBLStageManager``
      - ``PHYS_TO_GRBL_FAC`` → ``physToGrblFactor``, ``PHYS_TO_GRBL_FAC_Z`` → ``physToGrblFactorZ``
    * - ``HamamatsuManager``
-     - ``cameraListIndex`` → ``index``, ``cameraSerialNumber`` → ``serial``, ``hamamatsu`` → ``cameraSettings``
+     - ``cameraListIndex`` → ``index``
+
+       ``cameraSerialNumber`` → ``serial``
+
+       ``hamamatsu`` → ``cameraSettings``
+
+       Format 1 wrote ``index: "mock"`` / ``"mock-512"`` to simulate a Hamamatsu camera; the upgrade turned that into ``simulate: "always"`` and this removes the sentinel value. The mock sensor was 2048 x 2048 for exactly ``"mock"`` (any case) and sized from ``cameraSettings`` for any other ``"mock..."`` value: the first becomes an explicit ``mockSensorSizePx``, the second needs nothing. Only when the device is simulated ``"always"`` (otherwise the value was a plain, wrong index).
    * - ``HamamatsuSLMusbManager``
      - ``dll_base_directory`` → ``dllBaseDirectory``
+   * - ``JenaPiezoZManager``
+     - ``posRangeUm`` → ``rangeUm``, ``rangeUm``: a single number x is written as [0, x]
    * - ``KDC101PositionerManager``
-     - ``posConvFac`` → ``countsPerUnit``, ``velConvFac`` → ``velocityCountsPerUnit``, ``accConvFac`` → ``accelerationCountsPerUnit``, ``unit`` → ``positionUnit``
+     - ``posConvFac`` → ``countsPerUnit``
+
+       ``velConvFac`` → ``velocityCountsPerUnit``
+
+       ``accConvFac`` → ``accelerationCountsPerUnit``
+
+       ``unit`` → ``positionUnit``
    * - ``KinesisRotatorManager``
      - ``snr`` → ``serial``, ``unitsPerDegree`` → ``countsPerDeg``
    * - ``KinesisStageManager``
      - ``snr`` → ``serial``, ``unitsPerUm`` → ``driverUnitsPerPositionUnit``
    * - ``LantzLaserManager``
      - ``digitalPorts`` → ``ports``
+   * - ``MockPositionerManager``
+     - ``vel_max`` → ``maxVelocityUmPerUs``, ``acc_max`` → ``maxAccelerationUmPerUs2``, ``jerk_max`` → ``maxJerkUmPerUs3``
+   * - ``NidaqPositionerManager``
+     - ``vel_max`` → ``maxVelocityUmPerUs``, ``acc_max`` → ``maxAccelerationUmPerUs2``, ``jerk_max`` → ``maxJerkUmPerUs3``
    * - ``PIStageManager``
      - ``runtime_timeout_ms`` → ``runtimeTimeoutMs``, ``usb_description`` → ``usbDescription``
    * - ``PMTManager``
-     - ``mock_random_seed`` → ``mockRandomSeed``, ``mock_voltage_max`` → ``mockVoltageMax``, ``mock_voltage_mean`` → ``mockVoltageMean``, ``mock_voltage_min`` → ``mockVoltageMin``, ``mock_voltage_noise_std`` → ``mockVoltageNoiseStd``, ``offset_v`` → ``offsetV``
+     - ``mock_random_seed`` → ``mockRandomSeed``
+
+       ``mock_voltage_max`` → ``mockVoltageMax``
+
+       ``mock_voltage_mean`` → ``mockVoltageMean``
+
+       ``mock_voltage_min`` → ``mockVoltageMin``
+
+       ``mock_voltage_noise_std`` → ``mockVoltageNoiseStd``
+
+       ``offset_v`` → ``offsetV``
    * - ``PhotometricsManager``
      - ``cameraListIndex`` → ``index``, ``Photometrics`` → ``cameraSettings``
    * - ``PiCamManager``
-     - ``cameraHost`` → ``host``, ``picam`` → ``cameraSettings``
+     - ``cameraHost`` → ``host``, ``cameraPort`` → ``port``, ``picam`` → ``cameraSettings``
    * - ``PiezoconceptZManager2``
-     - ``range_um`` → ``rangeUm``
+     - ``range_um`` → ``rangeUm``, ``rangeUm``: a single number x is written as [0, x]
    * - ``PulseStreamerManager``
      - ``ipAddress`` → ``host``
    * - ``PyMicroscopeLaserManager``
      - ``digitalPorts`` → ``port``
+   * - ``RS232Manager``
+     - ``send_termination`` → ``sendTermination``
+
+       ``recv_termination`` → ``receiveTermination``
+
+       ``rtscts`` removed (nothing read it)
+
+       ``dsrdtr`` removed (nothing read it)
+
+       ``xonxoff`` removed (nothing read it)
+
+       ``bytesize`` removed (nothing read it)
    * - ``SQUIDManager``
      - ``serialport`` → ``port``
    * - ``SerialDacZManager``
-     - ``clamp_voltage`` → ``clampVoltage``, ``command_timeout`` → ``commandTimeoutS``, ``dac_command`` → ``dacCommand``, ``initial_position`` → ``initialPosition``, ``max_voltage`` → ``maxVolt``, ``min_voltage`` → ``minVolt``, ``offset_voltage`` → ``offsetVolt``, ``safe_voltage_on_close`` → ``safeVoltOnClose``, ``volts_per_um`` → ``voltsPerUm``, ``timeout`` → ``timeoutS``
+     - ``clamp_voltage`` → ``clampVoltage``
+
+       ``command_timeout`` → ``commandTimeoutS``
+
+       ``dac_command`` → ``dacCommand``
+
+       ``initial_position`` → ``initialPosition``
+
+       ``max_voltage`` → ``maxVolt``
+
+       ``min_voltage`` → ``minVolt``
+
+       ``offset_voltage`` → ``offsetVolt``
+
+       ``safe_voltage_on_close`` → ``safeVoltOnClose``
+
+       ``volts_per_um`` → ``voltsPerUm``
+
+       ``timeout`` → ``timeoutS``
    * - ``SmarACTPositionerManager``
      - ``axis_lookup_table`` → ``axisLookupTable``, ``holdTime`` → ``holdTimeMs``
    * - ``StandaRotatorManager``
      - ``motorListIndex`` → ``index``
+   * - ``StepBoardPositionerManager``
+     - ``vel_max`` → ``maxVelocityUmPerUs``, ``acc_max`` → ``maxAccelerationUmPerUs2``, ``jerk_max`` → ``maxJerkUmPerUs3``
+   * - ``StepProtocolScanEngine``
+     - ``simulatedBoard.gridNs`` → ``simulatedBoard.timingGridNs``, ``simulatedBoard.ttlLines`` → ``simulatedBoard.digitalLineCount``, ``simulatedBoard.clockPpm`` → ``simulatedBoard.clockAccuracyPpm``
    * - ``TISManager``
      - ``cameraListIndex`` → ``index``, ``tis`` → ``cameraSettings``
    * - ``TeensyPulseManager``
      - ``baud`` → ``baudrate``
    * - ``ThorCamTSIManager``
-     - ``cameraSerial`` → ``serial``, ``defaults`` → ``cameraSettings``
+     - ``cameraSerial`` → ``serial``
+
+       ``defaults`` → ``cameraSettings``
+
+       ``cameraSettings.exposure_us`` → ``cameraSettings.exposureUs``
+
+       ``cameraSettings.operation_mode`` → ``cameraSettings.operationMode``
+
+       ``cameraSettings.trigger_polarity`` → ``cameraSettings.triggerPolarity``
+
+       ``cameraSettings.frame_rate`` → ``cameraSettings.frameRateHz``
+   * - ``TriggerScopePositionerManager``
+     - ``vel_max`` → ``maxVelocityUmPerUs``, ``acc_max`` → ``maxAccelerationUmPerUs2``, ``jerk_max`` → ``maxJerkUmPerUs3``
+
+The file itself: a top-level ``"__comment__"`` (shown nowhere) becomes
+``"// description"``, which the setup picker shows.
 
 For developers
 ==============

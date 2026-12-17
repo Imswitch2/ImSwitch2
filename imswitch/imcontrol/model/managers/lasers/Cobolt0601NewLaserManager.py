@@ -65,21 +65,6 @@ LEGACY_PROFILE_ID = 'cobolt.legacy'
 SCPI_PROFILE_ID = 'cobolt.scpi-compatible'
 
 
-def _as_bool(value) -> bool:
-    """Interpret a managerProperties flag as a bool.
-
-    JSON gives a real bool, but hand-edited setups and the config editor can
-    produce strings. Anything unrecognised is False, which is the safe default
-    for ``simulation``: an unparseable value must not silently disable real
-    hardware.
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ('1', 'true', 'yes', 'on')
-    return bool(value)
-
-
 def _synchronized_io(method):
     """Serialize a manager command sequence against lifecycle reconnect."""
     @wraps(method)

@@ -416,7 +416,7 @@ not arrive has a row of NaN. Off by default: a 1 s path in 20 µs windows is
 
 **Limits.** The approach joins the path with its speed, so the scanners never
 jump. The report shows each scanner's peak speed and acceleration against its
-``vel_max`` and ``acc_max``; a path above them is refused, and so is a
+``maxVelocityUmPerUs`` and ``maxAccelerationUmPerUs2``; a path above them is refused, and so is a
 scanner that does not declare one of them -- a path is not run on limits
 nobody gave.
 A spiral at constant angular speed is gentle at its centre; one at constant
@@ -500,8 +500,8 @@ moved.
 On a step engine the engine runs the compiled program itself, and **Stop**
 (beside **Run**, enabled while a run is in progress) stops it at its next
 step; on the NI-DAQ it stops at once -- every line to its off level, the
-drives ramped back to the program's first position within their ``vel_max``
-and ``acc_max``. A program whose devices are on ``scan.engine``
+drives ramped back to the program's first position within their ``maxVelocityUmPerUs``
+and ``maxAccelerationUmPerUs2``. A program whose devices are on ``scan.engine``
 and the engines wired to follow it runs on all of them as one: ``scan.engine``
 leads, and every follower is stepped by its pulses
 (:doc:`devices/scan_engines`); devices on engines that do not run together

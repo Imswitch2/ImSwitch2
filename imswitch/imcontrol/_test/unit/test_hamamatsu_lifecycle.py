@@ -2,6 +2,7 @@ import pytest
 from contextlib import contextmanager
 
 from imswitch.imcontrol.model.SetupInfo import DetectorInfo
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
 from imswitch.imcontrol.model.devices import (
     DeviceConnectionState, DeviceRuntimeMode, HardwareDeviceId,
 )
@@ -1042,9 +1043,10 @@ def test_a_model_only_selection_keeps_its_own_fallback_and_wording(monkeypatch, 
         manager.close()
 
 
-def test_hamamatsu_simulate_always_chooses_the_mock_sensor_by_the_kept_index(monkeypatch):
-    """The old index "mock" is the full-size mock sensor, "mock-512" the one
-    sized by the properties; neither touches the real driver."""
+def test_hamamatsu_simulate_always_chooses_the_mock_sensor_by_the_upgraded_index(monkeypatch):
+    """The old index "mock" becomes an explicit full-size mock sensor,
+    "mock-512" the one sized by the properties; the index sentinel is gone and
+    neither touches the real driver."""
     def _fail(self):
         raise AssertionError('the real camera must not be opened')
 
@@ -1054,7 +1056,7 @@ def test_hamamatsu_simulate_always_chooses_the_mock_sensor_by_the_kept_index(mon
     assert tuple(full.fullShape) == (2048, 2048)
     assert tuple(sized.fullShape) == (512, 512)
     for manager in (full, sized):
-        assert manager._cameraId in ('mock', 'mock-512')
+        assert manager._cameraId == ''
         assert manager.runtimeMode.name == 'MOCK'
         assert manager._configuredForMock
 
@@ -1073,3 +1075,77 @@ def test_hamamatsu_simulate_off_does_not_become_a_mock(monkeypatch):
     info = _info(0, simulate='off')
     with pytest.raises(DeviceNotConnectedError, match='Hamamatsu camera 0 could not be started'):
         HamamatsuManager(info, 'ham')
+
+
+def _old_mock_sensor_shape(index, cameraSettings):
+    """The mock sensor of a format 1 ``index: "mock..."`` as the code before
+    the sentinel was removed chose it: exactly "mock" (any case) the default
+    2048 x 2048, any other "mock..." value the size of ``cameraSettings``."""
+    if str(index).lower() == 'mock':
+        return (2048, 2048)
+    return HamamatsuManager._configuredMockSensorShape(cameraSettings)
+
+
+@pytest.mark.parametrize('index', ['mock', 'MOCK', 'Mock', 'mock-512', 'mock_small', 'MOCK-1', 'mocked'])
+@pytest.mark.parametrize('settings', [{}, {'subarray_hsize': 640, 'subarray_vsize': 480},
+                                      {'image_width': 300, 'image_height': 200}])
+def test_hamamatsu_mock_index_values_upgrade_to_the_same_mock(monkeypatch, index, settings):
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera',
+                        lambda self: (_ for _ in ()).throw(AssertionError('real camera')))
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='HamamatsuManager',
+                        managerProperties={'cameraListIndex': index, 'hamamatsu': dict(settings)},
+                        forAcquisition=True, forFocusLock=False)
+    assert info.simulate == 'always' and 'index' not in info.managerProperties
+    manager = HamamatsuManager(info, 'ham')
+    assert tuple(manager.fullShape) == _old_mock_sensor_shape(index, settings)
+    # the upgrade is stable: a second pass changes nothing
+    again, changes = upgradeDeviceEntry(
+        {'managerName': 'HamamatsuManager', 'simulate': 'always',
+         'managerProperties': dict(info.managerProperties)}, 'detectors')
+    assert again['managerProperties'] == info.managerProperties and not changes
+
+
+def test_hamamatsu_mock_index_is_kept_when_the_device_is_not_simulated_always():
+    entry, _ = upgradeDeviceEntry(
+        {'managerName': 'HamamatsuManager', 'simulate': 'off',
+         'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {}}}, 'detectors')
+    assert entry['managerProperties']['index'] == 'mock'
+
+
+def test_hamamatsu_explicit_mock_sensor_size_beats_the_camera_settings(monkeypatch):
+    info = _info(0, width=640, height=480, simulate='always')
+    props = dict(info.managerProperties, mockSensorSizePx=[1024, 768])
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='HamamatsuManager',
+                        managerProperties=props, forAcquisition=True, forFocusLock=False,
+                        simulate='always')
+    assert tuple(HamamatsuManager(info, 'ham').fullShape) == (1024, 768)
+
+
+def test_shipped_hamamatsu_mock_setups_keep_their_mock_sensor_shape(monkeypatch):
+    """Every shipped setup whose Hamamatsu camera always simulates: the file
+    was converted from ``index: "mock..."`` (format 1), and the sensor is the
+    one the old sentinel gave -- ``mockSensorSizePx`` where the old value was
+    exactly "mock" (2048 x 2048), else sized from ``cameraSettings``."""
+    import json
+    from pathlib import Path
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera',
+                        lambda self: (_ for _ in ()).throw(AssertionError('real camera')))
+    root = Path(__file__).resolve().parents[3] / '_data' / 'user_defaults' / 'imcontrol_setups'
+    checked = 0
+    for path in sorted(root.rglob('*.json')):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        for name, entry in (data.get('detectors') or {}).items():
+            if entry.get('managerName') != 'HamamatsuManager' or entry.get('simulate') != 'always':
+                continue
+            props = entry.get('managerProperties') or {}
+            assert 'index' not in props and 'cameraListIndex' not in props, path.name
+            expected = (tuple(props['mockSensorSizePx']) if 'mockSensorSizePx' in props
+                        else HamamatsuManager._configuredMockSensorShape(props.get('cameraSettings', {})))
+            info = DetectorInfo(**{k: v for k, v in entry.items()})
+            manager = HamamatsuManager(info, name)
+            try:
+                assert tuple(manager.fullShape) == expected, path.name
+            finally:
+                manager.close()
+            checked += 1
+    assert checked >= 5

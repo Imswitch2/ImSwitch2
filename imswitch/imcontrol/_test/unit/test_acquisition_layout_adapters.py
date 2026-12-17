@@ -102,13 +102,13 @@ def _galvo_setup():
         """
         {"positioners": {
           "X": {"analogChannel":0,"managerName":"NidaqPositionerManager",
-                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"vel_max":0.5,"acc_max":0.05},
+                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"maxVelocityUmPerUs":0.5,"maxAccelerationUmPerUs2":0.05},
                 "axes":["X"],"forScanning":true,"forPositioning":true},
           "Y": {"analogChannel":1,"managerName":"NidaqPositionerManager",
-                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"vel_max":0.5,"acc_max":0.05},
+                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"maxVelocityUmPerUs":0.5,"maxAccelerationUmPerUs2":0.05},
                 "axes":["Y"],"forScanning":true,"forPositioning":true},
           "Z": {"analogChannel":2,"managerName":"NidaqPositionerManager",
-                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"vel_max":0.5,"acc_max":0.05},
+                "managerProperties":{"conversionFactor":1,"minVolt":-10,"maxVolt":10,"maxVelocityUmPerUs":0.5,"maxAccelerationUmPerUs2":0.05},
                 "axes":["Z"],"forScanning":true,"forPositioning":true}},
          "scan": {"scanDesigner":"GalvoScanDesigner","scanDesignerParams":{},
                   "TTLCycleDesigner":"AdvancedScanTTLCycleDesigner",

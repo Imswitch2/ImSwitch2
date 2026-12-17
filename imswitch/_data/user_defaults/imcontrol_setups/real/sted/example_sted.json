@@ -121,8 +121,8 @@
         "conversionFactor": 17.44,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 1e-1,
-        "acc_max": 1e-4
+        "maxVelocityUmPerUs": 1e-1,
+        "maxAccelerationUmPerUs2": 1e-4
       },
       "axes": ["X"],
       "forScanning": true
@@ -135,8 +135,8 @@
         "conversionFactor": 16.63,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 1e-1,
-        "acc_max": 1e-4
+        "maxVelocityUmPerUs": 1e-1,
+        "maxAccelerationUmPerUs2": 1e-4
       },
       "axes": ["Y"],
       "forScanning": true
@@ -149,8 +149,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false,
         "returnToCenterAfterScan": true
       },
@@ -176,15 +176,11 @@
       "managerProperties": {
         "port": "ASRL4::INSTR",
         "encoding": "ascii",
-        "recv_termination": "\n",
-        "send_termination": "\r \n",
+        "receiveTermination": "\n",
+        "sendTermination": "\r \n",
         "baudrate": 57600,
-        "bytesize": 8,
         "parity": "none",
-        "stopbits": 1,
-        "rtscts": "false",
-        "dsrdtr": "false",
-        "xonxoff": "false"
+        "stopbits": 1
       }
     },
     "pczpiezo": {
@@ -192,15 +188,11 @@
       "managerProperties": {
         "port": "ASRL5::INSTR",
         "encoding": "ascii",
-        "recv_termination": "\n",
-        "send_termination": "\n",
+        "sendTermination": "\n",
+        "receiveTermination": "\n",
         "baudrate": 115200,
-        "bytesize": 8,
         "parity": "none",
-        "stopbits": 1,
-        "rtscts": "false",
-        "dsrdtr": "false",
-        "xonxoff": "false"
+        "stopbits": 1
       }
     }
   },

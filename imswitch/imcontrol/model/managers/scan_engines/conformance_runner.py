@@ -300,7 +300,7 @@ def simulated_transport(grid_ns, *, dac_bits=None):
     """A simulated board to try the runner on (``--simulated``)."""
     from .StepProtocolScanEngine import SimulatedTransport, simulated_board
     return SimulatedTransport(simulated_board({
-        'gridNs': grid_ns, 'dacs': {'0': [-10, 10], '1': [0, 10]}, 'ttlLines': LINES + 1,
+        'timingGridNs': grid_ns, 'dacs': {'0': [-10, 10], '1': [0, 10]}, 'digitalLineCount': LINES + 1,
         'triggerIn': True, 'triggerLatencyTicks': 2,
         'dacBits': dict(dac_bits or {})}))
 

@@ -37,13 +37,13 @@ def fast_axis_speed_limit(name, props):
     """The fastest a device may sweep as the fast axis, in µm/µs, or ``None``.
 
     ``None`` when it is not limited: a stepped device holds each position
-    for the dwell, and a missing ``vel_max`` is the missing-limits error's
+    for the dwell, and a missing ``maxVelocityUmPerUs`` is the missing-limits error's
     business. The one rule behind both the designer's refusal
     (:meth:`GalvoScanDesigner.scanSpeedRefusal`) and a panel's shortest
     allowed dwell (``step / limit``).
     """
     props = props or {}
-    vel_max = props.get('vel_max')
+    vel_max = props.get('maxVelocityUmPerUs')
     if vel_max is None or not is_smooth_scan_axis(name, props):
         return None
     return float(vel_max)
@@ -136,7 +136,7 @@ def lag_note(phase_delay_us, scan_rate_hz, timer_rate_hz) -> str:
 def scan_axes_missing_limits(positioners) -> list:
     """Names of scanning positioners this designer refuses to drive.
 
-    A smoothly swept axis needs ``vel_max``/``acc_max`` for the smooth-scan
+    A smoothly swept axis needs ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2`` for the smooth-scan
     spline; a stepped one never enters the spline and is exempt
     (:func:`is_smooth_scan_axis`). This is the rule
     ``schemas/roles/galvo_scan_axis.json`` states for the setup validator; a
@@ -146,7 +146,7 @@ def scan_axes_missing_limits(positioners) -> list:
         name for name, info in positioners.items()
         if info.forScanning
         and is_smooth_scan_axis(name, info.managerProperties)
-        and ('vel_max' not in info.managerProperties or 'acc_max' not in info.managerProperties)
+        and ('maxVelocityUmPerUs' not in info.managerProperties or 'maxAccelerationUmPerUs2' not in info.managerProperties)
     ]
 
 
@@ -264,15 +264,15 @@ class GalvoScanDesigner(ScanDesigner):
 
         A smoothly swept fast axis moves one step per dwell, so its speed is
         ``axis_step_size / sequence_time``. The smooth-scan spline builds the
-        turnaround to ``vel_max`` but never compared the sweep itself against
-        it: at twice ``vel_max`` a 100 µm line overshot to ±250 µm, and only
+        turnaround to ``maxVelocityUmPerUs`` but never compared the sweep itself against
+        it: at twice ``maxVelocityUmPerUs`` a 100 µm line overshot to ±250 µm, and only
         the voltage check stopped it, with a reason that did not name the
         cause. ``make_signal`` enforces this, so every path that builds a
         scan (the scan managers, the Advanced controller, its plots and
         :meth:`estimateScanTime`) refuses the same designs.
 
         Stepped fast axes are exempt; they hold each position for the dwell.
-        A missing ``vel_max`` is left to the missing-limits error.
+        A missing ``maxVelocityUmPerUs`` is left to the missing-limits error.
         """
         device_count = len([positioner for positioner in setupInfo.positioners.values()
                             if positioner.forScanning])
@@ -298,7 +298,7 @@ class GalvoScanDesigner(ScanDesigner):
             return ''
         return (
             f'Fast axis {name} would sweep at {speed:.3g} µm/µs, above its '
-            f'vel_max of {vel_max:g} µm/µs. Use a dwell of at least '
+            f'maxVelocityUmPerUs of {vel_max:g} µm/µs. Use a dwell of at least '
             f'{step_um / vel_max:.3g} µs for {step_um:g} µm pixels, or pixels '
             f'of at most {vel_max * dwell_us:.3g} µm at a {dwell_us:g} µs dwell.'
         )
@@ -372,7 +372,7 @@ class GalvoScanDesigner(ScanDesigner):
                            if setupInfo.positioners[positioner].forScanning]
         positionersProps = [positioner.managerProperties for positioner in positioners]
 
-        # Smoothly-swept (galvo-like) axes need vel_max/acc_max for the
+        # Smoothly-swept (galvo-like) axes need maxVelocityUmPerUs/maxAccelerationUmPerUs2 for the
         # smooth-scan spline. The old ``else 1e6`` fallback silently accepted a
         # missing limit and then produced degenerate spline knots + an opaque
         # BPoly crash mid build. Require them explicitly so a misconfigured
@@ -381,9 +381,9 @@ class GalvoScanDesigner(ScanDesigner):
         missing = scan_axes_missing_limits(setupInfo.positioners)
         if missing:
             raise ValueError(
-                "GalvoScanDesigner requires 'vel_max' (µm/µs) and 'acc_max' "
+                "GalvoScanDesigner requires 'maxVelocityUmPerUs' (µm/µs) and 'maxAccelerationUmPerUs2' "
                 f"(µm/µs^2) in managerProperties for scanning positioner(s) {missing}. "
-                "Add realistic values (example_sted uses vel_max=0.1, acc_max=0.0001); "
+                "Add realistic values (example_sted uses maxVelocityUmPerUs=0.1, maxAccelerationUmPerUs2=0.0001); "
                 "without them the smooth-scan spline degenerates. A stage-like "
                 "device that should be stepped instead of swept can set "
                 "'smoothScan': false and needs no limits."
@@ -393,17 +393,17 @@ class GalvoScanDesigner(ScanDesigner):
             raise ScanDesignRefusedError(refusal)
 
         device_count = len(positioners)
-        # convert vel_max from µm/µs to V/µs
-        vel_max = [positionerProps['vel_max'] / positionerProps['conversionFactor']
-                   if 'vel_max' in positionerProps else 1e6
+        # convert maxVelocityUmPerUs from µm/µs to V/µs
+        vel_max = [positionerProps['maxVelocityUmPerUs'] / positionerProps['conversionFactor']
+                   if 'maxVelocityUmPerUs' in positionerProps else 1e6
                    for positionerProps in positionersProps]
-        # convert acc_max from µm/µs^2 to V/µs^2
-        acc_max = [positionerProps['acc_max'] / positionerProps['conversionFactor']
-                   if 'acc_max' in positionerProps else 1e6
+        # convert maxAccelerationUmPerUs2 from µm/µs^2 to V/µs^2
+        acc_max = [positionerProps['maxAccelerationUmPerUs2'] / positionerProps['conversionFactor']
+                   if 'maxAccelerationUmPerUs2' in positionerProps else 1e6
                    for positionerProps in positionersProps]
-        # convert jerk_max from µm/µs^3 to V/µs^3 (optional)
-        jerk_max = [positionerProps['jerk_max'] / positionerProps['conversionFactor']
-                    if 'jerk_max' in positionerProps else None
+        # convert maxJerkUmPerUs3 from µm/µs^3 to V/µs^3 (optional)
+        jerk_max = [positionerProps['maxJerkUmPerUs3'] / positionerProps['conversionFactor']
+                    if 'maxJerkUmPerUs3' in positionerProps else None
                     for positionerProps in positionersProps]
 
         # get conversion factors for scanning axes
@@ -633,7 +633,7 @@ class GalvoScanDesigner(ScanDesigner):
                 'GalvoScanDesigner: one fast-axis period evaluates to zero '
                 f'samples (period {time_fix[-1]:.4g} µs < sample step '
                 f'{self.__timestep:.4g} µs). Check sequence_time, the scan '
-                'sampleRate and the fast axis\'s vel_max/acc_max.'
+                'sampleRate and the fast axis\'s maxVelocityUmPerUs/maxAccelerationUmPerUs2.'
             )
         # middle of the scan: (n_d2 - 1) whole periods -- legitimately EMPTY
         # for a single-d2-step (1-active-axis) scan. __add_start_end slices
@@ -781,7 +781,7 @@ class GalvoScanDesigner(ScanDesigner):
                     'GalvoScanDesigner: cannot locate the first fast-axis '
                     f'period (positioning takes {start_skip}+{end_skip} of '
                     f'{len(pos)} samples). The d1 device is likely not '
-                    'sweepable with its vel_max/acc_max; mark it '
+                    'sweepable with its maxVelocityUmPerUs/maxAccelerationUmPerUs2; mark it '
                     "'smoothScan': false in managerProperties to scan it "
                     'stepwise.'
                 )
@@ -801,9 +801,9 @@ class GalvoScanDesigner(ScanDesigner):
         """``BPoly.from_derivatives`` with an actionable error on degenerate knots.
 
         The smooth-scan knot times are cumulative segment durations (accel,
-        constant-velocity, flyback, jerk-transition). When ``vel_max``/``acc_max``
+        constant-velocity, flyback, jerk-transition). When ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2``
         are far too large for the scan velocity -- most importantly the ``1e6``
-        fallback used when a scanning positioner omits ``vel_max``/``acc_max`` --
+        fallback used when a scanning positioner omits ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2`` --
         the flyback/settling segments collapse below the jerk-transition time and
         the knot times stop being strictly increasing. ``BPoly`` then raises an
         opaque ``"x must be strictly increasing"``. Fail with a message that points
@@ -813,10 +813,10 @@ class GalvoScanDesigner(ScanDesigner):
         if t.size < 2 or not np.all(np.diff(t) > 0):
             raise ValueError(
                 "GalvoScanDesigner smooth-scan spline has non-increasing time knots "
-                f"({list(t)}). This happens when vel_max/acc_max are too large for the "
+                f"({list(t)}). This happens when maxVelocityUmPerUs/maxAccelerationUmPerUs2 are too large for the "
                 "scan velocity -- notably the 1e6 fallback used when a scanning "
-                "positioner omits vel_max/acc_max. Set realistic vel_max (µm/µs) and "
-                "acc_max (µm/µs^2) in the scanning positioners' managerProperties."
+                "positioner omits maxVelocityUmPerUs/maxAccelerationUmPerUs2. Set realistic maxVelocityUmPerUs (µm/µs) and "
+                "maxAccelerationUmPerUs2 (µm/µs^2) in the scanning positioners' managerProperties."
             )
         return BPoly.from_derivatives(t, yder)
 
@@ -829,7 +829,7 @@ class GalvoScanDesigner(ScanDesigner):
         c_scan = self.axis_centerpos[0]  # µm
         v_scan = self.axis_step_size[0] / sequence_time  # µm/µs
 
-        # jerk-transition time: acceleration change interval (finite jerk if jerk_max configured) - µs
+        # jerk-transition time: acceleration change interval (finite jerk if maxJerkUmPerUs3 configured) - µs
         dt_fix = self.__dt_fix
 
         # positions at fixed points
@@ -908,7 +908,7 @@ class GalvoScanDesigner(ScanDesigner):
         v_max = np.sign(initpos) * v_max
         a_max = np.sign(initpos) * a_max
 
-        # jerk-transition time: acceleration change interval (finite jerk if jerk_max configured) - µs
+        # jerk-transition time: acceleration change interval (finite jerk if maxJerkUmPerUs3 configured) - µs
         dt_fix = self.__dt_fix
 
         # positions at fixed points
@@ -980,7 +980,7 @@ class GalvoScanDesigner(ScanDesigner):
         v_max = -np.sign(initpos) * v_max
         a_max = -np.sign(initpos) * a_max
 
-        # jerk-transition time: acceleration change interval (finite jerk if jerk_max configured) - µs
+        # jerk-transition time: acceleration change interval (finite jerk if maxJerkUmPerUs3 configured) - µs
         dt_fix = self.__dt_fix
 
         # positions at fixed points

@@ -162,15 +162,11 @@
       "managerProperties": {
         "port": "COM8",
         "encoding": "ascii",
-        "recv_termination": "\n",
-        "send_termination": "\r \n",
+        "receiveTermination": "\n",
+        "sendTermination": "\r \n",
         "baudrate": 57600,
-        "bytesize": 8,
         "parity": "none",
-        "stopbits": 1,
-        "rtscts": "false",
-        "dsrdtr": "false",
-        "xonxoff": "false"
+        "stopbits": 1
         }
     }
     },

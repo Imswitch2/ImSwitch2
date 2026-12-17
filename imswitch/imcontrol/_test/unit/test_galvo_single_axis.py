@@ -136,12 +136,12 @@ def test_a_phase_delay_longer_than_the_scan_is_refused():
 
 def _setup_stepped_piezo(with_limits=True):
     """The sted-like setup with the piezo declared stepped (smoothScan
-    false), optionally without vel_max/acc_max at all."""
+    false), optionally without maxVelocityUmPerUs/maxAccelerationUmPerUs2 at all."""
     setup = _setup_sted_like()
     props = setup.positioners["PiezoZ"].managerProperties
     props["smoothScan"] = False
     if not with_limits:
-        del props["vel_max"], props["acc_max"]
+        del props["maxVelocityUmPerUs"], props["maxAccelerationUmPerUs2"]
     return setup
 
 
@@ -172,7 +172,7 @@ def test_z_only_stepped_staircase():
 
 
 def test_stepped_piezo_needs_no_velocity_limits():
-    """A smoothScan-false device without vel_max/acc_max must reach the
+    """A smoothScan-false device without maxVelocityUmPerUs/maxAccelerationUmPerUs2 must reach the
     stepped path instead of dying in the spline-limits guard."""
     params = _params(["PiezoZ", "GalvoX", "GalvoY"],
                      [10.0, 1.0, 1.0], [0.5, 1.0, 1.0],

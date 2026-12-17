@@ -176,7 +176,9 @@ def test_the_longest_interval_is_the_drift_rule_itself(scale):
 
 
 def _drop_aux_clock(setup):
-    setup['scanEngines']['aux']['managerProperties']['simulatedBoard'].pop('clockPpm')
+    board = setup['scanEngines']['aux']['managerProperties']['simulatedBoard']
+    board.pop('clockAccuracyPpm', None)
+    board.pop('clockPpm', None)
 
 
 def test_an_undeclared_clock_leaves_the_pulse_interval_unknown_by_name():

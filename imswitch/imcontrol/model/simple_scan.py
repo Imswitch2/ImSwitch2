@@ -719,7 +719,7 @@ def plan_overview(
         return result(
             smallest, high, False,
             f'No overview fits the scanners\' voltage range down to '
-            f'{smallest:.3g} µm; check the scan axes\' vel_max, acc_max and '
+            f'{smallest:.3g} µm; check the scan axes\' maxVelocityUmPerUs, maxAccelerationUmPerUs2 and '
             f'volt limits.'
         )
     lo, hi = smallest, requested

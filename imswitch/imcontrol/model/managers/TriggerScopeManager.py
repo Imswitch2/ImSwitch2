@@ -405,7 +405,7 @@ class SerialMonitor(Worker):
             # A read timeout (the read() path only): normal on an idle port
             # there. Log it occasionally so we can confirm the monitor thread
             # is alive but receiving nothing — which would point at a
-            # recv_termination mismatch rather than a code bug.
+            # receiveTermination mismatch rather than a code bug.
             self._emptyReads += 1
             if self._emptyReads <= 3 or self._emptyReads % 20 == 0:
                 self.__logger.debug(

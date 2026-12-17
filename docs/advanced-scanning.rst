@@ -182,20 +182,20 @@ Every scanning axis needs ``forScanning: true`` and a valid ``analogChannel``.
 Axes that ``GalvoScanDesigner`` sweeps smoothly additionally require these
 ``managerProperties``:
 
-``vel_max``
+``maxVelocityUmPerUs``
     Maximum velocity in µm/µs.
 
-``acc_max``
+``maxAccelerationUmPerUs2``
     Maximum acceleration in µm/µs².
 
-``jerk_max``
+``maxJerkUmPerUs3``
     Optional maximum jerk in µm/µs³.
 
 For example::
 
     "managerProperties": {
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
     }
 
 Use values measured or specified for the actual scanner. Missing velocity or
@@ -207,9 +207,9 @@ An axis is swept smoothly unless its ``managerProperties`` set
 example) needs no limits.
 
 The fast axis sweeps one pixel per dwell, so ``step / dwell`` must not exceed
-its ``vel_max``. A faster scan is refused before anything moves. The message
+its ``maxVelocityUmPerUs``. A faster scan is refused before anything moves. The message
 names the axis and the limit, and gives a dwell or pixel size that would pass,
-for example *Fast axis X would sweep at 0.2 µm/µs, above its vel_max of
+for example *Fast axis X would sweep at 0.2 µm/µs, above its maxVelocityUmPerUs of
 0.1 µm/µs. Use a dwell of at least 20 µs for 2 µm pixels, or pixels of at most
 1 µm at a 10 µs dwell.*
 
@@ -282,12 +282,12 @@ Advanced scan troubleshooting
      - Reduce the ROI/pixel count, increase the step, shorten the dwell or line
        program, reduce line steps, or review ``maxScanTimeMin``.
    * - Galvo signal construction reports missing limits
-     - Add realistic ``vel_max`` and ``acc_max`` values to every real scanning
+     - Add realistic ``maxVelocityUmPerUs`` and ``maxAccelerationUmPerUs2`` values to every real scanning
        positioner's ``managerProperties``.
-   * - Scan refused: the fast axis would sweep above ``vel_max``
+   * - Scan refused: the fast axis would sweep above ``maxVelocityUmPerUs``
      - Lengthen the dwell or use smaller pixels, as the message says. If the
        scanner is really faster than configured, measure it and raise
-       ``vel_max``; do not raise it just to make the scan pass.
+       ``maxVelocityUmPerUs``; do not raise it just to make the scan pass.
    * - Camera records too few or no frames
      - Confirm its line-step enable boxes and TTL windows, then ensure exposure
        plus readout fits between triggers. Plot with TTL included.

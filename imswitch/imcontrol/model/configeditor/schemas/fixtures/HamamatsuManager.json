@@ -11,6 +11,7 @@
       "mockSample": {
         "modality": "example"
       },
+      "mockSensorSizePx": [],
       "serial": "example"
     }
   }

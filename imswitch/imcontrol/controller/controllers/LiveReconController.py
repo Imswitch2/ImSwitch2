@@ -74,7 +74,7 @@ from ..basecontrollers import (
     ImConWidgetController,
     StatefulComponentMixin,
 )
-from ..display_transform import apply_display_transform, display_transform_from_properties
+from ..display_transform import apply_display_transform, display_transform_of
 
 
 _TIME_LABELS = {'t', 'time', 'timepoint', 'timepoints'}
@@ -680,9 +680,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             return None
         detectors = getattr(self._setupInfo, 'detectors', None) or {}
         info = detectors.get(detectorName) if hasattr(detectors, 'get') else None
-        transform = display_transform_from_properties(
-            getattr(info, 'managerProperties', None) if info is not None else None
-        )
+        transform = display_transform_of(info)
         if transform.is_identity:
             return None
         return lambda frame: apply_display_transform(np.asarray(frame), None, transform)[0]

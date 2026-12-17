@@ -269,7 +269,7 @@ None — commands are sent as plain ASCII over the shared RS232 manager.
 When the port cannot be opened at all the RS232 sub-manager substitutes a
 mock port; when the port opens but the controller does not answer, the
 channel is not connected until reconnected from Hardware status (a mock
-only with ``useMockOnFailure``). A reconnect repeats the startup exchange
+only with ``"simulate": "onFailure"``). A reconnect repeats the startup exchange
 (frequency, control mode) and ends with the channel OFF.
 
 **Source**
@@ -539,7 +539,7 @@ channel (A–H) over RS232.
      - str
      - ``"A"``
      - LED channel letter A–H.  The default ``"A"`` is only used by the
-       ``useMockOnFailure`` mock.
+       ``"onFailure"`` mock.
 
 **LaserInfo fields used**
 
@@ -560,7 +560,7 @@ channel (A–H) over RS232.
 None — plain ASCII over RS232.  If the RS232 lookup or
 ``managerProperties['channel']`` access raises, the manager raises
 an error naming the device (reported as failed), unless
-``useMockOnFailure`` is true, which enters a mock mode that drops commands.
+``"simulate": "onFailure"`` is set, which enters a mock mode that drops commands.
 
 **Source**
 
@@ -609,7 +609,7 @@ interface.
      - int
      - ``0``
      - ESP32 laser channel index.  The default ``0`` only applies to the
-       ``useMockOnFailure`` mock.
+       ``"onFailure"`` mock.
 
 **LaserInfo fields used**
 
@@ -627,7 +627,7 @@ interface.
 
 None directly — communication is via the ESP32 RS232 sub-manager.  If
 the RS232 lookup fails, the manager raises an error naming the device,
-unless ``useMockOnFailure`` is true (a reported mock that drops calls).
+unless ``"simulate": "onFailure"`` is set (a reported mock that drops calls).
 
 **Source**
 
@@ -961,7 +961,7 @@ Swabian Pulse Streamer 8/2.  **Legacy.**  This manager expects a
 ``pulseStreamerManager`` low-level manager, which ``MasterController`` no
 longer constructs, so the laser is reported as **not available** (an error
 naming it and pointing at ``PulseGeneratorLaserManager``), unless
-``useMockOnFailure`` is true (a reported mock that drops calls).  Setup
+``"simulate": "onFailure"`` is set (a reported mock that drops calls).  Setup
 validation also flags a ``pulseStreamer`` section as legacy.  Use ``PulseGeneratorLaserManager`` with a pulse-generator
 backend instead.
 
@@ -1089,7 +1089,7 @@ Generic adapter for lasers supported by the
      - ``"Unknown"``
      - Dotted ``module.Class`` to import from ``microscope.lights``
        (e.g. ``"toptica.TopticaiBeam"``).  If malformed or missing the
-       laser is left not connected (see ``useMockOnFailure``).
+       laser is left not connected (see ``simulate``).
    * - ``port``
      - str
      - ``"Unknown"``
@@ -1113,7 +1113,7 @@ None.
 ``microscope.lights.<module>`` — lazy-imported via ``importlib``.  On
 any import or construction failure the laser is left not connected
 (reported; reconnect from Hardware status), or runs a reported mock with
-``useMockOnFailure``.
+``"simulate": "onFailure"``.
 
 **Gotchas**
 

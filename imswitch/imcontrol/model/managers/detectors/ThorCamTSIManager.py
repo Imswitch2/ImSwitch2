@@ -29,13 +29,21 @@ class ThorCamTSIManager(DetectorManager):
       Exposed at runtime as the ``'Camera pixel size'`` detector parameter.
       Default: 0.15 µm.
     - ``cameraSettings`` -- dict of default values:
-        - ``exposure_us``: exposure time in microseconds (default: 50000)
+        - ``exposureUs``: exposure time in microseconds (default: 50000)
         - ``gain``: camera gain (default: 0)
-        - ``operation_mode``: 'Software', 'Hardware', or 'Bulb' (default: 'Software');
+        - ``operationMode``: 'Software', 'Hardware', or 'Bulb' (default: 'Software');
           available choices depend on camera capabilities
-        - ``trigger_polarity``: 'Active High' or 'Active Low' (default: 'Active High');
+        - ``triggerPolarity``: 'Active High' or 'Active Low' (default: 'Active High');
           ignored when the connected camera does not support configurable polarity
-        - ``frame_rate``: frame rate in Hz when frame rate control enabled (default: 30)
+        - ``frameRateHz``: frame rate in Hz when frame rate control enabled (default: 30)
+
+      Format 1 spelled these ``exposure_us``, ``operation_mode``,
+      ``trigger_polarity`` and ``frame_rate`` (and the block ``defaults``);
+      the setup upgrade renames them.
+    - ``flushFrameLimit`` -- most frames discarded when the camera is
+      flushed before an acquisition (default: 256)
+    - ``frameBufferDepth`` -- frames the camera driver buffers (default: the
+      driver's ``DEFAULT_FRAME_BUFFER_DEPTH``, 4)
     """
     
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
@@ -49,7 +57,7 @@ class ThorCamTSIManager(DetectorManager):
         if not isinstance(defaults, dict):
             raise ValueError(
                 f"Detector '{name}': managerProperties.cameraSettings must be an "
-                f"object such as {{\"exposure_us\": 50000, \"gain\": 0}}, "
+                f"object such as {{\"exposureUs\": 50000, \"gain\": 0}}, "
                 f"not {type(defaults).__name__} {defaults!r}."
             )
         self._flushFrameLimit = int(props.get('flushFrameLimit', 256))
@@ -60,11 +68,11 @@ class ThorCamTSIManager(DetectorManager):
         self.__dict__['_simulate'] = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         
         # Get default values
-        default_exposure_us = defaults.get('exposure_us', 50000)
+        default_exposure_us = defaults.get('exposureUs', 50000)
         default_gain = defaults.get('gain', 0)
-        default_mode = defaults.get('operation_mode', 'Software')
-        default_polarity = defaults.get('trigger_polarity', 'Active High')
-        default_frame_rate = defaults.get('frame_rate', 30)
+        default_mode = defaults.get('operationMode', 'Software')
+        default_polarity = defaults.get('triggerPolarity', 'Active High')
+        default_frame_rate = defaults.get('frameRateHz', 30)
         
         # Initialize camera (with mock fallback)
         self._camera = self._initCamera(serial, dll_location)
