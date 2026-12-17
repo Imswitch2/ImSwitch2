@@ -3379,7 +3379,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse)
             and recordingArgs.get('singleLapseFile')
             and recordingArgs.get('saveFormat') == SaveFormat.ZARR
-            and recordingArgs.get('saveMode') == SaveMode.Disk
+            and recordingArgs.get('saveMode') in (SaveMode.Disk, SaveMode.DiskAndRAM)
             and not self.__dict__.get('_recordingFailedCurrent', False)
         ):
             announce = getattr(self._master.recordingManager, 'announceStoppedLapseFile', None)
