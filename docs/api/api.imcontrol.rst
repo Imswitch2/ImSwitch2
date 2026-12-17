@@ -43,7 +43,8 @@ api.imcontrol
 
    .. method:: addTarget(x_um: float, y_um: float, enabled: bool = True, source: str = 'imported') -> int
 
-      Append a target at a stage position and return its id.
+      Append a target at a stage position and return its id. Raises
+      ValueError for a position that is not a finite number.
 
       Needs *Tiling* in ``availableWidgets``.
 
@@ -469,6 +470,13 @@ api.imcontrol
       ``detector``, ``taken``, ``partial``, ``shape``), oldest first.
 
       Needs *Image* in ``availableWidgets``.
+
+   .. method:: getPolarisationCalibrations() -> 'List[dict]'
+
+      Saved polarisation calibrations: id, the two rotators, wavelength,
+      fit quality, whether simulated or with unverified timing.
+
+      Needs *Instruments* in ``availableWidgets``.
 
    .. method:: getPositionerAxes(positionerName: str) -> List[str]
 
@@ -985,8 +993,6 @@ api.imcontrol
 
       Needs *Instruments* in ``availableWidgets``.
 
-<<<<<<< HEAD
-=======
    .. method:: measurePolarisationCalibration(rotators: 'Sequence[str]', polarimeter: 'str', angle_step_deg: 'float' = 10.0, samples_per_point: 'int' = 3, settle_s: 'float' = 0.2, laser: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, comment: 'str' = '', progress: 'Optional[Callable]' = None) -> 'dict'
 
       Calibrate two waveplates so a polarisation state can be asked for.
@@ -1020,7 +1026,6 @@ api.imcontrol
 
       Needs *CalibrationRun* in ``availableWidgets``.
 
->>>>>>> origin/claude/project-thread-tqp1sk
    .. method:: measureRotatorGrid(axes: 'Sequence[Sequence]', instruments: 'Sequence[str]', samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, traversal: 'str' = 'snake', folder: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, return_to_start: 'bool' = True, plane_label: 'str' = '', notes: 'str' = '', laser: 'Optional[str]' = None, progress: 'Optional[Callable]' = None) -> 'RunReport'
 
       Measure instruments on a grid of rotator positions.
@@ -1387,7 +1392,8 @@ api.imcontrol
    .. method:: setDetectorParameter(detectorName: str, parameterName: str, value: Any) -> None
 
       Sets the specified detector-specific parameter to the specified
-      value.
+      value. Raises ValueError for an exposure that is not a positive,
+      finite number.
 
       Needs *Settings* in ``availableWidgets``.
 
@@ -1527,6 +1533,19 @@ api.imcontrol
 
       Needs *Positioner* in ``availableWidgets``.
 
+   .. method:: setPolarisation(calibration_id: 'str', azimuth_deg: 'float', ellipticity_deg: 'float', polarimeter: 'Optional[str]' = None, tolerance_deg: 'float' = 5.0, allow_simulated: 'Optional[bool]' = None) -> 'dict'
+
+      Turn the calibrated waveplates to make a polarisation state:
+      azimuth ψ in [-90°, 90°] (0 = horizontal), ellipticity χ in [-45°, 45°]
+      (0 linear, +45 right circular by the default convention).
+
+      Refused, with nothing moved, if the calibration says these plates
+      cannot reach the state within ``tolerance_deg`` on the Poincaré
+      sphere. With ``polarimeter`` (connected) the result also carries the
+      state read afterwards and its distance from the request.
+
+      Needs *Instruments* in ``availableWidgets``.
+
    .. method:: setPositioner(positionerName: str, axis: str, position: float) -> None
 
       Moves the specified positioner axis to the specified position.
@@ -1535,31 +1554,16 @@ api.imcontrol
 
    .. method:: setPositionerSpeed(positionerName: str, speed: float) -> None
 
-      Moves the specified positioner axis to the specified position.
+      Sets the speed of the specified positioner. Raises RuntimeError
+      when that positioner cannot set its speed.
 
       Needs *Positioner* in ``availableWidgets``.
 
    .. method:: setPositionerStepSize(positionerName: str, stepSize: float) -> None
 
       Sets the step size of every axis of the specified positioner to
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
       the specified number of micrometers. Raises ValueError for a step that
       is not a positive, finite number.
-=======
-      the specified number of micrometers.
->>>>>>> origin/claude/project-thread-lw5fu5
-=======
-      the specified number of micrometers.
->>>>>>> origin/claude/project-thread-tlnau2
-=======
-      the specified number of micrometers.
->>>>>>> origin/claude/project-thread-vq2zq5
-=======
-      the specified number of micrometers.
->>>>>>> origin/claude/project-thread-qi9lwa
 
       Needs *Positioner* in ``availableWidgets``.
 
@@ -1582,7 +1586,8 @@ api.imcontrol
 
    .. method:: setRecFolder(folderPath: str) -> None
 
-      Sets the folder to save recordings into.
+      Sets the folder to save recordings into. Raises ValueError for an
+      empty path.
 
       Needs *Recording* in ``availableWidgets``.
 
