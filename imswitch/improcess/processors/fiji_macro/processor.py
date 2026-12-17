@@ -103,6 +103,7 @@ class FijiMacroProcessor(Processor):
     #: Parent-side bridge packages. The host may run in another interpreter
     #: (fijiPython): what IT has is in the environment's fiji.host_packages.
     tool_packages = ("pyimagej", "scyjava", "jpype1")
+    citations = ("fiji",)
     #: Decided per run from the macro (see the module docstring), never declared.
     preserves_grid = None
 

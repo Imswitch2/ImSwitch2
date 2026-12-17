@@ -180,6 +180,10 @@ class Processor(ABC):
     #: every run's provenance node with the digests of its inputs and outputs,
     #: and a replay warns when they changed (``provenance.tool_environment_of``).
     tool_packages: tuple[str, ...] = ()
+    #: Keys of :data:`imswitch.improcess.model.methods_report.CITATIONS` a
+    #: methods section should cite when this step was used (the software it
+    #: hands work to). Add a citation there only with a DOI checked at its registry.
+    citations: tuple[str, ...] = ()
     #: How many results this processor consumes in one run. The default 1..1
     #: is the ordinary "one result in, one result out" processor.
     #:

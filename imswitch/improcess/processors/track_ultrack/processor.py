@@ -56,6 +56,7 @@ class UltrackTrackingProcessor(Processor):
     output_kind = "any"
     reports_progress = False
     tool_packages = ("ultrack", "mip", "gurobipy")
+    citations = ("ultrack",)
     #: From a workflow or script only: any other ultrack setting, as
     #: ``{"segmentation": {...}, "linking": {...}, "tracking": {...}}``.
     extra_param_keys = ("overrides",)
