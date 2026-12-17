@@ -69,6 +69,20 @@ def _applyIdentityMetadata(layer, identity, *, overrides=None) -> None:
             layer.metadata[key] = value
 
 
+def _viewer3dOf(view):
+    """The view's 3D controller, or None for a view built bare (tests, a
+    half-built shell). Read from ``__dict__``: ``getattr`` on a QObject whose
+    ``__init__`` never ran raises RuntimeError."""
+    return getattr(view, "__dict__", {}).get("viewer3d")
+
+
+def _refresh3d(view) -> None:
+    """In 3D: the spatial z, y, x on screen, whatever order the data is in."""
+    viewer3d = _viewer3dOf(view)
+    if viewer3d is not None:
+        viewer3d.refresh()
+
+
 def _pauseGallery(view) -> None:
     """Take the slice gallery down while the layers are rebuilt.
 
@@ -710,7 +724,10 @@ class ReconstructionView(QtWidgets.QFrame):
         3D shows the spatial z, y, x whatever the 2D order is, and must not be
         remembered as the user's "roll dimensions" choice.
         """
-        return self.viewer3d.order_for_2d()
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is None:
+            return tuple(self.napariViewer.dims.order)
+        return viewer3d.order_for_2d()
 
     def setDimensionOrder(self, order=None):
         """Restore a raw napari axis order, or natural order when unavailable.
@@ -727,11 +744,12 @@ class ReconstructionView(QtWidgets.QFrame):
             requested = natural
         if len(requested) != ndim or sorted(requested) != list(range(ndim)):
             requested = natural
-        if self.viewer3d.in3d:
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is not None and viewer3d.in3d:
             # 2D only: 3D draws the spatial z, y, x. The order is kept for the
             # way back to 2D, and 3D re-derives its own from the labels.
-            self.viewer3d.set_order_2d(requested)
-            self.viewer3d.refresh()
+            viewer3d.set_order_2d(requested)
+            viewer3d.refresh()
             return
         if tuple(dims.order) != requested:
             dims.order = requested
@@ -778,7 +796,9 @@ class ReconstructionView(QtWidgets.QFrame):
             return
         if is_3d(self.napariViewer):
             # No 2-D camera to give back: fit the new layers, keep the angles.
-            self.viewer3d.reset_view()
+            viewer3d = _viewer3dOf(self)
+            if viewer3d is not None:
+                viewer3d.reset_view()
             return
         try:
             camera = self.napariViewer.camera
@@ -964,7 +984,7 @@ class ReconstructionView(QtWidgets.QFrame):
         except Exception as exc:
             self._logger.warning("setImage: could not set axis_labels %s: %s", axisLabels, exc)
         # In 3D: the spatial z, y, x on screen, whatever order the data is in.
-        self.viewer3d.refresh()
+        _refresh3d(self)
 
         try:
             self.imgLayer.metadata["axis_labels"] = list(axisLabels)
@@ -1069,10 +1089,13 @@ class ReconstructionView(QtWidgets.QFrame):
         # gets the 2D canvas back only if this view switched it.
         wants3d = any((spec.metadata or {}).get("ndisplay") == 3 for spec in specs)
         try:
-            if wants3d:
-                self.viewer3d.loan.take()
+            viewer3d = _viewer3dOf(self)
+            if viewer3d is None:
+                pass
+            elif wants3d:
+                viewer3d.loan.take()
             else:
-                self.viewer3d.loan.give_back()
+                viewer3d.loan.give_back()
         except Exception as exc:
             self._logger.debug("setDisplayLayers: could not set ndisplay: %s", exc)
 
@@ -1083,7 +1106,7 @@ class ReconstructionView(QtWidgets.QFrame):
             self._logger.warning("setDisplayLayers: could not set axis_labels %s: %s",
                                  first.axis_labels, exc)
         # In 3D: the spatial z, y, x on screen, whatever order the data is in.
-        self.viewer3d.refresh()
+        _refresh3d(self)
 
         try:
             self._setScaleBarUnit(
@@ -1289,8 +1312,9 @@ class ReconstructionView(QtWidgets.QFrame):
         self._displayLayers = []
         # Leaving a 3D result: give the 2D canvas back if a result took it.
         try:
-            if not keep3d:
-                self.viewer3d.loan.give_back()
+            viewer3d = _viewer3dOf(self)
+            if not keep3d and viewer3d is not None:
+                viewer3d.loan.give_back()
         except Exception as exc:
             self._logger.debug("could not restore 2D display: %s", exc)
 
@@ -1537,7 +1561,11 @@ class ReconstructionView(QtWidgets.QFrame):
 
     def resetView(self):
         """Fit the view to the layers; in 3D the camera angles are kept."""
-        self.viewer3d.reset_view()
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is None:
+            self.napariViewer.reset_view()
+        else:
+            viewer3d.reset_view()
 
     @staticmethod
     def _colormapName(layer) -> str:

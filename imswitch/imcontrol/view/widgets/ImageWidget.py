@@ -1138,7 +1138,9 @@ class ImageWidget(QtWidgets.QWidget):
         if wanted != current:
             dims.axis_labels = wanted
         # In 3D z, y, x are drawn whatever order the viewer had.
-        self.viewer3d.refresh()
+        viewer3d = self.__dict__.get('viewer3d')
+        if viewer3d is not None:
+            viewer3d.refresh()
 
     def _setImage(self, name, im, scale, scanGeometry=None, axisLabels=None):
         layer = self.imgLayers[name]
@@ -1247,7 +1249,11 @@ class ImageWidget(QtWidgets.QWidget):
     def resetView(self):
         """Fit the view to the layers. In 3D the camera angles are kept: this
         runs on every new frame size, and must not snap a rotated volume back."""
-        self.viewer3d.reset_view()
+        viewer3d = self.__dict__.get('viewer3d')
+        if viewer3d is None:
+            self.napariViewer.reset_view()
+        else:
+            viewer3d.reset_view()
 
     def addItem(self, item):
         try:
