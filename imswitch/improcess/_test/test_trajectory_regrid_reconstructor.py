@@ -134,7 +134,7 @@ def test_fit_mode_recovers_the_lag_and_improves_the_image(tmp_path):
     assert error(fitted.data) < 0.5 * error(raw.data)
     row = fitted.table_records()[0]
     assert row["lag x (µs)"] == pytest.approx(lag_x, abs=0.01) and row["pixels compared"] > 100
-    assert fitted.display_layers()[0].colormap == "hot"
+    assert fitted.display_layers()[0].colormap == "hotgray"
     assert fitted.attrs["trajectory-regrid"]["lag_mode"] == "fit"
 
 

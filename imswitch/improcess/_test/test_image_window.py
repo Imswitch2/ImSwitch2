@@ -701,3 +701,26 @@ def test_component_volume_named_view_and_live_overlay_preserve_result_identity(q
     assert np.array_equal(original.data, data)
     window.setResult(overlay)
     assert window.getViewName() == "Left" and window.current_index()[0] == 1
+
+
+def test_unscanned_pixels_are_gray_under_a_hotgray_layer_and_the_data_is_untouched(qtbot):
+    data = np.linspace(1, 100, 16 * 20, dtype=np.float32).reshape(16, 20)
+    data[:, :5] = np.nan
+    before = data.copy()
+    result = _result(data, "YX", axis_scales=[0.5, 0.5], scale_unit="um")
+    window = _window(qtbot, result)
+    layer = window._layers[0]
+    assert layer.unscanned is not None
+    window.setActiveImageColormap("hotgray")
+    assert layer.unscanned.image.shape == (16, 20, 4)
+    assert layer.unscanned.image[:, :5].tolist() == [[[128, 128, 128, 255]] * 5] * 16
+    assert int(layer.unscanned.image[:, 5:, 3].max()) == 0          # measured pixels: nothing drawn
+    assert layer.unscanned.boundingRect().isValid()
+    assert np.array_equal(layer.item.image, before, equal_nan=True)  # NaN stays NaN
+    assert lut_table("hotgray").tolist() == lut_table("hot").tolist()
+    window.setActiveImageColormap("hot")                             # off with the map
+    assert not layer.unscanned.isVisible()
+    window.setActiveImageColormap("hotgray")
+    layer.visible = False                                            # and with the layer
+    window._refreshPlanes()
+    assert not layer.unscanned.isVisible()

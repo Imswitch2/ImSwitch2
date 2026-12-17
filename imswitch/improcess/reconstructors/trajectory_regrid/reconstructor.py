@@ -74,7 +74,7 @@ class TrajectoryRegridResult(ProcessingResult):
                       scale_unit=self.scale_unit)
         layers = [DisplayLayerSpec(
             name=self.name, data=self.data, display_levels=finite_range(self.data),
-            colormap="hot", component="image",
+            colormap="hotgray", component="image",
             metadata={"component": "image", "unit": self.value_unit, **self.info}, **common)]
         layers.append(DisplayLayerSpec(
             name=f"{self.name} coverage (s)", data=self.coverage, colormap="gray",
