@@ -18,6 +18,7 @@ from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest
 from imswitch.improcess.model.tiling_source import open_tiling_source
 from imswitch.improcess.model.session_watch_snapshot import watch_reconcile_index
+from imswitch.imcommon.model.tags import matches_tags
 from imswitch.improcess.model.session_navigation import (
     dataset_directory, direct_children, matches_auto_directory,
     nearest_directory, session_directories,
@@ -135,6 +136,8 @@ class ProcessingSessionController(ImProcessWidgetController):
 
     sigCatalogChanged = QtCore.Signal()
     sigDatasetsAdded = QtCore.Signal(object)
+    #: ``#tag`` words of the filter box; non-empty means "search all subfolders".
+    _tagFilter: tuple = ()
     sigAutoAcquisitionsAdmitted = QtCore.Signal(object, object)
 
     def __init__(
@@ -261,6 +264,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._widget.sigCopyRawPathRequested.connect(self.copySelectedRawPath)
         self._widget.sigDeleteRawRequested.connect(self.deleteSelectedRaw)
         self._widget.sigFavoriteDatasetRequested.connect(self.setDatasetFavorite)
+        self._widget.sigTagFilterChanged.connect(self.setTagFilter)
         self._widget.sigSetSelectedFavoriteRequested.connect(self.setSelectedDatasetsFavorite)
         self._widget.sigSetSelectedAutoIgnoredRequested.connect(
             self.setSelectedDatasetsAutoIgnored
@@ -2222,6 +2226,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         for ref in getattr(dataset, "source_refs", ()) or ():
             parts.append(str(getattr(ref, "path", "") or ""))
             parts.append(str(getattr(ref, "dataset", "") or ""))
+        parts.extend(f"#{tag}" for tag in getattr(dataset, "tags", ()) or ())
         return "\n".join(part for part in parts if part)
 
     @staticmethod
@@ -2476,6 +2481,9 @@ class ProcessingSessionController(ImProcessWidgetController):
             "current": dataset.id == self._currentDatasetId,
             "raw_deleted": bool(getattr(dataset, "raw_deleted", False)),
             "favorite": bool(getattr(dataset, "favorite", False)),
+            "tags": tuple(getattr(dataset, "tags", ()) or ()),
+            "folder": (ProcessingSessionController._dataset_folder_label(self, dataset)
+                       if getattr(self, "_tagFilter", ()) else ""),
             "auto_process_ignored": bool(
                 getattr(dataset, "auto_process_ignored", False)
             ),
@@ -2563,7 +2571,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         if dataset is None:
             return
         browse = getattr(self, "_browseDirectory", None)
-        if browse is not None and dataset_directory(session, dataset) != browse:
+        if (browse is not None and not getattr(self, "_tagFilter", ())
+                and dataset_directory(session, dataset) != browse):
             return  # global catalog remains authoritative; only repaint local rows
         if queue_state is None:
             queue_state = self._queue_states().get(str(dataset.id))
@@ -2576,6 +2585,28 @@ class ProcessingSessionController(ImProcessWidgetController):
             return
         if render_selected:
             self._renderSelected()
+
+    def setTagFilter(self, tags) -> None:
+        """Search every subfolder of the Session for these ``#tags``.
+
+        With no tag the list shows the browsed folder as before. With tags it
+        shows the matching recordings of the whole Session, whatever folder
+        they are in; the other filters then narrow that further.
+        """
+        tags = tuple(tags or ())
+        if tags == getattr(self, "_tagFilter", ()):
+            return
+        self._tagFilter = tags
+        self._render()
+
+    def _dataset_folder_label(self, dataset) -> str:
+        """The folder of a recording relative to the Session root ('' at the root)."""
+        session = self._session
+        if session is None:
+            return ""
+        root = Path(session.raw_root)
+        folder = dataset_directory(session, dataset)
+        return "" if folder == root else folder.relative_to(root).as_posix()
 
     def _render(self) -> None:
         session = self._session
@@ -2597,13 +2628,22 @@ class ProcessingSessionController(ImProcessWidgetController):
         if callable(sync_controls):
             sync_controls()
         queue_states = self._queue_states()
+        tag_filter = getattr(self, "_tagFilter", ())
         entries = [
             self._dataset_entry(
                 dataset, queue_state=queue_states.get(str(dataset.id))
             )
             for dataset in session.datasets
-            if dataset_directory(session, dataset) == browse
+            if (matches_tags(getattr(dataset, "tags", ()), tag_filter)
+                if tag_filter else dataset_directory(session, dataset) == browse)
         ]
+        known = getattr(self._widget, "setKnownTags", None)
+        if callable(known):
+            counts: dict[str, int] = {}
+            for dataset in session.datasets:
+                for tag in getattr(dataset, "tags", ()) or ():
+                    counts[tag] = counts.get(tag, 0) + 1
+            known(counts)
         # Presentation-only HDF5 placeholders. They are not SessionDataset
         # objects and have no load/reconstruct action until publication.
         for stage in sorted(getattr(self, "_stagedHdf5Paths", ())):
