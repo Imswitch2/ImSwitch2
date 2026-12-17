@@ -25,10 +25,15 @@ import threading
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
+import numpy as np
 from qtpy import QtCore
 
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcommon.model.cancellation import checkpoint, currentCancelToken
+from imswitch.imcommon.algorithms.polarisation import (
+    aggregate_polarisation, angular_distance_deg, direction_from_angles)
+from imswitch.imcontrol.model.calibrations.polarisation import (
+    PolarisationCalibration, PolarisationCalibrationStore)
 from imswitch.imcontrol.model.devices import HardwareDeviceId
 from imswitch.imcontrol.model.measurement.adapters import (
     LaserRawDriveControl,
@@ -399,6 +404,20 @@ class InstrumentsController(ImConWidgetController):
         (mock setups); recorded in the run file. ``laser`` names the laser
         that lit the instruments; its wavelength is recorded with the run
         (the polarisation map compares it with the polarimeter's). """
+        runner = self._buildGridRunner(
+            axes, instruments, samples_per_point=samples_per_point, settle_s=settle_s,
+            traversal=traversal, folder=folder,
+            allow_unverified_timing=allow_unverified_timing,
+            allow_simulated=allow_simulated, return_to_start=return_to_start,
+            plane_label=plane_label, notes=notes, laser=laser, progress=progress)
+        return self._runStoppable(runner)
+
+    def _buildGridRunner(self, axes, instruments, *, samples_per_point=5, settle_s=0.2,
+                         traversal=SNAKE, folder=None, allow_unverified_timing=False,
+                         allow_simulated=False, return_to_start=True, plane_label='',
+                         notes='', laser=None, progress=None) -> MeasurementRunner:
+        """The runner behind :meth:`measureRotatorGrid`, not yet started (the
+        calibration window starts it on its own thread and can stop it)."""
         controls, values = [], []
         for name, angles in axes:
             controls.append(RotatorManagerControl(self._master.rotatorsManager[name],
@@ -431,7 +450,7 @@ class InstrumentsController(ImConWidgetController):
             owner='rotator grid (script)',
             progress=progress,
         )
-        return self._runStoppable(runner)
+        return runner
 
     def _runStoppable(self, runner) -> RunReport:
         """Run on the calling thread; ImScripting's Stop ends the run after
@@ -457,6 +476,138 @@ class InstrumentsController(ImConWidgetController):
             f'{report.cleanup.value}' + (f' -> {report.run_file}' if report.run_file else ''))
         checkpoint()        # deliver a pending Stop to the script now
         return report
+
+    # ------------------------------------------------ polarisation calibration
+    def _polarisationStore(self) -> PolarisationCalibrationStore:
+        return PolarisationCalibrationStore()
+
+    def _buildPolarisationRunner(self, rotators, polarimeter, *, angle_step_deg=10.0,
+                                 samples_per_point=3, settle_s=0.2, laser=None,
+                                 allow_unverified_timing=False, allow_simulated=False,
+                                 notes='', progress=None) -> MeasurementRunner:
+        """A grid run of two rotators (first in the beam first) over 0-180°
+        in ``angle_step_deg`` steps (a waveplate repeats every 180°), read by
+        ``polarimeter``."""
+        if len(rotators) != 2 or rotators[0] == rotators[1]:
+            raise ValueError('a polarisation calibration needs two different rotators')
+        step = float(angle_step_deg)
+        if not 1.0 <= step <= 45.0:
+            raise ValueError('angle_step_deg must be between 1 and 45')
+        angles = [float(a) for a in np.arange(0.0, 180.0, step)]
+        runner = self._buildGridRunner(
+            [(rotators[0], angles), (rotators[1], angles)], [polarimeter],
+            samples_per_point=samples_per_point, settle_s=settle_s,
+            allow_unverified_timing=allow_unverified_timing,
+            allow_simulated=allow_simulated, plane_label='polarisation calibration',
+            notes=notes, laser=laser, progress=progress)
+        return runner
+
+    def _finishPolarisationCalibration(self, report, polarimeter, comment='') -> dict:
+        if report.run_file is None or report.points_committed < 8:
+            raise RuntimeError(
+                f'the run ended {report.acquisition.value} with {report.points_committed} '
+                f'points{": " + report.detail if report.detail else ""}; no calibration made')
+        cal = PolarisationCalibration.from_run_file(report.run_file, instrument=polarimeter,
+                                                    comment=comment)
+        path = self._polarisationStore().add(cal)
+        self.__logger.info(f'Polarisation calibration {cal.id}: {cal.describe()} -> {path}')
+        return {'id': cal.id, 'file': str(path), 'run_file': str(report.run_file),
+                'description': cal.describe(), 'fit_rms_deg': cal.fit_rms_deg,
+                'fit_max_deg': cal.fit_max_deg, 'points': len(cal.points),
+                'complete': report.acquisition.value == 'complete'}
+
+    @APIExport()
+    def measurePolarisationCalibration(
+        self,
+        rotators: Sequence[str],
+        polarimeter: str,
+        angle_step_deg: float = 10.0,
+        samples_per_point: int = 3,
+        settle_s: float = 0.2,
+        laser: Optional[str] = None,
+        allow_unverified_timing: bool = False,
+        allow_simulated: bool = False,
+        comment: str = '',
+        progress: Optional[Callable] = None,
+    ) -> dict:
+        """ Calibrate two waveplates so a polarisation state can be asked for.
+
+        Steps the two ``rotators`` (the one first in the beam first) over
+        0-180° in ``angle_step_deg`` steps, reads ``polarimeter`` at every
+        pair, fits a two-waveplate model to the measured states and saves the
+        calibration next to the laser power calibrations. ``laser`` names the
+        laser that lights the polarimeter (its wavelength is recorded).
+        Returns ``{'id', 'fit_rms_deg', 'file', 'run_file', ...}``; use
+        ``setPolarisation(id, azimuth_deg, ellipticity_deg)`` afterwards. """
+        runner = self._buildPolarisationRunner(
+            rotators, polarimeter, angle_step_deg=angle_step_deg,
+            samples_per_point=samples_per_point, settle_s=settle_s, laser=laser,
+            allow_unverified_timing=allow_unverified_timing,
+            allow_simulated=allow_simulated, progress=progress)
+        return self._finishPolarisationCalibration(self._runStoppable(runner), polarimeter,
+                                                   comment)
+
+    @APIExport()
+    def getPolarisationCalibrations(self) -> List[dict]:
+        """ Saved polarisation calibrations: id, the two rotators, wavelength,
+        fit quality, whether simulated or with unverified timing. """
+        return [{'id': c.id, 'controls': c.controls, 'wavelength_nm': c.wavelength_nm,
+                 'polarimeter': c.instrument, 'fit_rms_deg': c.fit_rms_deg,
+                 'simulated': c.simulated, 'verified': c.verified, 'created': c.created,
+                 'description': c.describe(), 'comment': c.comment}
+                for c in self._polarisationStore().list()]
+
+    @APIExport()
+    def setPolarisation(
+        self,
+        calibration_id: str,
+        azimuth_deg: float,
+        ellipticity_deg: float,
+        polarimeter: Optional[str] = None,
+        tolerance_deg: float = 5.0,
+        allow_simulated: Optional[bool] = None,
+    ) -> dict:
+        """ Turn the calibrated waveplates to make a polarisation state:
+        azimuth ψ in [-90°, 90°] (0 = horizontal), ellipticity χ in [-45°, 45°]
+        (0 linear, +45 right circular by the default convention).
+
+        Refused, with nothing moved, if the calibration says these plates
+        cannot reach the state within ``tolerance_deg`` on the Poincaré
+        sphere. With ``polarimeter`` (connected) the result also carries the
+        state read afterwards and its distance from the request. """
+        cal = self._polarisationStore().get(calibration_id)
+        req = cal.angles_for(float(azimuth_deg), float(ellipticity_deg),
+                             tolerance_deg=float(tolerance_deg))
+        simulated = cal.simulated if allow_simulated is None else bool(allow_simulated)
+        controls = [RotatorManagerControl(self._master.rotatorsManager[name],
+                                          allow_simulated=simulated) for name in cal.controls]
+        for control in controls:
+            control.apply(req.angles[control.name])
+        result = {'angles': dict(req.angles), 'predicted_error_deg': req.predicted_error_deg,
+                  'nearest_measured_deg': req.nearest_measured_deg, 'measured': None}
+        if polarimeter:
+            result['measured'] = self._readPolarisationState(
+                polarimeter, float(azimuth_deg), float(ellipticity_deg))
+        return result
+
+    def _readPolarisationState(self, polarimeter, azimuth_deg, ellipticity_deg, n=3) -> dict:
+        session = self._instrument(polarimeter).session
+        window = session.sample_window(session.open_window(allow_unverified=True), n, 10.0)
+        if not window.samples:
+            raise RuntimeError(f'{polarimeter}: no reading after the move')
+        by_quantity = {q.quantity: q for q in session.quantities}
+        factors = {'rad': 1.0, 'deg': math.pi / 180.0, '°': math.pi / 180.0}
+
+        def column(quantity, table):
+            spec = by_quantity[quantity]
+            return np.array([sample.values[spec.name] for sample in window.samples]) \
+                * table[(spec.unit or '').strip()]
+        agg = aggregate_polarisation(column('polarisation.azimuth', factors),
+                                     column('polarisation.ellipticity', factors))
+        want = direction_from_angles(math.radians(azimuth_deg), math.radians(ellipticity_deg))
+        return {'azimuth_deg': math.degrees(agg.azimuth), 'ellipticity_deg': math.degrees(agg.ellipticity),
+                'distance_deg': float(angular_distance_deg(agg.direction, want)),
+                'samples': int(agg.n)}
 
     @APIExport()
     def measureLaserPowerLut(

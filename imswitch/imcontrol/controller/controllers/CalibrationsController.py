@@ -40,6 +40,7 @@ from imswitch.imcontrol.model.calibrations import (
     read_legacy_csv,
     validate_laser_power,
 )
+from imswitch.imcontrol.model.calibrations.polarisation import PolarisationCalibrationStore
 from imswitch.imcontrol.model.calibrations.setup_refs import (
     FOLLOW_CSV_PATH,
     describe_selection,
@@ -196,7 +197,10 @@ class CalibrationsController(ImConWidgetController):
                            'madeFor': s.record.device.name or '?',
                            'wavelength': s.record.device.wavelengthNm,
                            'path': str(s.path)})
-        return {'lasers': lasers, 'others': others,
+        polarisation = [{'id': cal.id, 'title': cal.describe(), 'path': str(path),
+                         'created': cal.created}
+                        for cal, path in PolarisationCalibrationStore(self._store.root).entries()]
+        return {'lasers': lasers, 'others': others, 'polarisation': polarisation,
                 'unreadable': [{'path': str(u.path), 'error': u.error} for u in unreadable],
                 'storeRoot': str(self._store.root),
                 'setupFile': str(self._setupFilePathFn())}
@@ -246,6 +250,13 @@ class CalibrationsController(ImConWidgetController):
                                 'comment': '', 'match': ''}
         record = None
         path = ''
+        if self._selected and self._selected[0] == 'polarisation':
+            try:
+                cal = PolarisationCalibrationStore(self._store.root).get(self._selected[1])
+                info['lines'] = cal.detail_lines()
+            except Exception as exc:  # noqa: BLE001 - shown in the pane
+                info['lines'] = [f'Cannot read this calibration: {exc}']
+            return info
         if record_id is not None and record_id in self._records:
             record = self._records[record_id].record
             path = str(self._records[record_id].path)
