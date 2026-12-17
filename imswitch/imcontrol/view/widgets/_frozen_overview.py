@@ -58,6 +58,7 @@ class FrozenOverview:
         self._layer = None
         self._placed = None        # the placement the layer is registered to
         self._source = None        # the geometry of the frame the layer shows
+        self._liveAffine = None    # the live layer's own affine the layer was registered under
 
     # -- queries -----------------------------------------------------------
     @property
@@ -76,6 +77,16 @@ class FrozenOverview:
             if layer.name == f'Live: {detector}':
                 return layer
         return None
+
+    @staticmethod
+    def _affineOf(layer) -> np.ndarray:
+        """The 3 x 3 plane part of a layer's affine (identity if it has none).
+        ImageWidget sets it on the live layer when a registration targets it."""
+        try:
+            full = np.asarray(layer.affine.affine_matrix, dtype=float)
+            return full[np.ix_((-3, -2, -1), (-3, -2, -1))]
+        except Exception:
+            return np.eye(3)
 
     @staticmethod
     def _geometryOf(layer):
@@ -113,11 +124,17 @@ class FrozenOverview:
             self._placed = scan_placement(shown)
             return ''
         layer = self.layer
-        if layer is not None and scan_placement(shown) != self._placed:
+        if layer is None:
+            return ''
+        # The live layer's own affine (a registration set on it) moves its world:
+        # the frozen layer follows it, so both keep lying over the same scanners.
+        liveAffine = self._affineOf(live)
+        if scan_placement(shown) != self._placed or not np.allclose(liveAffine, self._liveAffine):
             matrix = registration_affine(self._source, shown)
             if matrix is not None:
-                layer.affine = matrix
+                layer.affine = liveAffine @ matrix
             self._placed = scan_placement(shown)
+            self._liveAffine = liveAffine
         return ''
 
     @staticmethod
@@ -131,6 +148,7 @@ class FrozenOverview:
         layer, self._layer = self.layer, None
         self._placed = None
         self._source = None
+        self._liveAffine = None
         if layer is not None:
             self._viewer.layers.remove(layer)
 
@@ -139,8 +157,13 @@ class FrozenOverview:
         layers = self._viewer.layers
         self.discard()
         active = layers.selection.active
+        # napari applies a layer's scale first, then its affine, so the live
+        # layer's pixel p lies at live.affine @ (scale * p). ``matrix`` ends in
+        # that scaled (scanner micrometre) space, so the frozen layer (scale 1)
+        # takes live.affine after it.
+        liveAffine = self._affineOf(live)
         layer = self._viewer.add_image(
-            captured.data, name=self.LAYER_NAME, scale=(1.0, 1.0), affine=matrix,
+            captured.data, name=self.LAYER_NAME, scale=(1.0, 1.0), affine=liveAffine @ matrix,
             colormap=captured.colormap, contrast_limits=captured.contrastLimits,
             blending='additive', opacity=0.7, metadata={FROZEN_OVERVIEW_OF_KEY: captured.detector},
         )
@@ -151,3 +174,4 @@ class FrozenOverview:
             layers.selection.active = active     # showing it must not take the selection
         self._layer = layer
         self._source = captured.shown
+        self._liveAffine = liveAffine

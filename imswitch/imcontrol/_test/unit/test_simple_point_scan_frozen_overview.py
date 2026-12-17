@@ -181,6 +181,54 @@ def test_scans_over_other_axes_say_why_it_is_not_kept(rig):
     assert 'other axes' in rig.widget.messageLabel.text()
 
 
+def _liveAffine(angle_deg, shift):
+    a = np.deg2rad(angle_deg)
+    return np.array([[np.cos(a), -np.sin(a), shift[0]], [np.sin(a), np.cos(a), shift[1]], [0.0, 0.0, 1.0]])
+
+
+def _assertOverviewOverLive(rig, acquisition):
+    """An overview pixel lies over the live pixel with the same scanner position."""
+    layer, live = _frozen(rig), rig.image.imgLayers['APD']
+    for row, col in ((0, 0), (5, 7), (rig.frame.shape[0] - 1, rig.frame.shape[1] - 1)):
+        scanned = world_to_scanner(
+            (row * rig.overview.geometry.axes[1].step_um, col * rig.overview.geometry.axes[0].step_um),
+            rig.overview)
+        liveRow, liveCol = (
+            c / s for c, s in zip(scanner_to_world(scanned, acquisition), live.scale))
+        assert layer.data_to_world((row, col)) == pytest.approx(live.data_to_world((liveRow, liveCol)))
+
+
+def test_the_frozen_layer_follows_a_registration_set_on_the_live_layer(rig):
+    _overviewRan(rig)
+    acquisition = _acquisition(rig)
+    _show(rig, np.zeros((40, 40)), acquisition)
+    live = rig.image.imgLayers['APD']
+    live.affine = _liveAffine(20.0, (3.0, -2.0))               # as ImageWidget._applyLiveSourceRegistration
+    rig.widget._pollFrozen()
+    layer = _frozen(rig)
+    assert np.asarray(live.affine.affine_matrix) != pytest.approx(np.eye(3))
+    assert np.asarray(layer.affine.affine_matrix) == pytest.approx(
+        np.asarray(live.affine.affine_matrix) @ registration_affine(rig.overview, acquisition))
+    _assertOverviewOverLive(rig, acquisition)
+
+
+def test_the_frozen_layer_is_registered_again_when_the_live_affine_changes(rig):
+    _overviewRan(rig)
+    acquisition = _acquisition(rig)
+    _show(rig, np.zeros((40, 40)), acquisition)
+    rig.widget._pollFrozen()
+    _assertOverviewOverLive(rig, acquisition)                  # identity first
+    live = rig.image.imgLayers['APD']
+    live.affine = _liveAffine(-35.0, (1.5, 4.0))
+    rig.widget._pollFrozen()
+    _assertOverviewOverLive(rig, acquisition)
+    live.affine = np.eye(3)                                    # registration cleared
+    rig.widget._pollFrozen()
+    assert np.asarray(_frozen(rig).affine.affine_matrix) == pytest.approx(
+        registration_affine(rig.overview, acquisition))
+    _assertOverviewOverLive(rig, acquisition)
+
+
 def test_an_xyz_acquisition_keeps_the_overview_over_its_xy_plane(rig):
     _overviewRan(rig)
     overview = rig.overview.geometry.axes
