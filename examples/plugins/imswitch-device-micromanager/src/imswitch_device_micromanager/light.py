@@ -78,6 +78,10 @@ ENABLE_KINDS = (KIND_SHUTTER, KIND_STATE, KIND_PROPERTY)
 READBACK_TOLERANCE_ULP = 0.5
 
 
+class _Refusal(ValueError):
+    """A setup error whose message already says whether the light was switched off first."""
+
+
 @dataclass(frozen=True)
 class _EnableSpec:
     """The ``enable`` block as configured (``on``/``off`` unresolved)."""
@@ -274,19 +278,45 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         """Resolve the label, check the enable block and the power property against the device;
         the model text. An inline device loaded by this call is unloaded again when anything fails."""
         loaded_before = self._inline_loaded
+        self._resolved = None
         try:
             with self._host.lock:
-                self._resolve_label()
+                try:
+                    self._resolve_label()
+                except _Refusal:
+                    raise
+                except ValueError as exc:                 # the device is loaded but is not what the setup says
+                    outcome = self._close_loaded_shutter()
+                    raise _Refusal(f'{exc}. {outcome}' if outcome else str(exc)) from exc
                 core = self._host.core
-                self._resolved = self._resolve_enable(core)
-                self._check_startup_lines(core)
-                self._check_power(core)
-                self._check_gate_is_not_power(core)
+                self._resolved = self._guard(core, self._resolve_enable)
+                self._guard(core, self._check_startup_lines)
+                self._guard(core, self._check_power)
+                self._guard(core, self._check_gate_is_not_power)
                 return f'{core.getDeviceLibrary(self._label)}/{core.getDeviceName(self._label)}'
         except BaseException:
             if self._inline_loaded and not loaded_before:
                 self._unload_inline()
             raise
+
+    def _guard(self, core, step):
+        """``step(core)``; any refusal of it switches the light off and verifies that first.
+
+        A light that is refused is not adopted, so nothing would switch it off later. When the enable
+        block is resolved it is driven off and read back (:meth:`_off_then_refuse`); when the refusal is
+        what stopped it from resolving, the label's device is closed if MMCore has it loaded as a
+        Shutter (:meth:`_close_loaded_shutter`). Either way the message says whether that was verified.
+        """
+        try:
+            return step(core)
+        except _Refusal:
+            raise
+        except Exception as exc:                          # noqa: BLE001 - every refusal goes through here
+            text = str(exc) if isinstance(exc, ValueError) else f'{type(exc).__name__}: {exc}'
+            if self._resolved is not None:
+                self._off_then_refuse(core, text)
+            outcome = self._close_loaded_shutter()
+            raise _Refusal(f'{text}. {outcome}' if outcome else text) from exc
 
     def _check_startup_lines(self, core) -> None:
         """Refuse a light whose emission or power property the ``.cfg`` set at load time, unless allowed.
@@ -337,7 +367,7 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
             outcome = (f'WARNING: it could NOT be verified off ({type(exc).__name__}: {exc}); it may be emitting: '
                        f'switch it off by hand.')
             self.__logger.error('Light %s: refused, and not verified off: %s', self._setupName, exc)
-        raise ValueError(f'{message}. {outcome}')
+        raise _Refusal(f'{message}. {outcome}')
 
     def _where(self) -> str:
         return f"laser {self._setupName!r}: Micro-Manager device {self._label!r}"

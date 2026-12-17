@@ -254,6 +254,41 @@ class MicroManagerDeviceMixin:
             self._ensure_loaded()
             return self._expect_device_type()
 
+    def _close_loaded_shutter(self, state_note: bool = True) -> Optional[str]:
+        """Close the label's device if MMCore has it loaded as a Shutter, and say what happened.
+
+        For a refusal that comes before the bridge knows how to switch the device off: the device may
+        have been left open by the ``.cfg`` or the adapter (the demo shutter starts open), and a device
+        that is not adopted is never switched off later. ``None`` when the label is not a loaded
+        Shutter (or, with ``state_note``, State) device (nothing to say); otherwise the sentence for the refusal, which says
+        whether the shutter read back closed. Takes the hub lock; never raises.
+        """
+        from pymmcore_plus import DeviceType
+
+        host, label = self._host, self._label
+        try:
+            with host.lock:
+                core = host.core
+                if label not in core.getLoadedDevices():
+                    return None
+                kind = core.getDeviceType(label)
+                if kind == DeviceType.State:
+                    if not state_note:
+                        return None
+                    return (f'{label!r} is a State device: ImSwitch2 cannot tell which position is closed and did '
+                            f'not move it; check it by hand')
+                if kind != DeviceType.Shutter:
+                    return None
+                core.setShutterOpen(label, False)
+                if core.getShutterOpen(label):
+                    raise RuntimeError('it still reads open')
+            return f'The shutter {label!r} was closed and read back closed before this refusal.'
+        except Exception as exc:                          # noqa: BLE001 - the refusal carries the outcome
+            self._bridge_logger.error('%s %s: refused, and the shutter %r was not verified closed: %s',
+                                      self.BRIDGE_CATEGORY, self._setupName, label, exc)
+            return (f'WARNING: the shutter {label!r} could NOT be verified closed ({type(exc).__name__}: {exc}); '
+                    f'it may be open: close it by hand.')
+
     def _unload_inline(self) -> None:
         if not self._inline_loaded:
             return

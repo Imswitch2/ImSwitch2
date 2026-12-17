@@ -1,0 +1,142 @@
+"""A light or flip mirror that is refused is switched off / closed first (second review, N2), on the real demo core.
+
+The demo ``DShutter`` ("White Light Shutter") starts in a state that differs from load to load (measured on
+MMCore 12.5.1: open about half of the time), and a refused device is never adopted, so nothing would ever close
+it later. The fixture therefore opens it explicitly.
+"""
+from pathlib import Path
+
+import pytest
+
+from imswitch.imcontrol.model.SetupInfo import FlipMirrorInfo, LaserInfo, RS232Info
+from imswitch_device_micromanager.core import MicroManagerCoreManager
+from imswitch_device_micromanager.flipmirror import MicroManagerFlipMirrorManager
+from imswitch_device_micromanager.light import MicroManagerLightManager
+from mm_helpers import DEMO_CONFIG
+
+WHITE = "White Light Shutter"
+VOLTAGE = {"label": "DA", "property": "Voltage", "units": "V", "decimals": 2}
+
+
+def cfg_without_startup(adapter_dir, tmp_path, extra=()):
+    text = Path(adapter_dir, DEMO_CONFIG).read_text(encoding="utf-8").splitlines()
+    kept = [line for line in text if not line.startswith("ConfigGroup,System,Startup,")]
+    if extra:
+        at = kept.index("Parent,Camera,DHub")
+        kept = kept[:at] + ["Device,Laser,NotificationTester,NTSyncProperty"] + kept[at:]
+    path = tmp_path / "off.cfg"
+    path.write_text("\n".join(kept + list(extra)) + "\n", encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture
+def hub(adapter_dir, tmp_path):
+    h = MicroManagerCoreManager(RS232Info(managerName="micromanager.core", managerProperties={
+        "adapterPaths": [adapter_dir], "configFile": cfg_without_startup(adapter_dir, tmp_path)}), "MMCore")
+    h.host.core.setShutterOpen(WHITE, True)                 # what a .cfg or the adapter may leave behind
+    yield h
+    h.finalize()
+
+
+def light(hub, label=WHITE, enable=None, power=None, hi=10, **extra):
+    props = {"rs232device": "MMCore", "label": label, "enable": enable or {"kind": "shutter"}, **extra}
+    if power is not None:
+        props["power"] = power
+    info = LaserInfo(managerName="micromanager.light", wavelength=0, valueRangeMin=0, valueRangeMax=hi,
+                     managerProperties=props)
+    return MicroManagerLightManager(info, "L", rs232sManager={"MMCore": hub})
+
+
+def mirror(hub, label=WHITE, initial_state=None):
+    info = FlipMirrorInfo(managerName="micromanager.flip-mirror", invert=False, initial_state=initial_state,
+                          state_names={}, managerProperties={"rs232device": "MMCore", "label": label})
+    return MicroManagerFlipMirrorManager(info, "M", rs232sManager={"MMCore": hub})
+
+
+def test_a_shutter_light_refused_at_the_power_check_is_closed_first(hub):
+    """cex_refused_open_shutter: the power device 'DA' is not loaded, so _check_power refuses."""
+    with pytest.raises(ValueError, match=r"no device 'DA'.*switched off and read back off before this refusal"):
+        light(hub, power=VOLTAGE)
+    assert hub.host.core.getShutterOpen(WHITE) is False
+
+
+def test_a_shutter_light_refused_at_the_power_limits_is_closed_first(hub):
+    hub.host.load_device("DA", "DemoCamera", "D-DA")
+    with pytest.raises(ValueError, match=r"accepts \[0, 10\].*off and read back off"):
+        light(hub, power=VOLTAGE, hi=20)
+    assert hub.host.core.getShutterOpen(WHITE) is False
+
+
+def test_a_light_of_the_wrong_kind_on_an_open_shutter_closes_it_and_says_so(hub):
+    """The label names a loaded Shutter but the setup says 'state': refused before any enable device is known."""
+    with pytest.raises(ValueError, match=r"is a Shutter, not a State device.*was closed and read back closed"):
+        light(hub, enable={"kind": "state", "on": 1, "off": 0})
+    assert hub.host.core.getShutterOpen(WHITE) is False
+
+
+def test_a_property_light_on_an_open_shutter_refused_before_it_resolves_closes_it(hub):
+    with pytest.raises(ValueError, match=r"no property 'Nope'.*was closed and read back closed"):
+        light(hub, enable={"kind": "property", "name": "Nope", "on": 1, "off": 0})
+    assert hub.host.core.getShutterOpen(WHITE) is False
+
+
+def test_a_state_light_refused_before_it_resolves_says_the_state_device_was_not_moved(hub):
+    core = hub.host.core
+    before = core.getState("LED")
+    with pytest.raises(ValueError, match=r"no state labelled 'Nope'.*State device.*did not move it"):
+        light(hub, label="LED", enable={"kind": "state", "on": "Nope", "off": "Closed"})
+    assert core.getState("LED") == before
+
+
+def test_a_laser_left_on_by_the_cfg_is_switched_off_when_the_power_check_refuses(adapter_dir, tmp_path):
+    """cex_refused_light_left_on: a Generic laser the .cfg switched on, refused at the power property."""
+    cfg = cfg_without_startup(adapter_dir, tmp_path, ["ConfigGroup,System,Startup,Laser,TestProperty,1"])
+    h = MicroManagerCoreManager(RS232Info(managerName="micromanager.core", managerProperties={
+        "adapterPaths": [adapter_dir], "configFile": cfg, "allowStartupMotion": True}), "MMCore")
+    try:
+        core = h.host.core
+        assert float(core.getProperty("Laser", "TestProperty")) == 1.0
+        with pytest.raises(ValueError, match=r"no property 'NoSuchPower'.*switched off and read back off"):
+            light(h, label="Laser", enable={"kind": "property", "name": "TestProperty", "on": 1, "off": 0},
+                  power={"property": "NoSuchPower", "units": "mW", "decimals": 1})
+        assert float(core.getProperty("Laser", "TestProperty")) == 0.0
+    finally:
+        h.finalize()
+
+
+def test_a_refusal_that_cannot_close_the_shutter_says_so(hub, monkeypatch):
+    class StuckOpen:
+        """The real core, except that every shutter reads open."""
+
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def getShutterOpen(self, label):
+            return True
+
+    monkeypatch.setattr(hub.host, "_core", StuckOpen(hub.host.core))
+    with pytest.raises(ValueError, match=r"WARNING: the shutter 'White Light Shutter' could NOT be verified closed"):
+        light(hub, enable={"kind": "state", "on": 1, "off": 0})
+
+
+def test_a_flip_mirror_on_an_open_shutter_refused_for_an_opening_initial_state_closes_it_first(hub):
+    with pytest.raises(ValueError, match=r"would open the Shutter.*was closed and read back closed"):
+        mirror(hub, initial_state=1)
+    assert hub.host.core.getShutterOpen(WHITE) is False
+
+
+def test_a_flip_mirror_is_ready_only_after_the_shutter_is_verified_closed(hub, monkeypatch):
+    seen = []
+    real = MicroManagerFlipMirrorManager._close_shutter
+
+    def watched(self, adopted):
+        seen.append(self._ready)
+        return real(self, adopted)
+
+    monkeypatch.setattr(MicroManagerFlipMirrorManager, "_close_shutter", watched)
+    m = mirror(hub)
+    assert seen == [False] and m.is_connected() and hub.host.core.getShutterOpen(WHITE) is False
+    m.finalize()

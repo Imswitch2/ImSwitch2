@@ -78,6 +78,7 @@ from imswitch.imcommon.model import initLogger
 from imswitch.pluginapi import DeviceManagerStatusMixin, DeviceNotConnectedError
 
 from ._bridge import MicroManagerDeviceMixin
+from ._core import MMCoreHostError
 
 #: Positions a switch needs: with fewer than two there is nothing to switch between.
 MIN_POSITIONS = 2
@@ -148,9 +149,9 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
             raise
         if adopted is not None:
             self._adopted = adopted
-            self._ready = True
-            self._setConnected(f'{adopted.model}: {self._label} connected')
-            if self._close_shutter(adopted):
+            if self._close_shutter(adopted):                  # ready only once a shutter reads back closed
+                self._ready = True
+                self._setConnected(f'{adopted.model}: {self._label} connected')
                 self._read_initial_state()
                 self._apply_initial_state()
 
@@ -217,24 +218,36 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         loaded_before = self._inline_loaded
         try:
             with self._host.lock:
-                device_type = self._resolve_label()
+                try:
+                    device_type = self._resolve_label()
+                except ValueError as exc:                 # loaded, but not what the setup says
+                    raise self._closed_refusal(exc) from exc
                 core = self._host.core
                 label = self._label
                 model = f'{core.getDeviceLibrary(label)}/{core.getDeviceName(label)}'
                 if device_type is DeviceType.Shutter:
                     if self._states is not None:
-                        raise ValueError(
+                        raise self._closed_refusal(ValueError(
                             f"{self._where()}: managerProperties.states is for State devices; {label!r} is a "
-                            f"Shutter (closed is state 0, open is state 1; use invert to swap them)")
+                            f"Shutter (closed is state 0, open is state 1; use invert to swap them)"))
                     adopted = _Adopted(KIND_SHUTTER, (), SHUTTER_LABELS, model)
                 else:
                     adopted = self._adopt_state_device(core, model)
-            self._check_setup_against(adopted)
+            try:
+                self._check_setup_against(adopted)
+            except ValueError as exc:
+                raise self._closed_refusal(exc) from exc
             return adopted
         except BaseException:
             if self._inline_loaded and not loaded_before:
                 self._unload_inline()
             raise
+
+    def _closed_refusal(self, exc: ValueError) -> ValueError:
+        """``exc`` with the outcome of closing the label's Shutter first: a refused mirror is never
+        adopted, so nothing would close a shutter the ``.cfg`` or the adapter left open."""
+        outcome = self._close_loaded_shutter(state_note=False)
+        return ValueError(f'{exc}. {outcome}') if outcome else exc
 
     def _adopt_state_device(self, core, model: str) -> _Adopted:
         label = self._label
@@ -368,8 +381,12 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         if adopted.kind != KIND_SHUTTER:
             return True
         try:
-            self._command(0)
-            host, _label = self._use('read back')
+            host, label = self._host, self._label             # not self._use: the mirror is not ready yet
+            if not host.is_connected:
+                raise MMCoreHostError(f"Micro-Manager core {self._hub.name!r} is not connected")
+            with host.lock:
+                host.core.setShutterOpen(label, False)
+            self._wait_until_idle(host, label)
             with host.lock:
                 shown = self._read_slot(host.core)
             if shown != 0:
@@ -473,6 +490,7 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         reconfigured one): ``get_state_names`` answers for the new count and the controller's lifecycle
         refresh rebuilds the widget row.
         """
+        self._ready = False                               # ready only once a shutter reads back closed
         try:
             adopted = self._adopt()
             previous = self._adopted
@@ -480,9 +498,9 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
                 self.__logger.warning('%s: Micro-Manager device %r has %d positions, it had %d',
                                       self._where(), self._label, adopted.count, previous.count)
             self._adopted = adopted
-            self._ready = True
             if not self._close_shutter(adopted):
                 return [self.get_last_error() or 'the shutter did not read back closed']
+            self._ready = True
             self.get_state()
         except Exception as exc:                          # noqa: BLE001 - reported to the lifecycle
             return [f'{type(exc).__name__}: {exc}']
