@@ -61,6 +61,8 @@ RESULT_ATTRIBUTE = "_improcess_annotation_set"
 DEFAULT_COLOR = "#ffff00"
 DEFAULT_LINE_WIDTH_PT = 1.5
 DEFAULT_FONT_SIZE_PT = 10.0
+MIN_FONT_SIZE_PT = 4.0
+MAX_FONT_SIZE_PT = 72.0
 DEFAULT_FILL_OPACITY = 0.3
 DEFAULT_SCALEBAR_THICKNESS_PT = 3.0
 #: Before a scale bar had a thickness of its own it was this many times its
@@ -68,6 +70,9 @@ DEFAULT_SCALEBAR_THICKNESS_PT = 3.0
 LEGACY_SCALEBAR_THICKNESS_PER_LINE_WIDTH = 2.0
 MIN_SCALEBAR_THICKNESS_PT = 0.25
 MAX_SCALEBAR_THICKNESS_PT = 40.0
+#: An arrowhead's length and width, in pt; 0 = automatic (see ``AnnotationStyle``).
+AUTO_ARROW_HEAD_PT = 0.0
+MAX_ARROW_HEAD_PT = 100.0
 
 #: Metres per unit, for exact conversion between metric units.
 _METRES_PER_UNIT = {
@@ -106,6 +111,15 @@ def new_id() -> str:
 
 @dataclass
 class AnnotationStyle:
+    """How an annotation is drawn. Sizes are in points of the exported figure.
+
+    ``head_length_pt`` and ``head_width_pt`` are an arrow's head, tip to base
+    and across the base. 0 (:data:`AUTO_ARROW_HEAD_PT`, and what a file saved
+    before the fields existed loads with) is automatic: the length follows
+    the line width and the width follows the length. Any value above 0 is
+    used as it is.
+    """
+
     color: str = DEFAULT_COLOR
     line_width_pt: float = DEFAULT_LINE_WIDTH_PT
     font_size_pt: float = DEFAULT_FONT_SIZE_PT
@@ -113,6 +127,8 @@ class AnnotationStyle:
     fill_color: str | None = None  # None = the line colour
     fill_opacity: float = DEFAULT_FILL_OPACITY
     opacity: float = 1.0
+    head_length_pt: float = AUTO_ARROW_HEAD_PT
+    head_width_pt: float = AUTO_ARROW_HEAD_PT
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "AnnotationStyle":
@@ -389,6 +405,7 @@ def annotations_payload(result) -> dict | None:
 __all__ = [
     "ANNOTATIONS_KEY",
     "ARROW",
+    "AUTO_ARROW_HEAD_PT",
     "Annotation",
     "AnnotationSet",
     "AnnotationStyle",
@@ -396,6 +413,9 @@ __all__ = [
     "KINDS",
     "KIND_LABELS",
     "LINE",
+    "MAX_ARROW_HEAD_PT",
+    "MAX_FONT_SIZE_PT",
+    "MIN_FONT_SIZE_PT",
     "POLYLINE",
     "RECTANGLE",
     "SCALEBAR",
