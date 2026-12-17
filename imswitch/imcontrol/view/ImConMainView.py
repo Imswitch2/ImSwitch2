@@ -20,6 +20,7 @@ from .PickSetupDialog import PickSetupDialog
 from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
 from .RecordingFolderDialog import RecordingFolderDialog
+from .StorageProfilesDialog import StorageProfilesDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
 from .ReplaySettingsDialog import ReplaySettingsDialog
 from .SetupFolderDialog import SetupFolderDialog
@@ -177,6 +178,7 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenDeviceStore = QtCore.Signal()
     sigOpenMemoryLimits = QtCore.Signal()
     sigOpenRecordingFolder = QtCore.Signal()
+    sigOpenStorageProfiles = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
     sigOpenAddPanel = QtCore.Signal()
     # Emitted on show/hide (i.e. module tab switches in the multi-module
@@ -199,6 +201,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.sessionNotesDialog = SessionNotesDialog(self)
         self.memoryLimitsDialog = MemoryLimitsDialog(self)
         self.recordingFolderDialog = RecordingFolderDialog(self)
+        self.storageProfilesDialog = StorageProfilesDialog(self)
         self.scanCapabilitiesDialog = ScanCapabilitiesDialog(self)
         self.replaySettingsDialog = ReplaySettingsDialog(self)
         self.setupFolderDialog = SetupFolderDialog(
@@ -358,6 +361,14 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.recordingFolderAction.triggered.connect(self.sigOpenRecordingFolder)
         preferences.addAction(self.recordingFolderAction)
+
+        self.storageProfilesAction = QtWidgets.QAction('Storage profiles…', self)
+        self.storageProfilesAction.setToolTip(
+            'How recordings are compressed and chunked: create and edit the'
+            ' storage profiles offered in the Recording panel on this computer.'
+        )
+        self.storageProfilesAction.triggered.connect(self.sigOpenStorageProfiles)
+        preferences.addAction(self.storageProfilesAction)
 
         self.setupFolderAction = QtWidgets.QAction('Setup folder…', self)
         self.setupFolderAction.setToolTip(
@@ -791,6 +802,12 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.recordingFolderDialog.show()
         self.recordingFolderDialog.raise_()
         self.recordingFolderDialog.activateWindow()
+
+    def showStorageProfilesDialog(self):
+        """Raise the storage-profile editor."""
+        self.storageProfilesDialog.show()
+        self.storageProfilesDialog.raise_()
+        self.storageProfilesDialog.activateWindow()
 
     def showSetupFolderDialog(self):
         """Raise the setup-folder editor."""

@@ -124,6 +124,26 @@ def test_saving_writes_the_options_file_and_moves_the_recording_widget(dialog, t
     assert dialog.result() == QtWidgets.QDialog.Accepted
 
 
+def test_saving_the_folder_keeps_the_storage_profile(dialog, tmp_path, monkeypatch):
+    """The dialog owns two fields of the recording options; the storage profile
+    is another one and must not fall back to Default when the folder is saved."""
+    from imswitch.imcontrol.controller import ImConMainController as module
+    from imswitch.imcontrol.model.Options import Options, RecordingOptions
+
+    options = Options(setupFileName='x.json',
+                      recording=RecordingOptions(storageProfile='Small (zstd)'))
+    saved = []
+    monkeypatch.setattr(module.configfiletools, 'loadOptions', lambda: (options, False))
+    monkeypatch.setattr(module.configfiletools, 'saveOptions', saved.append)
+    save, _module = _controller(dialog, recordingController=None)
+
+    save({'outputFolder': str(tmp_path / 'data'), 'includeDateInOutputFolder': False})
+
+    [written] = saved
+    assert written.recording.outputFolder == str(tmp_path / 'data')
+    assert written.recording.storageProfile == 'Small (zstd)'
+
+
 def test_a_setup_without_a_recording_widget_still_saves(dialog, tmp_path, optionsFile):
     save, _module = _controller(dialog, recordingController=None)
     save({'outputFolder': str(tmp_path), 'includeDateInOutputFolder': False})
@@ -190,7 +210,8 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
                                   'What this setup can scan…', 'Hardware status…',
                                   'Calibrations…']
     assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout']
-    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…']
+    assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…', 'Setup folder…',
+                                      'Memory limits…']
 
 
 def test_the_recordings_folder_entry_asks_the_controller(mainView):
@@ -218,7 +239,8 @@ def test_the_application_preferences_join_imcontrols_own(mainView):
         menus = _menus(mainView)
         assert list(menus) == ['&File', '&Hardware', '&View', '&Shortcuts',
                                '&Preferences', '&Help']
-        assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…',
+        assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…',
+                                         'Setup folder…',
                                          'Memory limits…', 'Set active modules…',
                                          'Open user files folder']
     finally:

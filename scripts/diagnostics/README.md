@@ -7,6 +7,7 @@ ImSwitch2 environment, from the repository root.
 | Script | Purpose |
 |---|---|
 | `ai_nidaq_tests.py` | NI-DAQ analog input check: continuously reads voltage from `Dev1/ai1`. |
+| `benchmark_storage_profiles.py` | No hardware: writes synthetic frames with each storage profile (HDF5 and TIFF, one thread like the recorder's writer) and prints frames/s, run-to-run range and compression ratio, to remeasure the table in the Recording chapter (`--size`, `--frames`, `--repeats`). |
 | `bsc203_diag.py` | Talks to a Thorlabs BSC203 directly (no ImSwitch) to dump status, home, move, and measure true steps/mm and direction (`status`, `monitor`, `home`, `calibrate`, `moveabs`). |
 | `diagnose_tis_camera.py` | Checks The Imaging Source camera at system level (driver, USB, process lock) to tell hardware problems from ImSwitch problems. |
 | `ic4_cam.py` | Standalone IC4 probe: verifies one distinct frame per software or hardware trigger via a `QueueSink`. |

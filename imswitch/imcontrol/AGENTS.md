@@ -29,6 +29,9 @@ Paths below are relative to this package.
 | `model/managers/mockscan/` | software NI-DAQ scan simulation (`nidaq.simulation: true`) |
 | `model/scan_cloak.py` | `SCAN_CLOAKS`, `resolve_scan_info`: backend vs simpler frontend |
 | `model/managers/RecordingManager.py` | recording worker, writer thread, storers (Zarr/HDF5/TIFF) |
+| `model/storage_profiles.py` | `StorageProfile`: codec, level, shuffle and chunking of a recording's image data; built-ins, user file, `availability`, `chunk_size_problem` (1 GiB chunk cap) (Qt-free) |
+| `model/storage_profile_editor.py` | what the Storage combo and Preferences > Storage profiles… need: `profile_choices`, `ProfileEditor` (Qt-free) |
+| `model/metadata_template.py` | the lab's metadata template (a JSON file in the user config folder): fields under Session notes, written as `notes:<key>`; `refusal` for empty required fields (Qt-free) |
 | `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/` |
 | `view/configeditor/editor.py` | the Config Studio (standalone-capable PyQt5 script) |
 | `controller/CommunicationChannel.py` | intra-module signal bus + `scanWorkflow` service; `signals()` is the script contract |

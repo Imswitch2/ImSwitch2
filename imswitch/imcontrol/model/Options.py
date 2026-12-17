@@ -14,6 +14,12 @@ class RecordingOptions:
     computer, set with Preferences > Recordings folder…"""
     outputFolder: str = os.path.join(dirtools.UserFileDirs.Root, 'recordings')
     includeDateInOutputFolder: bool = True
+    #: How recordings and snaps are compressed and chunked: the name of a
+    #: storage profile, built in or from ``config/storage_profiles.json``
+    #: (``model/storage_profiles.py``). ``Default`` writes what ImSwitch always
+    #: wrote. A name that no profile has stops a recording or snap before it
+    #: starts, saying so; it is never replaced by another profile.
+    storageProfile: str = 'Default'
 
     def folderFor(self, when=None) -> str:
         """ The folder recordings made at ``when`` (a timestamp, default now)

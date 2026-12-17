@@ -14,6 +14,8 @@ from qtpy import QtCore
 from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
+from imswitch.imcontrol.model import storage_profile_editor as _profile_editor
+from imswitch.imcontrol.model import storage_profiles as _storage_profiles
 from imswitch.imcontrol.model.acquisition_result import (
     AcquisitionResult, acquisitionResultFromFiles,
 )
@@ -368,7 +370,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._commChannel.sigUpdateRecFrameNum.connect(self.updateRecFrameNum)
         self._commChannel.sigUpdateRecTime.connect(self.updateRecTime)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
-        self._commChannel.sigSnapImg.connect(self.snap)
+        self._commChannel.sigSnapImg.connect(self.snapFromPanel)
         self._commChannel.sigSnapImgPrev.connect(self.snapImagePrev)
         self._commChannel.sigStartRecordingExternal.connect(self.startRecording)
         self._commChannel.sigStartRecording.connect(self.startRecording)
@@ -394,6 +396,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigSpecFileToggled.connect(self._widget.setCustomFilenameEnabled)
 
         self._widget.sigSnapSaveModeChanged.connect(self.snapSaveModeChanged)
+        self._storageProfileWarning = ''
+        self._widget.sigStorageProfileChanged.connect(self.storageProfileChosen)
+        self._widget.sigsaveFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigRecSaveModeChanged.connect(self.refreshStorageProfiles)
+        # The snap format and snap mode have their own file format: the chosen
+        # profile must be checked for snaps too, not only for recordings.
+        self._widget.sigsaveSnapFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigSnapSaveModeChanged.connect(self.refreshStorageProfiles)
+        self.refreshStorageProfiles()
 
         self._widget.sigSpecFramesPicked.connect(self.specFrames)
         self._widget.sigSpecTimePicked.connect(self.specTime)
@@ -402,7 +413,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigScanLapsePicked.connect(self.recScanLapse)
         self._widget.sigUntilStopPicked.connect(self.untilStop)
 
-        self._widget.sigSnapRequested.connect(self.snap)
+        self._widget.sigSnapRequested.connect(self.snapFromPanel)
         self._widget.sigRecToggled.connect(self.toggleREC)
         # The REC button's click while recording is the common Stop
         # (docs/gui.rst, "Stop"); programmatic REC-off stays immediate.
@@ -551,11 +562,88 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if callable(publish):
             publish(source, bool(active))
 
+    # -- storage profile ----------------------------------------------------
+
+    def refreshStorageProfiles(self):
+        """List the profiles in the Storage combo for the chosen file format,
+        greying those this format cannot write here. A chosen profile that is
+        not writable stays chosen and the panel says so: the recording would
+        be refused at start, so nothing is switched behind the operator's back."""
+        manager = self._master.recordingManager
+        current = getattr(manager, 'storageProfileName', _storage_profiles.DEFAULT_PROFILE_NAME)
+        saveFormat = SaveFormat(self._widget.getSaveFormat())
+        ram = self._widget.getRecSaveMode() == SaveMode.RAM.value
+        choices = _profile_editor.profile_choices(saveFormat, ram=ram, current=current)
+        self._widget.setStorageProfiles(choices, current)
+        chosen = next((c for c in choices if c.name == current), None)
+        warning = chosen.tooltip if chosen is not None and not chosen.enabled else ''
+        if not warning:
+            warning = self._snapStorageProfileWarning(current)
+        if warning:
+            self._storageProfileWarning = warning
+            RecordingController._showRecordingStatus(self, warning, 'warning')
+        elif self._storageProfileWarning:
+            # Only clear what this method put there.
+            if self._widget.getRecordingStatus()[0] == self._storageProfileWarning:
+                RecordingController._showRecordingStatus(self, '')
+            self._storageProfileWarning = ''
+
+    def _snapStorageProfileWarning(self, current) -> str:
+        """Why the chosen profile cannot write a snap in the snap format, or ''.
+        A snap kept only in memory writes no file."""
+        try:
+            if SaveMode(self._widget.getSnapSaveMode()) == SaveMode.RAM:
+                return ''
+            snapFormat = SaveFormat(self._widget.getSaveSnapFormat())
+        except Exception:
+            return ''
+        choices = _profile_editor.profile_choices(snapFormat, current=current)
+        chosen = next((c for c in choices if c.name == current), None)
+        if chosen is None or chosen.enabled:
+            return ''
+        return f'Snaps ({snapFormat.name}): {chosen.tooltip}'
+
+    def _showSnapRefusal(self, error) -> None:
+        """A snap that was refused before it started (storage profile, metadata
+        template): said on the panel's status line, not lost in a Qt slot."""
+        self.__logger.warning(f'Snap refused: {error}')
+        RecordingController._showRecordingStatus(self, str(error), 'warning')
+
+    def storageProfileChosen(self, name):
+        """The operator picked ``name``: use it from the next recording or
+        snap on and keep it as this computer's choice (``Options.recording``)."""
+        self._master.recordingManager.setStorageProfile(name)
+        try:
+            from imswitch.imcontrol.model import configfiletools
+            from imswitch.imcontrol.model.Options import RecordingOptions
+            import dataclasses
+            options, _ = configfiletools.loadOptions()
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                storageProfile=str(name))
+            configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
+        except Exception as e:
+            self.__logger.error(f'Could not save the storage profile choice: {e}', exc_info=True)
+            RecordingController._showRecordingStatus(
+                self, f'The storage profile {name!r} is used now but could not be '
+                      f'saved as this computer\'s choice: {e}', 'warning')
+            return
+        self.refreshStorageProfiles()
+
     def snapSaveModeChanged(self):
         saveMode = SaveMode(self._widget.getSnapSaveMode())
         self._widget.setsaveFormatEnabled(saveMode != SaveMode.RAM)
         if saveMode == SaveMode.RAM:
             self._widget.setsaveFormat(SaveFormat.TIFF.value)
+
+    def snapFromPanel(self):
+        """ The Snap button: a snap refused in advance (storage profile,
+        metadata template) is said on the status line; any other failure
+        propagates as before. """
+        try:
+            self.snap()
+        except _storage_profiles.StorageRefusedError as error:
+            self._showSnapRefusal(error)
 
     def snap(self, *, detectorNames=None):
         """ Take a snap and save it to a file. ``detectorNames`` (for callers
@@ -581,11 +669,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
                  for detectorName in detectorNames}
         
-        images = self._master.recordingManager.snap(detectorNames,
-                                                    savename,
-                                                    SaveMode(self._widget.getSnapSaveMode()),
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    attrs)
+        # A refusal (StorageRefusedError) propagates: the panel's button says it
+        # on the status line (snapFromPanel); a script (api.imcontrol.snapImage)
+        # or a smart pipeline (detectorNames=) sees the reason.
+        images = self._master.recordingManager.snap(
+            detectorNames, savename, SaveMode(self._widget.getSnapSaveMode()),
+            SaveFormat(self._widget.getSaveSnapFormat()), attrs)
         if named:
             return [name for name in detectorNames if name in (images or {})]
         return True
@@ -621,11 +710,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         savename = os.path.join(folder, self.getFileName()) + '_snap_' + suffix
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()}
 
-        self._master.recordingManager.snapImagePrev(detectorName,
-                                                    savename,
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    image,
-                                                    attrs)
+        try:
+            self._master.recordingManager.snapImagePrev(
+                detectorName, savename, SaveFormat(self._widget.getSaveSnapFormat()),
+                image, attrs)
+        except _storage_profiles.StorageRefusedError as error:
+            self._showSnapRefusal(error)
 
     def _recordingAcquisitionOwner(self):
         workflow = getattr(
