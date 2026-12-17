@@ -290,7 +290,8 @@ Uncompressed              the disk is fast and the CPU is busy: biggest files,
                           readable everywhere.
 Fast (lz4)                a camera is fast and files may be somewhat larger (HDF5
                           and Zarr; not TIFF).
-Small (zstd)              storage is the limit: smallest files, more CPU (zstd, level 9).
+Small (zstd)              storage is the limit: as small as gzip and faster to write
+                          in HDF5 (zstd, level 9); slow in TIFF.
 Compatible (gzip)         the files go to people or programs you do not control:
                           deflate/gzip is read by Fiji and plain ``h5py`` as is.
 ========================  ===========================================================
@@ -302,10 +303,41 @@ zstd in TIFF needs ``imagecodecs``::
 
 Whoever opens the file needs the same package for zstd and lz4 (``import
 hdf5plugin`` before ``h5py.File(...)``; Fiji and other readers may not read them at all),
-whereas *Compatible (gzip)* needs nothing anywhere.  Without the package the
+whereas *Compatible (gzip)* needs nothing anywhere.  ImSwitch's own readers
+(the raw-data readers of ImProcess, bead calibration) load
+``hdf5plugin`` themselves when it is installed.  Without the package the
 profile is greyed, never replaced by another one.  *Save in memory* for HDF5
-is always uncompressed, whatever the profile says.  A compressed TIFF is
+is always uncompressed, whatever the profile says.  The raw files that Live
+Reconstruction saves always use *Default*, whatever profile is chosen.  A
+compressed TIFF is
 written with one page per frame (an uncompressed one is appended as before).
+
+**Compression costs CPU, on one thread.**  All frames of a recording are
+compressed by the single writer thread, so on a fast camera the compression
+can be what falls behind (see :ref:`recording-keep-up`).  What a 2048 x 2048
+uint16 frame costs on the test machine (synthetic Poisson frames; real images
+compress differently and other computers differ, so read the numbers as
+indicative only):
+
+==================  ==========================  =======================
+Profile             HDF5, frames/s (ratio)      TIFF, frames/s
+==================  ==========================  =======================
+Uncompressed        174 (1.00)                  177
+Default             6.8 (2.93)                  245 (uncompressed)
+Fast (lz4)          59 (1.98)                   not available
+Small (zstd)        17 (2.95)                   2.6
+Compatible (gzip)   10.9 (2.93)                 4.5
+==================  ==========================  =======================
+
+The ratio is the size of the uncompressed data over the size written.  For a
+camera that delivers more frames per second than the *Default* or *Compatible*
+HDF5 rate above, choose *Uncompressed* or *Fast (lz4)*; *Small (zstd)* is the
+better small-file choice in HDF5, and not a good one in TIFF.
+
+A chunk (the unit HDF5 and Zarr compress and read back whole) may hold at most
+1 GiB, set by frames per chunk times the frame size.  A profile that asks for
+more is refused before the recording starts, with the largest frames-per-chunk
+that fits; the editor says so in the tooltip of the chunk field.
 
 Every recording file carries two attributes: ``recording:storage_profile``
 (the profile as JSON, what was asked for) and ``recording:storage_written``
@@ -331,6 +363,8 @@ on this computer::
 The file can also be edited by hand; an entry that is not valid is skipped
 with the reason in the log.
 
+.. _recording-keep-up:
+
 When a recording cannot keep up
 -------------------------------
 
@@ -340,6 +374,13 @@ hold.  If the disk falls behind and the queue fills, the acquisition loop
 waits; the log says so the moment it starts waiting, repeats every few
 seconds while it continues, and says when it resumes.  The queue sizes are
 set under **Preferences → Memory limits…** (see :ref:`improcess-memory-limits`).
+
+The disk is not the only thing that can fall behind: compression runs on the
+writer thread, one frame after the other, and can be slower than the camera
+(HDF5 with *Default* or *Compatible (gzip)* writes about 7 to 11 frames per
+second at 2048 x 2048 on the test machine, :ref:`storage-profiles`).  If the
+log reports the acquisition waiting while the disk is idle, choose
+*Uncompressed* or *Fast (lz4)* in the **Storage** list.
 
 A detector that delivers no frame for ten seconds, or for three of its own
 frame intervals if that is longer (a camera with a 30 s exposure, say), is
