@@ -420,6 +420,45 @@ def test_acquire_is_greyed_while_a_scan_runs_and_starts_nothing():
     assert offered(rig, context)['scan.regionFromRect'][0] is True
 
 
+def test_every_scan_action_is_refused_while_the_scan_panel_is_blocked_by_another_run():
+    rig = _scanRig()
+    panel = SimpleNamespace(enabled=True, isEnabled=lambda: panel.enabled)
+    rig.scan._panel = panel
+    rect = ctx(rig, RECT, (10.0, 10.0), (20.0, 30.0))
+    point = ctx(rig, POINT, (30.0, 40.0))
+    actions = (('scan.regionFromRect', rect), ('scan.zoomToRect', rect), ('scan.acquireRect', rect),
+               ('scan.centreHere', point))
+    other = ctx(rig, POINT, (30.0, 40.0))
+    rig.actions._image.detectorOfLayer = lambda layer: 'Other' if layer is rig.live else None
+    assert offered(rig, other)['scan.useReference'][0] is True
+    rig.actions._image.detectorOfLayer = lambda layer: 'Camera' if layer is rig.live else None
+    for actionId, context in actions:
+        assert offered(rig, context)[actionId] == (True, '')
+    panel.enabled = False                      # sigToggleBlockScanWidget(False): the scanner is idle
+    for actionId, context in actions:
+        ok, reason = offered(rig, context)[actionId]
+        assert not ok and reason == 'the Scan panel is blocked by another run'
+        assert rig.registry.run(rig.registry._actions[actionId], context) is False
+    rig.actions._image.detectorOfLayer = lambda layer: 'Other' if layer is rig.live else None
+    ok, reason = offered(rig, other)['scan.useReference']
+    assert not ok and reason == 'the Scan panel is blocked by another run'
+    assert rig.calls.drawn == [] and rig.calls.started == [] and rig.calls.reference == []
+
+
+def test_every_scan_action_is_refused_while_a_recorded_timelapse_runs():
+    rig = _scanRig()
+    rect = ctx(rig, RECT, (10.0, 10.0), (20.0, 30.0))
+    rig.scan.__dict__['_recordedSeriesActive'] = True    # only the rig branch has it
+    for actionId in ('scan.regionFromRect', 'scan.zoomToRect', 'scan.acquireRect'):
+        ok, reason = offered(rig, rect)[actionId]
+        assert not ok and reason == 'a recorded timelapse runs: press Stop first'
+    ok, reason = offered(rig, ctx(rig, POINT, (30.0, 40.0)))['scan.centreHere']
+    assert not ok and 'recorded timelapse' in reason
+    rig.scan.__dict__['_recordedSeriesActive'] = False
+    assert offered(rig, rect)['scan.acquireRect'] == (True, '')
+    assert rig.calls.drawn == [] and rig.calls.started == []
+
+
 def test_acquire_refuses_a_rectangle_beyond_the_reach_rather_than_cutting_it():
     rig = _scanRig()
     ok, reason = offered(rig, ctx(rig, RECT, (10.0, 60.0), (20.0, 90.0)))['scan.acquireRect']

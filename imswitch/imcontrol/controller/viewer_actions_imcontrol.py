@@ -533,6 +533,14 @@ class ImControlViewerActions:
         controller = self._controller('Scan')
         if controller is None or not hasattr(controller, '_onRegionDrawn'):
             raise ActionRefused('this setup has no simple point scan panel')
+        # An event-triggered run blocks the whole Scan panel while the scan
+        # controller is idle, and a recorded timelapse runs without being
+        # busy: no scan action may change the region under either.
+        panel = controller.__dict__.get('_panel')
+        if panel is not None and not panel.isEnabled():
+            raise ActionRefused('the Scan panel is blocked by another run')
+        if controller.__dict__.get('_recordedSeriesActive', False):
+            raise ActionRefused('a recorded timelapse runs: press Stop first')
         return controller
 
     def _scanDetector(self, context: GestureContext) -> str:
