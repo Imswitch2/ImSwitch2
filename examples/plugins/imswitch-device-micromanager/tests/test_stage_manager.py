@@ -25,12 +25,15 @@ XY_STEP_TOLERANCE = 0.02
 def make_hub(adapter_dir, **properties):
     properties.setdefault("adapterPaths", [adapter_dir])
     properties.setdefault("configFile", DEMO_CONFIG)
+    properties.setdefault("allowStartupMotion", True)       # the demo .cfg's Startup preset touches a wheel and a shutter
     return MicroManagerCoreManager(
         RS232Info(managerName="micromanager.core", managerProperties=properties), "MMCore")
 
 
 def positioner_info(axes, forPositioning=True, **fields):
     properties = {"rs232device": "MMCore", **fields.pop("properties", {})}
+    if "posRangeUm" not in properties:                      # required; wide, so the tests that are not about it
+        properties["posRangeUm"] = {axis: [-1e6, 1e6] for axis in axes}      # move as far as they always did
     return PositionerInfo(managerName="micromanager.stage", managerProperties=properties, axes=list(axes),
                           forPositioning=forPositioning, **fields)
 
@@ -259,11 +262,16 @@ def test_an_unknown_axis_is_refused_before_anything_moves(z, xy, hub):
         xy.move(1.0, "Z")
 
 
-def test_an_out_of_range_move_raises_and_the_position_stays(z, hub):
-    z.setPosition(10.0, "Z")
-    with pytest.raises(RuntimeError, match="out of range"):
-        z.setPosition(1e9, "Z")
-    assert z.position["Z"] == 10.0 and core_of(hub).getPosition(Z) == 10.0
+def test_a_move_the_device_itself_rejects_raises_and_the_position_stays(hub):
+    """The adapter's own limit, behind a posRangeUm that would let the target through."""
+    stage = make_stage(hub, Z, posRangeUm=[-1e12, 1e12])
+    try:
+        stage.setPosition(10.0, "Z")
+        with pytest.raises(RuntimeError, match="out of range"):
+            stage.setPosition(1e9, "Z")
+        assert stage.position["Z"] == 10.0 and core_of(hub).getPosition(Z) == 10.0
+    finally:
+        stage.finalize()
 
 
 # ------------------------------------------------------------------- events

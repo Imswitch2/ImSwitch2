@@ -22,7 +22,8 @@ def _camera(properties):
 
 
 def _stage(properties):
-    info = PositionerInfo(managerName="micromanager.stage", managerProperties=properties, axes=["Z"],
+    info = PositionerInfo(managerName="micromanager.stage", managerProperties={"posRangeUm": [-1e6, 1e6], **properties},
+                          axes=["Z"],
                           forPositioning=True)
     return lambda hubs: MicroManagerStageManager(info, "Thing", rs232sManager=hubs)
 
@@ -52,7 +53,8 @@ KINDS = {
 def hub(adapter_dir):
     h = MicroManagerCoreManager(
         RS232Info(managerName="micromanager.core",
-                  managerProperties={"adapterPaths": [adapter_dir], "configFile": DEMO_CONFIG}), "MMCore")
+                  managerProperties={"adapterPaths": [adapter_dir], "configFile": DEMO_CONFIG,
+                                     "allowStartupMotion": True}), "MMCore")
     yield h
     h.finalize()
 

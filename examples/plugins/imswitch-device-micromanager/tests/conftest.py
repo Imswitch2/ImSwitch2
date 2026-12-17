@@ -34,7 +34,7 @@ def adapter_dir():
 
 @pytest.fixture
 def host(adapter_dir):
-    h = MMCoreHost("test", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,))
+    h = MMCoreHost("test", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), allow_startup_motion=True)
     h.connect()
     try:
         make_demo_cameras(h)

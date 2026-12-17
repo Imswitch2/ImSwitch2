@@ -35,6 +35,9 @@ class MicroManagerCoreManager(DeviceManagerStatusMixin):
     - ``circularBufferMB``: MMCore circular buffer size (else MMCore's default)
     - ``logDir``: folder for MMCore's own log file
     - ``adoptExistingCore``: reuse the process-wide ``CMMCorePlus``
+    - ``allowStartupMotion`` (default false): load a ``.cfg`` whose ``System``/``Startup`` preset
+      (or a post-init ``Property`` line) acts on a stage, shutter, filter wheel or output. Without
+      it such a file is refused, naming the lines (see ``_cfg_safety``)
     """
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):
@@ -48,8 +51,13 @@ class MicroManagerCoreManager(DeviceManagerStatusMixin):
             circular_buffer_mb=properties.get('circularBufferMB'),
             log_dir=properties.get('logDir'),
             adopt_existing_core=bool(properties.get('adoptExistingCore', False)),
+            allow_startup_motion=properties.get('allowStartupMotion', False) is True,
             logger=self.__logger,
         )
+        if properties.get('allowStartupMotion', False) not in (True, False):
+            # The hub never raises at startup; the safe reading of a value that is not a boolean is "no".
+            self.__logger.error('managerProperties.allowStartupMotion must be true or false, got %r: treated as false',
+                                properties['allowStartupMotion'])
         self._connect(context='startup')
 
     # ------------------------------------------------------------------ access

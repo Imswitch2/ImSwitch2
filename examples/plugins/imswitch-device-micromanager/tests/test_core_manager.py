@@ -12,6 +12,7 @@ from mm_helpers import DEMO_CONFIG, start
 
 def make_manager(adapter_dir, **properties):
     properties.setdefault("adapterPaths", [adapter_dir])
+    properties.setdefault("allowStartupMotion", True)       # the demo .cfg's Startup preset touches a wheel and a shutter
     return MicroManagerCoreManager(RS232Info(managerName="micromanager.core", managerProperties=properties), "MMCore")
 
 

@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from ._cfg_safety import RISKY_TYPES as RISKY_STARTUP_TYPES
 from ._core import (
     SIGNALS_BACKEND,
     SIGNALS_BACKEND_ENV,
@@ -514,6 +515,11 @@ def build_setup(model: CfgModel, types: Mapping[str, Any], hub_name: str = 'MMCo
             sections[SECTION_POSITIONERS][label] = {
                 **_entry(MANAGER_STAGE, hub_name, label), 'axes': axes, 'forPositioning': True}
             written.append(f'positioners[{label!r}]  {what}  {kind}  -> {MANAGER_STAGE}, axes {axes}')
+            range_form = '{"X": [min, max], "Y": [min, max]}' if is_xy else '[min, max]'
+            todos.append(
+                f'positioners[{label!r}]: posRangeUm is not written and is REQUIRED: the stage does not load '
+                f'until managerProperties.posRangeUm gives the allowed positions in micrometres '
+                f'({range_form}); every move is checked against it.')
         elif device_type == DeviceType.Shutter:
             sections[SECTION_LASERS][label] = {
                 **_entry(MANAGER_LIGHT, hub_name, label, enable={'kind': 'shutter'}),
@@ -566,6 +572,15 @@ def build_setup(model: CfgModel, types: Mapping[str, Any], hub_name: str = 'MMCo
     hub_properties: Dict[str, Any] = {'configFile': config_file}
     if adapter_paths:
         hub_properties['adapterPaths'] = [str(p) for p in adapter_paths]
+    startup = [(device, prop) for device, prop, _value in model.config_groups.get('System', {}).get('Startup', [])
+               if device != CORE_LABEL
+               and (types.get(device) is None or type_name(types[device]) in RISKY_STARTUP_TYPES)]
+    if startup:
+        todos.append(
+            f"rs232devices[{hub_name!r}]: the .cfg's System/Startup preset sets "
+            f"{', '.join(f'{d}.{p}' for d, p in startup)}, which can move a stage, switch a shutter or turn a wheel "
+            f"at every start; the hub REFUSES to load it. Remove those lines from the .cfg, or set "
+            f"managerProperties.allowStartupMotion to true if the lab wants it (not written).")
     hub = {'managerName': MANAGER_HUB, 'managerProperties': hub_properties}
     setup: Dict[str, Any] = {SECTION_HUB: {hub_name: hub}}
     widgets = list(BASE_WIDGETS)

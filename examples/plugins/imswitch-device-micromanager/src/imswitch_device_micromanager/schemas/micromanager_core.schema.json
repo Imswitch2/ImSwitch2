@@ -29,6 +29,11 @@
       "type": "boolean",
       "default": false,
       "description": "Reuse the process-wide CMMCorePlus another package created instead of constructing a private one. Only for setups that share a core with napari-micromanager or similar; the core's signal backend is then not under ImSwitch2's control."
+    },
+    "allowStartupMotion": {
+      "type": "boolean",
+      "default": false,
+      "description": "Load a .cfg whose System/Startup preset (or a Property line after Initialize) sets a property of a Stage, XYStage, Shutter, State (filter wheel, turret), SignalIO, Galvo or SLM device. MMCore applies that preset at every start and reconnect, before ImSwitch2 can bound or check anything, so such a file is refused (naming the lines) unless this is true."
     }
   }
 }

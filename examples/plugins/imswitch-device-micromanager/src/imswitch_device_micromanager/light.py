@@ -157,10 +157,31 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
             raise
         if model is not None:
             self._model = model
-            self._ready = True
-            self._setConnected(f'{model}: {self._label} connected')
+            self._adopt_off(model)
 
     # ------------------------------------------------------------------ setup
+    def _adopt_off(self, model: str) -> None:
+        """Adoption switches the light OFF and reads that back; a light that does not show off is an error.
+
+        What the device was doing before ImSwitch2 met it (a ``.cfg`` that opened the shutter, an adapter
+        that starts lit) is not trusted: the light is only reported ready once it has been told to be off
+        and the device itself says so. Power is left as it is: it is a separate property and emission is
+        the switch (see the module docstring). A failure leaves the manager in ERROR and not ready; a
+        reconnect from Hardware status tries again (:meth:`_reinitialise` does the same).
+        """
+        try:
+            self._switch(False)
+        except Exception as exc:                          # noqa: BLE001 - reported as the device's status
+            self._ready = False
+            self._last_error = f'{type(exc).__name__}: {exc}'
+            self.__logger.error('Light %s: not adopted, it was not verified off: %s', self._setupName, exc)
+            self._setConnectionError(
+                f'{self._label} did not read back off when it was adopted ({exc}); it is not ready',
+                summary=f'{model}: {self._label} not verified off')
+            return
+        self._ready = True
+        self._setConnected(f'{model}: {self._label} connected; emission off (verified)')
+
     def _parse_enable(self, enable) -> _EnableSpec:
         """The ``enable`` block's shape; the device-dependent checks follow at adoption."""
         where = f"laser {self._setupName!r}: managerProperties.enable"
@@ -259,11 +280,31 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
                 core = self._host.core
                 self._resolved = self._resolve_enable(core)
                 self._check_power(core)
+                self._check_startup_lines()
                 return f'{core.getDeviceLibrary(self._label)}/{core.getDeviceName(self._label)}'
         except BaseException:
             if self._inline_loaded and not loaded_before:
                 self._unload_inline()
             raise
+
+    def _check_startup_lines(self) -> None:
+        """Refuse a light whose emission or power property the ``.cfg`` set at load time, unless allowed.
+
+        The hub already refuses a ``.cfg`` that touches a Shutter or State device; this covers a property
+        of any other device type that this light's ``enable`` or ``power`` block maps to emission.
+        """
+        host = self._host
+        if host.allow_startup_motion:
+            return
+        mapped = {(self._label, self._enable.name)} if self._enable.kind == KIND_PROPERTY else {(self._label, None)}
+        if self._power is not None:
+            mapped.add((self._power.label, self._power.property))
+        hit = [line for line in host.startup_lines
+               if any(line.device == label and (prop is None or line.prop == prop) for label, prop in mapped)]
+        if hit:
+            raise ValueError(
+                f"{self._where()}: the .cfg sets what this light's enable/power maps to when MMCore loads it "
+                f"({'; '.join(str(line) for line in hit)}); remove those lines or set allowStartupMotion on the hub")
 
     def _where(self) -> str:
         return f"laser {self._setupName!r}: Micro-Manager device {self._label!r}"

@@ -7,7 +7,8 @@
         "adapterPaths": [],
         "circularBufferMB": null,
         "logDir": null,
-        "adoptExistingCore": false
+        "adoptExistingCore": false,
+        "allowStartupMotion": true
       }
     }
   },
@@ -26,7 +27,8 @@
       "managerName": "micromanager.stage",
       "managerProperties": {
         "rs232device": "MMCore",
-        "label": "Z"
+        "label": "Z",
+        "posRangeUm": [-1000, 1000]
       },
       "axes": ["Z"],
       "forPositioning": true
@@ -36,7 +38,8 @@
       "managerProperties": {
         "rs232device": "MMCore",
         "label": "XY",
-        "homeable": true
+        "homeable": true,
+        "posRangeUm": {"X": [-5000, 5000], "Y": [-5000, 5000]}
       },
       "axes": ["X", "Y"],
       "forPositioning": true

@@ -13,9 +13,21 @@ Manager properties (``schemas/micromanager_stage.schema.json``):
   mode*: the manager loads the device itself and unloads it on finalize;
   without them the label must already be loaded by the hub's ``.cfg``
   (*system-config mode*)
+- ``posRangeUm`` (**required**) -- the allowed positions in micrometres: ``[min, max]`` for a one-axis
+  stage, ``{"X": [min, max], "Y": [min, max]}`` for an XYStage (the object form also works for one
+  axis, keyed by its name). A stage entry without it does not load. Same name and unit as the
+  Jena piezo's; every move is checked against it (see "Bounded moves")
 - ``waitForDevice`` (default true) -- block until a move completes
 - ``homeable`` (default false) -- the setup declares that the adapter supports
   a home command and that the reference action may use it
+
+Bounded moves. Every move, absolute or relative, Z or XY, is refused with its reason, before anything
+is sent to the device, when its target is not a finite number or lies outside ``posRangeUm`` of that
+axis. A relative move is checked as ``position read from the device + distance``. A refusal raises
+``ValueError`` and leaves the stage where it was. Only the axis that is moved is checked: the other
+axis of an XYStage is sent its current value (or 0 relative), so a stage that stands outside its range
+can still be moved back in. ``home`` (the Reference action, ``homeable`` only) goes to the adapter's
+own origin and is not bounded by the range: it is an explicit user action on a setup that declared it.
 
 Axes. A Micro-Manager ``Stage`` has one axis (any name in the setup's
 ``axes``, for example ``["Z"]``); an ``XYStage`` has exactly ``["X", "Y"]``.
@@ -40,9 +52,10 @@ and nowhere else. ``requiresReference`` is a class attribute of
 from __future__ import annotations
 
 import difflib
+import math
 import threading
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from imswitch.imcommon.model import initLogger
 from imswitch.pluginapi import PositionerManager
@@ -90,6 +103,7 @@ class MicroManagerStageManager(MicroManagerDeviceMixin, PositionerManager):
                 f"stages have no analog scan line (scanning stays with ImSwitch2's own waveform scanners)")
         self._axes = list(positionerInfo.axes)    # the base class only has them after its __init__
         self._check_axes_shape(self._axes)
+        self._pos_range = self._parse_pos_range(properties.get('posRangeUm'))
         self._bridge_attach(properties, lowLevelManagers)
         self._wait_for_device = self._bool_property(properties, 'waitForDevice', True)
         self._homeable = self._bool_property(properties, 'homeable', False)
@@ -136,6 +150,49 @@ class MicroManagerStageManager(MicroManagerDeviceMixin, PositionerManager):
         raise ValueError(
             f"positioner {self._setupName!r}: axes {axes} do not fit a Micro-Manager stage; "
             f"a Stage needs exactly one axis (any name, for example ['Z']) and an XYStage exactly {XY_AXES}")
+
+    def _parse_pos_range(self, value) -> Dict[str, Tuple[float, float]]:
+        """``{axis: (min, max)}`` in micrometres from the required ``posRangeUm``; anything else is a setup error."""
+        where = f"positioner {self._setupName!r}: managerProperties.posRangeUm"
+        axes = self._axes
+        example = ('[-100, 100]' if len(axes) == 1 else '{"X": [-1000, 1000], "Y": [-1000, 1000]}')
+        if value is None:
+            raise ValueError(
+                f"{where} is required: the range of positions in micrometres every move of this stage is "
+                f"checked against (for example {example}). Take it from the stage's travel with a margin "
+                f"that keeps the objective clear of the sample; the bridge does not guess one")
+        if isinstance(value, (list, tuple)) and len(axes) == 1:
+            value = {axes[0]: value}
+        if not isinstance(value, dict) or set(value) != set(axes):
+            raise ValueError(f"{where} must give a range for each axis {axes}, for example {example}; got {value!r}")
+        ranges: Dict[str, Tuple[float, float]] = {}
+        for axis in axes:
+            pair = value[axis]
+            ok = (isinstance(pair, (list, tuple)) and len(pair) == 2
+                  and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in pair))
+            if not ok or not pair[0] < pair[1]:
+                raise ValueError(
+                    f"{where}[{axis!r}] must be [min, max] in micrometres, two finite numbers with min < max; "
+                    f"got {pair!r}")
+            ranges[axis] = (float(pair[0]), float(pair[1]))
+        return ranges
+
+    @property
+    def posRangeUm(self) -> Dict[str, Tuple[float, float]]:
+        """The allowed range of every axis, micrometres."""
+        return dict(self._pos_range)
+
+    def _check_target(self, axis: str, target: float, what: str) -> None:
+        """Refuse a target that is not finite or outside the axis' range; nothing has been sent yet."""
+        lo, hi = self._pos_range[axis]
+        if not math.isfinite(target):
+            raise ValueError(
+                f"{self._setupName}: move refused, axis {axis}: {what} is {target!r}, not a finite number; "
+                f"the stage stays where it is")
+        if not lo <= target <= hi:
+            raise ValueError(
+                f"{self._setupName}: move refused, axis {axis}: {what} {target:g} um is outside posRangeUm "
+                f"[{lo:g}, {hi:g}] um; the stage stays where it is")
 
     def _missing_message(self, label: str) -> str:
         """The "did you mean" error for a label the core has no stage under."""
@@ -250,9 +307,17 @@ class MicroManagerStageManager(MicroManagerDeviceMixin, PositionerManager):
 
     def _move(self, value: float, axis: str, *, relative: bool) -> Dict[str, float]:
         self._check_axis(axis)
+        if not math.isfinite(value):
+            self._check_target(axis, value, 'the requested distance' if relative else 'the target')
         host, label = self._use('move')
         with host.lock:
             core = host.core
+            # The bound is checked under the hub lock, against the device's own position, before any command.
+            if relative:
+                current = self._read_position(core)[axis]
+                self._check_target(axis, current + value, f'target (position {current:g} um + {value:g} um)')
+            else:
+                self._check_target(axis, value, 'target')
             if not self._is_xy:
                 if relative:
                     core.setRelativePosition(label, value)

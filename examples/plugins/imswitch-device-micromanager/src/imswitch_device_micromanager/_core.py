@@ -99,6 +99,10 @@ class FrameShapeMismatchError(MMCoreHostError):
     """A start or ROI change would put differently sized frames in the shared buffer."""
 
 
+class StartupMotionRefusedError(MMCoreHostError):
+    """The ``.cfg`` would move or switch hardware when MMCore loads it, and the setup did not allow that."""
+
+
 class FormatNotVerifiableError(MMCoreHostError):
     """A change was refused because the frame format it produces could not be read back and checked."""
 
@@ -203,6 +207,7 @@ class MMCoreHost:
     def __init__(self, name: str, *, config_file: Optional[str] = None,
                  adapter_paths: Sequence[str] = (), circular_buffer_mb: Optional[int] = None,
                  log_dir: Optional[str] = None, adopt_existing_core: bool = False,
+                 allow_startup_motion: bool = False,
                  logger: Optional[logging.Logger] = None):
         if logger is None:
             from imswitch.imcommon.model import initLogger
@@ -214,6 +219,9 @@ class MMCoreHost:
         self.circular_buffer_mb = circular_buffer_mb
         self.log_dir = log_dir
         self.adopt_existing_core = bool(adopt_existing_core)
+        #: ``managerProperties.allowStartupMotion``: load a ``.cfg`` whose Startup preset acts on stages,
+        #: shutters, filter wheels or outputs (see ``_cfg_safety``). Off unless the setup says so.
+        self.allow_startup_motion = bool(allow_startup_motion)
 
         self._lock = threading.RLock()
         self._core = None
@@ -232,6 +240,11 @@ class MMCoreHost:
         self.adapter_source: Optional[str] = None
         self.resolved_adapter_paths: Tuple[str, ...] = ()
         self.version_info: Optional[str] = None
+        #: The ``.cfg`` that was loaded: resolved path, sha256 of the bytes that were checked, and the lines
+        #: of it that act on a device at load time (``_cfg_safety.StartupLine``), whether allowed or not.
+        self.config_path: Optional[str] = None
+        self.config_sha256: Optional[str] = None
+        self.startup_lines: Tuple[Any, ...] = ()
 
     # ------------------------------------------------------------- basic access
     @property
@@ -330,8 +343,14 @@ class MMCoreHost:
             self._logger.info("MMCore circular buffer left at MMCore's default (%s MB)",
                               core.getCircularBufferMemoryFootprint())
 
+        self.config_path = self.config_sha256 = None
+        self.startup_lines = ()
         if self.config_file:
             config = Path(str(self.config_file)).expanduser()
+            if not config.exists() and not config.is_absolute() and getattr(core, '_mm_path', None):
+                config = Path(core._mm_path) / str(self.config_file)       # as CMMCorePlus resolves it
+            if config.is_file():
+                self._check_config_file(core, config)
             try:
                 core.loadSystemConfiguration(str(config))
             except FileNotFoundError as exc:
@@ -345,6 +364,35 @@ class MMCoreHost:
 
         from imswitch.pluginapi import QUEUED_FRAME_OVERHEAD_BYTES
         self._frame_overhead_bytes = QUEUED_FRAME_OVERHEAD_BYTES
+
+    def _check_config_file(self, core, config: Path) -> None:
+        """Refuse a ``.cfg`` whose load would act on hardware, unless the setup allows it.
+
+        Runs before MMCore reads the file, at every start and every reconnect (the file may have
+        changed). Records the path and the sha256 of the bytes it checked, and re-reads the file
+        just before loading: a file that changed in between is refused, not loaded.
+        """
+        import hashlib
+
+        from . import _cfg_safety
+
+        data = config.read_bytes()
+        self.config_path = str(config.resolve())
+        self.config_sha256 = hashlib.sha256(data).hexdigest()
+        text = data.decode('utf-8', errors='replace')
+        lines = _cfg_safety.startup_lines(text)
+        self.startup_lines = tuple(lines)
+        if lines and not self.allow_startup_motion:
+            risky = _cfg_safety.risky_lines(lines, _cfg_safety.device_types(text, core))
+            if risky:
+                raise StartupMotionRefusedError(_cfg_safety.refusal_message(str(config), risky, self.name))
+        elif lines:
+            self._logger.warning(
+                'allowStartupMotion is set: loading %s will apply %d startup line(s) to devices: %s',
+                config, len(lines), '; '.join(str(line) for line in lines[:6]))
+        if hashlib.sha256(config.read_bytes()).hexdigest() != self.config_sha256:
+            raise StartupMotionRefusedError(
+                f'Micro-Manager configuration {config} changed while it was being checked; not loaded')
 
     def _resolve_adapter_paths(self) -> Tuple[List[str], str]:
         """Explicit ``adapterPaths`` > ``MICROMANAGER_PATH`` > ``find_micromanager()``."""

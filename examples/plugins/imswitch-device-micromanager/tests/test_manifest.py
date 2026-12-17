@@ -177,10 +177,10 @@ def test_setup_template_declares_stages_that_match_the_schema():
 
 
 @pytest.mark.parametrize("properties", [
-    {"rs232device": "MMCore", "label": "Z"},
-    {"rs232device": "MMCore", "label": "XY", "homeable": True, "waitForDevice": False},
-    {"rs232device": "MMCore", "label": "Focus", "adapter": "DemoCamera", "device": "DStage"},
-    {"rs232device": "MMCore", "label": "Focus", "adapter": "DemoCamera", "device": "DStage", "parent": "DHub",
+    {"rs232device": "MMCore", "label": "Z", "posRangeUm": [-100, 100]},
+    {"rs232device": "MMCore", "label": "XY", "posRangeUm": {"X": [0, 10], "Y": [0, 10]}, "homeable": True, "waitForDevice": False},
+    {"rs232device": "MMCore", "label": "Focus", "posRangeUm": [0, 50], "adapter": "DemoCamera", "device": "DStage"},
+    {"rs232device": "MMCore", "label": "Focus", "posRangeUm": [0, 50], "adapter": "DemoCamera", "device": "DStage", "parent": "DHub",
      "preInitProperties": {"Mode": "fast", "Steps": 3, "Flag": True}},
 ])
 def test_stage_schema_accepts_valid_properties(properties):
@@ -189,9 +189,13 @@ def test_stage_schema_accepts_valid_properties(properties):
 
 
 @pytest.mark.parametrize("properties", [
-    {"label": "Z"},                                                         # hub missing
-    {"rs232device": "MMCore"},                                              # label missing
-    {"rs232device": "MMCore", "label": ""},
+    {"label": "Z", "posRangeUm": [-1, 1]},                                  # hub missing
+    {"rs232device": "MMCore", "posRangeUm": [-1, 1]},                       # label missing
+    {"rs232device": "MMCore", "label": "", "posRangeUm": [-1, 1]},
+    {"rs232device": "MMCore", "label": "Z"},                                # the range is required
+    {"rs232device": "MMCore", "label": "Z", "posRangeUm": [1]},
+    {"rs232device": "MMCore", "label": "Z", "posRangeUm": ["a", "b"]},
+    {"rs232device": "MMCore", "label": "Z", "posRangeUm": {"Z": [0]}},
     {"rs232device": "MMCore", "label": "Z", "homeable": "yes"},
     {"rs232device": "MMCore", "label": "Z", "homeable": 1},
     {"rs232device": "MMCore", "label": "Z", "waitForDevice": "no"},
@@ -210,7 +214,7 @@ def test_stage_schema_rejects_invalid_properties(properties):
 
 def test_stage_schema_documents_every_property_and_its_defaults():
     schema = _stage_schema()
-    assert schema["additionalProperties"] is False and schema["required"] == ["rs232device", "label"]
+    assert schema["additionalProperties"] is False and schema["required"] == ["label", "posRangeUm", "rs232device"]
     assert all(spec.get("description") for spec in schema["properties"].values())
     assert schema["properties"]["waitForDevice"]["default"] is True
     assert schema["properties"]["homeable"]["default"] is False

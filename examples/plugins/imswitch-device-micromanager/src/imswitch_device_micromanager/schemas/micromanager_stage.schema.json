@@ -4,7 +4,11 @@
   "description": "One Micro-Manager Stage (one axis) or XYStage (axes X and Y) presented as an ImSwitch2 positioner. The axes come from the positioner's own 'axes' list: exactly one axis of any name for a Stage, exactly ['X', 'Y'] for an XYStage. Positions are micrometres in both systems. System-config mode: 'label' names a stage the hub's .cfg loaded. Inline mode: 'adapter' and 'device' make the manager load the stage itself under 'label' (and unload it when it finalizes). The positioner must have forScanning false: Micro-Manager stages have no analog scan line.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["rs232device", "label"],
+  "required": [
+    "label",
+    "posRangeUm",
+    "rs232device"
+  ],
   "properties": {
     "rs232device": {
       "type": "string",
@@ -15,6 +19,21 @@
       "type": "string",
       "minLength": 1,
       "description": "Micro-Manager device label. System-config mode: a Stage or XYStage device the hub's .cfg loaded (a typo is reported with the list of loaded stages). Inline mode: the label the new device gets."
+    },
+    "posRangeUm": {
+      "description": "REQUIRED. The allowed positions in micrometres, checked on every move: [min, max] for a one-axis stage, {\"X\": [min, max], \"Y\": [min, max]} for an XYStage (the object form, keyed by the axis name, also works for one axis). A target that is not finite or lies outside is refused and the stage stays where it is.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/range"
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/range"
+          }
+        }
+      ]
     },
     "adapter": {
       "type": "string",
@@ -33,7 +52,13 @@
     },
     "preInitProperties": {
       "type": "object",
-      "additionalProperties": { "type": ["string", "number", "boolean"] },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
       "description": "Inline mode: properties that can only be set before the device is initialised (Micro-Manager 'pre-init' properties), applied in order before initialisation."
     },
     "waitForDevice": {
@@ -48,9 +73,27 @@
     }
   },
   "dependentRequired": {
-    "adapter": ["device"],
-    "device": ["adapter"],
-    "parent": ["adapter"],
-    "preInitProperties": ["adapter"]
+    "adapter": [
+      "device"
+    ],
+    "device": [
+      "adapter"
+    ],
+    "parent": [
+      "adapter"
+    ],
+    "preInitProperties": [
+      "adapter"
+    ]
+  },
+  "$defs": {
+    "range": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number"
+      }
+    }
   }
 }

@@ -37,7 +37,7 @@ def test_signaler_is_psygnal_with_a_qapplication_alive(adapter_dir):
     qtwidgets = pytest.importorskip("PyQt5.QtWidgets")
     app = qtwidgets.QApplication.instance() or qtwidgets.QApplication([])
     _KEEP_ALIVE.append(app)       # dropping the last reference tears down every Python-owned QObject
-    h = MMCoreHost("qt", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,))
+    h = MMCoreHost("qt", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), allow_startup_motion=True)
     h.connect()
     try:
         assert type(h.core.events).__name__ == "CMMCoreSignaler"
@@ -83,7 +83,7 @@ def test_log_dir_receives_the_mmcore_log(adapter_dir, tmp_path):
 
 def test_adapter_path_resolution_order(adapter_dir, tmp_path, monkeypatch):
     monkeypatch.setenv(_core.MICROMANAGER_PATH_ENV, adapter_dir)
-    h = MMCoreHost("env", config_file=DEMO_CONFIG)
+    h = MMCoreHost("env", config_file=DEMO_CONFIG, allow_startup_motion=True)
     h.connect()
     try:
         assert h.adapter_source == _core.MICROMANAGER_PATH_ENV
@@ -576,7 +576,7 @@ def test_a_recording_stream_that_is_not_running_does_not_block_anyone(host):
 # ---------------------------------------------------------------- overflow
 def test_buffer_overflow_is_a_recorded_fault_not_silent_loss(adapter_dir):
     """1 MB buffer = 2 frames of 512 KB, 1 ms exposure, a stalled consumer (plan 4.5, P0)."""
-    h = MMCoreHost("ovf", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), circular_buffer_mb=1)
+    h = MMCoreHost("ovf", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), circular_buffer_mb=1, allow_startup_motion=True)
     h.connect()
     try:
         make_demo_cameras(h, exposure_ms=1)
@@ -602,7 +602,7 @@ def test_buffer_overflow_is_a_recorded_fault_not_silent_loss(adapter_dir):
 
 
 def test_a_pending_fault_blocks_a_restart_until_consumed(adapter_dir):
-    h = MMCoreHost("ovf2", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), circular_buffer_mb=1)
+    h = MMCoreHost("ovf2", config_file=DEMO_CONFIG, adapter_paths=(adapter_dir,), circular_buffer_mb=1, allow_startup_motion=True)
     h.connect()
     try:
         make_demo_cameras(h, exposure_ms=1)

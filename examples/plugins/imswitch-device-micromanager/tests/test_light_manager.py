@@ -10,6 +10,8 @@ Demo devices used (``MMConfig_demo.cfg`` plus what the tests load):
 - ``Camera``: ``Binning`` (allowed '1', '2', '4', '8') and ``Gain`` (an integer, limits -5 to 8),
   used as the "same device for switch and power" case.
 """
+from pathlib import Path
+
 import pytest
 
 from imswitch.imcontrol.model.SetupInfo import LaserInfo, RS232Info
@@ -34,6 +36,7 @@ VOLTAGE = {"label": DA, "property": "Voltage", "units": "V", "decimals": 2}
 def make_hub(adapter_dir, **properties):
     properties.setdefault("adapterPaths", [adapter_dir])
     properties.setdefault("configFile", DEMO_CONFIG)
+    properties.setdefault("allowStartupMotion", True)       # the demo .cfg's Startup preset touches a wheel and a shutter
     return MicroManagerCoreManager(
         RS232Info(managerName="micromanager.core", managerProperties=properties), "MMCore")
 
@@ -116,13 +119,58 @@ def test_shutter_kind_on_a_plain_shutter_device(hub):
         light.finalize()
 
 
-def test_creating_a_light_does_not_touch_the_hardware(hub):
+def test_adopting_a_light_switches_it_off_and_reads_that_back(hub):
+    """The demo ``.cfg`` leaves the White Light Shutter open: adoption closes it and the device says so."""
     core_of(hub).setShutterOpen(WHITE_SHUTTER, True)
+    assert shutter_open(hub, WHITE_SHUTTER)
     light = make_light(hub, label=WHITE_SHUTTER)
     try:
-        assert shutter_open(hub, WHITE_SHUTTER)             # the laser controller switches off at startup, not us
+        assert not shutter_open(hub, WHITE_SHUTTER)
+        assert light.connectionState is DeviceConnectionState.CONNECTED and light._ready
+        assert "emission off (verified)" in light.connectionStatusSummary
     finally:
         light.finalize()
+
+
+def test_a_light_that_does_not_read_back_off_when_adopted_is_an_error_and_not_ready(hub):
+    """A shutter that keeps showing open after being told to close: reported, not adopted as ready."""
+    core = core_of(hub)
+    core.setShutterOpen(WHITE_SHUTTER, True)
+    real = core.getShutterOpen
+    core.getShutterOpen = lambda label: True if label == WHITE_SHUTTER else real(label)     # a stuck device
+    try:
+        light = make_light(hub, label=WHITE_SHUTTER)
+    finally:
+        core.getShutterOpen = real
+    try:
+        assert light.connectionState is DeviceConnectionState.ERROR and not light._ready
+        assert "did not read back off" in light.connectionStatusDetails
+        assert "not verified off" in light.connectionStatusSummary
+        assert "shows on" in light.lastError
+    finally:
+        light.finalize()
+
+
+def test_a_light_whose_property_the_cfg_sets_at_load_is_refused_unless_the_hub_allows_it(adapter_dir, tmp_path):
+    """The hub refuses Shutter/State lines itself; a property-kind light on another device type is the
+    light manager's own check (the DemoCamera's ``Camera`` is no risky type)."""
+    cfg = tmp_path / "powered.cfg"
+    cfg.write_text(Path(adapter_dir, DEMO_CONFIG).read_text(encoding="utf-8"), encoding="utf-8")
+    clean = tmp_path / "clean.cfg"
+    clean.write_text("\n".join(line for line in cfg.read_text(encoding="utf-8").splitlines()
+                               if not line.startswith("ConfigGroup,System,Startup,")
+                               ) + "\nConfigGroup,System,Startup,Camera,Gain,1\n", encoding="utf-8")
+    hub = make_hub(adapter_dir, configFile=str(clean), allowStartupMotion=False)
+    try:
+        assert hub.isConnected
+        enable = {"kind": "property", "name": "Gain", "on": 2, "off": 1}
+        with pytest.raises(ValueError, match="the .cfg sets what this light's enable/power maps to"):
+            make_light(hub, label="Camera", enable=enable)
+        hub.host.allow_startup_motion = True              # as managerProperties.allowStartupMotion would
+        light = make_light(hub, label="Camera", enable=enable)
+        light.finalize()
+    finally:
+        hub.finalize()
 
 
 def test_shutter_kind_refuses_a_state_device_naming_the_type(hub):

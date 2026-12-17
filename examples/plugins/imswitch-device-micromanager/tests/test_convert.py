@@ -260,8 +260,15 @@ def test_a_cfg_without_pixel_size_configs_makes_the_pixel_size_a_todo():
 def test_every_value_the_converter_could_not_derive_is_a_todo_line(demo_model, demo_types):
     _setup, report = build_setup(demo_model, demo_types)
     todos = [l for l in report if l.strip().startswith("TODO")]
-    assert len(todos) == 2 and all("wavelength is not written" in t for t in todos)
-    assert {t.split("'")[1] for t in todos} == {"White Light Shutter", "LED Shutter"}
+    lights = [t for t in todos if "wavelength is not written" in t]
+    assert {t.split("'")[1] for t in lights} == {"White Light Shutter", "LED Shutter"}
+    ranges = [t for t in todos if "posRangeUm is not written and is REQUIRED" in t]
+    assert {t.split("'")[1] for t in ranges} == {"Z", "XY"}                         # one per stage, X/Y form for the XY
+    assert any('{"X": [min, max], "Y": [min, max]}' in t for t in ranges)
+    hub = [t for t in todos if "rs232devices['MMCore']" in t]
+    assert len(hub) == 1 and "Objective.Label" in hub[0] and "LED Shutter.State Device" in hub[0]
+    assert "REFUSES to load it" in hub[0] and "Camera.Binning" not in hub[0]       # the demo's Startup preset
+    assert len(todos) == 5
 
 
 def test_a_stage_that_is_not_the_focus_device_gets_a_todo_axis_name():
@@ -271,9 +278,9 @@ def test_a_stage_that_is_not_the_focus_device_gets_a_todo_axis_name():
     assert setup["positioners"]["Focus"]["axes"] == ["Z"]
     assert setup["positioners"]["Piezo"]["axes"] == ["TODO"]
     assert setup["positioners"]["Table"]["axes"] == ["X", "Y"]
-    todos = [l for l in report if l.strip().startswith("TODO") and "Piezo" in l]
+    todos = [l for l in report if l.strip().startswith("TODO") and "Piezo" in l and "axes is" in l]
     assert len(todos) == 1 and 'axes is ["TODO"]' in todos[0] and "Property,Core,Focus" in todos[0]
-    assert not any("positioners['Focus']" in l and "TODO" in l for l in report)
+    assert not any("positioners['Focus']" in l and "TODO" in l and "axes is" in l for l in report)
 
 
 def test_two_position_state_devices_become_flip_mirrors_and_others_are_reported():
@@ -373,10 +380,12 @@ def test_the_converted_demo_passes_validate_setup_and_loads_as_setup_info(tmp_pa
     assert code == 0
     report = validate_setup_file(out, get_default_registry())
     assert not report.has_errors
-    # the only findings are the lights' missing wavelengths: the converter's own TODOs
+    # the only findings are the converter's own TODOs: the lights' wavelengths, the stages' required ranges
     assert sorted((d.code, d.path[1], d.message) for d in report.diagnostics) == [
         ("kind.schema", "LED Shutter", "(root): 'wavelength' is a required property"),
-        ("kind.schema", "White Light Shutter", "(root): 'wavelength' is a required property")]
+        ("kind.schema", "White Light Shutter", "(root): 'wavelength' is a required property"),
+        ("manager.schema", "XY", "(root): 'posRangeUm' is a required property"),
+        ("manager.schema", "Z", "(root): 'posRangeUm' is a required property")]
     info = ViewSetupInfo.from_json(out.read_text(encoding="utf-8"), infer_missing=True)
     assert sorted(info.detectors) == ["Camera"] and sorted(info.positioners) == ["XY", "Z"]
     assert sorted(info.lasers) == ["LED Shutter", "White Light Shutter"]
@@ -410,7 +419,12 @@ def test_the_converted_demo_boots_through_the_managers(tmp_path, demo_cfg_path, 
 
     code, out = _convert_to(tmp_path, demo_cfg_path, "--adapter-path", adapter_dir)
     assert code == 0
-    info = SetupInfo.from_json(out.read_text(encoding="utf-8"), infer_missing=True)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    # what the report's TODOs ask of the user: the stages' ranges, and a decision about the Startup preset
+    data["positioners"]["Z"]["managerProperties"]["posRangeUm"] = [-1000, 1000]
+    data["positioners"]["XY"]["managerProperties"]["posRangeUm"] = {"X": [-1000, 1000], "Y": [-1000, 1000]}
+    data["rs232devices"]["MMCore"]["managerProperties"]["allowStartupMotion"] = True
+    info = SetupInfo.from_json(json.dumps(data), infer_missing=True)
     rs232 = RS232sManager(info.rs232devices)
     detectors = DetectorsManager(info.detectors, updatePeriod=20, rs232sManager=rs232)
     positioners = PositionersManager(info.positioners, rs232sManager=rs232)

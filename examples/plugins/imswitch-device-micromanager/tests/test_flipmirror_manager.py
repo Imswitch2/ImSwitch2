@@ -32,6 +32,7 @@ INLINE_TWO = {"label": FLIP, "adapter": "DemoCamera", "device": "DStateDevice",
 def make_hub(adapter_dir, **properties):
     properties.setdefault("adapterPaths", [adapter_dir])
     properties.setdefault("configFile", DEMO_CONFIG)
+    properties.setdefault("allowStartupMotion", True)       # the demo .cfg's Startup preset touches a wheel and a shutter
     return MicroManagerCoreManager(
         RS232Info(managerName="micromanager.core", managerProperties=properties), "MMCore")
 
