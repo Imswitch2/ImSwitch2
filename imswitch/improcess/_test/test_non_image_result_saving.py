@@ -400,6 +400,28 @@ def test_a_session_saves_a_result_that_is_not_an_image(tmp_path, session_format,
     assert type(load_saved_result(receipt.primary)) is PointsResult
 
 
+@pytest.mark.parametrize("session_format", ["tiff", "hdf5", "zarr"])
+def test_a_session_saved_localization_table_reopens_as_localizations(tmp_path, session_format):
+    from imswitch.improcess.model.localization_result import LocalizationResult
+    from imswitch.improcess.model.localization_schema import localizations_from_columns
+    from imswitch.improcess.model.session_result_store import SessionResultStore
+
+    locs = localizations_from_columns({
+        "frame": np.arange(5), "x_nm": np.linspace(0, 400, 5), "y_nm": np.linspace(0, 200, 5),
+        "photons": np.full(5, 900.0),
+    })
+    table = LocalizationResult("locs", locs, pixel_size_nm=100.0)
+    session = SimpleNamespace(results_root=tmp_path)
+    dataset = SimpleNamespace(primary_path=str(tmp_path / "raw" / "cells.h5"), kind="recording")
+
+    receipt = SessionResultStore(session, save_format=session_format).save(table, dataset)
+    back = load_saved_result(receipt.primary)
+
+    assert isinstance(back, LocalizationResult)
+    assert len(back) == 5
+    np.testing.assert_allclose(back.locs["x_nm"], locs["x_nm"])
+
+
 # --------------------------------------------------------------------------
 # a measurement from a Python step
 # --------------------------------------------------------------------------

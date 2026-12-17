@@ -123,6 +123,32 @@ def _container_loaders() -> dict:
     }
 
 
+def _load_localization_table(path: Path):
+    """A localization table saved by ImProcess (or Picasso) as HDF5, or None.
+
+    A Session autosaves localization results as HDF5; without this they came
+    back through the image path as a picture of the table's columns.
+    """
+    if path.suffix.lower() not in (".h5", ".hdf5"):
+        return None
+    from imswitch.improcess.analysis.smlm_import import (
+        read_localizations, sniff_localization_format,
+    )
+
+    try:
+        fmt = sniff_localization_format(path)
+    except Exception:
+        return None
+    if fmt not in ("imswitch-hdf5", "picasso-hdf5"):
+        return None
+    try:
+        return read_localizations(path, name=_display_name(path, read_provenance(path)))
+    except Exception as exc:
+        raise ValueError(
+            f"{path.name} is a saved localization table, but could not be read: {exc}"
+        ) from exc
+
+
 def _load_non_image_result(path: Path, document):
     """A saved result that is not an image, as the type that wrote it.
 
@@ -219,6 +245,8 @@ def load_saved_result(
     path = Path(path).expanduser().resolve()
     document = read_provenance(path)
     restored = _load_non_image_result(path, document)
+    if restored is None:
+        restored = _load_localization_table(path)
     if restored is not None:
         return _mark_restored(restored, path, session_origin)
     datasets = list(DataObj.getDatasetNames(str(path)))
