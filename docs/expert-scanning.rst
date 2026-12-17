@@ -495,6 +495,28 @@ can be faster; measure ``acc_max`` on the rig before relying on a gain. The
 approach follows Draelos et al., *Optica* 9, 1276 (2022),
 `doi:10.1364/optica.472562 <https://doi.org/10.1364/optica.472562>`_.
 
+The regions plan of a whole field is a **bidirectional raster**: lines in
+alternate directions, smooth turnarounds within the limits, no flyback
+(``plan_raster`` in ``scan_program/regions.py``). In simulation it takes
+about half the time of the flyback raster at short dwells; the Advanced
+panel's raster is unchanged.
+
+.. _trajectory-lag:
+
+**A scanner that trails its command.** A galvo follows its command a little
+late. On a bidirectional path that tears the image: alternate lines are
+displaced in opposite directions. Give the positioner its lag in the setup,
+``"trajectoryLagUs": 40`` among its ``managerProperties`` (µs; absent is
+0), and each window is binned where the command was that long before -- where
+the beam really was. The waveforms are unchanged; a laser gated on the path
+(a regions scan's lines) switches that much later too, so it lights the line
+the beam is on. Windows before the beam reaches the path are measured
+nowhere. A lag that is negative, not a number, or not shorter than the path
+is refused. The gridded image records it (``measurement:reduction``:
+``position_lag_s``). Measure it on the rig: scan a sharp edge both ways and
+take the lag at which the two passes agree -- the **Trajectory regrid**
+reconstructor's lag fit does this offline from recorded measurements.
+
 
 The report
 ==========

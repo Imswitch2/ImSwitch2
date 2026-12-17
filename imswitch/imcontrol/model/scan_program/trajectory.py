@@ -296,6 +296,9 @@ class RealizedTrajectory:
     sources: List[Dict[str, object]] = field(default_factory=list)
     #: Which windows are measured (the pattern's ``active``); all when None.
     window_active: Optional[np.ndarray] = None
+    #: Seconds each device trails its command; its windows are binned where
+    #: the path was that long before (empty: binned on the command).
+    lag_s: Dict[str, float] = field(default_factory=dict)
 
     @property
     def active(self) -> np.ndarray:
@@ -359,6 +362,10 @@ class RealizedTrajectory:
             # regions) are in the stream and in recorded measurements only.
             out['active_windows'] = self.active_ranges()
             out['windows_binned'] = int(np.count_nonzero(self.window_active))
+        if any(self.lag_s.values()):
+            # Binned at the commanded path ``lag`` earlier: an offline regrid
+            # of the recorded windows starts from the command again.
+            out['position_lag_s'] = {device: float(v) for device, v in self.lag_s.items()}
         return out
 
 
@@ -379,10 +386,41 @@ def _ticks(seconds, rate_hz, policy, quantity, where, refusals):
     return int(round(realized * rate_hz))
 
 
+def _lags(devices, lag_s, duration_s):
+    """Each device's lag in seconds, checked: finite, not negative (a device
+    cannot lead its command) and shorter than the path."""
+    lags = {}
+    problems = []
+    for device, value in dict(lag_s or {}).items():
+        if device not in devices:
+            continue
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            problems.append(f'{device}\'s lag {value!r} is not a number.')
+            continue
+        if not np.isfinite(value) or value < 0:
+            problems.append(f'{device}\'s lag is {value:g} s; it is a delay, zero or more.')
+        elif value >= duration_s:
+            problems.append(f'{device}\'s lag of {value * 1e6:g} µs is not shorter than '
+                            f'the {duration_s * 1e6:g} µs path.')
+        elif value:
+            lags[device] = value
+    if problems:
+        raise ScheduleRefused(problems)
+    return lags
+
+
 def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
-                       captured_um: Optional[Mapping[str, float]] = None) -> RealizedTrajectory:
+                       captured_um: Optional[Mapping[str, float]] = None,
+                       lag_s: Optional[Mapping[str, float]] = None) -> RealizedTrajectory:
     """The trajectory on a ``rate_hz`` grid under ``policy`` (the program's
-    own when omitted), or :class:`ScheduleRefused` with every reason."""
+    own when omitted), or :class:`ScheduleRefused` with every reason.
+
+    ``lag_s`` gives, per device, how long it trails its command: a window is
+    then binned where that device's command was ``lag`` before the window's
+    centre, and measures only where that lagged time is on the path. The
+    command itself, and with it every waveform, is unchanged."""
     trajectory = program.trajectory
     policy = resolve_policy(policy if policy is not None else program.timing_policy)
     rate = float(rate_hz)
@@ -410,7 +448,14 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     starts = np.arange(0, path_ticks, window)
     lengths = np.minimum(window, path_ticks - starts)
     centres_t = (starts + lengths / 2.0) / rate
+    lags = _lags(trajectory.devices, lag_s, float(trajectory.duration_s))
     centres = path_positions(trajectory, centres_t).T
+    for row, device in enumerate(trajectory.devices):
+        if device in lags:
+            # Before the path's start the device is still on its approach;
+            # those windows are marked unmeasured below, so any position does.
+            lagged = np.clip(centres_t - lags[device], 0.0, None)
+            centres[:, row] = path_positions(trajectory, lagged)[row]
     samples = path_positions(trajectory, np.arange(path_ticks) / rate)
 
     # The approach leaves the captured position at rest and joins the path
@@ -440,19 +485,30 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
                              rest, 0.0, approach_s) if approach else np.array([rest]))
         positions[device] = np.concatenate([way_in, samples[row], way_back])
     total = approach + path_ticks + approach + 1
+    # Where the beam really is decides what is measured: the pattern's active
+    # test runs at the lagged time, with the largest lag of the devices, so a
+    # window counts only once every device has reached that part of the path;
+    # and the path's events (a laser gated per line) follow the beam, later by
+    # that lag, so a line is lit while the beam, not the command, is on it.
+    lag_max = max(lags.values(), default=0.0)
+    shift = int(round(lag_max * rate))
     digital = {}
     for event, start, end in edges:
         line = digital.setdefault(event.device, np.zeros(total, dtype=bool))
-        line[approach + start:approach + end] = True
+        line[min(total, approach + start + shift):min(total, approach + end + shift)] = True
     active = None
+    measured_t = centres_t - lag_max
     if pattern.active is not None:
-        active = np.asarray(pattern.active(trajectory.params, centres_t,
+        active = np.asarray(pattern.active(trajectory.params, np.clip(measured_t, 0.0, None),
                                            float(trajectory.duration_s)), dtype=bool)
         if active.shape != centres_t.shape:
             raise ProgramError(f'The {pattern.title} pattern marked {active.shape} windows '
                                f'active of {centres_t.shape}.')
-        if not active.any():
-            raise ScheduleRefused([f'The {pattern.title} path measures in none of its windows.'])
+    if lag_max:
+        on_path = measured_t >= 0
+        active = on_path if active is None else active & on_path
+    if active is not None and not active.any():
+        raise ScheduleRefused([f'The {pattern.title} path measures in none of its windows.'])
     if pattern.extent is not None:
         first, shape = pattern.extent(trajectory.params)
         grid = Grid(tuple(trajectory.devices), tuple(float(v) for v in first),
@@ -463,7 +519,7 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     return RealizedTrajectory(
         program, rate, policy, approach, path_ticks, starts + approach, lengths, centres,
         positions, digital, grid,
-        sources=[{'quantity': 'rate', 'value': rate}], window_active=active)
+        sources=[{'quantity': 'rate', 'value': rate}], window_active=active, lag_s=lags)
 
 
 def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping]) -> List[str]:
