@@ -179,9 +179,9 @@ alone.
 Hardware support
 ================
 
-The build installs the wheel **with its** ``hardware`` **extra**
-(``pip install "<wheel>[hardware]"`` in ``imswitch-bundle.yml`` and both build
-scripts), so ``setup.cfg`` stays the one list of what that means.
+The build installs the wheel **with its** ``hardware`` **and** ``storm``
+**extras** (``pip install "<wheel>[hardware,storm]"`` in ``imswitch-bundle.yml``
+and both build scripts), so ``setup.cfg`` stays the one list of what that means.
 ``imswitch.spec`` then collects what static analysis cannot see, each through
 ``_optional``, so a build environment without the extra still builds (a bundle
 without hardware support, which the self-test then fails):
@@ -203,6 +203,12 @@ microscope      Its submodules (not the test suite, not ``microscope.gui``):
 pylablib        Its submodules but ``pylablib.legacy``, so scripts can use
                 any pylablib device; ImSwitch2 itself uses
                 ``pylablib.devices.Thorlabs`` (Kinesis, Elliptec, MFF).
+napari-storm,   The ``storm`` extra, the GPU point-cloud viewer of ImProcess
+smlm-view3d     (about 1 MB of its own, plus scikit-learn at about 17 MB in
+                the bundle; pandas and PyOpenGL come with napari).  Their
+                submodules and ``.dist-info``: napari-storm 3.3 enters its
+                napari-free core (``smlm_view3d.core``) under the old
+                ``napari_storm.core`` names while it imports.
 thorlabs-apt-   Its submodules: ``KDC101PositionerManager``,
 device          ``BSC203StageManager`` and the flip mirrors import
                 ``thorlabs_apt_device.devices.<controller>`` inside functions

@@ -3446,10 +3446,12 @@ which is installed by the ``storm`` extra::
 Everything about this backend is best-effort.  Without the package, on a GL
 session without instancing support, or for a table napari-storm refuses, the
 flag does nothing and the result keeps its preview; nothing else in the viewer
-changes.  napari-storm pins ``zarr<3`` for its own MINFLUX reader, so
-resolving the extra moves an environment onto zarr 2.x.  ImSwitch2 runs on
-either zarr major; to stay on zarr 3, install the package itself with
-``pip install --no-deps napari-storm`` instead of the extra.
+changes.  The installers (Windows and macOS) carry it, so an installed
+ImSwitch2 draws point clouds as soon as ``napariStormViewer`` is set.
+napari-storm up to 3.1 pins ``zarr<3`` for its own MINFLUX reader, so
+resolving the extra for such a release moves an environment onto zarr 2.x;
+from 3.3 the pin is only in its optional ``minflux`` extra.  ImSwitch2 runs on
+either zarr major.
 
 The viewer reads the result's nanometre table in place, without a copy or unit
 conversion, and declares the columns to napari-storm rather than renaming
