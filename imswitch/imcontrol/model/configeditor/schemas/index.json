@@ -11,13 +11,8 @@
     "optional": 203,
     "reads_any": 65,
     "refs": 15,
-<<<<<<< HEAD
-    "required": 58,
-    "typed_by_code": 116,
-=======
     "required": 53,
     "typed_by_code": 113,
->>>>>>> origin/claude/project-thread-7kbrfe
     "typed_with_docs": 207,
     "typed_with_examples": 153,
     "uncertain": 0,

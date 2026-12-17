@@ -144,14 +144,6 @@ class _SharedElliptecBus:
             # A configured mock (simulate "always"): there is no port to open,
             # and not opening one is not a failure to warn about.
             self._connection_error = "simulated Elliptec bus"
-<<<<<<< HEAD
-            return
-        if self.port.upper().startswith("MOCK"):
-            # A configured mock (the shipped no-hardware setups): there is no
-            # port to open, and not opening one is not a failure to warn about.
-            self._connection_error = f"{self.port} is a mock port"
-=======
->>>>>>> origin/claude/project-thread-7kbrfe
             self.__logger.info(f"Elliptec bus {self.port} is a configured mock")
             return
 

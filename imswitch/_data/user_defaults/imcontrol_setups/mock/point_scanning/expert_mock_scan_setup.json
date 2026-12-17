@@ -48,10 +48,6 @@
             "managerName": "HamamatsuManager",
             "simulate": "always",
             "managerProperties": {
-<<<<<<< HEAD
-                "index": "mock",
-=======
->>>>>>> origin/claude/project-thread-7kbrfe
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "trigger_source": 2,
