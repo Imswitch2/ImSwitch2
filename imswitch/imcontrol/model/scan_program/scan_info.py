@@ -230,8 +230,12 @@ def trajectory_scan_info(realized, labels) -> Dict[str, object]:
         'provenance_counts': realized.provenance('counts'),
         'provenance_mean': realized.provenance('mean'),
         'record_measurements': bool(realized.program.trajectory.record_measurements),
-        # Every window's commanded centre: what a recorded measurement is at.
-        'centres_um': realized.centres_um.copy(),
+        # Every window's commanded centre: what a recorded measurement is at,
+        # and what an offline regrid starts from (a lag is applied again there).
+        'centres_um': (realized.centres_um if realized.command_centres_um is None
+                       else realized.command_centres_um).copy(),
+        # Where each window is binned: the command, a scanner's lag earlier.
+        'binned_centres_um': realized.centres_um.copy(),
         'devices': list(grid.devices),
     }
     # The image is the grid: its pixels sit where the bins are.

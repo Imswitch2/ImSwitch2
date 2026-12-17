@@ -12,7 +12,7 @@ from imswitch.imcontrol.model import SetupInfo
 from imswitch.imcontrol.model.managers.scan_engines.NidaqScanEngine import NidaqScanEngine
 from imswitch.imcontrol.model.scan_program.engine import setup_channels
 from imswitch.imcontrol.model.scan_program.regions import plan_raster, region_scan_program
-from imswitch.imcontrol.model.scan_program.scan_info import TRAJECTORY_KEY
+from imswitch.imcontrol.model.scan_program.scan_info import TRAJECTORY_KEY, trajectory_scan_info
 from imswitch.imcontrol.model.scan_program.schedule import ScheduleRefused
 from imswitch.imcontrol.model.scan_program.trajectory import (
     GridAccumulator, path_positions, realize_trajectory,
@@ -55,6 +55,10 @@ def test_windows_are_binned_at_the_command_a_lag_earlier():
     # the first windows, before the beam reaches the path, measure nothing
     assert not lagged.active[:4].any()
     assert lagged.provenance('counts')['position_lag_s'] == {'X': LAG}
+    # a recording keeps the command, which an offline regrid lags again
+    info = trajectory_scan_info(lagged, ['x', 'y'])[TRAJECTORY_KEY]
+    assert np.array_equal(info['centres_um'], plain.centres_um)
+    assert np.array_equal(info['binned_centres_um'], lagged.centres_um)
 
 
 def test_no_lag_or_a_zero_lag_is_exactly_the_command():

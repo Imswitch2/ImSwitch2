@@ -299,6 +299,9 @@ class RealizedTrajectory:
     #: Seconds each device trails its command; its windows are binned where
     #: the path was that long before (empty: binned on the command).
     lag_s: Dict[str, float] = field(default_factory=dict)
+    #: Each window's commanded centre (``centres_um`` is where it is binned,
+    #: which differs from this by a lag).
+    command_centres_um: Optional[np.ndarray] = None
 
     @property
     def active(self) -> np.ndarray:
@@ -450,6 +453,7 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     centres_t = (starts + lengths / 2.0) / rate
     lags = _lags(trajectory.devices, lag_s, float(trajectory.duration_s))
     centres = path_positions(trajectory, centres_t).T
+    command_centres = centres.copy()
     for row, device in enumerate(trajectory.devices):
         if device in lags:
             # Before the path's start the device is still on its approach;
@@ -519,7 +523,8 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     return RealizedTrajectory(
         program, rate, policy, approach, path_ticks, starts + approach, lengths, centres,
         positions, digital, grid,
-        sources=[{'quantity': 'rate', 'value': rate}], window_active=active, lag_s=lags)
+        sources=[{'quantity': 'rate', 'value': rate}], window_active=active, lag_s=lags,
+        command_centres_um=command_centres)
 
 
 def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping]) -> List[str]:
