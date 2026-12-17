@@ -14,8 +14,7 @@ The plugin is a normal device plugin (see :doc:`plugins`); it needs no change to
 It is installed from a source checkout of ImSwitch2 into a Python 3.11 or newer environment, and no rig has
 run it yet: everything here is verified against the real MMCore with Micro-Manager's demo adapters only.
 This page covers a quick start, installing the plugin, the setup-file shape of each manager, the converter,
-the limits, troubleshooting and how it is tested. The design record is
-``docs/design/plans/micromanager-bridge.md`` in the repository.
+the safety rules, the provenance a recording carries, the limits, troubleshooting and how it is tested.
 
 .. contents::
    :local:
@@ -149,7 +148,8 @@ The hub: ``micromanager.core``
                "adapterPaths": [],
                "circularBufferMB": null,
                "logDir": null,
-               "adoptExistingCore": false
+               "adoptExistingCore": false,
+               "allowStartupMotion": false
            }
        }
    }
@@ -183,6 +183,11 @@ The hub: ``micromanager.core``
      - Optional, default ``false``. Reuse the process-wide ``CMMCorePlus`` another package (for
        example napari-micromanager) created instead of constructing a private one. The signal backend
        of such a core is not under ImSwitch2's control.
+   * - ``allowStartupMotion``
+     - bool
+     - Optional, default ``false``. Load a ``.cfg`` whose ``System`` / ``Startup`` preset acts on a stage,
+       shutter, filter wheel or output (see :ref:`mm-safety`). Anything that is not exactly ``true``
+       counts as ``false``.
 
 **What the hub does.** It constructs its own ``CMMCorePlus`` with the ``psygnal`` signal backend (under
 a Qt application, pymmcore-plus would otherwise pick the Qt signaler for every MMCore callback), logs
@@ -358,7 +363,8 @@ A Micro-Manager **Stage** (one axis) or **XYStage** (axes ``X`` and ``Y``) as a 
        },
        "XY": {
            "managerName": "micromanager.stage",
-           "managerProperties": {"rs232device": "MMCore", "label": "XY", "homeable": true},
+           "managerProperties": {"rs232device": "MMCore", "label": "XY", "homeable": true,
+                                 "posRangeUm": {"X": [-5000, 5000], "Y": [-5000, 5000]}},
            "axes": ["X", "Y"],
            "forPositioning": true
        }
@@ -377,6 +383,12 @@ A Micro-Manager **Stage** (one axis) or **XYStage** (axes ``X`` and ``Y``) as a 
    * - ``adapter``, ``device``, ``parent``, ``preInitProperties``
      - see above
      - Inline mode.
+   * - ``posRangeUm``
+     - list or object
+     - **Required, no default.** The allowed positions in micrometres: ``[min, max]`` for a one-axis
+       stage, ``{"X": [min, max], "Y": [min, max]}`` for an XYStage (the object form, keyed by the
+       axis name, also works for one axis). A stage entry without it does not load, and the message says
+       what to add. Every move is checked against it (see :ref:`mm-safety`).
    * - ``waitForDevice``
      - bool
      - Optional, default ``true``. A move blocks until the device reports it finished, then the position
@@ -551,6 +563,84 @@ the message.
 **Moves** are waited for (without holding the hub lock, so a slow mount does not stall the camera) and
 read back: a device that does not show the new position is a failed move and raises. The reason of the
 last failure is kept (``get_last_error``) until the next command succeeds.
+
+
+.. _mm-safety:
+
+Safety rules
+------------
+
+The bridge moves real hardware once a rig runs it. Everything below has been exercised on the Micro-Manager
+demo adapters only (simulated); no rig has run it. When in doubt the bridge refuses, and it says why.
+
+**A ``.cfg`` that acts on hardware when it loads is refused.** ``loadSystemConfiguration`` applies the
+``System`` / ``Startup`` preset (and any ``Property`` line after ``Property,Core,Initialize,1``) at every
+start **and at every reconnect**, before ImSwitch2 has bounded or checked anything. The hub reads the file
+as text first. If a line of the Startup preset, or a post-init ``Property`` line, sets a property of a device
+of type Stage, XYStage, Shutter, State (filter wheels, turrets, light paths), SignalIO, Galvo or SLM, or of a
+device whose type it cannot determine, the hub does not load the file: its status is ERROR and the message
+names the file, the line numbers, the lines and why each one matters. Lines on the pseudo-device ``Core``
+(roles such as the current camera) and on cameras are fine. The same check runs on every reconnect, so a
+``.cfg`` edited since the start is checked again; the bytes that were checked are hashed, and a file that
+changed between the check and the load is not loaded. To accept such a ``.cfg`` (the lab wants it, or it is the
+demo configuration, whose Startup preset turns a demo wheel) set ``managerProperties.allowStartupMotion`` to
+``true`` on the hub; the loaded lines are then logged as a warning. A light whose ``enable`` or ``power``
+property the ``.cfg`` sets at load is refused by the light manager the same way, whatever its device type.
+
+**Stage moves are bounded and finite.** Every move, absolute or relative, Z or XY, is refused, before
+anything is sent to the device, when its target is not a finite number (NaN, infinity) or lies outside
+``posRangeUm`` of that axis; a relative target is the position read from the device plus the distance. A
+refusal raises ``ValueError`` naming the stage, the axis, the target and the range, and the stage stays
+where it was. Only the axis that is moved is checked: the other axis of an XYStage is sent its current
+value, so a stage that stands outside its range can be moved back in. ``posRangeUm`` is required: a stage
+without it does not load. The converter does not invent one; it lists it as a TODO. The ``Reference`` action
+(``homeable: true`` only) goes to the adapter's own origin and is not bounded by the range: it is an explicit
+action on a stage the setup declared homeable.
+
+**Lights and shutters are off when adopted.** When a light, or a flip mirror on a Shutter, is adopted (at
+start, when a device that was absent appears, and on every reconnect) it is switched off, the shutter
+closed, and the device is asked: only a device that reads back off is reported ready. One that does not read
+back off is an error in Hardware status and is not adopted as ready. A light's power property is left as it
+is; emission is the switch. A State device used as a flip mirror is only observed, never moved by adoption.
+Nothing here starts emission or motion by itself: restoring a saved state at startup is the controllers' job
+and they never move a flip mirror or switch a light on then; a flip mirror's ``initial_state`` is the setup's
+explicit instruction and is applied after a shutter was verified closed.
+
+.. _mm-provenance:
+
+Provenance in recordings
+------------------------
+
+Every bridged manager's ``recordingAttributes`` describe the stack behind its data. ImSwitch2 writes a
+detector's as ``Detector:<name>:<key>`` in every recording (HDF5: group ``<detector>/metadata/Detector``,
+attribute ``<name>:<key>``); it reads no such attributes from lasers, positioners or flip mirrors yet, so on
+those they are available to scripts (``manager.recordingAttributes``) and not in the file. All values are text;
+a fact that cannot be found says ``unknown``, and "there is no such thing" (no ``.cfg`` in inline mode) says ``none``.
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - Key
+     - Value
+   * - ``MM core version``, ``MM device API version``, ``MM module API version``
+     - what MMCore reports (``MMCore version 12.5.1``, ``Device API version 75``, ``Module API version 10``)
+   * - ``pymmcore version``, ``pymmcore-plus version``, ``imswitch-device-micromanager version``
+     - the installed distributions
+   * - ``MM adapter library``, ``MM device name``, ``MM device description``
+     - the library the label was loaded from, the device inside it and what the adapter says it is
+   * - ``MM adapter library path``, ``MM adapter library sha256``
+     - the library file found on the adapter search path and its hash
+   * - ``MM cfg path``, ``MM cfg sha256``
+     - the ``.cfg`` the hub loaded and the hash of the bytes that were safety-checked
+   * - ``MM pre-init properties``
+     - JSON ``{property: value}`` of the device's pre-init properties (what it was created with)
+   * - ``MM system state``, ``MM system state captured``
+     - camera only: compact JSON of ``core.getSystemState()`` (every property of every device) and the UTC
+       time it was read. It is read when the attributes are refreshed and no stream is running, and not
+       re-read during a stream (the last snapshot, with its own time, is reused), so it can predate the
+       recording start by whatever changed since. A per-recording refresh and a recording-level
+       ``MicroManager:<hub>:SystemState`` key need a hook in the core that ImSwitch2 does not have yet.
 
 
 Device types the bridge does not map
@@ -839,7 +929,10 @@ isolation, both load modes, every manager (including the refusals above), transp
 manager's re-initialisation hook, frame-loss detection with a deliberately slow consumer, the converter
 against ``MMConfig_demo.cfg`` and its output through ``validate-setup``, and an end-to-end test that boots
 the real ImControl application headlessly on the demo template (live view, a 30-frame recording read
-back, both stages, the light, the flip mirror, the close order and a clean interpreter exit). From the
+back, both stages, the light, the flip mirror, the close order and a clean interpreter exit), the safety
+rules above (``test_safety.py``) and the role-model test on the demo microscope (``test_role_model_demo.py``:
+the provenance in a recording, the hash of an edited ``.cfg``, a bounded Z, a refused Startup preset, lights
+off after adoption). From the
 repository root:
 
 .. code-block:: bash
@@ -859,8 +952,7 @@ When the same camera can be driven by an ImSwitch2 manager and by a Micro-Manage
 camera through ``HamamatsuManager`` and ``HamamatsuHam``, for example), the plugin ships a comparison kit:
 a setup template that carries both entries (one of them under ``disabledDevices``, because the camera's driver
 allows one open handle), and a headless tool that measures one detector the same way whichever driver runs
-it and diffs two reports. The rig rows, what to write down and the property-name mapping are in
-``docs/design/plans/micromanager-bridge-rig-test.md``. In short, once per variant and then the diff:
+it and diffs two reports. In short, once per variant and then the diff:
 
 .. code-block:: bash
 

@@ -8,11 +8,10 @@ existing Micro-Manager hardware configuration (`*.cfg`) into a setup-file skelet
 plugin needs no change to the ImSwitch2 core and runs on the real MMCore, with
 Micro-Manager's own demo adapters when there is no hardware.
 
-This file is the package overview, the install notes and the test instructions. The
-reference (every setup field, the converter, the limits, troubleshooting) is
-[`docs/devices/micromanager.rst`](../../../docs/devices/micromanager.rst) in the ImSwitch2
-repository; the design record and the measurements behind it are
-[`docs/design/plans/micromanager-bridge.md`](../../../docs/design/plans/micromanager-bridge.md).
+This file is the package overview, the install notes, the test instructions and the rig checklist. The
+reference (every setup field, the safety rules, the provenance keys, the converter, the limits,
+troubleshooting) is [`docs/devices/micromanager.rst`](../../../docs/devices/micromanager.rst) in the
+ImSwitch2 repository.
 
 ## What the package contains
 
@@ -161,6 +160,31 @@ into the environment. CI runs the suite in its own job on Python 3.11.
 `tools/p0_probe.py` is the measurement script behind the numbers in the design record (frame rate,
 drain latency, overflow behaviour, signal backend); it is not part of the package.
 
+## Rig checklist (nothing here has touched a microscope yet)
+
+Everything is verified on the Micro-Manager demo adapters only. On a rig, safest step first; stop at the
+first surprise and send the log.
+
+1. **Demo configuration, no hardware.** Install with `mm-test-adapters`, boot `demo_scope.json`, record a few
+   frames. The recording's `<detector>/metadata/Detector` group has the `Camera:MM ...` provenance keys.
+2. **Your `.cfg` with the Startup preset refused.** Point a hub at the lab's `.cfg` with `allowStartupMotion`
+   *not* set, hardware powered but nothing in the light path that can be hurt (objective retracted, lasers
+   interlocked). If the `.cfg` has a `System`/`Startup` preset that touches a stage, shutter, wheel or
+   output, the hub must report ERROR and name the lines; nothing may move. Take those lines out of the
+   `.cfg` (or decide to set `allowStartupMotion: true`, with the objective clear) and reconnect: the same
+   check runs again.
+3. **Lights.** With the lasers' interlock or beam block in place, start with a light open or on: after the
+   start it must be off and Hardware status must show *emission off (verified)*. Switch it on and off from the
+   Laser panel and watch the physical shutter or power meter. Repeat after **Reconnect**.
+4. **A stage inside a tiny range.** Give each stage a `posRangeUm` of a few micrometres around where it is,
+   objective retracted from the sample. A move inside must work; a move outside, and `nan` or `inf` from a
+   script, must be refused with a message while the stage stays (read the position on its own controller).
+   Widen the range only after that.
+5. **Reference.** Only for a stage with `homeable: true`, only with the stage clear: the Reference action
+   homes to the adapter's own origin and is not bounded by `posRangeUm`.
+6. **Recording.** Record with the real camera, then check the library path and sha256 in the file against the
+   adapter you installed, and the `.cfg` sha256 against `sha256sum` of the file.
+
 ## Rig comparison
 
 For a camera that both an ImSwitch2 manager and a Micro-Manager adapter can drive (a Hamamatsu through
@@ -168,8 +192,7 @@ For a camera that both an ImSwitch2 manager and a Micro-Manager adapter can driv
 carries both entries with one of them under `disabledDevices` (the camera's driver allows one open handle, so the
 two runs are sequential), and `tools/compare_cameras.py` measures a detector headlessly (`measure SETUP --detector
 NAME --out report.json`) and diffs two reports (`diff A.json B.json`). The template needs hardware, so it is
-shipped with the package but **not** listed in `imswitch.json` and not offered by the config editor. The rig rows
-are in [`docs/design/plans/micromanager-bridge-rig-test.md`](../../../docs/design/plans/micromanager-bridge-rig-test.md);
+shipped with the package but **not** listed in `imswitch.json` and not offered by the config editor.
 `headless.py` (`boot`, `record_frames`, `read_recording`) is the harness the end-to-end tests and the tool share.
 
 ## License

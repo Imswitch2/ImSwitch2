@@ -1,8 +1,10 @@
-"""MicroManagerFlipMirrorManager: a Micro-Manager State device or Shutter as an ImSwitch2 flip mirror.
+"""MicroManagerFlipMirrorManager: a two-position Micro-Manager State device or a Shutter as an ImSwitch2 flip mirror.
 
-A flip mirror is a switch with N named positions: two for a mirror or a shutter, more for a filter
-wheel, an objective turret or a light path. They are the same thing to ImSwitch2 -- the user picks one of
-N named positions -- so every Micro-Manager State device is presented through this kind.
+A flip mirror is a switch with two named positions: a mirror, a light path, a shutter. ImSwitch2's
+flip-mirror row (``FlipMirrorWidget``) draws two states, so a State device with more positions (a filter
+wheel, an objective turret) is refused at adoption with its position count: shown as two buttons it would
+hide the others. A Shutter lets light through, so adoption and every reconnect close it and read that back
+(``_close_shutter``); a State device is only observed.
 
 Built on the hub :class:`~.core.MicroManagerCoreManager` and the shared plumbing
 :class:`~._bridge.MicroManagerDeviceMixin`; see plan ``micromanager-bridge.md``
