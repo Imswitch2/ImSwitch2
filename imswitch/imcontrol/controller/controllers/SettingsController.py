@@ -920,6 +920,14 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         refusal = self._frameChangeRefusal(detectorName)
         if refusal is not None:
             raise RuntimeError(refusal)
+        self.applyDetectorFrame(detectorName, frameStart, shape)
+
+    def applyDetectorFrame(self, detectorName, frameStart, shape):
+        """ The ROI path of :meth:`setDetectorROI` without its refusal for a
+        recording, returning what adjustFrame returns: a list of
+        ``(detectorName, error)`` for a camera that refused the ROI (empty
+        when it applied). For callers that report the refusal themselves, such
+        as the right-click ROI action. """
         detector = self._master.detectorsManager[detectorName]
         params = self.allParams[detectorName]
 
@@ -936,7 +944,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         params.y0.setValue(frameStart[1])
         params.width.setValue(shape[0])
         params.height.setValue(shape[1])
-        self.adjustFrame(detector=detector)
+        return self.adjustFrame(detector=detector)
 
     @APIExport(runOnUIThread=True)
     def setDetectorParameter(self, detectorName: str, parameterName: str, value: Any) -> None:

@@ -156,6 +156,7 @@ start-up, managers, signal buses, the recording path — see
     :caption: Automate
 
     scripting
+    viewer-actions
     tutorials
     api/*
 
