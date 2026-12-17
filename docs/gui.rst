@@ -827,6 +827,64 @@ gamma, opacity and visibility, and the layer you had selected -- a markers
 layer in add mode, say -- stays selected.
 
 
+The 3D view
+-----------
+
+napari's **3D** button (the cube in the viewer's bottom-left column) shows the
+layers as a volume.  A 2-D live frame is padded with one axis for it, and goes
+back to 2-D when you return.
+
+*What the axes are.*  The viewer's sliders are labelled with what the axes of
+the frame are: ``y`` and ``x`` for the image, ``z`` for a stack and, for a
+scan-driven detector, the names it gives (``line steps``).  The z step is taken
+from the scale of the frame or, for a scan, from its geometry; where it is not
+known anywhere the scale stays 1 and the slider says ``z (px)``, so the volume
+is a stack of pixel-sized steps and not a measurement.  In 3D z, y and x are
+always the three axes drawn, in that order.
+
+*The camera.*  Entering 3D looks down z with the in-plane orientation the 2-D
+view had; napari alone would have used the angles of your last visit.  Your
+rotations are kept while you stay in 3D: a new frame size, an ROI or a binning
+change re-centres and zooms the view but does not turn it.  napari's own
+*Reset view* button (and **Reset view** in the right-click menu) resets
+everything, angles included.
+
+*The 3D controls.*  The **3D view** panel under the levels tool has
+
+* **3D rendering**: *Attenuated MIP* (the default), *MIP*, *Iso*,
+  *Translucent* or *Average*.  Attenuated MIP is a maximum projection that
+  dims what lies deeper, so the near structure reads in front of the far one;
+  MIP is napari's own default and is one click away.  (In the source the default
+  is ``DEFAULT_RENDERING`` in ``imswitch/imcommon/view/guitools/napari_camera.py``.)
+* **Slice plane**: one movable plane of the volume perpendicular to the view
+  (shift-drag it, as napari offers).
+* **Perspective** (45 degrees; off is orthographic), **Axes** (the axes overlay)
+  and **Scale bar**.
+
+These apply to image layers in the 3D view only: 2-D is unchanged, and the
+overlays and perspective are put back when you return to it.  A layer gets the
+choice once, so what you then set on that layer in napari's own controls stays.
+The choice is saved with the viewer state (``view3d``, only when it differs from
+the default) and so comes back with the next start and in setup modes.
+
+For orthogonal slices (xy, xz, yz and the volume side by side) the napari plugin
+`napari-orthogonal-views <https://github.com/andy-sweet/napari-orthogonal-views>`_
+can be installed next to ImSwitch2; it is not bundled or tested with it.
+
+*To check on a rig (desktop; nothing here has been tried on a microscope):*
+
+#. Tilted bead stack in 2D, 3D and the orthogonal view: record a z stack of beads
+   on a tilted coverslip (or a tilted slide), and compare the tilt in the 2-D
+   slices with the 3-D view: it must lean the same way, and not look mirrored or
+   turned.  Start with the default **Attenuated MIP**, then **MIP**.
+#. Toggle 2D and 3D while the live view runs: the live layer follows, the camera
+   starts looking down z every time, and 2-D looks as before.
+#. Change the camera ROI or the binning while in 3D: the view re-centres, a
+   rotation you made stays.
+#. A scan-driven detector with a z step: the slider says ``z``, the volume is
+   as deep as the step times the planes; with no z step it says ``z (px)``.
+
+
 Viewer tools
 ------------
 
