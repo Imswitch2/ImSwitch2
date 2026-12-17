@@ -192,6 +192,13 @@ is responsible for everything the `.cfg` does, at every load and every reconnect
    adapter reports: confirm it with a **power meter**. Power is not zeroed, and for a TTL or analog keyed laser
    the Micro-Manager enable may not be the real gate: find the real gate. Switch it on and off from the Laser
    panel and watch the physical shutter or power meter. Repeat after **Reconnect**.
+   For a light that uses the Utilities **Property**, **State Device** or **Multi** shutter, "verified off" is
+   only what the shutter itself reports: check at the **target device** with a power meter, and confirm that
+   its `State Device` / `Target Device` (and `Target Property`) are set. Power-meter every light that was
+   refused for an **enable** error, and watch the log for read-back errors from a busy shutter at adoption.
+   A power write that changes the light's on/off state puts the light in ERROR (it is switched off first):
+   power-meter that light too. On **Windows** check that `TEMP` is an ASCII folder and what happens with a
+   non-ASCII user profile (the checked `.cfg` copy needs an ASCII folder, else the load is refused).
 4. **A stage inside a tiny range.** Give each stage a `posRangeUm` of a few micrometres around where it is,
    objective retracted from the sample. A move inside must work; a move outside, and `nan` or `inf` from a
    script, must be refused with a message while the stage stays (read the position on its own controller).

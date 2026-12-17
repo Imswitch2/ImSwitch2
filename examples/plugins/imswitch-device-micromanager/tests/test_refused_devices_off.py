@@ -156,7 +156,7 @@ def test_a_shutter_or_state_light_whose_power_is_the_devices_own_state_is_refuse
     if label == WHITE:
         assert core.getShutterOpen(WHITE) is False
     if label == "LED":
-        assert core.getState("LED") == 0 or core.getShutterOpen("LED Shutter") is False
+        assert core.getState("LED") == int(core.getStateFromLabel("LED", "Closed"))
 
 
 # ------------------------------------- third review, SF1: `off` is resolved and driven before anything else is refused
@@ -251,4 +251,39 @@ def test_a_power_write_that_leaves_the_gate_alone_is_not_an_error(hub):
     hub.host.load_device("DA", "DemoCamera", "D-DA")
     m = light(hub, power=VOLTAGE)
     assert m.setValue(2.5) is True and m.lastError is None and m._ready
+    m.finalize()
+
+
+# ------------------------------------- third review, nits
+def test_a_state_device_shutter_with_no_state_device_ends_in_error_and_is_not_ready(hub):
+    """The demo 'LED Shutter' (a Shutter in front of a State device) has no 'State Device' once the Startup
+    preset is stripped: it cannot be driven, and the light must not be reported ready (reviewer: 20 of 20)."""
+    from imswitch.imcontrol.model.devices.status import DeviceConnectionState
+
+    assert hub.host.core.getProperty("LED Shutter", "State Device") in ("", "None")
+    m = light(hub, label="LED Shutter")
+    assert m.connectionState is DeviceConnectionState.ERROR and not m._ready and not m.isUsable
+    assert "did not read back off" in m.connectionStatusDetails
+    m.finalize()
+
+
+def test_the_enable_write_is_waited_for_before_it_is_read_back(hub, monkeypatch):
+    calls = []
+    real = hub.host.core
+
+    class Spy:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def waitForDevice(self, label):
+            calls.append(("wait", label))
+            return real.waitForDevice(label)
+
+        def getShutterOpen(self, label):
+            calls.append(("read", label))
+            return real.getShutterOpen(label)
+
+    monkeypatch.setattr(hub.host, "_core", Spy())
+    m = light(hub)
+    assert calls.index(("wait", WHITE)) < calls.index(("read", WHITE), calls.index(("wait", WHITE)))
     m.finalize()

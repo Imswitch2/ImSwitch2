@@ -671,6 +671,14 @@ Before the first connection to a rig
 - List the devices the ``.cfg`` loads that no light manager maps (lasers, LED drivers, shutters, DA lines):
   the bridge never switches them off. Check them by eye or with a power meter.
 - Check "verified off" with a power meter; for TTL or analog keyed lasers find the real gate.
+- For a light on the Utilities **Property**, **State Device** or **Multi** shutter, "verified off" is only what
+  the shutter reports: check at the **target device** with a power meter, and confirm that ``State Device`` /
+  ``Target Device`` (and ``Target Property``) are set.
+- Power-meter **every light that was refused for an enable error**, and every light that went to ERROR because
+  a power write changed its on/off state (it is switched off first, but the coupling is the rig's to fix).
+- Watch the log at adoption for read-back errors from a busy shutter.
+- On **Windows**, check ``TEMP`` and a non-ASCII user profile: the checked ``.cfg`` copy needs an ASCII folder
+  (the resolved path is tested), otherwise the load is refused with the reason.
 - Set ``posRangeUm`` small, recheck it after power-up and after Reference.
 - ``grep`` the ``.cfg`` for a label declared twice and for very long lines (the hub refuses both, but find
   them before the rig does).
