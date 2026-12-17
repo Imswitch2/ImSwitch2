@@ -5,6 +5,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.tags import matches_tags, split_query
 from imswitch.improcess.model.session_navigation import relative_display
 
 from .icons import improcessIcon
@@ -811,6 +812,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     """Persistent Session UI, deliberately separate from Directory watcher."""
 
     sigStartSessionRequested = QtCore.Signal()
+    sigTagFilterChanged = QtCore.Signal(object)
     sigSettingsRequested = QtCore.Signal()
     sigRefresh = QtCore.Signal()
     sigBrowseDirectoryRequested = QtCore.Signal(str)
@@ -1069,9 +1071,12 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         dataset_controls.setContentsMargins(0, 0, 0, 0)
         dataset_controls.setSpacing(3)
         self.datasetSearchEdit = QtWidgets.QLineEdit()
-        self.datasetSearchEdit.setPlaceholderText("Filter datasets…")
+        self.datasetSearchEdit.setPlaceholderText("Filter datasets… (#tag)")
         self.datasetSearchEdit.setClearButtonEnabled(True)
-        self.datasetSearchEdit.setToolTip("Filter acquisitions in the displayed folder")
+        self.datasetSearchEdit.setToolTip(
+            "Filter acquisitions in the displayed folder.\n"
+            "Add #tags written in the session notes (for example #mitochondria) "
+            "to search every subfolder of the Session for them.")
         self.datasetSearchEdit.setMinimumWidth(48)
         self.datasetSearchEdit.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.datasetOrderBtn = QtWidgets.QToolButton()
@@ -1096,7 +1101,19 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             self.datasetOrderGroup.addAction(action)
         self.datasetOrderBtn.setMenu(self.datasetOrderMenu)
         self.datasetOrderBtn.setToolTip("Dataset order: Latest first")
+        self.tagMenuBtn = QtWidgets.QToolButton()
+        self.tagMenuBtn.setObjectName("sessionTagMenuBtn")
+        self.tagMenuBtn.setText("#")
+        self.tagMenuBtn.setAutoRaise(True)
+        self.tagMenuBtn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.tagMenuBtn.setToolTip("Tags written in the session notes of these recordings")
+        self.tagMenu = QtWidgets.QMenu(self.tagMenuBtn)
+        self.tagMenuBtn.setMenu(self.tagMenu)
+        self._knownTags: dict[str, int] = {}
+        self._activeTags: tuple[str, ...] = ()
+        self._syncTagMenu()
         dataset_controls.addWidget(self.datasetSearchEdit, 1)
+        dataset_controls.addWidget(self.tagMenuBtn)
         dataset_controls.addWidget(self.datasetOrderBtn)
 
         self.dimensionFilterCombo = QtWidgets.QComboBox()
@@ -1328,6 +1345,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.datasetList.itemDoubleClicked.connect(self._dataset_double_clicked)
         self.datasetList.customContextMenuRequested.connect(self._dataset_context_menu)
         self.datasetSearchEdit.textChanged.connect(self._applyDatasetView)
+        self.datasetSearchEdit.textChanged.connect(self._emitTagFilter)
         self.favoriteOnlyBtn.toggled.connect(self._syncFavoriteOnlyButton)
         self.favoriteOnlyBtn.toggled.connect(self._applyDatasetView)
         self.datasetOrderGroup.triggered.connect(self._datasetOrderChanged)
@@ -2258,7 +2276,8 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         previous_scroll = scroll_bar.value() if preserve_scroll and not reset else None
         selected_ids = set() if reset else set(self.selectedDatasetIds())
         current_id = None if reset else self.currentDatasetId()
-        query = self.datasetSearchEdit.text().strip().casefold()
+        tag_tokens, query = split_query(self.datasetSearchEdit.text())
+        query = query.strip().casefold()
         dimension = str(self.dimensionFilterCombo.currentData() or "all")
         show_mode = str(self.datasetShowCombo.currentData() or "all")
         order_mode = str(self._datasetOrderMode or "latest")
@@ -2267,6 +2286,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         entries = [
             dict(entry) for entry in self._datasetEntries
             if (not query or query in str(entry.get("search", "")).casefold())
+            and (not tag_tokens or matches_tags(entry.get("tags", ()), tag_tokens))
             and (dimension == "all" or str(entry.get("acquisition_type") or "") == dimension)
             and (not favorites_only or bool(entry.get("favorite", False)))
             and self._dataset_state_visible(entry.get("state", "raw"), show_mode)
@@ -2286,7 +2306,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.datasetList.clear()
         restore_current = None
         folder_icon = self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon)
-        for folder in self._folderEntries:
+        for folder in ([] if tag_tokens else self._folderEntries):
             item = QtWidgets.QTreeWidgetItem(["", folder.name, "", "", ""])
             item.setIcon(0, folder_icon)
             item.setData(0, _FOLDER_ROLE, str(folder))
@@ -2296,6 +2316,9 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         for entry in entries:
             dataset_id = entry.get("id")
             label = str(entry.get("label", ""))
+            if tag_tokens and entry.get("folder"):
+                # A tag search spans subfolders: say where each recording is.
+                label = f"{entry['folder']}/{label}"
             if entry.get("current"):
                 label = f"▶ {label}"
             favorite = bool(entry.get("favorite", False))
@@ -2453,6 +2476,36 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
                 break
         self.datasetList.fitAuxiliaryColumns()
         self._update_selection_summary()
+
+    def _emitTagFilter(self, *_args) -> None:
+        tags, _rest = split_query(self.datasetSearchEdit.text())
+        if tags != self._activeTags:
+            self._activeTags = tags
+            self._syncTagMenu()
+            self.sigTagFilterChanged.emit(tags)
+
+    def setKnownTags(self, counts: dict) -> None:
+        """The tags found in the Session's recordings, with how many carry each."""
+        counts = {str(tag): int(n) for tag, n in dict(counts).items()}
+        if counts != self._knownTags:
+            self._knownTags = counts
+            self._syncTagMenu()
+
+    def _syncTagMenu(self) -> None:
+        self.tagMenu.clear()
+        self.tagMenuBtn.setEnabled(bool(self._knownTags) or bool(self._activeTags))
+        for tag in sorted(self._knownTags):
+            action = self.tagMenu.addAction(f"#{tag}  ({self._knownTags[tag]})")
+            action.setCheckable(True)
+            action.setChecked(tag in self._activeTags)
+            action.triggered.connect(lambda _checked=False, t=tag: self._toggleTag(t))
+        if not self._knownTags:
+            self.tagMenu.addAction("No tags yet: write #word in the session notes").setEnabled(False)
+
+    def _toggleTag(self, tag: str) -> None:
+        tokens, rest = split_query(self.datasetSearchEdit.text())
+        tokens = [t for t in tokens if t != tag] if tag in tokens else [*tokens, tag]
+        self.datasetSearchEdit.setText(" ".join([*(f"#{t}" for t in tokens), *([rest] if rest else [])]))
 
     def setDatasets(self, entries: list[dict]) -> None:
         self._datasetEntries = [dict(entry) for entry in entries]

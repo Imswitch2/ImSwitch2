@@ -524,7 +524,34 @@ def _tiff_series_attrs(file: tiff.TiffFile, series_index: int, series: Any) -> d
     attrs.update(_ome_pixels_attrs(file, series_index))
     attrs.update(_ome_map_annotation_attrs(file, series_index))
     attrs.update(_figure_annotation_attrs(file, series_index, series))
+    note = _ome_session_note(file, series_index)
+    if note:
+        attrs.setdefault("notes:session", note)
     return attrs
+
+
+def _ome_session_note(file: tiff.TiffFile, image_index: int) -> str | None:
+    """The operator's session note of an ImSwitch OME-TIFF.
+
+    ImControl writes the note as the image's OME ``Description``, the one place
+    a TIFF can carry it, whereas HDF5 and Zarr keep it as ``notes:session``.
+    Structured text (a JSON or XML description written by some other tool) is
+    not a note and is left alone.
+    """
+    metadata = getattr(file, "ome_metadata", None)
+    if not metadata:
+        return None
+    try:
+        images = ET.fromstring(metadata).findall("{*}Image")
+        if image_index >= len(images):
+            return None
+        node = images[image_index].find("{*}Description")
+    except ET.ParseError:
+        return None
+    text = (node.text or "").strip() if node is not None else ""
+    if not text or text[0] in "{[<":
+        return None
+    return text
 
 
 def _tiff_description_text(file: tiff.TiffFile, image_index: int, series: Any) -> str | None:
