@@ -576,7 +576,10 @@ demo adapters only (simulated); no rig has run it. When in doubt the bridge refu
 
 **The bridge is red-zone equivalent.** It can move stages, open shutters and switch light sources, and no rig has
 run it. Treat every change to it as a change to a red-zone path: an independent reviewer, and a rig test (the
-checklist below) before it reaches a microscope.
+checklist below) before it reaches a microscope. The red-zone box of the pull request names
+``imswitch/imcontrol/model/managers/detectors/DetectorManager.py``: the frame queue budget got a public name
+(``queueBudgetBytes``, renamed from a private one); there is no behaviour change, and the reviewer reads that
+file too.
 
 **A ``.cfg`` that acts on hardware when it loads is refused, and the file is read as MMCore reads it.**
 ``loadSystemConfiguration`` applies the ``System`` / ``Startup`` preset (and any ``Property`` line after
@@ -590,23 +593,45 @@ command MMCore knows (``Device``, ``Label``, ``Property``, ``Delay``, ``FocusDir
 ``PixelSizeAngle_dydz``, ``PixelSizeOptimalZ_Um``, ``Parent``) with a field count it accepts is refused, even
 with ``allowStartupMotion`` (MMCore silently ignores some such lines, for example an indented one or a
 lower-case command, so the reader cannot tell what a future MMCore would do with them). The counts were read
-off MMCore 12.5.1 by loading files.
+off MMCore 12.5.1 by loading files. Three more things make the file refused, with or without
+``allowStartupMotion``, because the device a label means would then depend on where MMCore is in the file: a line
+of **4100 bytes or more** (MMCore 12.5.1 stops reading at the first such line, silently, so everything after it
+never runs; the message names the line number), a **label declared by more than one** ``Device`` line (case
+ignored), and ``Property,Core,Initialize,0`` after an ``Initialize,1`` (it unloads every device and lets the file
+declare them again; no lab configuration needs that). Each startup line is typed by the declaration in force at
+that line.
 
 Startup settings are **denied by default**. Without ``allowStartupMotion: true`` every line of the Startup
 preset, and every post-init ``Property`` line, is refused unless it is on the pseudo-device ``Core`` (roles such
-as the current camera), on a device of type ImageProcessor, or on a Camera whose property name does not look
-like a trigger, output, strobe, sync, light, LED, laser, shutter, fan, cooling or pump control. Stage, XYStage,
+as the current camera), on a device of type ImageProcessor, or on a Camera and one of these sensor settings: ``Exposure``,
+``Binning``, ``PixelType``, ``Gain``, ``Offset``, ``ReadoutMode``, ``ReadoutTime``, ``BitDepth`` (exact names).
+Any other camera property needs ``allowStartupMotion``: camera outputs and triggers can drive light sources, and
+a deny-list cannot name every vendor's property. Stage, XYStage,
 Shutter, State, SignalIO, Galvo, SLM, Hub, pump, autofocus and **Generic** devices (Micro-Manager laser and
 controller adapters are often Generic) and devices of unknown type are refused. The status of the hub is ERROR
 and the message names the file, the line numbers, the lines and why each matters. Nothing is loaded.
 
 MMCore loads **exactly the bytes that were checked**: the hub reads the file once, hashes those bytes, checks
 them and hands MMCore a private temporary copy of them (removed afterwards), so there is no second read in which
-the file could change. The same check runs on every reconnect. To accept such a ``.cfg`` (the lab wants it, or
+the file could change. MMCore takes a narrow ``char*`` path, so the copy is made in a directory whose absolute
+path is ASCII: the temporary directory, else a private ``.imswitch-cfg-check-<pid>-*`` directory next to the ``.cfg``,
+else the hub refuses with the reason (set ``TMPDIR`` / ``TEMP`` to an ASCII folder). Afterwards the core reports
+the lab's ``.cfg`` as its configuration file. The same check runs on every reconnect. To accept such a ``.cfg`` (the lab wants it, or
 it is the demo configuration, whose Startup preset turns a demo wheel) set ``managerProperties.allowStartupMotion``
 to ``true`` on the hub; the loaded lines are then logged as a warning. A light whose ``enable`` or ``power``
 property the ``.cfg`` sets at load is refused by the light manager the same way, whatever its device type; it is
-switched off and read back first, so a refused light is not left emitting.
+switched off and read back first, so a refused light is not left emitting. **With ``allowStartupMotion: true``
+the lab is responsible for everything the ``.cfg`` does, at every load and at every reconnect**: the bridge
+then checks only that the file is readable as MMCore reads it, and logs the lines.
+
+Every refusal of a light or flip mirror after its device was found switches the device off (or closes the
+shutter) and reads that back **before** the error is raised, and the error says whether that was verified or
+that it could not be. When the refusal comes before the bridge knows how to switch the device off (a wrong
+``enable`` kind, an unknown state label or property) and the label is a loaded Shutter, the shutter is closed;
+a State device is not moved (the bridge cannot tell which position is closed) and the message says so.
+For a shutter or State light, a ``power`` property that is the device's own ``State``, ``Label`` or
+``State Device`` is a setup error: writing it would open the shutter or turn the device while the manager says
+emission is off.
 
 **Stage moves are bounded and finite.** Every move, absolute or relative, Z or XY, is refused, before
 anything is sent to the device, when its target is not a finite number (NaN, infinity) or lies outside
@@ -647,6 +672,16 @@ Before the first connection to a rig
   the bridge never switches them off. Check them by eye or with a power meter.
 - Check "verified off" with a power meter; for TTL or analog keyed lasers find the real gate.
 - Set ``posRangeUm`` small, recheck it after power-up and after Reference.
+- ``grep`` the ``.cfg`` for a label declared twice and for very long lines (the hub refuses both, but find
+  them before the rig does).
+- Check **every device that no light manager maps, and every light that was refused,** with a power meter: a
+  refused device is switched off by the bridge when it can be, but the demo ``DShutter`` starts open about half
+  of the time, and a real adapter may start anywhere.
+- Pre-init properties that act at initialization (start-up power, auto-start, homing on init) are **not**
+  checked by the bridge: read the adapter's documentation.
+- For a State-kind light, confirm which ``Label`` position is closed (``enable.off``): the bridge cannot know.
+- Camera trigger and auxiliary outputs at startup: with ``allowStartupMotion`` a camera property may switch a
+  light source; look at them with a power meter.
 
 .. _mm-provenance:
 

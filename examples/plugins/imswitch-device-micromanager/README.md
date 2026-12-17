@@ -164,19 +164,27 @@ drain latency, overflow behaviour, signal backend); it is not part of the packag
 
 This plugin is **red-zone equivalent**: it can move stages, open shutters and switch light sources. Everything
 is verified on the Micro-Manager demo adapters only. On a rig, safest step first; stop at the first surprise and
-send the log.
+send the log. Red zone: the pull request's red-zone box names
+`imswitch/imcontrol/model/managers/detectors/DetectorManager.py` (the frame queue budget has a public name,
+`queueBudgetBytes`; no behaviour change), which the reviewer reads too. With `allowStartupMotion: true` the lab
+is responsible for everything the `.cfg` does, at every load and every reconnect.
 
 0. **Before the first connect.** `grep` the lab's `.cfg` for `Startup`, `Initialize` and every `Property` line
    after it. `initializeAllDevices` (`Property,Core,Initialize,1`) may home or switch on, per adapter: find out
    for each adapter before the first connect, with the objective retracted and the lasers interlocked. List
    the devices the `.cfg` loads that **no light manager maps** (lasers, LED drivers, shutters, DA lines): the
-   bridge never switches them off; check them by eye or with a power meter.
+   bridge never switches them off; check them by eye or with a power meter. `grep` the `.cfg` for a label
+   declared by two `Device` lines and for lines of 4100 bytes or more (the hub refuses both). Check every
+   unmapped device **and every light the bridge refused** with a power meter: the demo `DShutter` starts open
+   about half of the time. Pre-init properties that act at initialization (start-up power, auto-start, homing on
+   init) are not checked. For a State-kind light confirm which `Label` position is closed. Look at camera
+   trigger and auxiliary outputs at startup: with `allowStartupMotion` they can drive light sources.
 1. **Demo configuration, no hardware.** Install with `mm-test-adapters`, boot `demo_scope.json`, record a few
    frames. The recording's `<detector>/metadata/Detector` group has the `Camera:MM ...` provenance keys.
 2. **Your `.cfg` with the Startup preset refused.** Point a hub at the lab's `.cfg` with `allowStartupMotion`
    *not* set, hardware powered but nothing in the light path that can be hurt (objective retracted, lasers
    interlocked). Every `System`/`Startup` or post-init `Property` line except on `Core`, image processors and
-   non-output cameras must make the hub report ERROR and name the lines (Generic devices, which many laser
+   a camera's Exposure/Binning/PixelType/Gain/Offset/ReadoutMode/ReadoutTime/BitDepth must make the hub report ERROR and name the lines (Generic devices, which many laser
    and controller adapters are, included); nothing may move. Take those lines out of the `.cfg` (or decide to
    set `allowStartupMotion: true`, with the objective clear) and reconnect: the same check runs again.
 3. **Lights.** With the lasers' interlock or beam block in place, start with a light open or on: after the
