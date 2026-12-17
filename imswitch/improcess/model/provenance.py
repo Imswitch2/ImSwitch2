@@ -445,7 +445,7 @@ def make_node(
         node.update({str(key): value for key, value in extra.items()})
     if plugin is not None and op == "reconstruct":
         node["recipe_id"] = recipe_id_for(plugin, encoded)
-    environment = tool_environment_of(plugin)
+    environment = tool_environment_of(plugin, node.get("params"))
     if environment is not None:
         node["environment"] = environment
     if op == "opaque":
@@ -454,12 +454,31 @@ def make_node(
     return mint_uid("step"), node
 
 
-def tool_environment_of(plugin) -> dict | None:
+def _accepts_params(method) -> bool:
+    """Whether ``method`` (a bound ``tool_environment``) takes a parameter."""
+    import inspect
+
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return False
+    for parameter in signature.parameters.values():
+        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD, parameter.VAR_POSITIONAL):
+            return True
+    return False
+
+
+def tool_environment_of(plugin, params: dict | None = None) -> dict | None:
     """The environment manifest of a plugin that declares the software it
     hands work to (``tool_packages``: distribution names; optionally a
     ``tool_environment()`` returning JSON-able extras such as a solver), or
     None for a plugin that declares none. A failing ``tool_environment`` is
-    noted in the manifest, never raised: the run must not be lost to it."""
+    noted in the manifest, never raised: the run must not be lost to it.
+
+    An environment may depend on the run: a plugin whose ``tool_environment``
+    accepts a parameter is given the run's (plain, recorded) ``params``, so a
+    step that runs one of many external functions can name which one. A
+    zero-argument ``tool_environment()`` is called as before."""
     if plugin is None:
         return None
     packages = tuple(getattr(plugin, "tool_packages", ()) or ())
@@ -471,7 +490,7 @@ def tool_environment_of(plugin) -> dict | None:
     extra = None
     if callable(extra_of):
         try:
-            extra = dict(extra_of() or {})
+            extra = dict((extra_of(dict(params or {})) if _accepts_params(extra_of) else extra_of()) or {})
             json.dumps(extra, allow_nan=False)
         except Exception as exc:  # noqa: BLE001
             extra = {"error": f"tool_environment() failed: {exc}"}
@@ -484,7 +503,8 @@ def environment_drift_of(node: dict, plugin) -> list[str]:
     when either says nothing)."""
     from imswitch.imcommon.model.tool_environment import environment_drift
 
-    return environment_drift((node or {}).get("environment"), tool_environment_of(plugin))
+    recorded = node or {}
+    return environment_drift(recorded.get("environment"), tool_environment_of(plugin, recorded.get("params")))
 
 
 def content_digest(result) -> str | None:

@@ -179,6 +179,8 @@ class Processor(ABC):
     #: with Python's and any ``tool_environment()`` extras, are recorded on
     #: every run's provenance node with the digests of its inputs and outputs,
     #: and a replay warns when they changed (``provenance.tool_environment_of``).
+    #: ``tool_environment`` may take the run's params (``tool_environment(self, params)``)
+    #: when what it hands work to depends on them.
     tool_packages: tuple[str, ...] = ()
     #: Keys of :data:`imswitch.improcess.model.methods_report.CITATIONS` a
     #: methods section should cite when this step was used (the software it

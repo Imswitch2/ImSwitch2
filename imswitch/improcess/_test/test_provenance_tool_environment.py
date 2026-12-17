@@ -109,3 +109,32 @@ def test_replay_is_quiet_when_nothing_changed():
     warnings = []
     replay._decode(node, _External(), warnings, "step 1")
     assert warnings == []
+
+
+class _PerRun(_External):
+    """An environment that names what this run's parameters chose."""
+
+    id = "t.per-run"
+
+    def tool_environment(self, params):
+        return {"function": params["which"]}
+
+    @classmethod
+    def default_params(cls):
+        return {"gain": 2.0, "which": "a"}
+
+
+def test_an_environment_may_depend_on_the_runs_parameters():
+    out = _run(_PerRun(), _source(), {"which": "b"})
+    assert prov.output_node(out)["environment"]["extra"] == {"function": "b"}
+
+
+def test_a_zero_argument_environment_still_works_with_parameters_passed():
+    assert prov.tool_environment_of(_External(), {"gain": 3.0})["extra"] == {"solver": "CBC 2.10"}
+
+
+def test_drift_is_checked_against_the_nodes_own_parameters(monkeypatch):
+    node = prov.output_node(_run(_PerRun(), _source(), {"which": "b"}))
+    assert prov.environment_drift_of(node, _PerRun()) == []
+    other = dict(node, params=dict(node["params"], which="c"))
+    assert any("function" in line for line in prov.environment_drift_of(other, _PerRun()))
