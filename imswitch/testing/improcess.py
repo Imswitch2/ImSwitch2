@@ -623,7 +623,10 @@ class _Private:
         widget = getattr(self._view, 'smlmRenderWidget', None)
         if widget is None:
             return None
-        return {'enabled': bool(widget.isEnabled()), 'status': widget._status.text(),
+        # The render controls have their own state; *Open in napari-storm*
+        # stays live beside them, so the panel itself is always enabled.
+        controls = getattr(widget, 'controlsEnabled', widget.isEnabled)
+        return {'enabled': bool(controls()), 'status': widget._status.text(),
                 'mode': widget._mode.currentText()}
 
     # 9. "Is anything still running" has no single answer: a worker
