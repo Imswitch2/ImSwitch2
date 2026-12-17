@@ -305,6 +305,15 @@ it can stay open while an experiment runs, and every keystroke takes effect
 immediately — there is no Apply button to forget.  Scripts can set the same
 text with ``api.imcontrol.setSessionNote(...)``.
 
+Tags
+~~~~
+
+A word starting with ``#`` in the note is a **tag**: write ``#mitochondria``
+or ``#cells/hela`` (a slash nests tags) and every recording made afterwards
+carries it.  Tags are case-insensitive; ``C#`` or the ``#`` inside a web
+address are not tags.  ImProcess reads them back to find recordings, see
+"Finding recordings by tag" in :doc:`improcess`.
+
 Where the note ends up depends on the format:
 
 * **HDF5** and **Zarr** — ``metadata/notes/session`` beside the rest of the

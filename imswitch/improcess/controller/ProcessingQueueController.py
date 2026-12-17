@@ -1281,12 +1281,6 @@ class ProcessingQueueController(ImProcessWidgetController):
             getattr(job.origin, "value", str(job.origin)),
             self._planned_timepoints(source),
         )
-        if reconstructor.id == "monalisa-legacy":
-            self._finish_current(
-                error="MoNaLISA Legacy is not yet supported by the shared processing queue"
-            )
-            return
-
         if (self._source_kind(source) == "tiling"
                 and TILING_MANIFEST_SPEC.id not in getattr(
                     reconstructor, "accepted_source_kinds", ("image",))):
