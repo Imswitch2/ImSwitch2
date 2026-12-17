@@ -5,6 +5,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.imagetools import bestLevels
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
@@ -142,7 +143,7 @@ class TiltCalibrationDetailsDialog(QtWidgets.QDialog):
         try:
             displayed = self._rename_callback(new_name)
         except (OSError, ValueError, TypeError) as error:
-            QtWidgets.QMessageBox.warning(self, 'Cannot rename calibration', str(error))
+            QtWidgets.QMessageBox.warning(self, 'Cannot rename calibration', describeError(error, 'Cannot rename calibration'))
             return
         self.nameLabel.setText(displayed)
 

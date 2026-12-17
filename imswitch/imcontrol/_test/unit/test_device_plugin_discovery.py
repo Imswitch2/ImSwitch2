@@ -304,3 +304,27 @@ def test_parse_manifest_optional_fields():
     assert contrib.setup_templates == ()
     assert contrib.docs_url is None
     assert contrib.supported_platforms == ()
+
+
+def test_manifest_fields_of_the_wrong_type_are_refused_with_the_field_named():
+    # A string for manager_name_aliases became one alias per letter.
+    import pytest
+    from imswitch.imcontrol.model.plugins.manifest import ManifestError, parse_manifest
+
+    def manifest(**changes):
+        entry = {'id': 'p.x', 'kind': 'detector', 'display_name': 'X',
+                 'python_name': 'pkg.mod:Cls'}
+        entry.update(changes)
+        return {'contributions': {'device_managers': [entry]}}
+
+    for bad, field in [({'manager_name_aliases': 'Cam'}, 'manager_name_aliases'),
+                       ({'python_name': 'pkg.mod'}, 'python_name'),
+                       ({'mock_python_name': 'a:b:c'}, 'mock_python_name'),
+                       ({'id': 7}, 'id'),
+                       ({'setup_templates': [1]}, 'setup_templates')]:
+        with pytest.raises(ManifestError, match=field):
+            parse_manifest(manifest(**bad), plugin_name='p', plugin_version=None)
+
+    ok = parse_manifest(manifest(manager_name_aliases=['Cam']),
+                        plugin_name='p', plugin_version=None)
+    assert ok[0].manager_name_aliases == ('Cam',)

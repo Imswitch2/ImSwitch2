@@ -540,7 +540,7 @@ class DisplayLayerProcessingResult(ProcessingResult):
             # A component input inherits the layer's semantics: an image
             # channel stays "image", a labels layer stays "labels", and
             # points/shapes pass through (matching no image processor).
-            kind=layer.kind,
+            kind="rgb" if getattr(layer, "rgb", False) else layer.kind,
         )
         # A component is a *view* of its parent, not new data: it must inherit
         # the parent's identity, or an ROI drawn on the displayed result would

@@ -310,15 +310,29 @@ def _smooth(image: np.ndarray, sigma: float) -> np.ndarray:
         raise RuntimeError("Segmentation smoothing requires scipy") from exc
 
 
+def _check_radius(label: str, radius: float, shape: tuple[int, ...]) -> None:
+    """A structuring element wider than the image is a typo, not a request.
+
+    It used to run into scikit-image's padding, run out of memory and surface
+    as "requires scikit-image".
+    """
+    limit = max(shape)
+    if radius > limit:
+        raise ValueError(
+            f"{label} {radius:g} px is larger than the image ({shape[0]} x {shape[1]} px)"
+        )
+
+
 def _subtract_background(image: np.ndarray, radius: float) -> np.ndarray:
     if radius <= 0:
         return image
+    _check_radius("Background radius", radius, image.shape)
     try:
         from skimage import morphology
 
         footprint = morphology.disk(max(1, int(round(radius))))
         return morphology.white_tophat(image, footprint=footprint)
-    except Exception as exc:
+    except ImportError as exc:
         raise RuntimeError("Segmentation background subtraction requires scikit-image") from exc
 
 
@@ -415,6 +429,8 @@ def _cleanup_mask(
         opening_radius = morphology_radius
     if closing_radius is None:
         closing_radius = morphology_radius
+    for label, radius in (("Opening radius", opening_radius), ("Closing radius", closing_radius)):
+        _check_radius(label, radius, out.shape)
     if opening_radius > 0 or closing_radius > 0:
         try:
             from skimage import morphology
@@ -425,7 +441,7 @@ def _cleanup_mask(
             if closing_radius > 0:
                 footprint = morphology.disk(int(closing_radius))
                 out = morphology.binary_closing(out, footprint=footprint)
-        except Exception as exc:
+        except ImportError as exc:
             raise RuntimeError("Segmentation morphology cleanup requires scikit-image") from exc
     if max_hole_area is not None and max_hole_area > 0:
         try:

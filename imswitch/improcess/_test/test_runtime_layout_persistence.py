@@ -188,3 +188,25 @@ def test_auto_reveal_reconstruction_dock_runs_once():
 
     assert raised == ['Reconstruction']
     assert view._autoRevealReconstructionDock is False
+
+
+def test_the_adapters_can_be_registered_and_round_trip_through_the_registry(tmp_path):
+    """The registry only takes the unified state contract. Before the adapters
+    had it, registering them raised and ImProcess never saved or restored its
+    dock layout or ROI sets (a debug line was the only trace)."""
+    from imswitch.improcess.controller.ImProcessMainController import (
+        _ROIManagerStateAdapter,
+    )
+    from imswitch.imcommon.model.WidgetStatePersistence import WidgetStatePersistence
+
+    persistence = WidgetStatePersistence()
+    persistence._WidgetStatePersistence__stateDirOverride = str(tmp_path)
+    view = _make_view_stub()
+    persistence.register('ImProcessGuiLayout', _GuiLayoutStateAdapter(view))
+    persistence.register('ImProcessROIManager', _ROIManagerStateAdapter(
+        SimpleNamespace(roiManagerWidget=None)))
+
+    assert persistence.saveWidgetState('ImProcessGuiLayout', 'default')
+    persistence.loadWidgetState('ImProcessGuiLayout', 'default')
+
+    assert ('setLayoutState', view.getLayoutState()) in view._calls

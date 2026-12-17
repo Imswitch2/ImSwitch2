@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 
 from qtpy import QtCore
 
-from imswitch.imcommon.model import APIExport
+from imswitch.imcommon.model import APIExport, getWidgetStatePersistence
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.model.SetupInfo import TimelapseInfo
 from imswitch.imcontrol.model.workflows.positioning_request import (
@@ -53,6 +53,7 @@ from imswitch.imcontrol.view.widgets.TimelapseWidget import (
     KIND_TILING,
 )
 from ..basecontrollers import ImConWidgetController
+from .._panel_settings import PanelSettingsAdapter
 from .._common_stop import CommonStopMember, commonStopOf
 from .._fresh_frame import FRESH_FRAME_TIMEOUT_S, grab_fresh_frame
 from .TilingController import _CLOSE_JOIN_TIMEOUT_S
@@ -212,6 +213,18 @@ class TimelapseController(ImConWidgetController):
         self._populateDetectors()
         self._refreshOffers(initial=True)
         self._widget.setProgress(0, self._widget.getTimepoints())
+
+        # Remembered across restarts (what the panel starts, it does not hold).
+        w = self._widget
+        getWidgetStatePersistence().register('Timelapse', PanelSettingsAdapter(
+            'Timelapse', {
+                'kind': (w.getKind, w.setKind),
+                'timepoints': (w.getTimepoints, lambda v: w.setTimepoints(int(v))),
+                'intervalS': (w.getIntervalS, w.setIntervalS),
+                'intervalMode': (w.getIntervalMode, w.setIntervalMode),
+                'framesPerPoint': (w.getFramesPerPoint, lambda v: w.setFramesPerPoint(int(v))),
+                'singleFile': (w.getSingleFile, lambda v: w.setSingleFile(bool(v))),
+            }, logger=self._logger))
 
         self._widget.sigKindChanged.connect(self._applyKind)
         self._widget.sigParamsChanged.connect(self._refreshSaveSummary)
@@ -812,6 +825,10 @@ class TimelapseController(ImConWidgetController):
                 self._logger.info(f'Timelapse stopped: {message}')
         elif failed:
             text, isError = f'Failed after {done}/{total} timepoints: {message}', True
+        elif done < total:
+            # The series ended without this panel asking: the Recording
+            # panel's own Stop. Not "Done".
+            text, isError = f'Stopped after {done}/{total} timepoints.', False
         else:
             text, isError = f'Done: {done}/{total} timepoints.', False
         self.sigProgress.emit(done, total)
