@@ -165,6 +165,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     # Workflows: export the current result's provenance as a workflow file,
     # or run a workflow file and publish its results.
     sigExportWorkflowRequested = QtCore.Signal()
+    # The methods text, software and a rerun check of the current result.
+    sigReproducibilityRequested = QtCore.Signal()
     sigRunWorkflowRequested = QtCore.Signal()
     # Batch forms of the same: the workflow's reconstruction step is bound
     # to each selected result, or its source to each chosen file.
@@ -782,6 +784,15 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             lambda _checked=False: self.sigExportWorkflowRequested.emit()
         )
         menu.addAction(exportWorkflowAction)
+        reproducibilityAction = QtWidgets.QAction('Methods and reproducibility of current result…', self)
+        reproducibilityAction.setToolTip(
+            'The steps, parameters, software versions and citations that made the current result, '
+            'and a check that rerunning them gives the same pixels'
+        )
+        reproducibilityAction.triggered.connect(
+            lambda _checked=False: self.sigReproducibilityRequested.emit()
+        )
+        menu.addAction(reproducibilityAction)
         menu.addSeparator()
         runWorkflowAction = QtWidgets.QAction('Run workflow…', self)
         runWorkflowAction.setToolTip(

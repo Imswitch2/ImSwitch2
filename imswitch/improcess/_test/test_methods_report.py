@@ -79,3 +79,21 @@ def test_software_with_versions_becomes_pinned_requirements():
 
 def test_every_citation_has_a_doi():
     assert all(c.doi.startswith("10.") and c.text for c in CITATIONS.values())
+
+
+def test_the_dialog_shows_the_report_and_the_rerun_check(registry, tmp_path, qtbot):
+    from types import SimpleNamespace
+
+    from imswitch.improcess.controller.WorkflowController import WorkflowController
+
+    _path, result = _saved(registry, tmp_path)
+    view = SimpleNamespace(showStatusMessage=lambda m, timeout_ms=6000: None)
+    controller = WorkflowController(SimpleNamespace(), view, SimpleNamespace(getActiveResult=lambda: result))
+    dialog = controller.showReproducibility()
+    qtbot.addWidget(dialog)
+    assert "radius 1.5" in dialog.methodsText.toPlainText()
+    assert "can be rebuilt" in dialog.statusLabel.text() and dialog.checkButton.isEnabled()
+    dialog.startCheck()
+    qtbot.waitUntil(lambda: "identical" in dialog.checkLabel.text(), timeout=60000)
+    saved = dialog.saveReport(str(tmp_path / "report.json"))
+    assert json.loads(open(saved).read())["reproducible"] is True
