@@ -17,6 +17,7 @@ _CONTROLLER_MODULES = {
     "BeadRecController": "BeadRecController",
     "BFTimelapseController": "BFTimelapseController",
     "CalibrationsController": "CalibrationsController",
+    "CalibrationRunController": "CalibrationRunController",
     "ConsoleController": "ConsoleController",
     "EtMonalisaController": "EtMonalisaController",
     "EtSTEDController": "EtSTEDController",

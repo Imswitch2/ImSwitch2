@@ -65,6 +65,29 @@ class NidaqPositionerManager(PositionerManager):
             return None
         return self._defaultReferenceVoltage * self._conversionFactor
 
+    @property
+    def conversionFactor(self) -> float:
+        """Position per volt (micrometres per volt)."""
+        return self._conversionFactor
+
+    def positionRange(self, axis=None):
+        """``(lowest, highest)`` position the voltage range allows."""
+        a, b = self._minVolt * self._conversionFactor, self._maxVolt * self._conversionFactor
+        return (min(a, b), max(a, b))
+
+    def setConversionFactor(self, value: float) -> None:
+        """Change the position-per-volt scale for this session (a calibration).
+
+        The voltage on the output does not change: the stage stays where it
+        is, and the reported position is re-expressed in the new scale."""
+        value = float(value)
+        if not value > 0 or value != value or value == float('inf'):
+            raise ValueError(f'conversionFactor must be positive, got {value!r}')
+        old = self._conversionFactor
+        self._conversionFactor = value
+        for axis in list(self._position):
+            self._recordCommandedPosition(axis, self._position[axis] / old * value)
+
     def positionToVoltage(self, position):
         return position / self._conversionFactor
 

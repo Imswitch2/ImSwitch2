@@ -188,7 +188,7 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
     assert menus['&Hardware'] == ['Pick hardware setup…', 'Edit hardware configuration…',
                                   'Install device packages…',
                                   'What this setup can scan…', 'Hardware status…',
-                                  'Calibrations…']
+                                  'Calibrations…', 'Measure calibration…']
     assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout', 'Layouts']
     assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…',
                                       'After recording…']
