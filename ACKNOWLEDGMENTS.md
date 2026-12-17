@@ -91,6 +91,12 @@ No code copied — but these shaped how Imswitch2 works, and deserve credit.
   is vendored, because our implementation follows their method closely.
   **If any of it is closer to Picasso's code than we believe, tell us** — see
   [Corrections & contact](#corrections--contact).
+- **[npe2](https://github.com/napari/npe2) and
+  [magicgui](https://github.com/pyapp-kit/magicgui)** (napari and pyapp-kit
+  contributors, BSD-3-Clause) — ImProcess reads napari plugins' npe2
+  manifests and their magicgui function signatures to run plugin functions
+  as recorded workflow steps (`napari-function`); the plugins themselves run
+  unmodified, nothing is copied.
 - **[napari](https://napari.org/)** — the viewer Imswitch2 embeds, and the
   source of our layer/display-model thinking.
 - **[SLMcore](https://github.com/Imswitch2/slmcore)** (Guillaume Minet;
@@ -118,6 +124,9 @@ original methods — this matters more to the authors than a mention here.
   [`CITATION.cff`](https://github.com/Imswitch2/Imswitch2/blob/main/CITATION.cff).
 - **Picasso / SMLM localization** — Schnitzbauer et al., *Nature Protocols*
   12, 1198–1228 (2017). [doi:10.1038/nprot.2017.024](https://doi.org/10.1038/nprot.2017.024)
+- **Ultrack** — the *Track cells (ultrack)* step of ImProcess — Bragantini et
+  al., *Nature Methods* (2025).
+  [doi:10.1038/s41592-025-02778-0](https://doi.org/10.1038/s41592-025-02778-0)
 - **MoNaLISA** — Masullo et al., *Nature Communications* 9, 3281 (2018).
   [doi:10.1038/s41467-018-05799-w](https://doi.org/10.1038/s41467-018-05799-w)
 - **Fiji** — Schindelin et al., *Nature Methods* 9, 676–682 (2012).
