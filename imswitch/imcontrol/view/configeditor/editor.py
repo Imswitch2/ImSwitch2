@@ -409,6 +409,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "roi-dff",
     "segmentation",
     "smlm-drift",
+    "smlm-drift-apply",
     "smlm-drift-comet",
     "smlm-filter",
     "smlm-group",
