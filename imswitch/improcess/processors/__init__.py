@@ -28,6 +28,7 @@ from .make_rgb import MakeRGBProcessor
 from .math_ops import MathProcessor
 from .multicolor_apply import MulticolorApplyProcessor
 from .multicolor_registration import MulticolorRegistrationProcessor
+from .napari_function import NapariFunctionProcessor
 from .in_mask import InMaskProcessor
 from .pick import PickProcessor
 from .projection import ProjectionProcessor
@@ -72,6 +73,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'math': MathProcessor,
     'multicolor-apply': MulticolorApplyProcessor,
     'multicolor-registration': MulticolorRegistrationProcessor,
+    'napari-function': NapariFunctionProcessor,
     'denoise': DenoiseProcessor,
     'deconvolve-rl': RichardsonLucyProcessor,
     'pick': PickProcessor,

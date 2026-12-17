@@ -192,6 +192,38 @@ def _function_of(target, autogenerate: bool) -> tuple[Callable, dict]:
     raise FunctionRefused(INTERACTIVE)
 
 
+def plugin_dependencies(distribution: str, limit: int = 40) -> dict:
+    """The installed versions of the packages a plugin's distribution requires.
+
+    A plugin's version alone does not fix what its function computes: the same
+    ``gaussian_filter_widget`` through another scikit-image gives another image.
+    Requirements behind an ``extra`` are left out; one whose environment marker
+    does not hold here is too. ``{name: version or None}``, sorted, at most
+    ``limit`` of them; ``{}`` when the distribution is unknown.
+    """
+    from importlib import metadata
+
+    try:
+        lines = metadata.requires(str(distribution)) or []
+    except Exception:  # noqa: BLE001 - not installed, or a broken install
+        return {}
+    from imswitch.imcommon.model.tool_environment import distribution_version
+
+    names = set()
+    for line in lines:
+        try:
+            from packaging.requirements import Requirement
+
+            requirement = Requirement(line)
+            if requirement.marker is not None and ("extra" in str(requirement.marker)
+                                                   or not requirement.marker.evaluate()):
+                continue
+            names.add(requirement.name)
+        except Exception:  # noqa: BLE001 - an unparseable line is not worth a failure
+            continue
+    return {name: distribution_version(name) for name in sorted(names, key=str.lower)[: int(limit)]}
+
+
 # --------------------------------------------------------------------------
 # annotations
 # --------------------------------------------------------------------------
@@ -554,5 +586,6 @@ __all__ = [
     "describe_widget",
     "discover_functions",
     "find_function",
+    "plugin_dependencies",
     "resolve_python_name",
 ]

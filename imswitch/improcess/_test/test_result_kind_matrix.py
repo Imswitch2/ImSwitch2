@@ -138,7 +138,7 @@ LOCALIZATION_PROCESSOR_IDS = {
 #: escape hatch for the transformation no processor covers, and ``make_labels``
 #: exists so its outputs can be labels too.
 LABELS_PROCESSOR_IDS = {"label-morphology", "image-calculator", "python", "regionprops", "roi-dff", "etsted-pipeline",
-                        "track-ultrack"}
+                        "track-ultrack", "napari-function"}
 
 
 def test_non_image_results_are_never_offered_to_image_processors():

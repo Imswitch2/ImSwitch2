@@ -158,6 +158,18 @@ def _fixture(pid, processor, tmp_path, monkeypatch, request=None):
             request.addfinalizer(provider.stop)
         plane = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 5)
         return [ArrayProcessingResult("plane", plane, ["Y", "X"], axis_scales=[0.1, 0.1], scale_unit="um")], params
+    if pid == "napari-function":
+        # A stand-in plugin of one function (an array in, labels out) behind a fake npe2 manager.
+        from napari_fn_fake_plugin import __name__ as _unused  # noqa: F401 - the module must import
+        from test_napari_functions import PLUGIN, fake_manager
+
+        from imswitch.improcess.processors.napari_function import processor as napari_function
+
+        manager = fake_manager(("fake.binarize", f"{PLUGIN}:binarize", True))
+        monkeypatch.setattr(napari_function, "plugin_manager", lambda: manager)
+        napari_function.clear_function_cache()
+        request.addfinalizer(napari_function.clear_function_cache)
+        return [_image_2d()], {**params, "command": "fake.binarize", "kwargs": {"threshold": 0.2}}
     if pid == "channel-merge":
         return [_image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])], params
     if pid == "deconvolve-rl":

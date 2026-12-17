@@ -201,3 +201,10 @@ def test_a_return_that_is_not_data_is_a_clear_error(functions):
         nf.call_function(functions["returns_nothing"], [image()], {})
     with pytest.raises(ValueError, match="returned a str"):
         nf.call_function(functions["returns_a_string"], [image()], {})
+
+
+def test_a_plugins_requirements_are_listed_with_their_installed_versions():
+    deps = nf.plugin_dependencies("napari")
+    assert "numpy" in deps and deps["numpy"] == np.__version__
+    assert list(deps) == sorted(deps, key=str.lower)
+    assert nf.plugin_dependencies("a-distribution-nobody-installed") == {}

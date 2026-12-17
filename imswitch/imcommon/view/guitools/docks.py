@@ -40,6 +40,7 @@ _PANEL_SYMBOLS = {
     'Filter': 'panels/filter', 'Deconvolve (Richardson-Lucy)': 'panels/psf',
     'Label morphology': 'brush', 'Python step': 'code', 'Math': 'image-calculator',
     'Track cells (ultrack)': 'connect', 'Fiji macro': 'code',
+    'napari plugin function': 'plugin-add',
     'Scale/Resize': 'expand', 'Subtract background': 'contrast-range',
     'Table to localizations': 'points', 'Transform': 'rotate',
     'Merge channels': 'improcess/merge-channels', 'Split channels': 'improcess/split-channels',
