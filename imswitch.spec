@@ -108,7 +108,8 @@ DATA_PACKAGES = [
     'napari_builtins',
     'napari_console',
     'napari_svg',
-    'napari_storm',   # the optional `storm` extra; absent unless installed
+    'napari_storm',   # the `storm` extra, installed by the bundle builds
+    'smlm_view3d',    # napari-storm 3.3's napari-free core, aliased as napari_storm.core
     'npe2',
     'vispy',
     'magicgui',
@@ -151,6 +152,7 @@ METADATA_PACKAGES = [
     'napari-svg',
     'napari-plugin-engine',
     'napari-storm',
+    'smlm-view3d',
     'magicgui',
     'app-model',
     'superqt',
@@ -170,7 +172,7 @@ hiddenimports = collect_submodules('imswitch')
 # napari leans on lazy_loader and deferred imports throughout; the module graph
 # that PyInstaller can see statically is a small fraction of what it uses.
 for package in ('napari', 'napari_builtins', 'napari_console', 'napari_svg',
-                'napari_storm', 'npe2', 'magicgui', 'app_model'):
+                'napari_storm', 'smlm_view3d', 'npe2', 'magicgui', 'app_model'):
     hiddenimports += _optional(collect_submodules, package)
 
 # vispy picks its backend at runtime by trying imports in order, so none of them

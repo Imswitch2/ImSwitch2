@@ -75,7 +75,7 @@ if exist "%REPO_ROOT%\build\lib" rmdir /s /q "%REPO_ROOT%\build\lib"
 python -m build --outdir "%BUILD_ROOT%\wheel" "%REPO_ROOT%" || exit /b 1
 REM With the `hardware` extra (NI-DAQ, pylablib, pyVISA, python-microscope):
 REM setup.cfg says what it holds, imswitch.spec collects what is installed.
-for %%w in ("%BUILD_ROOT%\wheel\*.whl") do python -m pip install "%%~w[hardware]" || exit /b 1
+for %%w in ("%BUILD_ROOT%\wheel\*.whl") do python -m pip install "%%~w[hardware,storm]" || exit /b 1
 REM The device plugins the installer carries (imswitch.spec,
 REM BUNDLED_DEVICE_PLUGINS), built from this checkout.  Not editable.
 python -m pip install --no-deps "%REPO_ROOT%\examples\plugins\imswitch-device-tis" || exit /b 1

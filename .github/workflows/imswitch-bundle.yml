@@ -106,7 +106,7 @@ jobs:
           python -m pip install --upgrade pip build "pyinstaller>=6.11"
           python -m build --outdir wheelhouse .
           wheel=$(ls wheelhouse/*.whl)
-          python -m pip install "${wheel}[hardware]"
+          python -m pip install "${wheel}[hardware,storm]"
           # The device plugins the installers carry (imswitch.spec,
           # BUNDLED_DEVICE_PLUGINS), built from this checkout so a release
           # ships the plugin of its own commit.  Not editable, for the same
