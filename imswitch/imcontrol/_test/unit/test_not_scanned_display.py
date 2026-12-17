@@ -20,6 +20,10 @@ from napari.utils.colormaps.colormap_utils import _napari_cmap_to_vispy
 
 from imswitch.imcommon.model import colormaps
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcontrol._test.unit._napari_model_viewer import imageControllerRig
+from imswitch.imcontrol.view.widgets._napari_live_layers import NOT_SCANNED_METADATA_KEY
+
+pytestmark = pytest.mark.nohardware
 
 
 def _image(nan_columns=8, size=16):
@@ -64,3 +68,67 @@ def test_a_layer_leaving_improcess_carries_the_nan_colour_with_it():
     assert spec['name'] == 'hotgray' and spec['nan_color'] == list(colormaps.NOT_SCANNED_COLOR)
     assert ensure_colormap(spec).nan_color.tolist() == list(colormaps.NOT_SCANNED_COLOR)
     assert portable_colormap('hot') == 'hot'
+
+
+# -- the live view ------------------------------------------------------------
+
+@pytest.fixture
+def rig(qapp):
+    rig = imageControllerRig()
+    yield rig
+    rig.widget.close()
+
+
+def _colormap(rig, name='APDred'):
+    return rig.widget.imgLayers[name].colormap
+
+
+def test_a_live_image_with_unscanned_pixels_is_shown_hot_with_them_gray_and_unchanged(rig):
+    data = _image()
+    before = data.copy()
+    rig.publish('APDred', data, None, (0.1, 0.1))
+    layer = rig.widget.imgLayers['APDred']
+    assert layer.colormap.name == 'hotgray'
+    assert layer.colormap.nan_color.tolist() == list(colormaps.NOT_SCANNED_COLOR)
+    assert np.array_equal(layer.data, before, equal_nan=True)       # NaN stays NaN, nothing written
+    assert int(np.isnan(layer.data).sum()) == int(np.isnan(before).sum())
+    assert np.nanmin(layer.data) > 0                                # no -1 / 0 marker
+
+
+def test_a_scan_without_unscanned_pixels_gets_the_default_map_back(rig):
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    default = _colormap(rig).name
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == 'hotgray'
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    assert _colormap(rig).name == default
+    assert NOT_SCANNED_METADATA_KEY not in rig.widget.imgLayers['APDred'].metadata
+
+
+def test_a_map_the_user_chose_is_not_replaced(rig):
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    rig.widget.imgLayers['APDred'].colormap = 'viridis'
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == 'viridis'
+    rig.widget.imgLayers['APDred'].colormap = 'hotgray'             # chosen by hand, kept
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    assert _colormap(rig).name == 'hotgray'
+
+
+def test_the_gray_follows_visibility_and_the_2d_3d_switch(rig):
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    layer = rig.widget.imgLayers['APDred']
+    layer.visible = False                                           # the colour is the layer's own
+    layer.visible = True
+    for ndisplay in (3, 2, 3, 2):
+        rig.viewer.dims.ndisplay = ndisplay
+        layer = rig.widget.imgLayers['APDred']                      # rebuilt on ndim change
+        assert layer.colormap.name == 'hotgray'
+        assert int(np.isnan(layer.data).sum()) == 16 * 8
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == 'hotgray'
+
+
+def test_integer_images_are_not_looked_at(rig):
+    rig.publish('APDred', np.ones((16, 16), np.uint16), None, (0.1, 0.1))
+    assert _colormap(rig).name != 'hotgray'
