@@ -85,6 +85,11 @@ What the plugin receives, by result kind:
        preview histogram is added as a context layer only when the endpoint
        asks for it (``includePreview``), translated to the table's minimum coordinate because
        that is where the preview was binned.
+   * - tracks
+     - One **Tracks** layer: the ``[track_id, t, (z), y, x]`` rows, the
+       division/merge graph and the per-row properties. The layer ``scale``
+       is ``[time_step or 1, *coordinate_scale]`` and the units follow
+       ``time_unit`` and ``scale_unit``.
    * - table, curve
      - No layer form. These results reach no endpoint; save them to a file
        instead.
@@ -150,7 +155,15 @@ the dialog pre-selects the source and says what the plugin calls the layer.
    * - Shapes
      - ROIs in the ROI manager
      - rectangles, ellipses, polygons, paths, lines
-   * - Surface, Tracks, Vectors
+   * - Tracks
+     - tracks result
+     - rows, graph and properties as napari holds them; the layer's scale
+       becomes ``time_step`` (axis 0) and ``coordinate_scale``; the
+       translation is folded into the rows like a Points layer's (a rotated,
+       sheared or affine layer is refused); recorded as an
+       ``external-import`` step with the digest of the rows. This is how the
+       output of a tracker such as ultrack comes back
+   * - Surface, Vectors
      - refused
      -
 
@@ -227,12 +240,121 @@ dispatched, not the plugin's first compatible writer.
 
 Every import records an ``external-import`` step (``tool: napari``) in the
 result's provenance (files written earlier may carry the older name
-``napari-import``), naming the plugin, the widget, the layer and the grid decision. Such a step
+``napari-import``), naming the plugin, the widget, the layer and the grid
+decision, and with them what makes it checkable later: the plugin's
+distribution and version, the npe2 command of the widget, napari's and npe2's
+versions, the endpoint (and whether its adapter is verified), the session the
+data were sent in, the digest of the imported data, and any translation,
+rotation, shear or affine of the layer that the result cannot keep (it is also
+in the result's metadata, ``layer_transform``). Such a step
 is not replayable by definition. Exporting the workflow of a result that went
 through one does not refuse any more: the step becomes an input called
 ``from_napari`` that you bind when running, what was sent to the plugin is
 saved as ``..._for_napari``, and a message says what was left out (see
 *Results with an interactive step* in :doc:`improcess-workflows`).
+
+Reproducible results from a plugin's algorithm
+==============================================
+
+Working a plugin's dock widget by hand is exploration: ImProcess sees only the
+layer you take back, so the step cannot be run again. When a plugin's
+algorithm should give a result you can reproduce, ImSwitch runs it itself, as
+a **processor**: parameters in the panel, a worker thread, progress and
+Cancel, a provenance step that replays in a workflow. Such a processor
+declares the packages it hands the work to (``tool_packages``); its step then
+carries their versions (with Python's and any tool-specific extras such as a
+solver) and the digests of its inputs and outputs, and a replay warns when the
+software changed.
+
+**Track cells (ultrack)** is the model (see *Cell tracking with ultrack* in
+:doc:`improcess`): the complete configuration of the run with every default,
+checked against what the plugin actually held; the solver named instead of
+left to the plugin's choice; one thread and a time limit; a fresh database
+for every run; the plugin in a child process so Cancel stops it. A wrapper for
+another plugin should answer the same questions: which of its settings can
+change the result without being shown, does it pick anything by itself
+(solver, device, thread count, random seed), does it keep state between runs,
+and can it be stopped.
+
+Plugin functions as steps
+=========================
+
+Most plugin "widgets" are plain functions that napari wraps in a form. Those
+need no napari window, so **napari plugin function** (``napari-function``,
+Tools > Scripting) runs one of them as a step: you pick it from the installed
+plugins, set its parameters in a form built from its signature, and the result
+has a provenance step that replays like any processor's. Anything else stays in
+the napari panel (*The three lanes*).
+
+**What qualifies.** An npe2 widget contribution that is
+
+- an ``autogenerate`` command whose callable is a function, or
+- a ``magic_factory`` object (the function and its ``param_options`` are read
+  from it),
+
+and whose function takes one or more image or labels layers (a napari layer
+object, or the array: ``napari.types.ImageData``, ``LabelsData``) and returns
+an image, labels or points: as an array by its return annotation, a
+``LayerDataTuple`` or a list of them, or a napari layer. Its other parameters
+become form fields: ``int``, ``float``, ``bool``, ``str``, ``Literal``, an
+``Enum`` (recorded by member name) or ``choices`` from ``param_options``, with
+``min``, ``max`` and ``step`` where the plugin gives them. An ``int``
+parameter whose default is a whole float (``ksize: int = 3.0``) is an int field, as
+napari makes it, and a set of choices is listed sorted. A parameter of any
+other type that has a default stays at it and is listed as *kept at its
+default*. Layer parameters are bound to the selected results in order; one
+annotated ``Optional[...] = None`` may be left out (the last ones only).
+
+**What is refused, and why.** The panel lists every widget of every installed
+plugin; the ones that cannot run as a step are greyed out with the reason
+(*Check all* reads the installed plugins again and loads every one to grey them
+out at once; choosing one loads only that plugin). The installed plugins are
+read once per process, and every plugin import runs on a worker thread, never
+the one that draws the panel; an import that takes longer than 30 s, or that
+exits, is a refused entry with that reason and the panel stays usable.
+
+- a ``QWidget`` or ``Container`` class, a ``FunctionGui`` instance, or a
+  function that needs the ``napari.Viewer``: an interactive widget, use it from
+  the napari panel;
+- a parameter of another type without a default, a points, shapes or generic
+  ``Layer`` input, a function with ``*args`` or ``**kwargs``, a function that does
+  not say what it returns, or a return that is none of the above;
+- a plugin whose module cannot be imported (the error is the reason), and a
+  command that no installed plugin provides (the message names the plugin to
+  install).
+
+A plugin that fails to import never stops discovery: it is one refused entry.
+
+**What is recorded.** The step's parameters are ``{"command": ..., "kwargs":
+{...}}``: the npe2 command id and *every* exposed parameter with the value used,
+defaults included, so a replay does not depend on what a later version of the
+plugin defaults to. The parameters the form cannot show (the *kept at their
+default* ones) are recorded too, as ``"fixed": {name: repr(default)}``, and a
+replay is refused, naming the parameter, when the installed plugin's default
+for one of them is not what was recorded (delete the ``fixed`` entry to accept
+the new default). The environment adds, next to napari, npe2 and magicgui:
+
+- ``napari_plugin.distribution``, ``napari_plugin.version``,
+  ``napari_plugin.command`` and ``napari_plugin.python_name``, and
+- ``napari_plugin.dep.<package>``: the installed versions of the packages the
+  plugin requires (the scikit-image behind a skimage filter, for one), because
+  the plugin's version alone does not fix what its function computes.
+
+The digests of every output, and of every input that is in memory, are recorded as for any tool step (an input read from a file or a lazy array is noted as ``not digested (lazy)``, not read in full). A
+replay warns, one line per thing, when the plugin or one of those packages is
+another version.
+
+**Grids.** An output sits on the first input's grid only when its shape, axes
+and scale match and the plugin set no translate, rotation, shear or affine on
+it; otherwise it gets a grid of its own and the step says why (the same rule as
+when you take a layer back). A function that changes its input array in place
+fails: it is given a read-only array, and the stored result is never touched.
+
+**Replay and verify.** Replay a saved result from its provenance (or rerun it to check with
+*Workflows > Methods and reproducibility of current result*) on a computer with the same plugin installed;
+without it the step is refused and the message names the plugin to install. The
+function runs on the worker thread with no viewer and no Qt widget; a plugin
+function that opens a window of its own will not work as a step.
 
 Adapters
 ========
@@ -408,7 +530,7 @@ to a coding agent.
 2. **Choose the lane.** Widget → ``dock``. Reader only → ``reader``; use
    ``detached`` only if the plugin fails inside an embedded viewer.
 3. **Decide the kinds.** Which ImProcess result kinds make sense (image,
-   composite, rgb, labels, localization). For a reader, pick the export
+   composite, rgb, labels, localization, tracks). For a reader, pick the export
    format the reader actually parses; verify by opening an exported file in
    plain napari first.
 4. **Declare output mappings** if the plugin creates layers worth taking
