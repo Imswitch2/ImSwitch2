@@ -40,8 +40,8 @@ def _setup():
         'positioners': {'GalvoX': {
             'managerName': 'NidaqPositionerManager', 'analogChannel': 'Dev1/ao0',
             'digitalLine': None, 'axes': ['X'], 'forScanning': True, 'forPositioning': True,
-            'managerProperties': {'conversionFactor': 17.44, 'vel_max': 0.1,
-                                  'acc_max': 1e-4}}},
+            'managerProperties': {'conversionFactor': 17.44, 'maxVelocityUmPerUs': 0.1,
+                                  'maxAccelerationUmPerUs2': 1e-4}}},
         'lasers': {'L488': laser('Dev1/port0/line0'),
                    'STED': laser('Dev1/port0/line1', 'Dev1/ao2')},
         'detectors': {},

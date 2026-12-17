@@ -141,12 +141,34 @@ def test_cancel_writes_nothing(window, old_file, monkeypatch):
 
 
 def test_an_existing_backup_is_never_overwritten(window, old_file, monkeypatch):
+    original = old_file.read_bytes()
     backup = old_file.with_name("rig.v1.json")
     backup.write_text("first backup", encoding="utf-8")
     _answer(monkeypatch, True)
     window._load_file(str(old_file))
     window._save_file()
     assert backup.read_text(encoding="utf-8") == "first backup"
+    assert old_file.with_name("rig.v1-2.json").read_bytes() == original
+
+
+def test_a_backup_is_not_offered_as_a_setup(tmp_path):
+    from imswitch.imcontrol.model import setupfolder
+    for name in ("rig.json", "rig.v1.json", "rig.v1-2.json", "v1.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    assert setupfolder.listSetupFiles(tmp_path) == ["rig.json", "v1.json"]
+    assert io.is_format_backup("rig.v1-2.json") and not io.is_format_backup("rig.json")
+
+
+def test_the_reference_pane_is_upgraded_and_its_save_asks_too(window, old_file, monkeypatch):
+    original = old_file.read_bytes()
+    asked = _answer(monkeypatch, True)
+    window._compare_upgrade = window._upgrade_for_pane(str(old_file), json.loads(original))
+    assert window._compare_upgrade["data"]["detectors"]["Camera"]["simulate"] == "always"
+    window._compare_data = window._compare_upgrade.pop("data")
+    window._compare_path = str(old_file)
+    assert window._save_compare_file()
+    assert len(asked) == 1
+    assert old_file.with_name("rig.v1.json").read_bytes() == original
 
 
 def test_save_as_elsewhere_leaves_the_original_and_asks_nothing(window, old_file, monkeypatch):
@@ -186,6 +208,11 @@ def test_simulate_is_a_choice_naming_the_managers_default(manager_name):
 
 def test_simulate_is_on_the_basic_tab():
     assert _simulate_field("MHXYStageManager")["grp"] == "Basic"
+
+
+def test_rs232_devices_offer_simulate_with_their_on_failure_default():
+    field = _simulate_field("RS232Manager")
+    assert field is not None and field["option_labels"] == {"None": "default (onFailure)"}
 
 
 @pytest.mark.parametrize("manager_name", ["NidaqLaserManager", "BSC203StageManager"])

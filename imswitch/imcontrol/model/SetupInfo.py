@@ -2,7 +2,7 @@ import dataclasses
 from dataclasses import dataclass, field
 import math
 from collections.abc import Mapping
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, ClassVar, Dict, List, Optional, Union
 
 from dataclasses_json import dataclass_json, Undefined, CatchAll
 
@@ -11,18 +11,37 @@ def _upgradeEntryInPlace(info):
     """Format 1 names, from a file or from a setup made in code, become
     format 2 when a device entry is made, so its manager reads one set of
     names (``setup_migration.upgradeDeviceEntry``; silent here, the file
-    loader reports the changes)."""
+    loader reports the changes). The class's ``_SETUP_SECTION`` adds the
+    rules of its setup section (a detector's display orientation, ...)."""
+    import dataclasses
     from imswitch.imcontrol.model import setup_migration
-    hasSimulate = hasattr(info, 'simulate')
-    entry = {'managerName': info.managerName,
-             'managerProperties': info.managerProperties}
-    if hasSimulate:
-        entry['simulate'] = info.simulate
-    upgraded, changes = setup_migration.upgradeDeviceEntry(entry)
-    if changes:
-        object.__setattr__(info, 'managerProperties', upgraded['managerProperties'])
-        if hasSimulate:
-            object.__setattr__(info, 'simulate', upgraded.get('simulate'))
+    fields = {f.name: f for f in dataclasses.fields(info)}
+    # A field left at its default is passed as absent, as a file that does
+    # not name it: the upgrade then reads the entry the same way either way.
+    entry = {}
+    for name, f in fields.items():
+        value = getattr(info, name)
+        if name in ('managerName', 'managerProperties') or not _isDefault(f, value):
+            entry[name] = value
+    upgraded, changes = setup_migration.upgradeDeviceEntry(
+        entry, getattr(type(info), '_SETUP_SECTION', None))
+    if not changes:
+        return
+    for key, value in upgraded.items():
+        if key in fields and entry.get(key, _MISSING) is not value:
+            object.__setattr__(info, key, value)
+
+
+_MISSING = object()
+
+
+def _isDefault(f, value) -> bool:
+    import dataclasses
+    if f.default is not dataclasses.MISSING:
+        return value == f.default and type(value) is type(f.default)
+    if f.default_factory is not dataclasses.MISSING:
+        return value == f.default_factory()
+    return False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -150,6 +169,8 @@ def validateRotatorPositions(positions, tolerance):
 
 @dataclass(frozen=True, kw_only=True)
 class DetectorInfo(DeviceInfo):
+    _SETUP_SECTION: ClassVar[str] = 'detectors'
+
     forAcquisition: bool = False
     """ Whether the detector is used for acquisition. """
 
@@ -162,6 +183,19 @@ class DetectorInfo(DeviceInfo):
     name such as ``"red"``, ``"magenta"``, ``"hot"``, ``"hotcyan"``, ``"bipolarblack"`` or ``"viridis"``. An
     unknown name is logged and ``"grayclip"`` used. Only the initial colormap:
     changing it in the viewer is kept. """
+
+    displayRotation: Optional[int] = None
+    """ Rotation of the displayed image, clockwise in degrees: 0, 90, 180 or
+    270 (``null``: 0). Display only: frames are recorded as the camera
+    delivers them. Format 1 kept it in ``managerProperties``. """
+
+    displayFlipX: Optional[bool] = None
+    """ Mirror the displayed image left-right, after the rotation (``null``:
+    no). Display only. """
+
+    displayFlipY: Optional[bool] = None
+    """ Mirror the displayed image top-bottom, after the rotation (``null``:
+    no). Display only. """
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -274,11 +308,18 @@ class CalibrationsInfo:
 
 @dataclass(frozen=True)
 class RS232Info:
+    _SETUP_SECTION: ClassVar[str] = 'rs232devices'
+
     managerName: str
     """ RS232 manager class name. """
 
     managerProperties: Dict[str, Any]
     """ Properties to be read by the RS232 manager. """
+
+    simulate: Optional[str] = None
+    """ ``"off"``, ``"onFailure"`` or ``"always"``, as for every device
+    (``DeviceInfo.simulate``). ``null``: the manager's default; for
+    ``RS232Manager`` that is ``"onFailure"``. """
 
     def __post_init__(self):
         _upgradeEntryInPlace(self)
@@ -1291,23 +1332,31 @@ class TriggerScopeInfo:
 
 @dataclass(frozen=True)
 class FlipMirrorInfo:
+    _SETUP_SECTION: ClassVar[str] = 'flipMirrors'
+
     managerName: str
     """ Flip mirror manager class name. """
 
-    serial_number: Optional[str] = None
-    """ Serial number used by hardware managers to find the device. """
+    serial: Optional[str] = None
+    """ Serial number used by hardware managers to find the device
+    (format 1: ``serial_number``). """
 
     invert: bool = False
     """ Whether logical states 0 and 1 are swapped from hardware states. """
 
-    initial_state: Optional[int] = None
-    """ Optional state to move to at startup. ``None`` keeps the current state. """
+    initialState: Optional[int] = None
+    """ Optional state to move to at startup. ``None`` keeps the current state
+    (format 1: ``initial_state``). """
 
-    state_names: Dict[str, str] = field(default_factory=dict)
-    """ Optional display names for logical states 0 and 1. """
+    stateNames: Dict[str, str] = field(default_factory=dict)
+    """ Optional display names for logical states 0 and 1 (format 1:
+    ``state_names``). """
 
     managerProperties: Dict[str, Any] = field(default_factory=dict)
     """ Optional manager-specific properties. """
+
+    def __post_init__(self):
+        _upgradeEntryInPlace(self)
 
 
 @dataclass(frozen=True, kw_only=True)

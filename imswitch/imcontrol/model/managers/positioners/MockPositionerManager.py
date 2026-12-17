@@ -4,9 +4,11 @@ from .PositionerManager import PositionerManager
 class MockPositionerManager(PositionerManager):
     """ PositionerManager for mock positioner used for repeating measurements and/or timelapses.
 
-    Manager properties:
-
-    None
+    Manager properties: none are read by this manager. The scan layer reads
+    ``conversionFactor``, ``minVolt``, ``maxVolt``, ``maxVelocityUmPerUs``,
+    ``maxAccelerationUmPerUs2`` and ``maxJerkUmPerUs3`` from any scanning
+    positioner, so a mock scan axis may carry them (see
+    ``NidaqPositionerManager``).
     """
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):

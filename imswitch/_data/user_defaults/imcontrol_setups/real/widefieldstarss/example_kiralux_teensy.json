@@ -9,11 +9,11 @@
                 "serial": "29718",
                 "dllLocation": "dlls/64_lib",
                 "cameraSettings": {
-                    "exposure_us": 50000,
+                    "exposureUs": 50000,
                     "gain": 0,
-                    "operation_mode": "Software",
-                    "trigger_polarity": "Active High",
-                    "frame_rate": 30
+                    "operationMode": "Software",
+                    "triggerPolarity": "Active High",
+                    "frameRateHz": 30
                 }
             },
             "forAcquisition": true
@@ -70,7 +70,7 @@
             "managerName": "JenaPiezoZManager",
             "managerProperties": {
                 "rs232device": "jenaPiezo",
-                "posRangeUm": [0, 100],
+                "rangeUm": [0, 100],
                 "waitForSettle": true,
                 "settleToleranceUm": 0.1,
                 "settleTimeoutS": 1.0
@@ -113,15 +113,11 @@
             "managerProperties": {
                 "port": "COM19",
                 "baudrate": 9600,
-                "bytesize": 8,
                 "parity": "none",
                 "stopbits": 1,
                 "encoding": "ascii",
-                "recv_termination": "\n",
-                "send_termination": "\r",
-                "rtscts": "false",
-                "dsrdtr": "false",
-                "xonxoff": "false"
+                "receiveTermination": "\n",
+                "sendTermination": "\r"
             }
         }
     },

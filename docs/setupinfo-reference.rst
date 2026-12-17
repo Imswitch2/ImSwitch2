@@ -89,6 +89,13 @@ Each detector takes:
 * ``transient`` / ``connectOnStartup``: a device plugged in only when needed. ``transient: true`` leaves it absent at startup (not an error, no mock) until connected from **Hardware → Hardware status** or a script; ``connectOnStartup: true`` still tries at startup, a failure leaving it absent with the error shown. Default ``false`` for both.
 * ``forAcquisition``: ``true`` if used for live imaging (default ``false``)
 * ``forFocusLock``: ``true`` if used for focus lock (default ``false``)
+* ``displayRotation`` / ``displayFlipX`` / ``displayFlipY``: the orientation of
+  the live image, a property of every detector, not of its manager: rotation
+  clockwise in degrees (``0``, ``90``, ``180``, ``270``; default ``null`` = 0),
+  then a mirror left-right and top-bottom (default ``null`` = no). Display
+  only; recorded frames are as the camera delivers them. Format 1 kept them
+  in ``managerProperties`` (also as strings, or as a nested
+  ``displayTransform: {rotation, flipX, flipY}``); the upgrade moves them.
 * ``colormap``: the colormap the detector's live image starts with in the viewer
   (default ``null``, which is ``grayclip``: gray, saturated pixels red). One of
   ``grayclip``, ``gray``, ``red``, ``green``, ``blue``, ``cyan``, ``magenta``,
@@ -564,9 +571,9 @@ hands its designers a fixed set of parameters.  The shipped setups use:
 **Required devices**: At least one positioner with ``forScanning: true``.  For
 galvo-based scans, the positioners' ``analogChannel`` fields must reference
 valid NI-DAQ analog output channels. Positioners that are *swept smoothly*
-by ``GalvoScanDesigner`` must also define realistic ``vel_max`` (µm/µs) and
-``acc_max`` (µm/µs²) values in ``managerProperties``; optional
-``jerk_max`` is expressed in µm/µs³. Missing velocity or acceleration
+by ``GalvoScanDesigner`` must also define realistic ``maxVelocityUmPerUs`` (µm/µs) and
+``maxAccelerationUmPerUs2`` (µm/µs²) values in ``managerProperties``; optional
+``maxJerkUmPerUs3`` is expressed in µm/µs³. Missing velocity or acceleration
 limits stop signal generation with a configuration error rather than producing
 an unsafe or degenerate trajectory.
 
@@ -575,7 +582,7 @@ Whether a positioner is swept smoothly or *stepped* is the boolean
 the galvo-like profile on the fast axis: a continuous constant-velocity sweep
 with spline turnarounds. Stepped means the device is held at each position
 for the dwell time — the right profile for a piezo or stage, which cannot
-follow a galvo flyback; stepped devices need no ``vel_max``/``acc_max``. Set
+follow a galvo flyback; stepped devices need no ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2``. Set
 ``"smoothScan": false`` on piezo/stage axes (``example_sted.json`` does so
 for ``ND-PiezoZ``), which also makes single-axis scans over that device —
 e.g. a Z-only axial profile — run as a step-and-dwell staircase. When the
@@ -646,15 +653,24 @@ Optional map of RS232 connection names to :class:`RS232Info` objects.
 Some detector/laser/positioner managers require a corresponding RS232
 connection to be referenced in their ``managerProperties``.
 
-``RS232Manager`` reads eight properties, and all of them are needed:
-``port``, ``baudrate``, ``bytesize``, ``parity``, ``stopbits``,
-``encoding``, ``send_termination`` and ``recv_termination``.  ``port`` takes
-a plain name (``"COM3"``, ``"/dev/ttyUSB0"``) or a VISA resource
-(``"ASRL5::INSTR"``).  If any property is missing or invalid, or the port
-cannot be opened, the connection is replaced by a mock port and only a
-warning is logged; every query then returns nothing.  Write the terminations
-as real line endings (``"\n"`` in JSON); an escaped backslash
+``RS232Manager`` reads ``port`` (required) and six optional properties:
+``baudrate`` (9600), ``parity`` (``"none"``), ``stopbits`` (1),
+``encoding`` (``"ascii"``), ``sendTermination`` and ``receiveTermination``
+(both ``"\n"``).  ``port`` takes a plain name (``"COM3"``,
+``"/dev/ttyUSB0"``) or a VISA resource (``"ASRL5::INSTR"``).  An invalid
+property is an error.  What happens when the port cannot be opened is set by
+the entry's ``simulate`` (a sibling of ``managerName``, not a property):
+``"onFailure"`` (the default) replaces the connection by a mock port and logs
+a warning, so every query returns nothing; ``"always"`` uses the mock without
+opening the port; ``"off"`` leaves the connection not connected, every use
+refused, until it is reconnected from Hardware status.  Write the
+terminations as real line endings (``"\n"`` in JSON); an escaped backslash
 (``"\\n"``) is decoded, with a warning asking you to fix the file.
+
+Setup files written before format 2 used ``send_termination`` and
+``recv_termination``, and could carry ``bytesize``, ``rtscts``, ``dsrdtr`` and
+``xonxoff``; the upgrade renames the first two and drops the others (the
+manager never passed them to the port).
 
 **Example** (the ``pczpiezo`` entry of ``example_sted.json``):
 
@@ -663,24 +679,18 @@ as real line endings (``"\n"`` in JSON); an escaped backslash
    "rs232devices": {
        "pczpiezo": {
            "managerName": "RS232Manager",
+           "simulate": "onFailure",
            "managerProperties": {
                "port": "ASRL5::INSTR",
                "encoding": "ascii",
-               "recv_termination": "\n",
-               "send_termination": "\n",
+               "receiveTermination": "\n",
+               "sendTermination": "\n",
                "baudrate": 115200,
-               "bytesize": 8,
                "parity": "none",
-               "stopbits": 1,
-               "rtscts": "false",
-               "dsrdtr": "false",
-               "xonxoff": "false"
+               "stopbits": 1
            }
        }
    }
-
-``rtscts``, ``dsrdtr`` and ``xonxoff`` appear in the shipped setups but are
-not read by ``RS232Manager``.
 
 
 availableWidgets
@@ -1137,12 +1147,16 @@ Key fields (per mirror):
 
 * ``managerName`` (str): ``"ThorlabsMFFManager"`` for Thorlabs MFF101/MFF102
   mounts, ``"ThorlabsMFF_mock"`` for a simulated one
-* ``serial_number`` (str): Serial number the manager uses to find the device
+* ``serial`` (str): Serial number the manager uses to find the device
+  (format 1: ``serial_number``)
 * ``invert`` (bool, default ``false``): Swap logical states 0 and 1
-* ``initial_state`` (int, optional): State to move to at startup; omit to
-  leave the mirror where it is
-* ``state_names`` (dict, optional): Display names for states ``"0"`` and ``"1"``
-* ``managerProperties`` (dict, optional): Manager-specific settings
+* ``initialState`` (int, optional): State to move to at startup; omit to
+  leave the mirror where it is (format 1: ``initial_state``)
+* ``stateNames`` (dict, optional): Display names for states ``"0"`` and ``"1"``
+  (format 1: ``state_names``)
+* ``managerProperties`` (dict, optional): Manager-specific settings. The
+  Thorlabs managers read none: the four keys above are top-level only, and a
+  format 1 file that kept them in ``managerProperties`` is upgraded on load.
 
 **Example** (from ``example_snouty_smart_modes.json``):
 
@@ -1151,8 +1165,8 @@ Key fields (per mirror):
    "flipMirrors": {
        "Illumination": {
            "managerName": "ThorlabsMFF_mock",
-           "initial_state": 0,
-           "state_names": {
+           "initialState": 0,
+           "stateNames": {
                "0": "Widefield",
                "1": "Light sheet"
            }

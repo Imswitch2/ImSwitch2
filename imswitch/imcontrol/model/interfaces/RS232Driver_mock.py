@@ -1,6 +1,18 @@
 from imswitch.imcommon.model import initLogger
 
 
+#: What a serial block that leaves a key out means (the config editor's
+#: RS232Manager template documents the same values).
+SERIAL_DEFAULTS = {
+    'baudrate': 9600,
+    'parity': 'none',
+    'stopbits': 1,
+    'encoding': 'ascii',
+    'sendTermination': '\n',
+    'receiveTermination': '\n',
+}
+
+
 class MockRS232Driver:
     """Mock RS232 driver"""
 

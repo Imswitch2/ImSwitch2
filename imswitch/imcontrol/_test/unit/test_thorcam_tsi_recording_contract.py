@@ -34,7 +34,7 @@ def _make_manager(**kwargs):
     """Build a ThorCamTSIManager backed by MockThorTSICamera.
     
     Args:
-        **kwargs: override managerProperties (e.g. defaults={'operation_mode': 'Hardware'})
+        **kwargs: override managerProperties (e.g. defaults={'operationMode': 'Hardware'})
     """
     props = {
         'serial': 'MOCK_TSI',
@@ -53,7 +53,7 @@ def _make_manager(**kwargs):
 
 def test_hardware_mode_no_trigger_returns_empty_3d_chunk():
     """Hardware mode, no trigger → empty 3-D chunk (not 2-D, not fabricated zeros)."""
-    mgr = _make_manager(defaults={'operation_mode': 'Hardware'})
+    mgr = _make_manager(defaults={'operationMode': 'Hardware'})
     
     chunk = mgr.getChunk()
     
@@ -63,7 +63,7 @@ def test_hardware_mode_no_trigger_returns_empty_3d_chunk():
 
 def test_hardware_mode_n_triggers_returns_n_frames():
     """Hardware mode, N triggers → N real frames in a 3-D chunk."""
-    mgr = _make_manager(defaults={'operation_mode': 'Hardware'})
+    mgr = _make_manager(defaults={'operationMode': 'Hardware'})
     
     # Simulate 3 hardware triggers
     mgr._camera.simulate_hardware_trigger(3)
@@ -80,7 +80,7 @@ def test_hardware_mode_n_triggers_returns_n_frames():
 
 def test_software_mode_returns_3d_single_frame_chunk():
     """Software mode → 3-D single-frame chunks, never 2-D."""
-    mgr = _make_manager(defaults={'operation_mode': 'Software'})
+    mgr = _make_manager(defaults={'operationMode': 'Software'})
     
     chunk = mgr.getChunk()
     
@@ -94,7 +94,7 @@ def test_software_mode_returns_3d_single_frame_chunk():
 
 def test_readchunk_distributes_whole_frames_not_rows():
     """readChunk returns whole (H, W) frames, not unpacked (W,) row vectors."""
-    mgr = _make_manager(defaults={'operation_mode': 'Hardware'})
+    mgr = _make_manager(defaults={'operationMode': 'Hardware'})
     h = mgr._camera.image_height_pixels
     w = mgr._camera.image_width_pixels
     
@@ -111,7 +111,7 @@ def test_readchunk_distributes_whole_frames_not_rows():
 
 def test_no_fabricated_frames_in_hardware_idle():
     """Hardware mode, no triggers → readChunk returns empty list, not black frames."""
-    mgr = _make_manager(defaults={'operation_mode': 'Hardware'})
+    mgr = _make_manager(defaults={'operationMode': 'Hardware'})
     
     # Poll several times with no triggers
     for _ in range(5):
@@ -121,7 +121,7 @@ def test_no_fabricated_frames_in_hardware_idle():
 
 def test_small_roi_still_returns_3d():
     """Regression: small ROI shouldn't change chunk dimensionality."""
-    mgr = _make_manager(defaults={'operation_mode': 'Software'})
+    mgr = _make_manager(defaults={'operationMode': 'Software'})
     
     # Set a small ROI (e.g. 128x128)
     mgr.setParameter('ROI X0', 0)
@@ -165,7 +165,7 @@ def test_startacquisition_idempotent_when_armed():
 
 def test_bulb_mode_drains_hardware_triggers():
     """Bulb mode drains hardware triggers, no software trigger."""
-    mgr = _make_manager(defaults={'operation_mode': 'Bulb'})
+    mgr = _make_manager(defaults={'operationMode': 'Bulb'})
     
     # Simulate 2 hardware triggers
     mgr._camera.simulate_hardware_trigger(2)
@@ -186,7 +186,7 @@ def test_bulb_mode_drains_hardware_triggers():
 
 def test_bulb_mode_no_trigger_empty_chunk():
     """Bulb mode, no trigger → empty 3-D chunk (never fabricated zeros)."""
-    mgr = _make_manager(defaults={'operation_mode': 'Bulb'})
+    mgr = _make_manager(defaults={'operationMode': 'Bulb'})
     
     chunk = mgr.getChunk()
     
@@ -265,12 +265,12 @@ def _make_software_only_manager(monkeypatch, defaults=None):
 
 
 def test_software_only_camera_needs_no_config_migration(monkeypatch):
-    """Legacy trigger_polarity config is harmless on a software-only camera."""
+    """A triggerPolarity config is harmless on a software-only camera."""
     mgr = _make_software_only_manager(
         monkeypatch,
         defaults={
-            'operation_mode': 'Software',
-            'trigger_polarity': 'Active High',
+            'operationMode': 'Software',
+            'triggerPolarity': 'Active High',
         },
     )
     try:
@@ -286,13 +286,13 @@ def test_software_only_camera_rejects_explicit_hardware_default(monkeypatch):
     with pytest.raises(ValueError, match="Hardware.*not supported"):
         _make_software_only_manager(
             monkeypatch,
-            defaults={'operation_mode': 'Hardware'},
+            defaults={'operationMode': 'Hardware'},
         )
 
 
 def test_trigger_mode_rejection_does_not_corrupt_parameter_state():
     """A rejected SDK write must leave the manager/UI value unchanged."""
-    mgr = _make_manager(defaults={'operation_mode': 'Software'})
+    mgr = _make_manager(defaults={'operationMode': 'Software'})
     try:
         previous = mgr.parameters['Operation Mode'].value
 

@@ -78,7 +78,7 @@ def test_piezoconcept2_reads_the_old_range_name():
     manager = PiezoconceptZManager2(
         _positioner('PiezoconceptZManager2', axes=('Z',), rs232device='p', range_um=300),
         'Z', rs232sManager={'p': rs232})
-    assert manager._range == 300
+    assert manager.rangeUm == [0, 300]
 
 
 def test_smaract_gets_the_new_hold_time_and_lookup_names_from_old_ones():

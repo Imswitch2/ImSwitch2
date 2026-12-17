@@ -12,7 +12,7 @@
       ]
     },
     "port": {
-      "description": "The board's serial port, or ``\"simulated\"`` for the simulated board.",
+      "description": "The board's serial port.  With ``\"simulate\": \"always\"`` no port is",
       "x-imswitch-kind": "string",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
@@ -30,7 +30,7 @@
       ]
     },
     "simulatedBoard": {
-      "description": "What the simulated board declares: ``gridNs`` (required, its timing",
+      "description": "What the simulated board declares (the spelling follows",
       "x-imswitch-kind": "object",
       "x-imswitch-source": [
         "code:optional(in)",

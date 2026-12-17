@@ -79,18 +79,18 @@
     "flipMirrors": {
         "Illumination": {
             "managerName": "ThorlabsMFF_mock",
-            "initial_state": 0,
-            "state_names": {"0": "Widefield", "1": "Light sheet"}
+            "initialState": 0,
+            "stateNames": {"0": "Widefield", "1": "Light sheet"}
         },
         "DetectionTilt": {
             "managerName": "ThorlabsMFF_mock",
-            "initial_state": 0,
-            "state_names": {"0": "Straight", "1": "Tilted"}
+            "initialState": 0,
+            "stateNames": {"0": "Straight", "1": "Tilted"}
         },
         "DetectionPath": {
             "managerName": "ThorlabsMFF_mock",
-            "initial_state": 1,
-            "state_names": {"0": "Tilted", "1": "Straight"}
+            "initialState": 1,
+            "stateNames": {"0": "Tilted", "1": "Straight"}
         }
     },
     "scan": {

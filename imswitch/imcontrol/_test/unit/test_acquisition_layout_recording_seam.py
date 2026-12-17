@@ -87,7 +87,7 @@ _POSITIONER = {
     'managerName': 'NidaqPositionerManager',
     'managerProperties': {
         'conversionFactor': 1, 'minVolt': -10, 'maxVolt': 10,
-        'vel_max': 0.5, 'acc_max': 0.05,
+        'maxVelocityUmPerUs': 0.5, 'maxAccelerationUmPerUs2': 0.05,
     },
     'forScanning': True,
     'forPositioning': True,

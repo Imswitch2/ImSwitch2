@@ -68,7 +68,8 @@ def upgrade_for_editing(data: dict) -> tuple:
     Returns ``(upgraded, changes, from_format)``: ``changes`` is the list of
     ``setup_migration.SetupChange`` (empty when nothing was renamed), and
     ``from_format`` the format the file was written in. A file already in
-    the current (or a newer) format comes back unchanged. Devices the editor
+    a newer format comes back unchanged; a current-format file gets what was
+    added to the format since it was saved (usually nothing). Devices the editor
     keeps under ``disabledDevices`` are upgraded like the active ones, so
     enabling one later gives a format 2 entry. ``data`` is not modified.
     """
@@ -76,7 +77,7 @@ def upgrade_for_editing(data: dict) -> tuple:
 
     from_format = sm.setupFormatOf(data)
     upgraded, changes = sm.upgradeSetupData(data)
-    if from_format >= sm.CURRENT_SETUP_FORMAT:
+    if from_format > sm.CURRENT_SETUP_FORMAT:
         return upgraded, [], from_format
     # The format first, where a reader of the file looks for it.
     upgraded = {sm.FORMAT_KEY: upgraded.pop(sm.FORMAT_KEY), **upgraded}
@@ -87,13 +88,29 @@ def upgrade_for_editing(data: dict) -> tuple:
                 continue
             for name, entry in list(devices.items()):
                 if isinstance(entry, dict):
-                    devices[name], entry_changes = sm.upgradeDeviceEntry(entry)
+                    devices[name], entry_changes = sm.upgradeDeviceEntry(entry, category)
                     changes.extend(sm.SetupChange(("disabledDevices", category, str(name)), old, new)
                                    for old, new in entry_changes)
     return upgraded, changes, from_format
 
 
-def format_backup_path(path: str, from_format: int) -> Path:
-    """Where the original of an upgraded file is kept: ``<name>.v<format>.json``."""
+def format_backup_path(path: str, from_format: int, original: bytes | None = None) -> Path:
+    """Where the original of an upgraded file is kept: ``<name>.v<format>.json``.
+
+    With ``original`` (the file's bytes): a backup that already holds other
+    bytes is never overwritten; the next free ``<name>.v<format>-2.json``,
+    ``-3`` ... is used instead, and an identical backup is reused."""
     p = Path(path)
-    return p.with_name(f"{p.stem}.v{from_format}{p.suffix or '.json'}")
+    suffix = p.suffix or ".json"
+    candidate = p.with_name(f"{p.stem}.v{from_format}{suffix}")
+    n = 2
+    while original is not None and candidate.exists() and candidate.read_bytes() != original:
+        candidate = p.with_name(f"{p.stem}.v{from_format}-{n}{suffix}")
+        n += 1
+    return candidate
+
+
+def is_format_backup(name: str) -> bool:
+    """Whether ``name`` is a backup :func:`format_backup_path` makes."""
+    import re
+    return re.search(r"\.v\d+(-\d+)?\.json$", str(name), re.IGNORECASE) is not None

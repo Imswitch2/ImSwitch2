@@ -59,6 +59,45 @@
         "dataclass:DeviceInfo.digitalLine: Optional[Union[str, int]]"
       ]
     },
+    "displayFlipX": {
+      "default": null,
+      "description": "Mirror the displayed image left-right, after the rotation (``null``: no). Display only.",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "x-imswitch-kind": "boolean",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DetectorInfo.displayFlipX: Optional[bool]"
+      ]
+    },
+    "displayFlipY": {
+      "default": null,
+      "description": "Mirror the displayed image top-bottom, after the rotation (``null``: no). Display only.",
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "x-imswitch-kind": "boolean",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DetectorInfo.displayFlipY: Optional[bool]"
+      ]
+    },
+    "displayRotation": {
+      "default": null,
+      "description": "Rotation of the displayed image, clockwise in degrees: 0, 90, 180 or 270 (``null``: 0). Display only: frames are recorded as the camera delivers them. Format 1 kept it in ``managerProperties``.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "x-imswitch-kind": "integer",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DetectorInfo.displayRotation: Optional[int]"
+      ]
+    },
     "forAcquisition": {
       "default": false,
       "description": "Whether the detector is used for acquisition.",

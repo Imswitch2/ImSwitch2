@@ -3,11 +3,11 @@
   "additionalProperties": true,
   "properties": {
     "rangeUm": {
-      "description": "Total travel range in µm.  Required for the auto-centering",
-      "x-imswitch-kind": "number",
+      "description": "Travel range in µm, ``[min, max]``; a single number ``x`` means",
+      "x-imswitch-kind": "array",
       "x-imswitch-source": [
         "code:optional(try/except KeyError, Exception)",
-        "docs:number"
+        "docs:array"
       ]
     },
     "rs232device": {

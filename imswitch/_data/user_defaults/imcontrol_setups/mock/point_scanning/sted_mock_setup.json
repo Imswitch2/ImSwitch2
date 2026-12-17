@@ -1,15 +1,12 @@
 {
   "setupFormat": 2,
-  "__comment__": "Hardware-free STED: a point-scanning microscope with galvos and an APD, everything simulated, imaging the shipped 'vimentin' virtual sample (antibody-labelled vimentin of a polarized fibroblast, ATTO 647N). The APD's mockSample uses the STED modality (virtual_microscope/sted.py, after pySTED): the 640 nm laser excites (up to 20 uW at the sample at full range), the 775 nm laser depletes through a vortex donut (up to 350 mW): raise its power in the Laser widget, or give it channel power in the scan, and the image sharpens from about 205 nm (confocal) to about 60 nm, at the cost of signal, and the donut bleaches what it scans (stedBleaching: false turns that off). (A widefield camera beside the STED: the etSTED demo.) X/Y are galvo axes reaching 100 um (5 um/V over +-10 V); the sample spans 44 x 35 um around the origin. Like a real instrument the lasers start off and at 0 V: raise the 640 nm laser before the first overview, or it shows dark counts only (the log says so). Use a pixel of 20-30 nm and a dwell of 10-50 us for STED. The lasers are 0-5 V analog lines with simulated power calibrations (calibrationId: the records in ImSwitchConfig/calibrations/sim, offered for these simulated lasers in Hardware > Calibrations and never for real ones): 0-20 uW at the sample for the 640 nm laser, 0-350 mW for the 775 nm one. The virtual microscope takes its powers from them, and every STED scan logs each laser's power and the resolution they give.",
+  "// description": "Hardware-free STED: a point-scanning microscope with galvos and an APD, everything simulated, imaging the shipped 'vimentin' virtual sample (antibody-labelled vimentin of a polarized fibroblast, ATTO 647N). The APD's mockSample uses the STED modality (virtual_microscope/sted.py, after pySTED): the 640 nm laser excites (up to 20 uW at the sample at full range), the 775 nm laser depletes through a vortex donut (up to 350 mW): raise its power in the Laser widget, or give it channel power in the scan, and the image sharpens from about 205 nm (confocal) to about 60 nm, at the cost of signal, and the donut bleaches what it scans (stedBleaching: false turns that off). (A widefield camera beside the STED: the etSTED demo.) X/Y are galvo axes reaching 100 um (5 um/V over +-10 V); the sample spans 44 x 35 um around the origin. Like a real instrument the lasers start off and at 0 V: raise the 640 nm laser before the first overview, or it shows dark counts only (the log says so). Use a pixel of 20-30 nm and a dwell of 10-50 us for STED. The lasers are 0-5 V analog lines with simulated power calibrations (calibrationId: the records in ImSwitchConfig/calibrations/sim, offered for these simulated lasers in Hardware > Calibrations and never for real ones): 0-20 uW at the sample for the 640 nm laser, 0-350 mW for the 775 nm one. The virtual microscope takes its powers from them, and every STED scan logs each laser's power and the resolution they give.",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
         "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False",
         "mockSample": {
           "axes": {
             "X": 5.0,
@@ -29,7 +26,10 @@
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -65,8 +65,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -82,8 +82,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -99,8 +99,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false
       },
       "axes": [

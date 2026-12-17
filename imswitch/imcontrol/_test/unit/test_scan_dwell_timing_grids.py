@@ -126,7 +126,7 @@ def test_the_speed_check_runs_on_the_realized_dwell():
     assert GalvoScanDesigner().scanSpeedRefusal(params, _setup()) == ''
     params['axis_step_size'][0] = 2.0                      # 0.2 µm/µs at the realized 10 µs
     refusal = GalvoScanDesigner().scanSpeedRefusal(params, _setup())
-    assert 'at a 10 µs dwell' in refusal and 'vel_max of 0.1' in refusal
+    assert 'at a 10 µs dwell' in refusal and 'maxVelocityUmPerUs of 0.1' in refusal
 
 
 # --- the point detectors' bins -------------------------------------------------------------

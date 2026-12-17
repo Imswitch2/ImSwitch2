@@ -1189,10 +1189,12 @@ def test_update_preview_shows_changed_followed_roi_even_when_capture_preserves_i
 def _drawRoi(controller, camera, managerProperties, position, size):
     """Draw the ROI rectangle on the displayed image of ``camera`` and return
     the (x0, y0, width, height) the frame fields then hold."""
-    from types import SimpleNamespace
+    from imswitch.imcontrol.model.SetupInfo import DetectorInfo
 
+    # Format 1 spellings: the upgrade lifts them to the detector's fields.
     controller._setupInfo.detectors = {
-        camera.name: SimpleNamespace(managerProperties=managerProperties),
+        camera.name: DetectorInfo(managerName='MockDetector', forAcquisition=True,
+                                  managerProperties=dict(managerProperties)),
     }
     roi = controller._widget.getROIGraphicsItem()
     roi.position = position
@@ -1228,8 +1230,9 @@ def test_roi_drawn_on_transformed_display_selects_the_same_sensor_pixels(
     region mirrored about the sensor centre."""
     import numpy as np
     from imswitch.imcontrol.controller.display_transform import (
-        apply_display_transform, display_transform_from_properties,
+        apply_display_transform, display_transform_of,
     )
+    from imswitch.imcontrol.model.SetupInfo import DetectorInfo
 
     controller, camera = wideCamera
     x0, y0, width, height = _drawRoi(
@@ -1237,7 +1240,8 @@ def test_roi_drawn_on_transformed_display_selects_the_same_sensor_pixels(
     assert (x0, y0, width, height) == expected
 
     # And by pixels: the crop, displayed, is what was inside the rectangle.
-    transform = display_transform_from_properties(managerProperties)
+    transform = display_transform_of(DetectorInfo(
+        managerName='MockDetector', forAcquisition=True, managerProperties=dict(managerProperties)))
     sensor = np.arange(2048 * 2448).reshape(2048, 2448)
     displayed = apply_display_transform(sensor, None, transform)[0]
     crop = sensor[y0:y0 + height, x0:x0 + width]

@@ -21,7 +21,7 @@ from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
 from imswitch.imcontrol.model.managers.rs232.RS232Manager import RS232Manager
 from imswitch.imcontrol.model.managers.TriggerScopeManager import SerialMonitor
 
-SETTINGS = {'port': 'COM99', 'recv_termination': '\r'}
+SETTINGS = {'port': 'COM99', 'receiveTermination': '\r'}
 
 
 class _BlockingBackend:

@@ -1,50 +1,50 @@
 {
   "setupFormat": 2,
-  "__comment__": "Hardware-free confocal with TWO single-photon detectors on ONE SIMULATED Swabian Time Tagger, counting photons per pixel: no laser sync, no STED, no FLIM. The timeTagger block declares its inputs by name (apd_green and apd_red on inputs 1 and 2, falling edge; the scan's line and frame clocks on 3 and 4); each detector (TT_green, TT_red) names its photon_input and has measurement 'counting', so every scan gives two images, one per input, from one card and one set of pixel markers. The mock card gives each input its own sample (red: the green sample with a brightness ramp across x), so the two images differ. The NI APD still runs alongside. The Lifetime widget's Signals panel finds each input's trigger level.",
+  "// description": "Hardware-free confocal with TWO single-photon detectors on ONE SIMULATED Swabian Time Tagger, counting photons per pixel: no laser sync, no STED, no FLIM. The timeTagger block declares its inputs by name (apd_green and apd_red on inputs 1 and 2, falling edge; the scan's line and frame clocks on 3 and 4); each detector (TT_green, TT_red) names its photon_input and has measurement 'counting', so every scan gives two images, one per input, from one card and one set of pixel markers. The mock card gives each input its own sample (red: the green sample with a brightness ramp across x), so the two images differ. The NI APD still runs alongside. The Lifetime widget's Signals panel finds each input's trigger level.",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
-        "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "terminal": "PFI0"
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "TT_green": {
       "managerName": "SwabianTimeTaggerManager",
       "managerProperties": {
         "photon_input": "apd_green",
         "measurement": "counting",
-        "line_role": "line_clock",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "line_role": "line_clock"
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "TT_red": {
       "managerName": "SwabianTimeTaggerManager",
       "managerProperties": {
         "photon_input": "apd_red",
         "measurement": "counting",
-        "line_role": "line_clock",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "line_role": "line_clock"
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -76,8 +76,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -93,8 +93,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -110,8 +110,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false
       },
       "axes": [

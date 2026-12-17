@@ -14,14 +14,14 @@
       "additionalProperties": true,
       "description": "Optional sub-dict of default parameter values; see below.",
       "properties": {
-        "exposure_us": {
+        "exposureUs": {
           "x-imswitch-kind": "integer",
           "x-imswitch-source": [
             "code:default:integer",
             "code:optional(get)"
           ]
         },
-        "frame_rate": {
+        "frameRateHz": {
           "x-imswitch-kind": "integer",
           "x-imswitch-source": [
             "code:default:integer",
@@ -35,14 +35,14 @@
             "code:optional(get)"
           ]
         },
-        "operation_mode": {
+        "operationMode": {
           "x-imswitch-kind": "string",
           "x-imswitch-source": [
             "code:default:string",
             "code:optional(get)"
           ]
         },
-        "trigger_polarity": {
+        "triggerPolarity": {
           "x-imswitch-kind": "string",
           "x-imswitch-source": [
             "code:default:string",

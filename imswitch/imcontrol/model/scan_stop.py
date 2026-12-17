@@ -51,12 +51,12 @@ def rest_to_rest_ramp(start, end, v_max, a_max, rate_hz) -> np.ndarray:
 
 
 def axis_limits_volts(managerProperties):
-    """A positioner's declared ``vel_max`` (µm/µs) and ``acc_max`` (µm/µs²) in
+    """A positioner's declared ``maxVelocityUmPerUs`` (µm/µs) and ``maxAccelerationUmPerUs2`` (µm/µs²) in
     volts per second and per second squared, through its ``conversionFactor``
     (µm per volt), or ``None`` when it does not declare all three."""
     props = managerProperties or {}
     try:
-        v_max, a_max = float(props['vel_max']), float(props['acc_max'])
+        v_max, a_max = float(props['maxVelocityUmPerUs']), float(props['maxAccelerationUmPerUs2'])
         um_per_volt = float(props['conversionFactor'])
     except (KeyError, TypeError, ValueError):
         return None

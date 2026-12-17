@@ -187,7 +187,7 @@ class NidaqScanEngine(ScanEngine):
                            '(<device>/port<n>/line<m>, <device>/PFI<n>)',
                 'abort': 'NidaqManager.stopScan: the run\'s tasks stop at once, its lines '
                          'go to their off level and its scanners ramp back within their '
-                         'vel_max and acc_max',
+                         'maxVelocityUmPerUs and maxAccelerationUmPerUs2',
             },
         )
 

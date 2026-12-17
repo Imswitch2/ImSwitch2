@@ -1,20 +1,20 @@
 {
   "setupFormat": 2,
-  "__comment__": "Hardware-free two-colour FLIM: TWO single-photon detectors on ONE SIMULATED Swabian Time Tagger against ONE laser sync. The timeTagger block declares its inputs by name (apd_green and apd_red on inputs 1 and 2, the sync on 5, the scan's line and frame clocks on 3 and 4); FLIM_green and FLIM_red each name their photon_input and build their own Flim (histogram, cube, fit) on the card's shared pixel markers. The mock card gives each input its own sample (red: lifetimes 0.75 ns longer and a brightness ramp across x). The Lifetime widget works on one FLIM detector at a time (choose it at the top; each detector's last result is kept, so choosing the other shows it at once) and \"Show all detectors\" draws both decays and lifetime histograms together in their own colours.",
+  "// description": "Hardware-free two-colour FLIM: TWO single-photon detectors on ONE SIMULATED Swabian Time Tagger against ONE laser sync. The timeTagger block declares its inputs by name (apd_green and apd_red on inputs 1 and 2, the sync on 5, the scan's line and frame clocks on 3 and 4); FLIM_green and FLIM_red each name their photon_input and build their own Flim (histogram, cube, fit) on the card's shared pixel markers. The mock card gives each input its own sample (red: lifetimes 0.75 ns longer and a brightness ramp across x). The Lifetime widget works on one FLIM detector at a time (choose it at the top; each detector's last result is kept, so choosing the other shows it at once) and \"Show all detectors\" draws both decays and lifetime histograms together in their own colours.",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
-        "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "terminal": "PFI0"
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "FLIM_green": {
       "managerName": "SwabianTimeTaggerManager",
@@ -28,15 +28,15 @@
         "min_counts_per_pixel": 20,
         "fit_method": "moment",
         "laser_rep_rate_mhz": 80.0,
-        "background_rate_hz": 0.0,
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "background_rate_hz": 0.0
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "FLIM_red": {
       "managerName": "SwabianTimeTaggerManager",
@@ -50,15 +50,15 @@
         "min_counts_per_pixel": 20,
         "fit_method": "moment",
         "laser_rep_rate_mhz": 80.0,
-        "background_rate_hz": 0.0,
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "background_rate_hz": 0.0
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -90,8 +90,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -107,8 +107,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -124,8 +124,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false
       },
       "axes": [

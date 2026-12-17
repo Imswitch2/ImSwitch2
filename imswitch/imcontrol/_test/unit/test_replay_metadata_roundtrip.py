@@ -108,10 +108,10 @@ def _sensitiveMaster():
     laser = SimpleNamespace(wavelength=488, valueUnits='mW', valueRangeMin=0,
                             valueRangeMax=100, valueRangeStep=1, isBinary=False,
                             isModulated=False, port='COM7', serialNumber='SN-123456')
-    info = SimpleNamespace(managerProperties={'posRangeUm': [0, 50], 'port': 'COM8',
+    info = SimpleNamespace(managerProperties={'rangeUm': [0, 50], 'port': 'COM8',
                                               'serial': 'SN-999'})
     positioner = SimpleNamespace(axes=['Z'], forScanning=True, forPositioning=False,
-                                 _positionerInfo=info, port='COM8')
+                                 _positionerInfo=info, port='COM8', rangeUm=[0, 50])
     detector = SimpleNamespace(model='Cam', fullShape=(10, 10), supportedBinnings=[1],
                                forAcquisition=True, configOwnedParameters=frozenset(),
                                parameters={}, serialNumber='SN-777',
@@ -160,3 +160,13 @@ def test_sanitize_drops_sensitive_fields_a_future_builder_might_add():
     assert replay.sanitizeInventory(dirty) == {'lasers': {'a': {'wavelength': 1}}}
 
 
+
+
+def test_inventory_axis_ranges_come_from_the_managers_range_um():
+    master, setupInfo = _sensitiveMaster()
+    inventory = replay_inventory.buildInventory(master, setupInfo)
+    assert inventory['positioners']['Z']['axisRanges'] == {'Z': [0, 50]}
+    del master.positionersManager['Z'].rangeUm
+    master.positionersManager['Z'].rangeUm = None
+    inventory = replay_inventory.buildInventory(master, setupInfo)
+    assert 'axisRanges' not in inventory['positioners']['Z']

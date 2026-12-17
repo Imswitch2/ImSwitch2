@@ -1278,7 +1278,8 @@ class ZStageConFacade:
 
     @property
     def pos_range_um(self) -> tuple:
-        rng = getattr(self._positioner, "_posRangeUm", (0, 100))
+        # ``rangeUm`` is None for a manager without a travel range: 0..100 then.
+        rng = getattr(self._positioner, "rangeUm", None) or (0, 100)
         return (float(rng[0]), float(rng[1]))
 
 

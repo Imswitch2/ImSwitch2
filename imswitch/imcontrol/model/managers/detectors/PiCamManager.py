@@ -7,13 +7,14 @@ from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberPara
 
 
 class PiCamManager(DetectorManager):
-    """ DetectorManager that deals with TheImagingSource cameras and the
-    parameters for frame extraction from them.
+    """ DetectorManager for a Raspberry Pi camera served over a REST
+    interface (``host`` and ``port``) and the parameters for frame extraction
+    from it.
 
     Manager properties:
 
     - ``host`` -- the host name or address of the camera
-    - ``cameraPort`` -- the port of the camera
+    - ``port`` -- the port of the camera (format 1: ``cameraPort``)
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a detector needs its sensor size when it is built, so a
       camera that cannot be reached is replaced by the mock until a reconnect
@@ -30,7 +31,7 @@ class PiCamManager(DetectorManager):
         self.__logger = initLogger(self, instanceName=name)
 
         host = detectorInfo.managerProperties.get('host', '')
-        port = detectorInfo.managerProperties['cameraPort']
+        port = detectorInfo.managerProperties['port']
         self._installBackend(
             lambda: self._getPiCamObj(host, port),
             self._getMockPiCamObj,

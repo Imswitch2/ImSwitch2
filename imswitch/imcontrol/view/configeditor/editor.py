@@ -915,7 +915,7 @@ def _offer_simulation(schema: dict, manager_name: str) -> None:
     except ImportError:
         return
     rule = ruleFor(manager_name)
-    if rule is None or not rule.simulation:
+    if rule is None or not (rule.simulation or rule.defaultSimulate != SIMULATE_VALUES[0]):
         # This manager does not read ``simulate``: offering it would promise
         # a simulation that is not there. A value a file holds is kept as is.
         schema["top"] = [f for f in schema.get("top", []) if f.get("key") != "simulate"]
@@ -1097,14 +1097,32 @@ def _confirm_improcess_preset_replace(parent, title: str) -> bool:
 def _confirm_format_upgrade_save(parent, file_name: str, backup_name: str,
                                   from_format: int, to_format: int) -> bool:
     """Ask before an upgraded file is written over its original; the default is Save."""
+    if from_format < to_format:
+        what = (f"{file_name} was written in setup format {from_format}. Saving writes it in "
+                f"format {to_format}")
+    else:
+        what = (f"{file_name} uses setting names an earlier build of format {to_format} still "
+                f"had. Saving writes the current names")
     answer = QMessageBox.question(
         parent, "Save in the new setup format",
-        f"{file_name} was written in setup format {from_format}. Saving writes it in "
-        f"format {to_format}; the original is kept as {backup_name}.\n\n"
+        f"{what}; the original is kept as {backup_name}.\n\n"
         f"ImSwitch2 0.4.0 and earlier cannot read format {to_format}. Save?",
         QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Save,
     )
     return answer == QMessageBox.Save
+
+
+def _confirm_upgrade_backup(parent, path: str, upgrade):
+    """For a write of ``path``: the backup to keep (None: no upgrade to
+    confirm here), or False when the person cancelled. Only a save over the
+    upgraded file itself asks; Save As elsewhere leaves the original alone."""
+    if not upgrade or _io_module is None or not LeftPanel._same_path(path, upgrade["path"]):
+        return None
+    backup = _io_module.format_backup_path(path, upgrade["from"], upgrade["original"])
+    if not _confirm_format_upgrade_save(parent, Path(path).name, backup.name,
+                                        upgrade["from"], _CURRENT_SETUP_FORMAT):
+        return False
+    return backup
 
 
 def _schema_fields(schema: dict) -> dict:
@@ -6953,6 +6971,11 @@ class MainWindow(QMainWindow):
                 self._compare_pane.set_selected_path(self._compare_path)
             return
 
+        # The reference is shown in the current format too, so the two panes
+        # compare like with like; saving it asks as for the main file.
+        self._compare_upgrade = self._upgrade_for_pane(path, data)
+        if self._compare_upgrade:
+            data = self._compare_upgrade.pop("data")
         self._compare_data = data
         self._compare_path = path
         self._remember_runtime_document("compare")
@@ -6969,7 +6992,13 @@ class MainWindow(QMainWindow):
     def _save_compare_file(self) -> bool:
         if not self._compare_path:
             return False
+        upgrade = self.__dict__.get("_compare_upgrade")
+        backup = _confirm_upgrade_backup(self, self._compare_path, upgrade)
+        if backup is False:
+            return False
         try:
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._compare_data)
             else:
@@ -6979,6 +7008,7 @@ class MainWindow(QMainWindow):
             with open(self._compare_path, "w", encoding="utf-8") as fh:
                 json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
             self._compare_modified = False
+            self._compare_upgrade = None
             self._compare_pane.set_modified(False)
             self._note_saved(self._compare_path)
             self._status.setText(f"Saved compare config: {self._compare_path}")
@@ -7040,17 +7070,9 @@ class MainWindow(QMainWindow):
             else:
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
-            upgrade = None
-            if _io_module is not None and isinstance(self._data, dict):
-                upgraded, changes, from_format = _io_module.upgrade_for_editing(self._data)
-                # Nothing renamed: the file reads the same in both formats
-                # (0.4.0 ignores the added ``setupFormat``), so no question.
-                if from_format < _CURRENT_SETUP_FORMAT and changes:
-                    with open(path, "rb") as fh:
-                        original = fh.read()
-                    upgrade = {"path": path, "from": from_format, "changes": changes,
-                               "original": original}
-                    self._data = upgraded
+            upgrade = self._upgrade_for_pane(path, self._data)
+            if upgrade:
+                self._data = upgrade.pop("data")
             self._path = path
             self._set_format_upgrade(upgrade)
             self._remember_runtime_document("primary")
@@ -7330,12 +7352,9 @@ class MainWindow(QMainWindow):
         ):
             return
         upgrade = state.get("_format_upgrade")
-        backup = None
-        if upgrade and LeftPanel._same_path(path, upgrade["path"]) and _io_module is not None:
-            backup = _io_module.format_backup_path(path, upgrade["from"])
-            if not _confirm_format_upgrade_save(self, Path(path).name, backup.name,
-                                                upgrade["from"], _CURRENT_SETUP_FORMAT):
-                return
+        backup = _confirm_upgrade_backup(self, path, upgrade)
+        if backup is False:
+            return
         try:
             if backup is not None and not backup.exists():
                 backup.write_bytes(upgrade["original"])
@@ -7376,6 +7395,23 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Save Error", str(e))
 
+    @staticmethod
+    def _upgrade_for_pane(path: str, data):
+        """``data`` read from ``path`` in the current format, as an upgrade
+        record (``data``, ``path``, ``from``, ``changes``, the file's
+        ``original`` bytes), or None when nothing changes. A file with
+        nothing to rename reads the same in both formats (0.4.0 ignores the
+        added ``setupFormat``), so it is left as it is and nothing is asked."""
+        if _io_module is None or not isinstance(data, dict):
+            return None
+        upgraded, changes, from_format = _io_module.upgrade_for_editing(data)
+        if from_format > _CURRENT_SETUP_FORMAT or not changes:
+            return None
+        with open(path, "rb") as fh:
+            original = fh.read()
+        return {"data": upgraded, "path": path, "from": from_format, "changes": changes,
+                "original": original}
+
     def _set_format_upgrade(self, upgrade) -> None:
         """Remember (or forget) that the open file was upgraded from an older format."""
         self._format_upgrade = upgrade
@@ -7384,7 +7420,8 @@ class MainWindow(QMainWindow):
             return
         if upgrade:
             n = len(upgrade["changes"])
-            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"]).name
+            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"],
+                                                    upgrade["original"]).name
                       if _io_module is not None else "")
             what = f"{n} setting{'s' if n != 1 else ''} renamed or moved" if n else "nothing to rename"
             self._upgrade_lbl.setText(

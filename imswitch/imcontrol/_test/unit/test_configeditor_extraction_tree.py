@@ -83,8 +83,12 @@ def test_the_coverage_the_plan_is_built_on(report):
     # so all four list their keys.
     # 66 since setup format 2: the device-level simulate setting replaced
     # useMockOnFailure, the only property StandaRotatorManager-like managers read.
-    assert report.reads_any == 66
-    assert report.with_keys == 66
+    # 64 with the revision of setup format 2: the flip mirrors read their
+    # serial, invert, initialState and stateNames as device-level fields, and
+    # TriggerScopeLaserManager no longer reads minVolt/maxVolt (only the
+    # TriggerScope manager uses them, as its DAC range).
+    assert report.reads_any == 64
+    assert report.with_keys == 64
     # Nine of the spellings are APD/PMT snake_case aliases of camelCase
     # properties and fold into one property each.
     # 218 before the merge with the acquisition-layout branch: the removed
@@ -137,7 +141,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 262 with setup format 2: one device-level simulate replaced the per-manager
     # useMockOnFailure, simulation, simulation_mode and mockermode reads, and
     # the mock-only camera index of the AV, PiCam and Photometrics cameras.
-    assert report.keys == 261  # 262 before KinesisStageManager's deprecated unitsPerUm spelling was dropped (setup format 2)
+    # 254 with the revision of setup format 2: the four flip mirror keys are
+    # device-level fields, TriggerScopeLaserManager's minVolt/maxVolt are gone,
+    # and RS232's rtscts/dsrdtr/xonxoff/bytesize were dropped.
+    assert report.keys == 254  # 261 before; 262 before KinesisStageManager's deprecated unitsPerUm spelling was dropped (setup format 2)
     assert report.alias_spellings == 1  # only the Swabian click_role -> photon_input; 10 before the APD/PMT snake_case aliases and unitsPerUm were dropped
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -150,8 +157,12 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 58 with setup format 2: an address is not needed by a simulated device,
     # so the AV, Photometrics and TIS camera index, the PiCam host and the
     # KDC101 port are read only when the hardware is opened.
-    assert report.required == 58, ("60 under the guard-aware rule, RS232Manager's port and "
-                                   "recv_termination, the step-board positioner's "
+    # 53 with the revision of setup format 2: KDC101's velocity/acceleration
+    # conversion factors are optional (only the velocity setters use them),
+    # TriggerScopeLaserManager no longer reads minVolt/maxVolt, and
+    # RS232Manager's receiveTermination has a driver default.
+    assert report.required == 53, ("60 under the guard-aware rule, RS232Manager's port and "
+                                   "receiveTermination, the step-board positioner's "
                                    "conversionFactor, CoolLED/MPB rs232device, PM100/PAX "
                                    "serial, minus the three Swabian channels, minus five addresses a simulation does not need")
     # +7 simulated step, +2 pulse-generator, +4 step-protocol engine properties,
@@ -169,7 +180,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
     # 230: the AVManager's mockSample and mockRandomSeed.
-    assert report.optional == 203  # 204 before the deprecated KinesisStage unitsPerUm key was dropped; 228 before setup format 2 removed the per-manager simulation switches
+    # 201 with the revision of format 2: -6 flip mirror keys (device-level
+    # fields now), +1 Hamamatsu mockSensorSizePx, +2 KDC101 conversion
+    # factors and +1 RS232 receiveTermination now optional.
+    assert report.optional == 201  # 203 before; 204 before the deprecated KinesisStage unitsPerUm key was dropped; 228 before setup format 2 removed the per-manager simulation switches
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -195,7 +209,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # shared calibration table on dev.
     # 64: Marzhauser velocity/acceleration (absent = controller untouched).
     # 66: the AVManager's mockSample and mockRandomSeed.
-    assert report.none_default_only == 64
+    # 62 with the revision of setup format 2: the flip mirrors' nullable
+    # keys became device-level fields; Hamamatsu's mockSensorSizePx and
+    # KDC101's two conversion factors (now optional) joined.
+    assert report.none_default_only == 62
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -225,7 +242,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 208 with main's #96: the device cards' rows for 12 of its properties.
     # 212: the AVManager's mockSample and mockRandomSeed rows.
     # 184 with setup format 2: the per-manager simulation switches left the cards.
-    assert (report.docs_agree, report.docs_documented) == (183, 183)
+    # 184 with its revision: the Hamamatsu mockSensorSizePx row.
+    assert (report.docs_agree, report.docs_documented) == (184, 184)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -244,7 +262,9 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # 136: the Swabian detector's measurement, read through str().
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 116  # 139 before simulate replaced the per-manager switches
+    # 113 with the revision of setup format 2: the flip mirror reads moved to
+    # device-level fields and TriggerScopeLaserManager dropped minVolt/maxVolt.
+    assert report.typed_by_code == 113  # 139 before simulate replaced the per-manager switches
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys
@@ -336,17 +356,18 @@ def test_detectors_inherit_camera_pixel_size_through_a_module_function(extractio
         assert spec.reads[0].via == "function:configuredCameraPixelSize"
 
 
-def test_thorlabs_mff_reads_through_its_key_helper(extractions):
-    props = extractions["ThorlabsMFFManager"].properties
-    assert {"serial_number", "invert", "initial_state", "state_names"} <= set(props)
-    assert props["invert"].kind == ex.KIND_BOOLEAN
-    assert all(read.via == "helper:_read_info" for read in props["serial_number"].reads)
+def test_thorlabs_mff_reads_no_manager_properties(extractions):
+    # Setup format 2 moved serial, invert, initialState and stateNames to
+    # device-level fields of FlipMirrorInfo; the manager reads no
+    # managerProperties any more.
+    manager = extractions.get("ThorlabsMFFManager")
+    assert manager is None or not manager.properties
 
 
 def test_thorcam_camera_settings_carry_their_sub_keys(extractions):
     spec = extractions["ThorCamTSIManager"].properties["cameraSettings"]
     assert spec.constraint == {"type": "object"}
-    assert {"exposure_us", "gain", "operation_mode"} <= set(spec.sub_properties)
+    assert {"exposureUs", "gain", "operationMode"} <= set(spec.sub_properties)
 
 
 def test_pistage_usb_description_is_optional(extractions):
@@ -367,7 +388,7 @@ def test_rs232_manager_is_open_because_the_driver_takes_the_whole_dict():
     assert class_id == "imswitch.imcontrol.model.managers.rs232.RS232Manager:RS232Manager"
     manager = ex.merge_manager("RS232Manager", tree.classes, class_name=class_id)
     assert manager.open_passthrough is True
-    assert {"port", "recv_termination"} <= set(manager.properties)
+    assert {"port", "receiveTermination"} <= set(manager.properties)
 
 
 def test_hamamatsu_vendor_dict_is_an_object_with_no_sub_keys(extractions):

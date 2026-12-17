@@ -311,15 +311,11 @@ def _rs232_info(port="COM10"):
         managerProperties={
             "port": port,
             "encoding": "ascii",
-            "recv_termination": "\r\n",
-            "send_termination": "\r",
+            "receiveTermination": "\r\n",
+            "sendTermination": "\r",
             "baudrate": 115200,
-            "bytesize": 8,
             "parity": "none",
             "stopbits": 1,
-            "rtscts": False,
-            "dsrdtr": False,
-            "xonxoff": False,
         }
     )
 

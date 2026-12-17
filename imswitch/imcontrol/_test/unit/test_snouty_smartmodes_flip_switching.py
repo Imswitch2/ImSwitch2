@@ -107,10 +107,9 @@ class _FakeRegistry:
 
 def _make_mock_mirror(name, initial_state=0):
     deviceInfo = SimpleNamespace(
-        managerProperties={
-            'initial_state': initial_state,
-            'state_names': {'0': 'Straight', '1': 'Tilted'},
-        }
+        initialState=initial_state,
+        stateNames={'0': 'Straight', '1': 'Tilted'},
+        managerProperties={},
     )
     return MockThorlabsMFF(deviceInfo, name)
 

@@ -23,7 +23,7 @@ class AVManager(DetectorManager):
       ``"onFailure"``: a detector needs its sensor size when it is built, so
       a camera that cannot be opened is replaced by the mock until a
       reconnect finds it. ``"always"`` uses the mock without trying.
-    - ``av`` -- dictionary of Allied Vision camera properties
+    - ``cameraSettings`` -- dictionary of camera properties (format 1: ``avcam``)
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector

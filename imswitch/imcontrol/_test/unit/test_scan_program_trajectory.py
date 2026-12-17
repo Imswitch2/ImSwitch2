@@ -170,10 +170,10 @@ def test_a_window_off_the_clock_is_refused_with_its_neighbours():
 
 def test_limits_are_checked_on_what_the_stage_does_and_unknown_ones_refuse():
     realized = realize_trajectory(_spiral(speed='linear'), RATE, captured_um={'X': 0, 'Y': 0})
-    refusals = limits_refusals(realized, {'X': {'vel_max': 0.1, 'acc_max': 1e-4},
-                                          'Y': {'vel_max': 0.1}})
-    assert any('X would reach' in r and 'above its acc_max of 0.0001' in r for r in refusals)
-    assert any('Y declares no acc_max' in r for r in refusals)
+    refusals = limits_refusals(realized, {'X': {'maxVelocityUmPerUs': 0.1, 'maxAccelerationUmPerUs2': 1e-4},
+                                          'Y': {'maxVelocityUmPerUs': 0.1}})
+    assert any('X would reach' in r and 'above its maxAccelerationUmPerUs2 of 0.0001' in r for r in refusals)
+    assert any('Y declares no maxAccelerationUmPerUs2' in r for r in refusals)
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +249,7 @@ def test_the_nidaq_plays_a_spiral_and_tells_the_detectors_its_windows():
 
 
 def test_the_nidaq_refuses_a_path_its_stage_cannot_follow():
-    with pytest.raises(ScanEngineRefused, match='above its acc_max'):
+    with pytest.raises(ScanEngineRefused, match='above its maxAccelerationUmPerUs2'):
         NIDAQ.compile(_spiral(speed='linear'), setup_channels(SETUP),
                       captured_um={'X': 0, 'Y': 0})
 

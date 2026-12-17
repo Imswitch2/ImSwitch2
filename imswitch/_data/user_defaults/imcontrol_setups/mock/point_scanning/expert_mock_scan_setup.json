@@ -1,15 +1,12 @@
 {
     "setupFormat": 2,
-    "__comment__": "Hardware-free setup for the Expert scan panel (scan.scanWidgetType \"Expert\"): scan programs edited as loops, drives, a step timeline, waits and detector bindings, with presets (MS-RESOLFT, a pulse sequence, a stepped raster) and a report of what the scan engine makes of them. Everything runs on a SIMULATED NIDAQ (nidaq.simulation = true). X/Y are galvo-like axes and Z a piezo-like stepped axis, as in galvo_apd_simple_mock_scan_setup.json; two APDs image the same synthetic sample (mockSample) from the scan waveforms, and a mock camera on Dev1/port0/line7 takes a frame per trigger, so an MS-RESOLFT program on Z can be recorded and reconstructed with SNOUTY. The Expert panel builds no waveforms with signal designers, so scan.scanDesigner and scan.TTLCycleDesigner are null. To run pulse programs on a Teensy, add a teensyPulse section and a scanEngines entry with managerName PulseGeneratorScanEngine: a program on the lasers wired to it runs there (the program's devices choose the engine, docs/devices/scan_engines.rst).",
+    "// description": "Hardware-free setup for the Expert scan panel (scan.scanWidgetType \"Expert\"): scan programs edited as loops, drives, a step timeline, waits and detector bindings, with presets (MS-RESOLFT, a pulse sequence, a stepped raster) and a report of what the scan engine makes of them. Everything runs on a SIMULATED NIDAQ (nidaq.simulation = true). X/Y are galvo-like axes and Z a piezo-like stepped axis, as in galvo_apd_simple_mock_scan_setup.json; two APDs image the same synthetic sample (mockSample) from the scan waveforms, and a mock camera on Dev1/port0/line7 takes a frame per trigger, so an MS-RESOLFT program on Z can be recorded and reconstructed with SNOUTY. The Expert panel builds no waveforms with signal designers, so scan.scanDesigner and scan.TTLCycleDesigner are null. To run pulse programs on a Teensy, add a teensyPulse section and a scanEngines entry with managerName PulseGeneratorScanEngine: a program on the lasers wired to it runs there (the program's devices choose the engine, docs/devices/scan_engines.rst).",
     "detectors": {
         "APD": {
             "managerName": "APDManager",
             "managerProperties": {
                 "ctrInputLine": "Dev1/ctr0",
                 "terminal": "PFI0",
-                "displayRotation": "0",
-                "displayFlipX": "False",
-                "displayFlipY": "False",
                 "mockSample": {
                     "axes": {
                         "X": 5.0,
@@ -20,16 +17,16 @@
             "analogChannel": null,
             "digitalLine": null,
             "forAcquisition": true,
-            "forFocusLock": false
+            "forFocusLock": false,
+            "displayRotation": 0,
+            "displayFlipX": false,
+            "displayFlipY": false
         },
         "APD 2": {
             "managerName": "APDManager",
             "managerProperties": {
                 "ctrInputLine": "Dev1/ctr1",
                 "terminal": "PFI12",
-                "displayRotation": "0",
-                "displayFlipX": "False",
-                "displayFlipY": "False",
                 "mockSample": {
                     "axes": {
                         "X": 5.0,
@@ -40,7 +37,10 @@
             "analogChannel": null,
             "digitalLine": null,
             "forAcquisition": true,
-            "forFocusLock": false
+            "forFocusLock": false,
+            "displayRotation": 0,
+            "displayFlipX": false,
+            "displayFlipY": false
         },
         "Camera": {
             "analogChannel": null,
@@ -48,7 +48,6 @@
             "managerName": "HamamatsuManager",
             "simulate": "always",
             "managerProperties": {
-                "index": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "trigger_source": 2,
@@ -58,7 +57,8 @@
                     "subarray_vsize": 512,
                     "image_width": 512,
                     "image_height": 512
-                }
+                },
+                "mockSensorSizePx": [2048, 2048]
             },
             "forAcquisition": true,
             "forFocusLock": false
@@ -102,8 +102,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "X"
@@ -119,8 +119,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "Y"
@@ -136,8 +136,8 @@
                 "conversionFactor": 1.0,
                 "minVolt": 0,
                 "maxVolt": 10,
-                "vel_max": 1000.0,
-                "acc_max": 1000.0,
+                "maxVelocityUmPerUs": 1000.0,
+                "maxAccelerationUmPerUs2": 1000.0,
                 "smoothScan": false
             },
             "axes": [

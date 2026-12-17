@@ -205,7 +205,7 @@ def _piezo2(rangeUm=300):
     rs232 = _AnsweringRS232()
     properties = {'rs232device': 'piezo'}
     if rangeUm is not None:
-        properties['rangeUm'] = rangeUm
+        properties['rangeUm'] = rangeUm if isinstance(rangeUm, list) else [0, rangeUm]
     manager = PiezoconceptZManager2(
         _positioner_info(properties), 'Z-piezo', rs232sManager={'piezo': rs232})
     return manager, rs232
@@ -263,3 +263,30 @@ def test_simulate_always_is_a_configured_mock_that_never_looks_for_the_rs232_dev
     assert isinstance(manager._rs232Manager, MockRS232Driver)
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE
+
+
+def test_a_single_number_range_is_zero_to_x_and_centres_the_same_as_before():
+    # format 1 wrote rangeUm: 301 (and range_um); the stage went to range // 2
+    rs232 = _AnsweringRS232()
+    info = _positioner_info({'rs232device': 'piezo', 'range_um': 301})
+    info = PositionerInfo(**{**info.__dict__, 'managerName': 'PiezoconceptZManager2'})
+    manager = PiezoconceptZManager2(info, 'Z-piezo', rs232sManager={'piezo': rs232})
+    assert manager.rangeUm == [0, 301]
+    assert manager._position['Z'] == 301 // 2
+    assert rs232.commands == ['MOVEZ 150.0u']
+
+
+def test_a_range_with_a_nonzero_minimum_centres_in_the_middle_and_limits_moves():
+    rs232b = _AnsweringRS232()
+    m = PiezoconceptZManager2(
+        _positioner_info({'rs232device': 'piezo', 'rangeUm': [100, 300]}), 'Z-piezo',
+        rs232sManager={'piezo': rs232b})
+    assert m._position['Z'] == 200
+    rs232b.commands.clear()
+    m.setPosition(50, 'Z')
+    assert rs232b.commands == []
+
+
+def test_range_um_property_is_none_without_a_range():
+    manager, _ = _piezo2(rangeUm=None)
+    assert manager.rangeUm is None
