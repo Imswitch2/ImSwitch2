@@ -288,6 +288,187 @@ and the failure message names the file.  Only a recording that fails before
 writing a single frame leaves no file.
 
 
+.. _after-recording:
+
+After recording
+---------------
+
+**Preferences → After recording…** lists what ImControl does, by itself, with
+the files a recording or a snapshot has just written.  Each action has an on
+box, a kind, and whether it applies to recordings, to snapshots or to both.
+They are kept in ``config/after_recording_actions.json`` on this computer
+(they describe the computer and its user, like the recordings folder) and
+apply to the next files written.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Action
+     - What it does
+   * - Copy to folder
+     - Copies each written file (a Zarr store as a whole) into the folder,
+       which may contain ``{date}`` (``YYYY-MM-DD``) and ``{setup}`` (the
+       setup file's name).  It runs in the background, one file at a time in
+       the order the files were written, never on the window's thread or the
+       recording's writer.  The copy is made under a scratch name in the
+       destination and gets its name only after it is verified: same files,
+       same sizes, same sha256, the original read again.  It **never
+       overwrites**: a file that already exists there is refused, with that
+       reason.  It never moves or deletes the original.  The result of every
+       copy is in the log and on the status line at the bottom of the
+       window; a failure stays there until the next message.  The
+       destination is checked by the background worker, never on the
+       window's thread, so a share that does not answer cannot freeze the
+       window (the dialog also checks it in the background and shows
+       "checking…", then the answer, or "not reachable (still checking)" when none
+       came within 3 s; one check at most runs per folder text).  **A copy
+       waits while anything acquires**, because it would compete with the
+       next recording for the disk; tick **Also while acquiring**
+       (``copyWhileAcquiring`` in the file) to copy at once.  Waiting copies
+       are given to the copy worker **one file at a time**, asking again
+       whether anything acquires before each, so a recording that starts in
+       the middle of a 200-file batch shares the disk with one file, not with
+       the rest.  ``{date}`` is expanded when the files are written (when the
+       hold starts): a lapse that runs over midnight is copied into the first
+       day's folder.  Two identical actions run once.
+   * - Open in ImProcess
+     - Opens the files in ImProcess as **File → Quick load data** does with
+       files you pick (the first becomes Current data).  When ImProcess is
+       not loaded this is said once and nothing is opened.  It waits while
+       anything acquires, like a script, and the waiting files are opened in
+       one go: of a batch of more than 20 files the last 20 are opened and
+       the status line says how many were not.
+   * - Run script
+     - Runs a script file with the inputs ``paths`` (the list of written
+       files) and ``kind`` (``"recording"`` or ``"snap"``), read in the
+       script with ``scriptInput('paths', [])`` and
+       ``scriptInput('kind', 'recording')``.  ``paths`` may span several
+       acquisitions: files written while a run waits join it, in the order
+       they were written, so the script starts once.  If the Scripting module
+       is not loaded the status line says "not run: the Scripting module is
+       not loaded" and nothing is held.  Files that a script itself writes
+       (it records or snaps) never start a script action again; copies and
+       "open in ImProcess" still apply to them.
+
+.. warning::
+
+   A script can move hardware, so **a script action never starts while
+   anything acquires.**  It waits while a recording, a scan or a tiling run
+   is running, or another script is, and **during a lapse it never runs
+   between two timepoints**: the runs are queued, in the order their files
+   were written, and start only when the lapse has ended, one at a time.  The
+   status line says when runs are held, and repeats it every minute while
+   they are.  If a hold will not end, **Preferences → After recording… →
+   Discard held script runs (N)** drops the held script runs (the status
+   line says which files they would have run on).  A script that was held when ImSwitch2
+   closes is not run, and the log says so.
+
+Runs that wait are merged per action and kind of files (recording or
+snapshot): after a lapse of 200 timepoints a script action runs once, not 200
+times, on all of its files.  (Later: announcing once per recording run, with a
+run identity, is the proper way to give a script one acquisition at a time;
+the merge is the safety net until then.)  If a merged run fails, the status
+line names every file it was run on.
+
+What "anything acquires" covers: every scan and recording (they hold an
+acquisition ticket), a lapse (also between its timepoints), the Tiling run,
+every activity that takes part in the common Stop (Timelapse, Smart Pipeline,
+event-triggered runs, Lifetime, live reconstruction), the brightfield
+timelapse and Autofocus, and a script somebody else runs.  An acquisition of
+a plugin is covered only if it uses the acquisition gate or the common Stop;
+if one does not, do not let a script action move the stage while it runs.
+A remote API client (Pyro or REST) or an interactive ImScripting session that
+runs its own move-and-snap loop is not seen as acquiring either, between its
+steps, so a hook script can run between them: do not use a script action that
+moves the stage while such a loop is running.  Identical actions (the same
+kind, target and options) run once.
+
+While a script action runs it takes part in the common Stop as
+"After-recording script" (any Stop ends it, including a Stop that a hook
+script itself calls with ``stopAcquisition``: that ends the hook too) and the bottom of the window says
+"After-recording script running: <name>" until it has ended.  Nothing stops
+you from starting a recording, a scan or a tiling run meanwhile: a script may
+itself record or scan, so the acquisition gate is not used to refuse them.
+**Starting an acquisition while a script action runs is your decision**; the
+script may be moving the stage.  When an acquisition starts (another activity
+of the common Stop, or a recording) while the script runs, the status line
+shows once, as an error: "An acquisition started while the after-recording
+script <name> runs; it may move hardware. Stop ends both."  Nothing is
+refused.  The script's file is looked for by a background worker that waits at
+most a second; if the share does not answer the run is not made and the status
+line says "script not reachable".
+
+An action that cannot work -- a script file that is gone, a destination that
+cannot be written, a kind from a newer file -- is not dropped: it stays in
+the list and the file, its row says why, and it is reported when it would
+have run.  A problem does not stop the other actions.
+
+When files are announced: after the writer has closed them, for a recording
+that ended successfully, for a recording that **stopped early** and for every
+snapshot that wrote a file (a tiling run's tiles are snapshots, so an action
+for snapshots runs per tile).  Not for an aborted or failed recording, and not
+for a recording kept only in memory, which writes no file.  A lapse into one
+file announces that file when it is complete: an HDF5 lapse when it is
+published, a Zarr lapse at its last timepoint, and either of them when the
+lapse is stopped before that, as stopped early.
+
+A recording that stopped early keeps what it recorded (the file is marked
+``stopped_early``); the announcement carries ``stoppedEarly``.  Copy actions
+run for it, because the data are worth keeping.  Script and "open in
+ImProcess" actions skip it, and the status line says so, unless the action has
+**Also for recordings stopped early** ticked (``includeStoppedEarly`` in the
+file; default off).
+
+Closing ImSwitch2 waits up to 10 seconds for queued copies, then stops the
+running one (the bytes are moved in 8 MiB chunks and the stop is looked at
+between them, so even one very large file is interrupted promptly), removes
+its scratch folder, and lists the files that were not copied in the log.
+
+An interrupted copy can leave its scratch folder, ``.imswitch-copy-`` and eight
+characters, in the destination (power loss, the process killed).  Each copy to
+a destination first removes the scratch folders of that exact name that nothing
+has written to for an hour, and says which on the status line.  A destination
+that goes away during a copy (an unmounted share) is reported with the path of
+the unfinished scratch folder.  A finished copy gets its name by a hard link
+and then drops the scratch name (a Zarr store by claiming its folder name
+first), so a name taken in the last moment is never replaced; where hard
+links are not supported, as on some network shares, a rename is used after
+checking again that the name is free.  **On Windows** the scratch folder adds
+17 characters (``.imswitch-copy-`` and 8 more) to the path of every file
+inside a copied Zarr store: a deep store that fits the 260 character
+``MAX_PATH`` limit as written can fail to copy into a long destination path;
+use a short destination folder or enable long paths.
+
+
+.. _named-layouts:
+
+Named layouts
+-------------
+
+**View → Layouts** keeps the arrangement of the panels under a name, so that
+on a shared rig the person aligning and the person imaging each keep theirs.
+
+* **Save current layout as…** asks for a name (any text; a name that exists is
+  replaced after asking).
+* One entry per saved layout switches to it.
+* **Delete layout…** asks which one, and asks again before deleting.
+* **Default layout** puts the panels where the hardware setup puts them (as
+  **Reset panel layout**).
+
+Layouts are kept per hardware setup in ``config/gui_layouts.json``: panel names
+mean different things on different microscopes.  A layout is the same state
+that is saved when ImSwitch2 closes.  Switching to one that lacks a panel the
+setup has gained puts that panel where a fresh layout would; one that names a
+panel the setup no longer has is restored without it.  Layouts only move
+docks; they never touch hardware.  ImProcess has no named layouts yet.  When
+``gui_layouts.json`` cannot be read (damaged by hand, a disk error), saving a
+layout does not overwrite it: the file is renamed to
+``gui_layouts.json.bad-<date-time>`` next to it, a new file is started, and
+the status line says where the old one went (its layouts are not in the menu;
+repair the copy and rename it back to get them again).
+
+
 .. _session-notes:
 
 Session notes
