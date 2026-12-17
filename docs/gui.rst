@@ -352,14 +352,20 @@ the list and the file, its row says why, and it is reported when it would
 have run.  A problem does not stop the other actions.
 
 When files are announced: after the writer has closed them, for a recording
-that ended successfully and for every snapshot that wrote a file (a tiling
-run's tiles are snapshots, so an action for snapshots runs per tile).  Not for an
-aborted or failed recording, nor for one that stopped early (the file is
-kept, marked ``stopped_early``, and can be copied by hand), and not for a
-recording kept only in memory, which writes no file.  A lapse into one file
-announces that file when it is complete: an HDF5 lapse when it is published,
-a Zarr lapse at its last timepoint (a Zarr lapse stopped early announces
-nothing).
+that ended successfully, for a recording that **stopped early** and for every
+snapshot that wrote a file (a tiling run's tiles are snapshots, so an action
+for snapshots runs per tile).  Not for an aborted or failed recording, and not
+for a recording kept only in memory, which writes no file.  A lapse into one
+file announces that file when it is complete: an HDF5 lapse when it is
+published, a Zarr lapse at its last timepoint, and either of them when the
+lapse is stopped before that, as stopped early.
+
+A recording that stopped early keeps what it recorded (the file is marked
+``stopped_early``); the announcement carries ``stoppedEarly``.  Copy actions
+run for it, because the data are worth keeping.  Script and "open in
+ImProcess" actions skip it, and the status line says so, unless the action has
+**Also for recordings stopped early** ticked (``includeStoppedEarly`` in the
+file; default off).
 
 Closing ImSwitch2 waits up to 10 seconds for queued copies, then lists the
 files that were not copied in the log.

@@ -65,7 +65,7 @@ def test_every_row_says_why_it_cannot_run(dialog, tmp_path):
         ra.AfterRecordingAction(kind='teleport'),
         ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'ok')),
     ])
-    problems = [dialog.table.cellWidget(r, 5).text() for r in range(3)]
+    problems = [dialog.table.cellWidget(r, 6).text() for r in range(3)]
     assert 'does not exist' in problems[0]
     assert 'teleport' in problems[1]
     assert problems[2] == ''
@@ -77,7 +77,7 @@ def test_every_row_says_why_it_cannot_run(dialog, tmp_path):
 def test_an_entry_that_was_not_an_action_is_kept_and_not_enabled(dialog):
     raw = ra.AfterRecordingAction.fromDict('what is this')
     dialog.setActions([raw])
-    assert dialog.actions() == [raw] and 'not an action' in dialog.table.cellWidget(0, 5).text()
+    assert dialog.actions() == [raw] and 'not an action' in dialog.table.cellWidget(0, 6).text()
     assert dialog.actions()[0].toDict() == 'what is this'
 
 
@@ -139,3 +139,17 @@ def test_the_discard_button_shows_the_held_count_and_asks_for_the_discard(dialog
     assert dialog.discardButton.text() == 'Discard held script runs (3)'
     with qtbot.waitSignal(dialog.sigDiscardHeldRequested, timeout=1000):
         dialog.discardButton.click()
+
+
+def test_the_stopped_early_box_is_shown_for_scripts_and_opening_and_round_trips(dialog, tmp_path):
+    script = tmp_path / 's.py'
+    script.write_text('pass')
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script), includeStoppedEarly=True),
+               ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path))]
+    dialog.setActions(actions)
+    dialog.show()
+    box = lambda row: dialog.table.cellWidget(row, 5).stoppedEarly  # noqa: E731
+    assert box(0).isChecked() and box(0).isVisible() and not box(1).isVisible()
+    assert dialog.actions() == actions
+    box(0).setChecked(False)
+    assert dialog.actions()[0].includeStoppedEarly is False

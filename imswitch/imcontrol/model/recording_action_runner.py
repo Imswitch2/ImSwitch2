@@ -71,8 +71,14 @@ class ActionRunner:
                 # Written while one of OUR hook scripts runs (from its request
                 # to its end): a script that records or snaps would otherwise
                 # start itself again for ever. Copies and opening still apply.
-                self._report('info', f'After recording: {action.describe()} not run: the '
-                                     f'files were written by an after-recording script.')
+                self._report('info', f'After recording: {action.describe()} not run: '
+                                     f'written by an after-recording script.')
+                continue
+            if (record.stoppedEarly and action.kind in (KIND_SCRIPT, KIND_OPEN_IN_IMPROCESS)
+                    and not action.includeStoppedEarly):
+                self._report('info', f'After recording: {action.describe()} not run: the recording '
+                                     f'stopped early (tick "Also for recordings stopped early" '
+                                     f'on the action to include them).')
                 continue
             problems = validate(action, setup=self._setup)
             if problems:

@@ -29,8 +29,8 @@ _APPLIES_LABELS = {
     ra.APPLIES_RECORDINGS: 'Recordings only',
     ra.APPLIES_SNAPS: 'Snaps only',
 }
-_COLUMNS = ('On', 'Action', 'Applies to', 'Folder or script', '', 'Problem')
-_C_ON, _C_KIND, _C_APPLIES, _C_TARGET, _C_BROWSE, _C_PROBLEM = range(6)
+_COLUMNS = ('On', 'Action', 'Applies to', 'Folder or script', '', 'Options', 'Problem')
+_C_ON, _C_KIND, _C_APPLIES, _C_TARGET, _C_BROWSE, _C_OPTIONS, _C_PROBLEM = range(7)
 
 
 class AfterRecordingDialog(QtWidgets.QDialog):
@@ -71,6 +71,7 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(_C_TARGET, QtWidgets.QHeaderView.Stretch)
         header.setSectionResizeMode(_C_PROBLEM, QtWidgets.QHeaderView.Stretch)
+        header.setSectionResizeMode(_C_OPTIONS, QtWidgets.QHeaderView.ResizeToContents)
         self.table.setMinimumHeight(180)
 
         self.addButton = QtWidgets.QPushButton('Add action')
@@ -148,12 +149,23 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         browse = QtWidgets.QPushButton('Browse…')
         problem = QtWidgets.QLabel()
         problem.setWordWrap(True)
+        options = QtWidgets.QWidget()
+        optionsLayout = QtWidgets.QVBoxLayout(options)
+        optionsLayout.setContentsMargins(2, 0, 2, 0)
+        stoppedEarly = QtWidgets.QCheckBox('Also for recordings stopped early')
+        stoppedEarly.setChecked(action.includeStoppedEarly)
+        stoppedEarly.setToolTip('A recording that ended before its planned end keeps what it '
+                                'recorded. Copies always include it; a script or "open in '
+                                'ImProcess" skips it unless this is ticked.')
+        optionsLayout.addWidget(stoppedEarly)
+        options.stoppedEarly = stoppedEarly
 
         for column, widget in ((_C_ON, on), (_C_KIND, kind), (_C_APPLIES, applies),
-                               (_C_TARGET, target), (_C_BROWSE, browse), (_C_PROBLEM, problem)):
+                               (_C_TARGET, target), (_C_BROWSE, browse), (_C_OPTIONS, options),
+                               (_C_PROBLEM, problem)):
             self.table.setCellWidget(row, column, widget)
         for signal in (on.toggled, kind.currentIndexChanged, applies.currentIndexChanged,
-                       target.textChanged):
+                       target.textChanged, stoppedEarly.toggled):
             signal.connect(self._refreshRows)
         browse.clicked.connect(lambda _checked=False, w=browse: self._browse(w))
         self._refreshRows()
@@ -186,12 +198,16 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             kind=kind, enabled=cell(row, _C_ON).isChecked(),
             destination=text if kind == ra.KIND_COPY else '',
             script=text if kind == ra.KIND_SCRIPT else '',
-            appliesTo=cell(row, _C_APPLIES).currentData(), extra=extra)
+            appliesTo=cell(row, _C_APPLIES).currentData(),
+            includeStoppedEarly=cell(row, _C_OPTIONS).stoppedEarly.isChecked(),
+            extra=extra)
 
     def _refreshRows(self, *_args) -> None:
         for row in range(self.table.rowCount()):
             action = self._actionAt(row)
             usesTarget = action.kind in (ra.KIND_COPY, ra.KIND_SCRIPT)
+            self.table.cellWidget(row, _C_OPTIONS).stoppedEarly.setVisible(
+                action.kind in (ra.KIND_SCRIPT, ra.KIND_OPEN_IN_IMPROCESS))
             self.table.cellWidget(row, _C_TARGET).setEnabled(usesTarget)
             self.table.cellWidget(row, _C_BROWSE).setEnabled(usesTarget)
             self.table.cellWidget(row, _C_TARGET).setPlaceholderText(

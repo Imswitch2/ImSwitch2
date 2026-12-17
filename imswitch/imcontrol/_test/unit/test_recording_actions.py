@@ -111,3 +111,11 @@ def test_script_validation_and_applies_to(tmp_path):
 def test_save_format_from_path():
     assert [ra.saveFormatOfPath(p) for p in ('a.h5', 'a.zarr/', 'a.ome.tiff', 'a.bin')] == \
         ['hdf5', 'zarr', 'tiff', '']
+
+
+def test_includeStoppedEarly_defaults_to_false_and_is_kept_when_set():
+    plain = ra.AfterRecordingAction.fromDict({'kind': 'script', 'script': 'a.py'})
+    assert plain.includeStoppedEarly is False and 'includeStoppedEarly' not in plain.toDict()
+    on = ra.AfterRecordingAction.fromDict({'kind': 'script', 'script': 'a.py', 'includeStoppedEarly': True})
+    assert on.includeStoppedEarly is True and on.toDict()['includeStoppedEarly'] is True
+    assert ra.AfterRecordingAction.fromDict({'kind': 'script', 'includeStoppedEarly': 'yes'}).includeStoppedEarly is False

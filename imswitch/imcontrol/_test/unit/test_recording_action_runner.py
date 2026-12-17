@@ -295,3 +295,42 @@ def test_the_hold_is_said_again_every_minute_not_every_poll(tmp_path):
     runner.releaseScripts()
     runner.releaseScripts()
     assert len(held()) == 2
+
+
+# -- stopped-early recordings -----------------------------------------------------------------------
+
+
+def _stoppedEarly(tmp_path, name='cut.h5'):
+    record = _files(tmp_path, name)
+    return ra.FilesWritten(paths=record.paths, kind=record.kind, stoppedEarly=True)
+
+
+def test_a_stopped_early_recording_is_copied_but_scripts_and_opening_skip_it(tmp_path):
+    script = tmp_path / 'hook.py'
+    script.write_text('pass\n')
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas')),
+               ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script)),
+               ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)]
+    reports, runs, opened = [], [], []
+    runner = ActionRunner(loadActions=lambda: ra.LoadResult(actions), setup=None,
+                          report=lambda level, text: reports.append((level, text)),
+                          runScript=lambda *a: runs.append(a), openInImProcess=lambda p: opened.append(p) or True)
+    runner.onFilesWritten(_stoppedEarly(tmp_path))
+    assert runner._copy.waitUntilIdle(20)
+    assert os.listdir(tmp_path / 'nas') == ['cut.h5']
+    assert runs == [] and opened == []
+    skipped = [text for _l, text in reports if 'stopped early' in text]
+    assert len(skipped) == 2 and all('not run' in text for text in skipped)
+
+
+def test_includeStoppedEarly_lets_scripts_and_opening_act_on_it(tmp_path):
+    script = tmp_path / 'hook.py'
+    script.write_text('pass\n')
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script), includeStoppedEarly=True),
+               ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS, includeStoppedEarly=True)]
+    runs, opened = [], []
+    runner = ActionRunner(loadActions=lambda: ra.LoadResult(actions), setup=None,
+                          report=lambda *a: None, runScript=lambda *a: runs.append(a),
+                          openInImProcess=lambda p: opened.append(p) or True)
+    runner.onFilesWritten(_stoppedEarly(tmp_path))
+    assert len(runs) == 1 and len(opened) == 1

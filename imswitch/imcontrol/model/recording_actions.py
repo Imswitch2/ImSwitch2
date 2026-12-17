@@ -68,6 +68,10 @@ class FilesWritten:
     kind: str = FILES_RECORDING
     detectors: Tuple[str, ...] = ()
     saveFormat: str = ''
+    #: The recording ended before its planned end and kept what it recorded
+    #: (marked ``stopped_early`` in the file). Copies still apply; scripts and
+    #: "open in ImProcess" skip it unless the action has ``includeStoppedEarly``.
+    stoppedEarly: bool = False
 
 
 def saveFormatOfPath(path: str) -> str:
@@ -91,6 +95,9 @@ class AfterRecordingAction:
     #: ``script``: path of the script file.
     script: str = ''
     appliesTo: str = APPLIES_BOTH
+    #: ``script`` and ``open_in_improcess``: also act on a recording that
+    #: stopped early (default: skip it, and say so).
+    includeStoppedEarly: bool = False
     #: Keys of the file entry this version does not know, written back as read.
     extra: Dict[str, Any] = field(default_factory=dict)
 
@@ -120,19 +127,22 @@ class AfterRecordingAction:
             content['destination'] = self.destination
         if self.kind == KIND_SCRIPT or self.script:
             content['script'] = self.script
+        if self.includeStoppedEarly:
+            content['includeStoppedEarly'] = True
         return content
 
     @classmethod
     def fromDict(cls, content: Any) -> 'AfterRecordingAction':
         if not isinstance(content, dict):
             return cls(kind='', enabled=False, extra={'_raw': content})
-        known = {'kind', 'enabled', 'destination', 'script', 'appliesTo'}
+        known = {'kind', 'enabled', 'destination', 'script', 'appliesTo', 'includeStoppedEarly'}
         return cls(
             kind=str(content.get('kind', '')),
             enabled=bool(content.get('enabled', True)),
             destination=str(content.get('destination') or ''),
             script=str(content.get('script') or ''),
             appliesTo=str(content.get('appliesTo', APPLIES_BOTH)),
+            includeStoppedEarly=content.get('includeStoppedEarly') is True,
             extra={key: value for key, value in content.items() if key not in known},
         )
 

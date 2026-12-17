@@ -139,3 +139,73 @@ def test_separate_lapse_files_are_announced_per_point(qtbot, tmp_path):
                 recLapseIntervalS=3600)
         qtbot.waitUntil(lambda n=index + 1: len(records) == n, timeout=5000)
     assert len({r.paths for r in records}) == 2
+
+
+# -- stopped early: announced, flagged ---------------------------------------------------------------
+
+
+def _stoppedEarlyManager():
+    manager, records = _manager()
+    manager.sigRecordingStartedDetailed.connect(
+        lambda generation: manager._noteSessionStoppedEarly(generation, 'ended before the planned frames'))
+    return manager, records
+
+
+@pytest.mark.parametrize('saveFormat', [SaveFormat.HDF5, SaveFormat.ZARR])
+def test_a_recording_that_stopped_early_is_announced_with_the_flag(qtbot, tmp_path, saveFormat):
+    manager, records = _stoppedEarlyManager()
+    _record(qtbot, manager, tmp_path, saveFormat)
+    qtbot.waitUntil(lambda: bool(records), timeout=5000)
+    assert len(records) == 1 and records[0].stoppedEarly is True
+    assert os.path.exists(records[0].paths[0])
+
+
+def test_a_complete_recording_is_not_flagged(qtbot, tmp_path):
+    manager, records = _manager()
+    _record(qtbot, manager, tmp_path, SaveFormat.HDF5)
+    qtbot.waitUntil(lambda: bool(records), timeout=5000)
+    assert records[0].stoppedEarly is False
+
+
+def test_a_stopped_early_hdf5_lapse_is_announced_flagged_when_published(qtbot, tmp_path):
+    manager, records = _manager()
+    _record(qtbot, manager, tmp_path, SaveFormat.HDF5, recMode=RecMode.CameraLapse,
+            recFrames=1, singleLapseFile=True, recLapseTotal=2, recLapseIndex=0,
+            recLapseIntervalS=3600)
+    qtbot.wait(200)
+    assert records == []
+    manager.publishPendingHdf5Lapse()  # early STOP after point 0 of 2
+    qtbot.waitUntil(lambda: bool(records), timeout=5000)
+    assert len(records) == 1 and records[0].stoppedEarly is True
+    assert records[0].paths[0].endswith('.hdf5') and os.path.exists(records[0].paths[0])
+
+
+def test_a_stopped_early_zarr_lapse_is_announced_flagged_by_the_terminal(qtbot, tmp_path):
+    manager, records = _manager()
+    _record(qtbot, manager, tmp_path, SaveFormat.ZARR, recMode=RecMode.CameraLapse,
+            recFrames=1, singleLapseFile=True, recLapseTotal=2, recLapseIndex=0,
+            recLapseIntervalS=3600)
+    qtbot.wait(200)
+    assert records == []
+    record = manager.announceStoppedLapseFile()  # the operation terminal after an early STOP
+    assert record is not None and record.stoppedEarly is True and records == [record]
+    assert os.path.isdir(record.paths[0])
+
+
+def test_a_complete_zarr_lapse_is_not_announced_a_second_time_by_the_terminal(qtbot, tmp_path):
+    manager, records = _manager()
+    for index in range(2):
+        _record(qtbot, manager, tmp_path, SaveFormat.ZARR, recMode=RecMode.CameraLapse,
+                recFrames=1, singleLapseFile=True, recLapseTotal=2, recLapseIndex=index,
+                recLapseIntervalS=3600)
+        qtbot.wait(200)
+    qtbot.waitUntil(lambda: bool(records), timeout=5000)
+    assert manager.announceStoppedLapseFile() is None
+    assert len(records) == 1 and records[0].stoppedEarly is False
+
+
+def test_zarr_snap_and_disk_and_ram_snap_announce_their_files(tmp_path):
+    manager, records = _manager()
+    manager.snap([NAME], str(tmp_path / 'z'), SaveMode.Disk, SaveFormat.ZARR, {NAME: {}})
+    manager.snap([NAME], str(tmp_path / 'd'), SaveMode.DiskAndRAM, SaveFormat.TIFF, {NAME: {}})
+    assert len(records) == 2 and all(os.path.exists(p) for r in records for p in r.paths)
