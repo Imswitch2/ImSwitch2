@@ -37,6 +37,8 @@ from imswitch.imcontrol.model.scan_frame import (
     frame_geometry_from_scan,
 )
 from imswitch.imcontrol.model.scan_parameters import pixels_for_length_step
+from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
+from imswitch.imcontrol.model.stop_coordinator import request_common_stop, stop_coordinator_of
 from imswitch.imcontrol.model.simple_scan import (
     AxisRegion,
     PointScanCloak,
@@ -107,6 +109,7 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         self._view.sigRegionAccepted.connect(self._onRegionAccepted)
         self._view.sigReferenceDetectorChanged.connect(self.setReferenceDetector)
         self._commChannel.sigScanGeometryShown.connect(self._onScanGeometryShown)
+        self._connectSaveAndTimepoints()
 
         self._estimateTimer = QtCore.QTimer()
         self._estimateTimer.setSingleShot(True)
@@ -124,6 +127,8 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         # The Advanced page shows the acquisition from the start.
         self._mirrorToBackend(force=True)
         self._panel.showPage(self.scanPage())
+        self._syncScanSeriesSettings()
+        self._syncRecordingAcquisitionOwnership()
 
     # ------------------------------------------------------------------
     # State
@@ -342,6 +347,7 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             self._view.setReferenceDetector(stored['reference'])
         stored['overview'] = self._planOverview()
         self._pushToView()
+        self._syncRecordingAcquisitionOwnership()
         self._scheduleEstimate()
         self._scheduleMirror()
 
@@ -530,7 +536,145 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             state['regionRequested'] = False
         self._view.setLive(mode == OVERVIEW)
         self._pushToView()
+        self._syncRecordingAcquisitionOwnership()
         self._scheduleEstimate()
+
+    # ------------------------------------------------------------------
+    # Save and Timepoints: the Simple MoNaLISA page's, for the acquisition
+    # (ScanControllerSimpleMoNaLISA, same names). Start then records through
+    # Recording's own transaction; Overview is never saved from here.
+    # ------------------------------------------------------------------
+
+    def _connectSaveAndTimepoints(self):
+        self.__dict__['_recordedSeriesActive'] = False
+        toggled = getattr(self._view, 'sigSaveAcquisitionToggled', None)
+        if toggled is None:
+            return
+        toggled.connect(self._onSaveAcquisitionToggled)
+        self._view.sigScanSeriesSettingsEdited.connect(self._onScanSeriesSettingsEdited)
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        changed = getattr(workflow, 'sigScanSeriesSettingsChanged', None)
+        if changed is not None:
+            changed.connect(self._onScanSeriesSettingsChanged)
+        activity = getattr(workflow, 'sigScanSeriesActivityChanged', None)
+        if activity is not None:
+            activity.connect(self._onScanSeriesActivityChanged)
+
+    def _savesAcquisition(self) -> bool:
+        """Start records: the simple page, Acquisition, Save ticked."""
+        wants = getattr(self._view, 'saveAcquisitionRequested', None)
+        return bool(self._onSimplePage() and self._simple()['mode'] == ACQUISITION
+                    and callable(wants) and wants())
+
+    def _syncScanSeriesSettings(self) -> None:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        getter = getattr(workflow, 'get_scan_series_settings', None)
+        if not callable(getter) or not hasattr(self._view, 'setScanSeriesSettings'):
+            return
+        settings = getter()
+        self._view.setScanSeriesSettings(
+            settings.timepoints, settings.interval_s, settings.single_file)
+        activeFor = getattr(workflow, 'scan_series_active_for', None)
+        active = bool(activeFor(self)) if callable(activeFor) else False
+        self.__dict__['_recordedSeriesActive'] = active
+        self._view.setAcquisitionSeriesActive(active)
+
+    def _onScanSeriesSettingsEdited(self, timepoints, interval_s, single_file) -> None:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        setter = getattr(workflow, 'set_scan_series_settings', None)
+        if not callable(setter):
+            return
+        try:
+            setter(timepoints=timepoints, interval_s=interval_s, single_file=single_file)
+        except Exception as error:
+            self._view.showMessage(f'Invalid timelapse cadence: {error}', error=True)
+            self._syncScanSeriesSettings()
+
+    def _onScanSeriesSettingsChanged(self, settings) -> None:
+        self._view.setScanSeriesSettings(
+            settings.timepoints, settings.interval_s, settings.single_file)
+
+    def _onScanSeriesActivityChanged(self, source, active) -> None:
+        if source is not self:
+            return
+        self.__dict__['_recordedSeriesActive'] = bool(active)
+        self._view.setAcquisitionSeriesActive(active)
+
+    def _onSaveAcquisitionToggled(self, checked: bool) -> None:
+        self._syncRecordingAcquisitionOwnership()
+
+    def _setRecordingAcquisitionOwnership(self, active: bool) -> bool:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        setter = getattr(workflow, 'set_recording_acquisition_owner', None)
+        if not callable(setter):
+            return not active
+        try:
+            return bool(setter(self, bool(active)))
+        except Exception:
+            self._logger.warning('Could not update Recording acquisition ownership.',
+                                 exc_info=True)
+            return False
+
+    def _syncRecordingAcquisitionOwnership(self) -> None:
+        """Recording's acquisition is this panel's while Start would record
+        (one panel at a time); otherwise it is let go."""
+        if not hasattr(self._view, 'setSaveAcquisitionRequested'):
+            return
+        wants = self._savesAcquisition()
+        if self._setRecordingAcquisitionOwnership(wants):
+            return
+        if wants:
+            self._view.setSaveAcquisitionRequested(False)
+            self._view.showMessage(
+                'Recording acquisition is already configured by another scan widget.',
+                error=True)
+
+    def runScan(self) -> None:
+        """Start. With Save ticked in Acquisition it is Recording's
+        "Acquire and save": one recorded scan, or the timelapse."""
+        if not self._savesAcquisition():
+            return super().runScan()
+        if not self.cloakOwnsBackend():
+            self._view.showMessage('Select a simple profile before acquiring.', error=True)
+            return None
+        try:
+            result = self._commChannel.recordingWorkflow.record_scan_series(
+                self, self._pointDetectorNames(), use_series=self._view.scanSeriesEnabled())
+        except Exception as error:
+            self._view.showMessage(f'Could not start recorded acquisition: {error}', error=True)
+            return None
+        if not result.accepted:
+            self._view.showMessage(
+                f'Could not start recorded acquisition: {result.reason}', error=True)
+        else:
+            self._view.showMessage('')
+        return result
+
+    def _onStopClicked(self):
+        """The common Stop; between two timepoints of this panel's recorded
+        timelapse (no scan runs) it ends the timelapse."""
+        if (self._onSimplePage() and not self._isBusy()
+                and self.__dict__.get('_recordedSeriesActive', False)):
+            def seriesStop():
+                workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+                stop = getattr(workflow, 'stop_scan_series', None)
+                if callable(stop) and stop(self):
+                    self._view.showMessage('Stopping the timelapse.')
+                    return True
+                self._view.showMessage('Could not stop the recorded timelapse.', error=True)
+                return False
+            request_common_stop(self._commChannel, fallback=seriesStop)
+            coordinator = stop_coordinator_of(self._commChannel)
+            state = coordinator.state() if coordinator is not None else None
+            if state is not None and state.stage == STOP_GRACEFUL:
+                self._view.showMessage(f'{state.message}\u2026 Click Stop again to stop now.')
+            return
+        return super()._onStopClicked()
+
+    def setScanPage(self, page: str, discardAdvanced: bool = False) -> bool:
+        switched = super().setScanPage(page, discardAdvanced=discardAdvanced)
+        self._syncRecordingAcquisitionOwnership()
+        return switched
 
     def _onOverviewChannelChanged(self, index: int):
         state = self._simple()

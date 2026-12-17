@@ -327,6 +327,13 @@ class PointScanView(ScanCloakView):
     sigRegionAccepted = QtCore.Signal()
     sigRegionDrawn = QtCore.Signal(object)             # world vertices [[row, col], ...]
     sigReferenceDetectorChanged = QtCore.Signal(str)
+    # Save and Timepoints, as on the Simple MoNaLISA page.
+    sigSaveAcquisitionToggled = QtCore.Signal(bool)
+    sigScanSeriesSettingsEdited = QtCore.Signal(int, float, bool)  # timepoints, interval s, single file
+
+    _SAVE_IN_OVERVIEW_REASON = 'Save records the Acquisition: switch to Acquisition to save.'
+    _LIVE_WITH_SAVE_REASON = ('Live does not save: untick Save to repeat the scan '
+                              'until Stop, or use Timepoints.')
 
     def __init__(self, parent=None, *, napariViewer=None):
         super().__init__(parent)
@@ -355,6 +362,7 @@ class PointScanView(ScanCloakView):
         self._dwellRange = (2e-5, 1e-2)
         self._overviewSizeRange = (2.0, 60.0)
         self._updating = False
+        self._seriesActive = False
         self._buildUi()
 
     # ------------------------------------------------------------------
@@ -381,6 +389,7 @@ class PointScanView(ScanCloakView):
         self.acquisitionButton.clicked.connect(lambda: self.sigModeRequested.emit('acquisition'))
         self.runRow.insertWidget(0, self.overviewButton)
         self.runRow.insertWidget(1, self.acquisitionButton)
+        self._buildSaveRow()
 
         # --- overview ---
         box, layout = self._group('Overview')
@@ -532,6 +541,131 @@ class PointScanView(ScanCloakView):
         layout.addWidget(self.detectorNote, 3, 0, 1, 3)
         self.content.addWidget(box)
 
+    def _buildSaveRow(self):
+        """Save and Timepoints under the run row: Start then records the
+        acquisition, once or as a timelapse, with the Recording panel's
+        folder, file name and format (the cadence is Recording's too)."""
+        self.saveAcquireCheck = QtWidgets.QCheckBox('Save')
+        self.saveAcquireCheck.setToolTip(
+            'Start records this acquisition using the Recording panel folder, file name '
+            'and save format. Timepoints are available only for saved acquisitions.')
+        self.saveAcquireCheck.toggled.connect(self._saveAcquisitionChanged)
+        self.seriesEnabledCheck = QtWidgets.QCheckBox('Timepoints')
+        self.seriesEnabledCheck.setToolTip(
+            'Repeat this recorded scan using the number of timepoints and interval. '
+            'Uncheck to record one scan without changing the stored cadence.')
+        self.seriesEnabledCheck.toggled.connect(self._scanSeriesEnabledChanged)
+        self.seriesTimepointsSpin = QtWidgets.QSpinBox()
+        self.seriesTimepointsSpin.setRange(1, 1000000)
+        self.seriesTimepointsSpin.setKeyboardTracking(False)
+        self.seriesTimepointsSpin.setToolTip(
+            'Number of recorded scans. Shared with Recording → Timelapse scan.')
+        self.seriesIntervalSpin = QtWidgets.QDoubleSpinBox()
+        self.seriesIntervalSpin.setRange(0.0, 1000000000.0)
+        self.seriesIntervalSpin.setDecimals(3)
+        self.seriesIntervalSpin.setSuffix(' s')
+        self.seriesIntervalSpin.setKeyboardTracking(False)
+        self.seriesIntervalSpin.setToolTip(
+            'Delay after one scan finishes before the next begins. '
+            'Shared with Recording → Timelapse scan.')
+        self.seriesSingleFileCheck = QtWidgets.QCheckBox('Single file')
+        self.seriesSingleFileCheck.setChecked(True)
+        self.seriesSingleFileCheck.setToolTip(
+            'Save all timepoints in one HDF5/Zarr file. Uncheck to save one file per '
+            'timepoint. TIFF requires separate files.')
+        self.seriesTimepointsSpin.valueChanged.connect(self._scanSeriesSettingsChanged)
+        self.seriesIntervalSpin.valueChanged.connect(self._scanSeriesSettingsChanged)
+        self.seriesSingleFileCheck.toggled.connect(self._scanSeriesSettingsChanged)
+        self.saveRow = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.saveRow)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        row.addWidget(self.saveAcquireCheck)
+        row.addWidget(self.seriesEnabledCheck)
+        row.addWidget(self.seriesTimepointsSpin)
+        row.addWidget(QtWidgets.QLabel('every'))
+        row.addWidget(self.seriesIntervalSpin)
+        row.addWidget(self.seriesSingleFileCheck)
+        self.layout().insertWidget(1, self.saveRow)
+        self._updateSaveControls()
+
+    # -- Save and Timepoints ---------------------------------------------------
+    def saveAcquisitionRequested(self) -> bool:
+        return bool(self.saveAcquireCheck.isChecked())
+
+    def setSaveAcquisitionRequested(self, enabled: bool):
+        self._updating = True
+        try:
+            self.saveAcquireCheck.setChecked(bool(enabled))
+        finally:
+            self._updating = False
+        self._updateSaveControls()
+
+    def _saveAcquisitionChanged(self, checked):
+        self._updateSaveControls()
+        if not self._updating:
+            self.sigSaveAcquisitionToggled.emit(bool(checked))
+
+    def scanSeriesEnabled(self) -> bool:
+        return bool(self.seriesEnabledCheck.isChecked())
+
+    def _scanSeriesEnabledChanged(self, checked):
+        if self._updating:
+            return
+        if checked and self.seriesTimepointsSpin.value() < 2:
+            self.seriesTimepointsSpin.setValue(2)
+        self._updateSaveControls()
+
+    def _scanSeriesSettingsChanged(self, *_args):
+        if self._updating:
+            return
+        if self.seriesEnabledCheck.isChecked() and self.seriesTimepointsSpin.value() < 2:
+            self.seriesEnabledCheck.setChecked(False)
+        self._updateSaveControls()
+        self.sigScanSeriesSettingsEdited.emit(
+            int(self.seriesTimepointsSpin.value()),
+            float(self.seriesIntervalSpin.value()),
+            bool(self.seriesSingleFileCheck.isChecked()),
+        )
+
+    def setScanSeriesSettings(self, timepoints: int, interval_s: float, single_file: bool = True):
+        self._updating = True
+        try:
+            timepoints = max(1, int(timepoints))
+            self.seriesTimepointsSpin.setValue(timepoints)
+            self.seriesIntervalSpin.setValue(max(0.0, float(interval_s)))
+            self.seriesSingleFileCheck.setChecked(bool(single_file))
+            if timepoints < 2:
+                self.seriesEnabledCheck.setChecked(False)
+        finally:
+            self._updating = False
+        self._updateSaveControls()
+
+    def setAcquisitionSeriesActive(self, active: bool):
+        """A recorded timelapse of this panel runs (also between timepoints,
+        when no scan runs): its settings stay as they were."""
+        self._seriesActive = bool(active)
+        self._updateSaveControls()
+
+    def _updateSaveControls(self):
+        busy = self.isRunning() or self._seriesActive
+        acquisition = self._mode != 'overview'
+        save = self.saveAcquireCheck.isChecked()
+        self.saveAcquireCheck.setEnabled(acquisition and not busy)
+        self.saveAcquireCheck.setToolTip(
+            self._SAVE_IN_OVERVIEW_REASON if not acquisition else
+            'Save cannot change while a scan or timelapse runs: press Stop first.' if busy else
+            'Start records this acquisition using the Recording panel folder, file name '
+            'and save format. Timepoints are available only for saved acquisitions.')
+        series = self.seriesEnabledCheck.isChecked()
+        self.seriesEnabledCheck.setEnabled(acquisition and save and not busy)
+        for widget in (self.seriesTimepointsSpin, self.seriesIntervalSpin,
+                       self.seriesSingleFileCheck):
+            widget.setEnabled(acquisition and save and series and not busy)
+        if acquisition and not self.isRunning():
+            self.liveBox.setEnabled(not save)
+        self._showReasons()
+
     # -- the frozen overview -------------------------------------------------
     def _reference(self):
         return self.referenceCombo.currentData()
@@ -561,7 +695,7 @@ class PointScanView(ScanCloakView):
     def _runningChanged(self, running):
         for button in (self.overviewButton, self.acquisitionButton):
             button.setEnabled(not running)
-        self._showReasons()
+        self._updateSaveControls()
         if running and self._mode == 'overview' and self._frozen is not None:
             # A new overview replaces the kept one.
             self._overviewRan = True
@@ -589,6 +723,9 @@ class PointScanView(ScanCloakView):
             button.setToolTip(f'{tip} {self._MODE_RUNNING_REASON}' if running else tip)
         if running:
             live = 'Live cannot change while a scan runs: press Stop first.'
+        elif self.__dict__.get('saveAcquireCheck') is not None and self.saveAcquireCheck.isChecked() \
+                and not self.overviewButton.isChecked():
+            live = self._LIVE_WITH_SAVE_REASON
         elif self.overviewButton.isChecked():
             live = ('The overview always repeats until Stop; Live applies to the Acquisition.')
         else:
@@ -677,7 +814,7 @@ class PointScanView(ScanCloakView):
             self.overviewButton.setChecked(mode == 'overview')
             self.acquisitionButton.setChecked(mode == 'acquisition')
             self.liveBox.setEnabled(mode == 'acquisition' and not self.isRunning())
-            self._showReasons()
+            self._updateSaveControls()
             self._showModeControls(mode)
             self._showOverviewSize(*overviewSize)
             self._showOverview(overview)

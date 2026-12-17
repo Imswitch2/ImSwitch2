@@ -578,3 +578,81 @@ def test_the_same_dicts_build_the_same_waveforms_in_advanced(rig, qtbot):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+# ---------------------------------------------------------------------------
+# Save and Timepoints (as on the Simple MoNaLISA page)
+# ---------------------------------------------------------------------------
+
+def _recordCalls(rig, monkeypatch, accepted=True):
+    calls = []
+
+    class _Result:
+        def __init__(self):
+            self.accepted, self.reason = accepted, '' if accepted else 'busy'
+
+    def record(source, detectors, *, use_series=True):
+        calls.append((source, tuple(detectors), use_series))
+        return _Result()
+    monkeypatch.setattr(rig.channel.recordingWorkflow, 'record_scan_series', record)
+    return calls
+
+
+def test_save_in_acquisition_records_through_recording_and_runs_no_scan_of_its_own(
+        rig, monkeypatch):
+    calls = _recordCalls(rig, monkeypatch)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    assert rig.channel.recordingWorkflow.recording_acquisition_owner() is rig.scan
+    assert not rig.widget.liveBox.isEnabled()
+
+    rig.widget.startButton.click()
+    QtTest.QTest.qWait(200)
+    assert calls == [(rig.scan, tuple(rig.scan._pointDetectorNames()), False)]
+    assert rig.count('sigScanStarting') == 0      # Recording starts it, not Start
+
+    rig.widget.seriesEnabledCheck.setChecked(True)
+    assert rig.widget.seriesTimepointsSpin.value() == 2
+    assert rig.channel.recordingWorkflow.get_scan_series_settings().timepoints == 2
+    rig.widget.startButton.click()
+    assert calls[-1][2] is True
+
+
+def test_save_is_not_offered_in_overview_and_gives_back_recording(rig, monkeypatch):
+    calls = _recordCalls(rig, monkeypatch)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    rig.scan.setSimpleScanMode('overview')
+    assert not rig.widget.saveAcquireCheck.isEnabled()
+    assert 'switch to Acquisition' in rig.widget.saveAcquireCheck.toolTip()
+    assert rig.channel.recordingWorkflow.recording_acquisition_owner() is None
+
+    rig.widget.startButton.click()                # the live overview, unsaved
+    QtTest.QTest.qWait(300)
+    rig.widget.stopButton.click()
+    assert rig.waitForEnd()
+    assert calls == []
+
+
+def test_save_is_refused_while_another_panel_holds_recording(rig):
+    other = object()
+    assert rig.channel.recordingWorkflow.set_recording_acquisition_owner(other, True)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    assert not rig.widget.saveAcquireCheck.isChecked()
+    assert 'another scan widget' in rig.widget.messageLabel.text()
+
+
+def test_stop_between_two_timepoints_ends_this_panels_timelapse(rig, monkeypatch):
+    stopped = []
+    workflow = rig.channel.recordingWorkflow
+    monkeypatch.setattr(workflow, 'stop_scan_series',
+                        lambda source: stopped.append(source) or True)
+    rig.scan.setSimpleScanMode('acquisition')
+    workflow.publish_scan_series_activity(rig.scan, True)
+    assert not rig.widget.saveAcquireCheck.isEnabled()      # settings frozen
+    rig.widget.stopButton.setEnabled(True)
+    rig.widget.stopButton.click()
+    assert stopped == [rig.scan]
+    workflow.publish_scan_series_activity(rig.scan, False)
+    assert rig.widget.saveAcquireCheck.isEnabled()

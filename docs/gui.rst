@@ -1852,6 +1852,16 @@ its header switches between the two, on the same scan.
   settings as a file (not images; record those from the Recording panel).
 - **Acquisition** scans a chosen region, with sliders for pixel size
   (overview to Nyquist) and dwell, and an estimate of the scan time.
+- **Save** (Acquisition only) makes **Start** record the acquisition through
+  the Recording panel's own transaction, with its folder, file name and save
+  format, as on the Simple MoNaLISA page. **Timepoints** repeats the recorded
+  scan, *every* the interval after each one ends, in one file or one per
+  timepoint (**Single file**); the count and interval are the Recording
+  panel's *Timelapse scan* settings, shared both ways. With Save ticked,
+  **Live** is off (it does not save). One scan panel at a time can hold the
+  Recording panel's acquisition; another one refuses Save with that reason.
+  Stop between two timepoints ends the timelapse. The overview is never saved
+  from here.
 - While a scan runs, a progress bar under the scan time shows the elapsed
   and expected time, and the frame number in Live, as in the Advanced panel.
 - Each mode shows only its own controls: the overview's size and channel in
