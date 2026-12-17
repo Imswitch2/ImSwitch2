@@ -552,6 +552,18 @@ not a number, or not shorter than the path is refused. The gridded image records
 take the lag at which the two passes agree -- the **Trajectory regrid**
 reconstructor's lag fit does this offline from recorded measurements.
 
+.. _trajectory-time-tagger:
+
+**The Time Tagger and trajectories.** The Time Tagger refuses a trajectory
+before its card is armed: it assembles the FLIM image from a raster's line
+pulses, and a trajectory has windows, not lines. Supporting it takes three
+steps, none done yet: the NI-DAQ plays a window marker on the pixel-marker
+line at each window's first sample (the windows are known when the program
+compiles); the card counts photons, and histograms arrival times, between
+consecutive markers (one value per window); and the counts and histograms
+are binned with the same ``bin`` array the APD uses, a bin's histogram the
+sum of its windows'. Until then, measure a trajectory with an APD or a PMT.
+
 .. _trajectory-position-feedback:
 
 **A scanner that reports its position.** Many galvo drivers output a
