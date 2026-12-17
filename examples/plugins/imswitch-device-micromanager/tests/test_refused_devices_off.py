@@ -140,3 +140,20 @@ def test_a_flip_mirror_is_ready_only_after_the_shutter_is_verified_closed(hub, m
     m = mirror(hub)
     assert seen == [False] and m.is_connected() and hub.host.core.getShutterOpen(WHITE) is False
     m.finalize()
+
+
+# ----------------------------------------------------- SF-b: the power property must not be the switch itself
+@pytest.mark.parametrize("label, enable, prop", [
+    (WHITE, {"kind": "shutter"}, "State"),
+    ("LED", {"kind": "state", "on": "470nm", "off": "Closed"}, "State"),
+])
+def test_a_shutter_or_state_light_whose_power_is_the_devices_own_state_is_refused_and_off(hub, label, enable, prop):
+    """cex_gate_alias: setValue(1) used to open the shutter while the manager said emission was off."""
+    core = hub.host.core
+    with pytest.raises(ValueError, match=rf"power.property '{prop}' is the property MMCore maps"):
+        light(hub, label=label, enable=enable, power={"label": label, "property": prop, "units": "a.u.", "decimals": 0},
+              hi=1)
+    if label == WHITE:
+        assert core.getShutterOpen(WHITE) is False
+    if label == "LED":
+        assert core.getState("LED") == 0 or core.getShutterOpen("LED Shutter") is False

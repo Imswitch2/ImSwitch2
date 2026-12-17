@@ -77,6 +77,11 @@ ENABLE_KINDS = (KIND_SHUTTER, KIND_STATE, KIND_PROPERTY)
 #: may differ from the request by half of the last digit and no more.
 READBACK_TOLERANCE_ULP = 0.5
 
+#: The properties of a Shutter or State device that are the device's open/closed state or position itself
+#: (``State`` and ``Label`` of every Shutter / State device; ``State Device`` of the Utilities shutter,
+#: which re-points it at another device). Never a power.
+SWITCH_PROPERTIES = ('State', 'Label', 'State Device')
+
 
 class _Refusal(ValueError):
     """A setup error whose message already says whether the light was switched off first."""
@@ -345,7 +350,16 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         Writing the power would then write the gate: ``setValue`` while the manager reads off (the laser
         controller restores saved powers at startup) would switch emission on behind it.
         """
-        if self._enable.kind != KIND_PROPERTY or self._power is None:
+        if self._power is None:
+            return
+        if (self._enable.kind != KIND_PROPERTY and self._power.label == self._label
+                and self._power.property in SWITCH_PROPERTIES):
+            self._off_then_refuse(core, (
+                f"{self._where()}: managerProperties.power.property {self._power.property!r} is the property "
+                f"MMCore maps to this {self._enable.kind}'s open/closed or position; writing the power would "
+                f"open the shutter or turn the device while the manager says emission is off. Use a separate "
+                f"numeric property for the power (on another device, for example a DA output)"))
+        if self._enable.kind != KIND_PROPERTY:
             return
         if (self._power.label, self._power.property) == (self._label, self._enable.name):
             self._off_then_refuse(core, (
