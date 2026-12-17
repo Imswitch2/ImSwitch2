@@ -78,6 +78,10 @@ class Candidate:
     enabled: bool = True       # False: listed under disabledDevices
     upgrades_entry: bool = False
     problem: str = ""          # set when the file cannot be written
+    #: Why this is probably another physical device although it matched
+    #: (another serial/host/index, or simulated where the source is not):
+    #: listed, never ticked by default.
+    conflict: str = ""
 
     @property
     def already_set(self) -> bool:
@@ -85,8 +89,12 @@ class Candidate:
 
     @property
     def suggested(self) -> bool:
-        """Ticked by default: a name or identity match that needs the change."""
-        return not self.problem and not self.already_set and self.match != MATCH_OLD_VALUE
+        """Ticked by default: a name or identity match that needs the change,
+        is not probably another device, and is already in setup format 2
+        (rewriting an old entry is a choice: ImSwitch2 0.4.0 reads it
+        differently)."""
+        return (not self.problem and not self.already_set and not self.conflict
+                and not self.upgrades_entry and self.match != MATCH_OLD_VALUE)
 
     _new: Any = field(default=MISSING, repr=False)
 
@@ -140,6 +148,22 @@ def _identity(entry: dict) -> dict:
         if value is not None and str(value).strip():
             found[key] = value
     return found
+
+
+def _always_simulated(entry: dict) -> bool:
+    return isinstance(entry, dict) and str(entry.get("simulate", "")).lower() == "always"
+
+
+def _conflict(source: dict, source_identity: dict, entry: dict) -> str:
+    """Why ``entry`` is probably not the same physical device as ``source``."""
+    other = _identity(entry)
+    for key, value in source_identity.items():
+        if key in other and str(other[key]) != str(value):
+            return f"another {key} ({other[key]})"
+    if _always_simulated(entry) != _always_simulated(source):
+        return ("a simulated device (simulate: always)" if _always_simulated(entry)
+                else "a real device; this one is simulated")
+    return ""
 
 
 def _devices(data: dict, category: str):
@@ -217,7 +241,8 @@ def find_candidates(folder, category: str, device_name: Optional[str], device: d
                 upgrades = _migration.upgradeDeviceEntry(raw_entry, category)[0] != raw_entry
             candidate = Candidate(path=path, relative=relative, device=name if name is not None else category,
                                   match=match, current=current, enabled=enabled,
-                                  upgrades_entry=upgrades, problem=problem)
+                                  upgrades_entry=upgrades, problem=problem,
+                                  conflict=_conflict(device, identity, entry))
             candidate._new = new_value
             found.append(candidate)
     order = {MATCH_NAME: 0, MATCH_IDENTITY: 1, MATCH_OLD_VALUE: 2}
@@ -264,6 +289,15 @@ def apply_setting(candidate: Candidate, category: str, setting: SettingPath, val
     new_text = _textpatch.rewrite(text, new_raw)
     if not new_text.endswith("\n") and text.endswith("\n"):
         new_text += "\n"
+    from_format = _migration.setupFormatOf(raw)
+    if from_format < _migration.CURRENT_SETUP_FORMAT:
+        # An older-format file: keep the original beside it, as saving it in
+        # the editor does. ImSwitch2 0.4.0 reads the rewritten entry
+        # differently (it does not know ``simulate``).
+        original = candidate.path.read_bytes()
+        backup = _io.format_backup_path(str(candidate.path), from_format, original)
+        if not backup.exists():
+            backup.write_bytes(original)
     temporary = candidate.path.with_name(candidate.path.name + ".tmp")
     temporary.write_text(new_text, encoding="utf-8")
     temporary.replace(candidate.path)

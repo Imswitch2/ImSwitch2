@@ -94,6 +94,29 @@ def test_a_newer_format_file_is_listed_but_not_written(folder):
     assert "newer" in stage.problem and not stage.suggested
 
 
+def test_a_same_name_device_with_another_serial_or_simulated_is_not_ticked(folder):
+    text = OTHER_TEXT.replace('"port": "COM3", "serial": "27000001"',
+                              '"port": "COM3", "serial": "27999999"')
+    (folder / "lab" / "other.json").write_text(text, encoding="utf-8")
+    stage = next(c for c in _find(folder) if c.device == "Stage")
+    assert "another serial" in stage.conflict and not stage.suggested
+
+    data = json.loads(OTHER_TEXT)
+    data["setupFormat"] = 2
+    data["positioners"]["Stage"]["simulate"] = "always"
+    (folder / "lab" / "other.json").write_text(json.dumps(data), encoding="utf-8")
+    stage = next(c for c in _find(folder) if c.device == "Stage")
+    assert "simulated" in stage.conflict and not stage.suggested
+
+
+def test_an_entry_that_would_be_rewritten_in_format_2_is_not_ticked(folder):
+    text = OTHER_TEXT.replace('"port": "COM3", "serial": "27000001"',
+                              '"port": "COM3", "serial": "27000001", "useMockOnFailure": true')
+    (folder / "lab" / "other.json").write_text(text, encoding="utf-8")
+    stage = next(c for c in _find(folder) if c.device == "Stage")
+    assert stage.upgrades_entry and not stage.suggested
+
+
 # --- writing -----------------------------------------------------------------
 
 def test_only_the_setting_changes_and_the_layout_is_kept(folder):
@@ -111,6 +134,8 @@ def test_an_entry_with_old_names_is_written_as_imswitch_reads_it(folder):
     assert renamed.upgrades_entry
     ss.apply_setting(renamed, "positioners", PORT, "COM5")
     entry = json.loads((folder / "lab" / "other.json").read_text())["positioners"]["Renamed"]
+    # The format 1 original is kept, as the editor keeps it when it saves.
+    assert (folder / "lab" / "other.v1.json").read_text(encoding="utf-8") == text
     assert entry["managerProperties"]["port"] == "COM5"
     assert "useMockOnFailure" not in entry["managerProperties"]
     assert entry["simulate"] == "onFailure"

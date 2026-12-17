@@ -6369,8 +6369,10 @@ class SpreadSettingDialog(QDialog):
         intro = QLabel(
             f"Write <b>{setting_label} = {_html_escape(json.dumps(value, ensure_ascii=False))}</b> "
             f"of {_html_escape(device_name)} into these setups. Only that device's entry changes; "
-            "the rest of each file stays as it is. Devices that only share the old value are "
-            "listed but not ticked.")
+            "the rest of each file stays as it is. The ticked setups are written when you press "
+            "OK; this file only when you save it. Not ticked: devices that only share the old "
+            "value, that are probably another device, or whose entry would be rewritten in "
+            "setup format 2 (an older file keeps a backup).")
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.RichText)
         lay.addWidget(intro)
@@ -6387,7 +6389,11 @@ class SpreadSettingDialog(QDialog):
             elif candidate.already_set:
                 notes.append("already this value")
             elif candidate.upgrades_entry:
-                notes.append("its old setting names are written in setup format 2")
+                notes.append("its old setting names are written in setup format 2 "
+                             "(ImSwitch2 0.4.0 reads that differently; the original is kept "
+                             "as a backup)")
+            if candidate.conflict:
+                notes.append(f"probably another device: {candidate.conflict}")
             if not candidate.enabled:
                 notes.append("disabled device")
             item = QTreeWidgetItem([candidate.relative, candidate.device,
