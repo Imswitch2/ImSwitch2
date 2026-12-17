@@ -26,7 +26,7 @@ class CurveResult(ArrayProcessingResult):
     """Values along one named axis, drawn as a line in the Graph panel."""
 
     kind = "curve"
-    supported_formats = ("csv", "hdf5", "zarr")
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def __init__(
         self,

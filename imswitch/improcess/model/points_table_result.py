@@ -89,7 +89,7 @@ class PointsTableResult(ProcessingResult):
         return records
 
 
-    supported_formats = ("csv", "hdf5")
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def plan_save(self, path: Path, fmt: str):
         from imswitch.improcess.model.save_protocol import SavePlan, companion_json_path
@@ -100,16 +100,18 @@ class PointsTableResult(ProcessingResult):
         return SavePlan(path, fmt)
 
     def write_files(self, plan, document) -> None:
-        from imswitch.improcess.model.save_protocol import embed_hdf5_path, write_companion_json
+        from imswitch.improcess.model.container_io import embed_document, open_container
+        from imswitch.improcess.model.save_protocol import write_companion_json
 
         if plan.fmt == "csv":
             self._save_csv(plan.primary)
             write_companion_json(plan.primary, document)
-        elif plan.fmt == "hdf5":
-            self._save_hdf5(plan.primary)
-            embed_hdf5_path(plan.primary, document)
+        elif plan.fmt in ("hdf5", "zarr"):
+            with open_container(plan.primary, plan.fmt, "w") as container:
+                self.write_container(container)
+                embed_document(container, document)
         else:
-            raise ValueError(f"points table supports CSV or HDF5, got {plan.fmt!r}")
+            raise ValueError(f"points table supports CSV, HDF5 or Zarr, got {plan.fmt!r}")
 
     def _save_csv(self, path: Path) -> None:
         import csv
@@ -121,23 +123,84 @@ class PointsTableResult(ProcessingResult):
             for record in self.table_records():
                 writer.writerow(record)
 
-    def _save_hdf5(self, path: Path) -> None:
-        import h5py
+    def write_container(self, container) -> None:
+        """The table in an open HDF5 file or Zarr store, the same in both:
+        ``coordinates`` as ``(N, D)``, one array per property under
+        ``properties``, and the axis names, scale, unit and metadata as
+        attributes. Any graphs the result draws go under ``plots``."""
+        from imswitch.improcess.model.container_io import (
+            array_names_for, write_marker, write_plots,
+        )
 
-        from imswitch.improcess.model.footprint import json_safe
+        write_marker(container, self, POINTS_TABLE_LAYOUT)
+        container.write("coordinates", self.coordinates)
+        group = container.group("properties")
+        keys = list(self.properties)
+        names = array_names_for(keys)
+        group.set_attr("columns", keys)
+        group.set_attr("arrays", names)
+        for key, name in zip(keys, names):
+            group.write(name, np.asarray(self.properties[key]))
+        container.set_attrs({
+            # JSON text, as this file has always held them.
+            "axis_names": json.dumps(list(self.axis_names)),
+            "coordinate_scale": json.dumps([float(value) for value in self.coordinate_scale]),
+            "scale_unit": str(self.scale_unit),
+            "metadata": json.dumps(_plain_metadata(self.metadata), ensure_ascii=False),
+        })
+        payloads = self.plot_payloads()
+        if payloads:
+            write_plots(container.group("plots"), payloads)
 
-        with h5py.File(str(path), "w") as handle:
-            handle.create_dataset("coordinates", data=self.coordinates)
-            group = handle.create_group("properties")
-            for key, column in self.properties.items():
-                array = np.asarray(column)
-                if array.dtype.kind in "OU":
-                    array = array.astype("S")
-                group.create_dataset(key, data=array)
-            handle.attrs["axis_names"] = json.dumps(self.axis_names)
-            handle.attrs["coordinate_scale"] = json.dumps(self.coordinate_scale)
-            handle.attrs["scale_unit"] = str(self.scale_unit)
-            handle.attrs["metadata"] = json.dumps(json_safe(self.metadata), ensure_ascii=False)
+    @classmethod
+    def read_container(cls, container, *, name: str = "") -> "PointsTableResult":
+        """The table :meth:`write_container` wrote. A subclass's file reopens
+        as the plain table (or as points in their frame): its coordinates,
+        properties and metadata, not the analysis object that produced them."""
+        from imswitch.improcess.model.container_io import read_marker
+
+        marker = read_marker(container) or {}
+        coordinates = container.read("coordinates")
+        properties = {}
+        if "properties" in container:
+            group = container["properties"]
+            names = group.array_names()
+            keys = [str(key) for key in group.json_attr("columns", names)]
+            arrays = [str(key) for key in group.json_attr("arrays", keys)]
+            properties = {key: group.read(array) for key, array in zip(keys, arrays)}
+        metadata = container.json_attr("metadata", {}) or {}
+        arguments = dict(
+            axis_names=container.json_attr("axis_names"),
+            properties=properties,
+            coordinate_scale=container.json_attr("coordinate_scale"),
+            scale_unit=str(container.attr("scale_unit", "px") or "px"),
+        )
+        label = name or str(marker.get("name") or "") or "points"
+        if marker.get("kind") == "points" or (not marker and "frame" in metadata):
+            from imswitch.improcess.model.points_result import PointsResult
+
+            frame_index = metadata.pop("frame_index", None)
+            return PointsResult(
+                label, coordinates, frame=str(metadata.pop("frame", "") or "unknown"),
+                frame_index=frame_index, metadata=metadata, **arguments,
+            )
+        return PointsTableResult(label, coordinates, metadata=metadata, **arguments)
+
+
+#: Layout id in the result marker of a file :meth:`PointsTableResult.write_container` wrote.
+POINTS_TABLE_LAYOUT = "points-table"
+
+
+def _plain_metadata(metadata: dict) -> dict:
+    """Metadata as JSON, without the graph that has its own place in the file."""
+    from imswitch.improcess.model.container_io import jsonable
+    from imswitch.improcess.model.footprint import HISTORY_KEY
+    from imswitch.improcess.model.provenance import PROVENANCE_KEY
+
+    return jsonable({
+        key: value for key, value in (metadata or {}).items()
+        if key not in (HISTORY_KEY, PROVENANCE_KEY)
+    })
 
 
 def _default_axis_names(ndim: int) -> list[str]:
@@ -145,7 +208,7 @@ def _default_axis_names(ndim: int) -> list[str]:
     return names[-ndim:] if ndim <= 3 else [f"d{i}" for i in range(ndim)]
 
 
-__all__ = ["PointsTableResult"]
+__all__ = ["POINTS_TABLE_LAYOUT", "PointsTableResult"]
 
 
 # Copyright (C) 2020-2026 ImSwitch developers
