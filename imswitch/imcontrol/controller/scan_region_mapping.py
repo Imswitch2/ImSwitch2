@@ -128,11 +128,12 @@ def registration_affine(source: DisplayedScanGeometry,
     different pixel size, a rotation or a flip of either display all land in
     the matrix.
 
-    None if the two scans are not over the same two devices (an XY image
+    Only the two axes each image *shows* count (an XYZ acquisition shows its
+    X and Y plane): None if those are not the same two devices (an XY image
     cannot be placed in an XZ one).
     """
-    sourceAxes = shown_devices(source)
-    if len(sourceAxes) != 2 or set(sourceAxes) != set(shown_devices(target)):
+    sourceAxes = displayed_devices(source)
+    if len(sourceAxes) != 2 or set(sourceAxes) != set(displayed_devices(target)):
         return None
     rowScale, columnScale = _displayScale(source)
 
@@ -146,6 +147,15 @@ def registration_affine(source: DisplayedScanGeometry,
     matrix = np.eye(3)
     matrix[:2, 0], matrix[:2, 1], matrix[:2, 2] = down, right, origin
     return matrix
+
+
+def displayed_devices(shown: DisplayedScanGeometry) -> Tuple[str, ...]:
+    """The devices of the two axes the displayed image is drawn over, column
+    (fast) axis first: the first two scanned axes, as :func:`world_to_scanner`
+    and :func:`_displayScale` use them. A third scanned axis (Z, time) is the
+    stack the viewer slices through, not a position in the image."""
+    column, row = _axes(shown)
+    return (column.device,) if row is None else (column.device, row.device)
 
 
 def shown_devices(shown: DisplayedScanGeometry) -> Tuple[str, ...]:
@@ -192,6 +202,7 @@ __all__ = [
     'FROZEN_OVERVIEW_OF_KEY',
     'centred_extents',
     'covering_pixels',
+    'displayed_devices',
     'extents_to_rectangle',
     'rectangle_to_extents',
     'registration_affine',

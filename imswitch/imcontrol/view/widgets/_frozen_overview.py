@@ -24,6 +24,7 @@ import numpy as np
 from imswitch.imcontrol.controller.scan_region_mapping import (
     FROZEN_OVERVIEW_LAYER,
     FROZEN_OVERVIEW_OF_KEY,
+    displayed_devices,
     registration_affine,
     scan_placement,
 )
@@ -106,7 +107,8 @@ class FrozenOverview:
             self._pending = None
             matrix = registration_affine(pending.shown, shown)
             if matrix is None:
-                return 'The overview is not kept: the scan is over other axes.'
+                return ('The overview is not kept: the acquisition shows other axes '
+                        f'({self._axesText(shown)}) than the overview ({self._axesText(pending.shown)}).')
             self._create(pending, live, matrix)
             self._placed = scan_placement(shown)
             return ''
@@ -117,6 +119,10 @@ class FrozenOverview:
                 layer.affine = matrix
             self._placed = scan_placement(shown)
         return ''
+
+    @staticmethod
+    def _axesText(shown) -> str:
+        return ' and '.join(displayed_devices(shown))
 
     def discard(self):
         """Forget the frame and take the layer off the viewer (a new overview

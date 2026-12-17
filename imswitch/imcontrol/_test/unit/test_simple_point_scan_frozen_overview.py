@@ -181,6 +181,23 @@ def test_scans_over_other_axes_say_why_it_is_not_kept(rig):
     assert 'other axes' in rig.widget.messageLabel.text()
 
 
+def test_an_xyz_acquisition_keeps_the_overview_over_its_xy_plane(rig):
+    _overviewRan(rig)
+    overview = rig.overview.geometry.axes
+    axes = tuple(AxisGeometry(a.device, 0.05, 40, a.first_um + 10.0) for a in overview)
+    stack = DisplayedScanGeometry(
+        FrameGeometry(axes=axes + (AxisGeometry('PiezoZ', 0.2, 6, 0.0),), run=3),
+        rig.overview.display_transform, (6, 40, 40))
+    rig.widget.showMessage('')
+    _show(rig, np.zeros((40, 40)), stack)
+    rig.widget._pollFrozen()
+    layer = _frozen(rig)
+    assert layer is not None and layer.name == FROZEN_OVERVIEW_LAYER
+    assert 'other axes' not in rig.widget.messageLabel.text()
+    assert np.asarray(layer.affine.affine_matrix) == pytest.approx(
+        registration_affine(rig.overview, stack))
+
+
 def test_without_a_viewer_nothing_happens(qtbot):
     rig = Rig()
     try:

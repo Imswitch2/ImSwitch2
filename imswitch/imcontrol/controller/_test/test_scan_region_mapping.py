@@ -23,6 +23,7 @@ from imswitch.imcontrol.controller.scan_region_mapping import (
     scanner_to_world,
     world_to_scanner,
     covering_pixels,
+    displayed_devices,
     zoomed_step_um,
 )
 from imswitch.imcontrol.model.scan_frame import (
@@ -233,6 +234,31 @@ def test_scans_over_other_axes_cannot_be_registered():
     line = DisplayedScanGeometry(
         FrameGeometry(axes=(AxisGeometry('GalvoX', 1.0, 10, 0.0),)), DisplayTransform(), (1, 10))
     assert registration_affine(line, overview) is None
+
+
+def _xyz(first_x, first_y, step, nx, ny, nz, order=('GalvoX', 'GalvoY', 'PiezoZ')):
+    steps = {'GalvoX': (step, nx, first_x), 'GalvoY': (step, ny, first_y), 'PiezoZ': (0.2, nz, 0.0)}
+    axes = tuple(AxisGeometry(d, *steps[d]) for d in order)
+    return DisplayedScanGeometry(FrameGeometry(axes=axes), DisplayTransform(), (nz, ny, nx))
+
+
+def test_an_xyz_acquisition_registers_over_its_displayed_xy_plane():
+    overview = _grid(-9.75, -5.0, 0.5, 0.5, 20, 20)
+    stack = _xyz(-2.75, 1.0, 0.1, 40, 40, 12)
+    matrix = registration_affine(overview, stack)
+    assert matrix is not None
+    assert displayed_devices(stack) == ('GalvoX', 'GalvoY')
+    # same as against the XY plane alone: the stack axis does not enter
+    plane = _grid(-2.75, 1.0, 0.1, 0.1, 40, 40)
+    assert matrix == pytest.approx(registration_affine(overview, plane))
+    for row, col in ((0, 0), (5, 7), (19, 19)):
+        scanned = world_to_scanner((row * 0.5, col * 0.5), overview)
+        assert world_to_scanner(_apply(matrix, row, col), stack) == pytest.approx(scanned)
+
+
+def test_a_stack_whose_displayed_plane_is_not_the_overviews_is_still_refused():
+    overview = _grid(-4.5, -4.5, 1.0, 1.0, 10, 10)
+    assert registration_affine(overview, _xyz(0, 0, 1.0, 10, 10, 5, order=('GalvoX', 'PiezoZ', 'GalvoY'))) is None
 
 
 def test_placement_ignores_the_run_and_iteration():

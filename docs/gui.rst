@@ -1870,8 +1870,9 @@ its header switches between the two, on the same scan.
   micrometres, so no calibration is involved). Right-click entries and the
   drawn rectangle work on it as on the live image. The next overview replaces
   it; hide or delete it like any layer (a deleted one is not brought back). It
-  is a copy for looking at: it changes nothing a detector records. Not kept if
-  the acquisition is over other axes than the overview.
+  is a copy for looking at: it changes nothing a detector records. It is kept
+  under a Z-stack too (it lies under the stack's X-Y plane); not kept if the
+  acquisition's image shows other axes than the overview (X-Z against X-Y).
 - Live overview frames overwrite the previous frame line by line, as a
   repeated Advanced scan does; the image starts blank only when the field
   changes.
