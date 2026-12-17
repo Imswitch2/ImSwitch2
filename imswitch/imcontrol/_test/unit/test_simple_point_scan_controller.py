@@ -178,6 +178,18 @@ def test_the_overview_size_is_saved_with_the_panel(qtbot):
         second.close()
 
 
+def test_the_first_acquisition_dwells_four_times_the_shortest(rig):
+    from imswitch.imcontrol.controller.controllers.ScanControllerSimplePointScan import (
+        DEFAULT_DWELL_FACTOR)
+    plan = rig.scan._simple()['acquisition']
+    limits = rig.scan._scanLimits()
+    fast = plan.dims[0]
+    shortest = limits.min_dwell_s(fast, plan.regions[fast].step_um)
+    expected = min(DEFAULT_DWELL_FACTOR * shortest, limits.max_dwell_s)
+    assert plan.dwell_s == pytest.approx(expected, rel=0.05)
+    assert plan.dwell_s >= shortest
+
+
 def test_the_default_acquisition_is_inside_the_overview(rig):
     state = rig.scan._simple()
     plan = state['acquisition']

@@ -71,6 +71,11 @@ def _placement(shown):
     return shown.geometry.axes, shown.display_transform, tuple(shown.raw_shape)
 
 
+#: The first acquisition's dwell, in multiples of the shortest the fast axis
+#: allows (one line to change back to 1, today's choice before 2026-12).
+DEFAULT_DWELL_FACTOR = 4.0
+
+
 class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced):
 
     # Its separately saved acquisition/overview plans can overwrite merged dicts.
@@ -177,10 +182,16 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             for axis, centre in zip(overview.axes, overview.centres_um)
         }
         dims = tuple(overview.axes)
+        # The first acquisition dwells four times the shortest the fast axis
+        # allows: the shortest gives a dim, noisy first image. Still snapped
+        # to the clock and within the longest dwell.
+        shortest = limits.min_dwell_s(dims[0], step)
+        dwell = snap_dwell_s(min(DEFAULT_DWELL_FACTOR * shortest, limits.max_dwell_s),
+                             limits.sample_rate, minimum=shortest)
         return normalize_plan(SimpleScanPlan(
             dims=dims,
             regions=regions,
-            dwell_s=limits.min_dwell_s(dims[0], step),
+            dwell_s=dwell,
             channels=((limits.gates[0].name,),) if limits.gates else (),
             phase_delay_us=float(self._designerParam('phase_delay', 0.0)),
         ))
