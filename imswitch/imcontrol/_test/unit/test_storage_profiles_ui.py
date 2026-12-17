@@ -310,7 +310,7 @@ def test_the_snap_format_and_snap_mode_signals_refresh_the_profile_check():
     assert "sigSnapSaveModeChanged.connect(self.refreshStorageProfiles)" in source
 
 
-def test_a_refused_snap_is_said_on_the_status_line_and_does_not_escape(widget, monkeypatch, userfile):
+def test_a_refused_snap_is_said_on_the_status_line_by_the_button_and_reaches_callers(widget, monkeypatch, userfile):
     saved = []
     controller, module = _controller(widget, monkeypatch, userfile, saved)
     shown = []
@@ -319,7 +319,7 @@ def test_a_refused_snap_is_said_on_the_status_line_and_does_not_escape(widget, m
                         lambda self, text, level="info": shown.append((text, level)))
 
     def refuse(*args, **kwargs):
-        raise RuntimeError("Choose another storage profile.")
+        raise sp.StorageRefusedError("Choose another storage profile.")
 
     controller._master.recordingManager.snapImagePrev = refuse
     controller._master.recordingManager.snap = refuse
@@ -329,12 +329,15 @@ def test_a_refused_snap_is_said_on_the_status_line_and_does_not_escape(widget, m
     controller._commChannel = SimpleNamespace(
         sharedAttrs=SimpleNamespace(getHDF5Attributes=lambda: {}))
     widget.getRecFolder = lambda: os.getcwd()
-    for name in ("snap", "snapImagePrev"):
+    for name in ("snap", "snapFromPanel", "snapImagePrev"):
         setattr(controller, name, getattr(module.RecordingController, name).__get__(controller))
-    assert controller.snap() is False
-    assert controller.snap(detectorNames=["CAM"]) == []
+    controller.snapFromPanel()                       # the button: said on the panel
     controller.snapImagePrev("CAM", __import__("numpy").zeros((2, 2)), "x")
-    assert shown == [("Choose another storage profile.", "warning")] * 3
+    assert shown == [("Choose another storage profile.", "warning")] * 2
+    with pytest.raises(sp.StorageRefusedError):         # a script or pipeline sees it
+        controller.snap()
+    with pytest.raises(sp.StorageRefusedError):
+        controller.snap(detectorNames=["CAM"])
 
 
 def test_the_storage_combo_cannot_be_changed_while_a_recording_runs(widget):

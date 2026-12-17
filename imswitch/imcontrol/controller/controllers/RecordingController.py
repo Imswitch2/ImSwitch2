@@ -370,7 +370,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._commChannel.sigUpdateRecFrameNum.connect(self.updateRecFrameNum)
         self._commChannel.sigUpdateRecTime.connect(self.updateRecTime)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
-        self._commChannel.sigSnapImg.connect(self.snap)
+        self._commChannel.sigSnapImg.connect(self.snapFromPanel)
         self._commChannel.sigSnapImgPrev.connect(self.snapImagePrev)
         self._commChannel.sigStartRecordingExternal.connect(self.startRecording)
         self._commChannel.sigStartRecording.connect(self.startRecording)
@@ -413,7 +413,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigScanLapsePicked.connect(self.recScanLapse)
         self._widget.sigUntilStopPicked.connect(self.untilStop)
 
-        self._widget.sigSnapRequested.connect(self.snap)
+        self._widget.sigSnapRequested.connect(self.snapFromPanel)
         self._widget.sigRecToggled.connect(self.toggleREC)
         # The REC button's click while recording is the common Stop
         # (docs/gui.rst, "Stop"); programmatic REC-off stays immediate.
@@ -636,6 +636,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if saveMode == SaveMode.RAM:
             self._widget.setsaveFormat(SaveFormat.TIFF.value)
 
+    def snapFromPanel(self):
+        """ The Snap button: a snap refused in advance (storage profile,
+        metadata template) is said on the status line; any other failure
+        propagates as before. """
+        try:
+            self.snap()
+        except _storage_profiles.StorageRefusedError as error:
+            self._showSnapRefusal(error)
+
     def snap(self, *, detectorNames=None):
         """ Take a snap and save it to a file. ``detectorNames`` (for callers
         other than the panel, such as a smart pipeline) snaps exactly those
@@ -660,13 +669,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
                  for detectorName in detectorNames}
         
-        try:
-            images = self._master.recordingManager.snap(
-                detectorNames, savename, SaveMode(self._widget.getSnapSaveMode()),
-                SaveFormat(self._widget.getSaveSnapFormat()), attrs)
-        except RuntimeError as error:
-            self._showSnapRefusal(error)
-            return [] if named else False
+        # A refusal (StorageRefusedError) propagates: the panel's button says it
+        # on the status line (snapFromPanel); a script (api.imcontrol.snapImage)
+        # or a smart pipeline (detectorNames=) sees the reason.
+        images = self._master.recordingManager.snap(
+            detectorNames, savename, SaveMode(self._widget.getSnapSaveMode()),
+            SaveFormat(self._widget.getSaveSnapFormat()), attrs)
         if named:
             return [name for name in detectorNames if name in (images or {})]
         return True
@@ -706,7 +714,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._master.recordingManager.snapImagePrev(
                 detectorName, savename, SaveFormat(self._widget.getSaveSnapFormat()),
                 image, attrs)
-        except RuntimeError as error:
+        except _storage_profiles.StorageRefusedError as error:
             self._showSnapRefusal(error)
 
     def _recordingAcquisitionOwner(self):

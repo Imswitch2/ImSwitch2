@@ -3747,7 +3747,7 @@ class RecordingManager(SignalInterface):
         return images
 
     def snapImagePrev(self, detectorName, savename, saveFormat, image, attrs,
-                      stagePositionUm=None, zStepUm=None):
+                      stagePositionUm=None, zStepUm=None, startChecked=False):
         """Save a previously captured image using the appropriate Storer.
         
         Routes through Storer.snap() for unified snapshot saving logic.
@@ -3773,10 +3773,10 @@ class RecordingManager(SignalInterface):
         """
         return self.snapImagesPrev({detectorName: image}, savename, saveFormat,
                                    attrs, stagePositionUm=stagePositionUm,
-                                   zStepUm=zStepUm)
+                                   zStepUm=zStepUm, startChecked=startChecked)
 
     def snapImagesPrev(self, images, savename, saveFormat, attrs,
-                       stagePositionUm=None, zStepUm=None):
+                       stagePositionUm=None, zStepUm=None, startChecked=False):
         """Save several already-captured images that share one stage position.
 
         The multi-detector form of :meth:`snapImagePrev`. Every image was
@@ -3794,6 +3794,9 @@ class RecordingManager(SignalInterface):
             images: ``{detectorName: array}``, each ``(Y, X)`` or ``(..., Y, X)``.
             zStepUm: Optional Z spacing, applied to every image. A caller with
                 differing spacings per detector must call once per detector.
+            startChecked: The caller asked the start checks (the metadata
+                template) once for its whole series (a tiling run, armed
+                triggered scans); only that outcome applies to this save.
 
         Returns:
             The paths actually written, in the order the detectors were given.
@@ -3802,7 +3805,8 @@ class RecordingManager(SignalInterface):
             return []
 
         detectorNames = list(images)
-        profile = self.resolveStorageProfile(saveFormat, SaveMode.Disk)
+        profile = self.resolveStorageProfile(saveFormat, SaveMode.Disk,
+                                             startChecked=startChecked)
         storer = self.__storerMap[saveFormat]
         savename = self.getSaveSnapName(savename, saveFormat, detectorNames)
         savePaths = self._snapSavePaths(savename, saveFormat, detectorNames)

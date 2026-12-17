@@ -113,8 +113,14 @@ def load_template(path: Optional[str] = None) -> MetadataTemplate:
         try:
             if not isinstance(entry, Mapping):
                 raise MetadataTemplateError("not an object")
+            required = entry.get("required", False)
+            if not isinstance(required, bool):
+                # bool("false") is True: only a real JSON boolean counts
+                problems.append(f'{path}: field {index + 1}: "required" must be true or false, '
+                                f"not {required!r}; the field is not required")
+                required = False
             item = MetadataField(key=entry.get("key"), label=entry.get("label", ""),
-                                 required=bool(entry.get("required", False)),
+                                 required=required,
                                  choices=tuple(entry.get("choices") or ()), help=str(entry.get("help", "")))
         except (MetadataTemplateError, TypeError) as error:
             problems.append(f"{path}: field {index + 1}: {error}")

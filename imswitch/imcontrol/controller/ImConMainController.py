@@ -117,7 +117,7 @@ class ImConMainController(MainController):
             self.__logger.warning(f'Metadata template: {problem}')
         if hasattr(recordingManager, 'addStartCheck') and self.__metadataTemplate.required:
             recordingManager.addStartCheck(
-                lambda: _template.refusal(self.__metadataTemplate, dict(self.__commChannel.sharedAttrs)))
+                lambda: _template.refusal(self.__metadataTemplate, self.__commChannel.sharedAttrs.snapshot()))
         self.__mainView.sessionNotesDialog.setTemplate(self.__metadataTemplate)
         self.__mainView.sessionNotesDialog.sigFieldChanged.connect(self.__commChannel.setSessionField)
 

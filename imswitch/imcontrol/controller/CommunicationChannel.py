@@ -664,7 +664,7 @@ class CommunicationChannel(SignalInterface):
     @APIExport()
     def getSessionField(self, key: str) -> str:
         """ Return a metadata template field's current value ('' if unset). """
-        value = dict(self.__sharedAttrs).get(('notes', str(key)), '')
+        value = self.__sharedAttrs.snapshot().get(('notes', str(key)), '')
         return '' if value is None else str(value)
 
     @APIExport()
