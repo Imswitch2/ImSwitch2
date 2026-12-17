@@ -150,7 +150,8 @@ def snouty_file_values(attrs: dict[str, Any], data_obj: Any = None) -> dict[str,
             found["cycles"] = (cycles, "acquisition layout")
             found["planes_in_cycle"] = (planes_in_cycle, "acquisition layout")
 
-    _logger.debug("snouty_file_values: resolved from file: %s", found)
+    # A dict as the only argument is read by logging as the %(name)s mapping.
+    _logger.debug("snouty_file_values: resolved from file: %s", list(found.items()))
     return found
 
 

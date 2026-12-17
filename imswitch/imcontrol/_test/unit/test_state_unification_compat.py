@@ -367,3 +367,14 @@ class TestValidation:
         with open(file_path, 'r') as f:
             bundle = json.load(f)
         assert 'TestUnified' not in bundle
+
+
+@pytest.mark.parametrize('text, expected', [('[1]', 'JSON object'), ('{"a": ', 'not valid JSON')])
+def test_loading_something_that_is_not_a_settings_file_says_so(clean_registry, temp_state_dir, text, expected):
+    """The dialog shows this text; it used to be "'list' object has no
+    attribute 'items'" or a bare parser message."""
+    os.makedirs(temp_state_dir, exist_ok=True)
+    file_path = temp_state_dir / 'other.json'
+    file_path.write_text(text, encoding='utf-8')
+    with pytest.raises(ValueError, match=expected):
+        clean_registry.load_from_file(str(file_path))

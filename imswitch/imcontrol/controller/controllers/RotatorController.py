@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 from qtpy import QtWidgets
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.SetupInfo import RotatorNamedPositionInfo
 from typing import List
@@ -143,7 +144,7 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             self.setRotatorNamedPosition(name, positionId)
         except Exception as exc:
             self.__logger.warning(f'Rotator {name}: {exc}')
-            QtWidgets.QMessageBox.warning(self._widget, 'Rotator movement failed', str(exc))
+            QtWidgets.QMessageBox.warning(self._widget, 'Rotator movement failed', describeError(exc, 'Rotator movement failed'))
 
     @APIExport(runOnUIThread=True)
     def getRotatorNamedPositions(self, name: str) -> dict:
@@ -215,7 +216,7 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                 self._saveNamedPositions(name, manager, positions)
         except Exception as exc:
             self.__logger.warning(f'Rotator {name}: {exc}')
-            QtWidgets.QMessageBox.warning(self._widget, 'Calibration edit failed', str(exc))
+            QtWidgets.QMessageBox.warning(self._widget, 'Calibration edit failed', describeError(exc, 'Calibration edit failed'))
 
     def _confirm(self, title, message):
         return QtWidgets.QMessageBox.question(

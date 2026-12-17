@@ -111,6 +111,18 @@ class ColocalizationProcessor(Processor):
         image_b = extract_2d_plane(
             result, compare_axis=axis_label, index=int(params.get("index_b", 1))
         )
+        for label, image, threshold in (("A", image_a, float(params.get("threshold_a", 0.0))),
+                                        ("B", image_b, float(params.get("threshold_b", 0.0)))):
+            finite = np.asarray(image, dtype=float)
+            finite = finite[np.isfinite(finite)]
+            if finite.size and float(finite.max()) == float(finite.min()):
+                raise ValueError(
+                    f"Channel {label} is constant (every pixel is {float(finite[0]):g}): "
+                    "correlation and overlap are undefined for it.")
+            if finite.size and threshold >= float(finite.max()):
+                raise ValueError(
+                    f"Threshold {label} ({threshold:g}) is not below the brightest pixel of "
+                    f"channel {label} ({float(finite.max()):g}): no pixel would count as signal.")
         analysis = colocalization_batch(
             image_a,
             image_b,

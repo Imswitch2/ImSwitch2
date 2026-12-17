@@ -214,14 +214,21 @@ def timelapse_folder(base: Optional[Path | str] = None) -> Path:
     """One folder per run: ``<base>/timelapse_<YYYYMMDD_HHMMSS>``.
 
     Mirrors ``tiling_folder``: ``base`` is the operator's output folder, and
-    the headless measurements root is used only when none is given.
+    the headless measurements root is used only when none is given. A run
+    started in the same second as an earlier one (stop, then start again)
+    gets ``_1``, ``_2`` ... rather than the folder of the earlier run.
     """
     from datetime import datetime
 
     from imswitch.imcontrol.model.workflows.paths import resolve_measurements_root
 
     root = Path(base).expanduser() if base else resolve_measurements_root(None)
-    return Path(root) / f'timelapse_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+    folder = Path(root) / f'timelapse_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+    candidate, number = folder, 0
+    while candidate.exists():
+        number += 1
+        candidate = folder.with_name(f'{folder.name}_{number}')
+    return candidate
 
 
 def timepoint_folder(root: Path | str, index: int, total: int) -> Path:

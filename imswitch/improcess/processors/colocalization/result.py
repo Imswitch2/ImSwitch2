@@ -77,8 +77,10 @@ class ColocalizationResult(ProcessingResult):
         if self.analysis.scatter_a.size == 0:
             return []
         title = "Colocalization intensity scatter"
-        if self.analysis.records:
+        if len(self.analysis.records) == 1:
             title = f"Colocalization: Pearson {self.analysis.records[0].pearson:.4g}"
+        elif self.analysis.records:
+            title = f"Colocalization intensity scatter ({len(self.analysis.records)} regions)"
         return [
             PlotPayload(
                 title=title,
@@ -101,7 +103,9 @@ class ColocalizationResult(ProcessingResult):
         with h5py.File(str(path), "w") as h5:
             h5.attrs["region_count"] = len(rows)
             for key, value in {**self.analysis.metadata, **self.params}.items():
-                if value is not None:
+                # The ROI Manager's ROIs ride along in the parameters; they are
+                # objects, not attributes. Their names are in the table.
+                if value is not None and isinstance(value, (str, bytes, bool, int, float, np.generic)):
                     h5.attrs[str(key)] = value
             table = h5.create_group("records")
             for key in rows[0].keys() if rows else []:

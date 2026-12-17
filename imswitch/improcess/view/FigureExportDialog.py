@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.annotations import annotations_of, display_unit
@@ -461,7 +462,7 @@ class FigureExportDialog(QtWidgets.QDialog):
             self.exportTo(path)
         except Exception as exc:  # noqa: BLE001 - shown to the user, not swallowed
             self._logger.error("Could not export the figure: %s", exc)
-            QtWidgets.QMessageBox.warning(self, "Export figure", f"Could not export the figure:\n{exc}")
+            QtWidgets.QMessageBox.warning(self, "Export figure", f"Could not export the figure:\n{describeError(exc)}")
 
 
 #: One dialog per viewer, so options survive closing and reopening it.

@@ -118,7 +118,11 @@ def colocalization_batch(
         )
         for roi in targets
     ]
-    scatter_a, scatter_b, _bounds = _extract_values(image_a, image_b, None)
+    # The scatter shows the pixels the table was computed from: the ROIs'
+    # (together), not the whole frame the ROIs were drawn on.
+    pairs = [_extract_values(image_a, image_b, roi)[:2] for roi in (rois or [None])]
+    scatter_a = np.concatenate([pair[0] for pair in pairs])
+    scatter_b = np.concatenate([pair[1] for pair in pairs])
     if scatter_a.size > scatter_limit:
         step = int(np.ceil(scatter_a.size / max(scatter_limit, 1)))
         scatter_a = scatter_a[::step]

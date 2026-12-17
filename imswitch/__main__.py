@@ -5,16 +5,22 @@ import sys
 import traceback
 
 import imswitch
-from imswitch.imcommon import prepareApp, launchApp
-from imswitch.imcommon.controller import ModuleCommunicationChannel, MultiModuleWindowController
-from imswitch.imcommon.model import (
-    dirtools, launchmodes, modulesconfigtools, pythontools, initLogger,
-)
-from imswitch.imcommon.model.gui_diagnostics import (
-    startGuiStallWatchdog, stallThresholdFromEnvironment,
-)
-from imswitch.imcommon.model.logging import attachLogFile, setLogLevel
-from imswitch.imcommon.view import MultiModuleWindow, ModuleLoadErrorView
+from imswitch.imcommon.model import dirtools
+
+try:
+    from imswitch.imcommon import prepareApp, launchApp
+    from imswitch.imcommon.controller import ModuleCommunicationChannel, MultiModuleWindowController
+    from imswitch.imcommon.model import (
+        launchmodes, modulesconfigtools, pythontools, initLogger, userfolder,
+    )
+    from imswitch.imcommon.model.gui_diagnostics import (
+        startGuiStallWatchdog, stallThresholdFromEnvironment,
+    )
+    from imswitch.imcommon.model.logging import attachLogFile, setLogLevel
+    from imswitch.imcommon.view import MultiModuleWindow, ModuleLoadErrorView
+except dirtools.UserFolderError as _error:
+    # The user folder is read at import. One readable line, not a traceback.
+    sys.exit(str(_error))
 
 # --setup value that asks for the setup in a dialog instead of naming it.
 _CHOOSE_SETUP = 'choose'
@@ -95,6 +101,7 @@ def main():
     enabledModuleIds = modulesconfigtools.getEnabledModuleIds()
     identity = launchmodes.identityForModules(enabledModuleIds)
     app = prepareApp(scale=args.scale, identity=identity)
+    _guardSecondInstance(logger)
 
     if args.demo is not None:
         # After prepareApp, like --setup below: the shipped setup, copied
@@ -102,7 +109,7 @@ def main():
         from imswitch import demo
         try:
             demo.useForThisRun(args.demo)
-        except ValueError as e:
+        except (ValueError, OSError) as e:
             logger.error(f'--demo: {e}')
             parser.error(f'--demo: {e}')
     stallSeconds = (args.gui_stall_seconds if args.gui_stall_seconds is not None
@@ -194,6 +201,39 @@ def main():
             app.processEvents()  # Draw window before continuing
 
     launchApp(app, multiModuleWindow, moduleMainControllers.values())
+
+
+def _guardSecondInstance(logger):
+    """ One ImSwitch per user folder: two would share the log file, options
+    and saved state, and compete for the hardware. A second one is told so
+    and quits unless the person chooses to go on (or, unattended, the
+    environment says so). Failing to take the lock never stops a start. """
+    result = userfolder.lockUserFolder()
+    if result.status == 'unavailable':
+        logger.warning(f'Could not check for another ImSwitch on the user folder: {result.error}')
+        return
+    if result.status != 'held':
+        return
+    folder = dirtools.UserFileDirs.Root
+    message = userfolder.secondInstanceMessage(result.pid, folder)
+    if userfolder.allowSecondInstanceFromEnvironment():
+        logger.warning(f'Another ImSwitch holds the user folder {folder} (pid {result.pid}); '
+                       f'starting anyway ({userfolder.ALLOW_SECOND_INSTANCE_ENV} is set).')
+        return
+    logger.error(message.replace('\n\n', ' '))
+    from qtpy import QtWidgets
+    from imswitch.imcommon.view.guitools.dialogtools import TimedMessageBox
+    box = TimedMessageBox(
+        QtWidgets.QMessageBox.Warning, 'ImSwitch2 is already running', message,
+        QtWidgets.QMessageBox.Close | QtWidgets.QMessageBox.Ignore,
+        defaultButton=QtWidgets.QMessageBox.Close,
+        unattendedButton=QtWidgets.QMessageBox.Close, unattendedAfterS=60)
+    box.button(QtWidgets.QMessageBox.Ignore).setText('Start anyway')
+    box.exec_()
+    if box.clickedStandardButton() == QtWidgets.QMessageBox.Ignore:
+        logger.warning('Starting although another ImSwitch holds the user folder.')
+        return
+    sys.exit(1)
 
 
 def _chooseSetup(configfiletools, logger):
