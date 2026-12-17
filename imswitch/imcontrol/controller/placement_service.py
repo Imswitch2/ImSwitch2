@@ -78,6 +78,19 @@ def _physical_axes_of(setupInfo) -> Dict[str, str]:
     return out
 
 
+def _swept_of(setupInfo, devices) -> Dict[str, bool]:
+    """Scan device -> whether the scan designer sweeps it when it is the fast
+    axis (``smoothScan``, else the designer's name rule), for ``devices``."""
+    from imswitch.imcontrol.model.signaldesigners.GalvoScanDesigner import is_smooth_scan_axis
+
+    positioners = getattr(setupInfo, "positioners", None) or {}
+    out = {}
+    for device in devices or ():
+        info = positioners.get(device)
+        out[str(device)] = bool(is_smooth_scan_axis(device, getattr(info, "managerProperties", None)))
+    return out
+
+
 def _facts_of(manager) -> DetectorFacts:
     scan = bool(getattr(manager, "isScanDriven", False))
     size = None
@@ -330,7 +343,17 @@ class PlacementService(SignalInterface):
             return
         scan = self.isScanDriven(detector)
         values: Dict[str, Any] = {"reference": self.config.reference, "error": error,
-                                  "sample_axes": list(self.sampleAxes or ())}
+                                  "sample_axes": list(self.sampleAxes or ()),
+                                  # Which grid a reader rebuilds when pixel_to_sample is empty:
+                                  # the recording's scan (ScanStage:*) or the camera's ROI.
+                                  "native_frame": "scanner" if scan else "camera"}
+        if scan:
+            # The scanner frame native_to_sample is written in, whatever the
+            # reference is, and how each of its devices moves as the fast axis
+            # (a recording's ScanStage keys do not say).
+            axes = self._resolver.scanner_axes()
+            values["native_axes"] = list(axes or ())
+            values["scanner_swept"] = _swept_of(self._setupInfo, axes or ())
         try:
             native = self._resolver.calibration_part(detector)
         except Exception as problem:  # noqa: BLE001
@@ -345,8 +368,12 @@ class PlacementService(SignalInterface):
         if placement is not None and not scan:
             values["pixel_to_sample"] = placement.to_dict()["pixel_to_sample"] or []
             values["grid"] = np.asarray(placement.grid).tolist()
+            # The frame the matrix is for: a reader refuses it for other pixels.
+            shown = self._shown.get(detector)
+            values["raw_shape"] = [int(n) for n in tuple(shown[0])[-2:]] if shown else []
         else:
             values["pixel_to_sample"] = []
             values["grid"] = []
+            values["raw_shape"] = []
         for key, value in values.items():
             self._sharedAttrs[(PLACEMENT_CATEGORY, detector, key)] = value
