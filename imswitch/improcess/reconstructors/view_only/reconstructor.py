@@ -41,6 +41,37 @@ def _source_attrs(data_obj) -> dict:
         return {}
 
 
+def _grid_key(data_obj, dataset_uid: str) -> str:
+    """What tells this array's pixel grid apart from the others of its file.
+
+    A file with one image dataset is its dataset (as it always was, so ROI
+    sets saved against it still match). A file with several -- the detectors
+    of a multi-detector recording, the points of a lapse -- holds several
+    grids, and each dataset is its own: otherwise a camera and a point
+    detector of one recording would claim the same pixels.
+    """
+    from imswitch.improcess.model.DataObj import DataObj
+
+    name = getattr(data_obj, "datasetName", None)
+    if not name:
+        return dataset_uid
+    try:
+        names = DataObj.getDatasetNames(getattr(data_obj, "dataPath", None))
+    except Exception:
+        names = None          # cannot tell: keep the datasets apart, the safe side
+    if names is not None and len(names) <= 1:
+        return dataset_uid
+    return content_digest_uid("data", dataset_uid, str(name))
+
+
+def _is_file_source(data_obj) -> bool:
+    """A recording on disk, not a result handed back as data (whose attrs are
+    its recording's, but whose pixels may have been cropped since)."""
+    from imswitch.improcess.model.result_source import ResultDataObj
+
+    return bool(getattr(data_obj, "dataPath", None)) and not isinstance(data_obj, ResultDataObj)
+
+
 def _source_identity(data_obj) -> str | None:
     """A stable identity for the file this result was loaded from, if any.
 
@@ -287,6 +318,7 @@ class ViewOnlyReconstructor(StreamingReconstructor):
         # derive from, so the ids are minted: two unidentifiable datasets must
         # come out unrelated rather than accidentally equal.
         dataset_uid = _source_identity(data_obj)
+        grid_key = None if dataset_uid is None else _grid_key(data_obj, dataset_uid)
         if dataset_uid is None:
             result = ViewOnlyResult(
                 name=data_obj.name,
@@ -308,8 +340,8 @@ class ViewOnlyReconstructor(StreamingReconstructor):
                 axis_scales=axis_scales,
                 scale_unit=scale_unit,
                 dataset_uid=dataset_uid,
-                result_uid=content_digest_uid("result", dataset_uid, tuple(axis_labels)),
-                coordinate_space_uid=content_digest_uid("space", dataset_uid, data.shape[-2:]),
+                result_uid=content_digest_uid("result", grid_key, tuple(axis_labels)),
+                coordinate_space_uid=content_digest_uid("space", grid_key, data.shape[-2:]),
                 identity_kind="derived",
             )
         # The recording's attributes travel with the pixels, so a step further
@@ -318,5 +350,9 @@ class ViewOnlyReconstructor(StreamingReconstructor):
         result.attrs = source_attrs
         from imswitch.improcess.model.result_placement import attach_recorded_placement
 
-        attach_recorded_placement(result, source_attrs, label=str(data_obj.name))
+        if _is_file_source(data_obj):
+            attach_recorded_placement(result, source_attrs, label=str(data_obj.name))
+        else:
+            result.sample_placement_problem = ("data handed over from another result: its recording's "
+                                               "placement may not fit these pixels")
         return result
