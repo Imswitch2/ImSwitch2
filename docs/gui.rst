@@ -319,17 +319,27 @@ uint16 frame costs on the test machine (synthetic Poisson frames; real images
 compress differently and other computers differ, so read the numbers as
 indicative only):
 
-==================  ==========================  =======================
-Profile             HDF5, frames/s (ratio)      TIFF, frames/s
-==================  ==========================  =======================
-Uncompressed        174 (1.00)                  177
-Default             6.8 (2.93)                  245 (uncompressed)
-Fast (lz4)          59 (1.98)                   not available
-Small (zstd)        17 (2.95)                   2.6
-Compatible (gzip)   10.9 (2.93)                 4.5
-==================  ==========================  =======================
+=====================  ==========================  =======================
+Profile                HDF5, frames/s (ratio)      TIFF, frames/s
+=====================  ==========================  =======================
+Uncompressed           174 (1.00)                  177 to 245 [1]_
+Default                6.8 to 11 (2.93) [2]_       177 to 245 [1]_
+Compatible (gzip)      6.8 to 11 (2.93) [2]_       4.5
+Fast (lz4)             59 (1.98)                   not available
+Small (zstd)           17 (2.95)                   2.6
+=====================  ==========================  =======================
 
-The ratio is the size of the uncompressed data over the size written.  For a
+.. [1] *Default* and *Uncompressed* write the same uncompressed TIFF; the
+   spread is run-to-run noise of the same settings.
+.. [2] *Default* and *Compatible (gzip)* write the same HDF5 settings (gzip,
+   shuffle, same chunks); repeated runs of identical settings measured 6.8 to
+   11 frames/s, so a difference between the two rows is noise, not a property
+   of the profile.
+
+The ratio is the size of the uncompressed data over the size written.  The
+numbers can be measured again on your own computer or rig with
+``scripts/diagnostics/benchmark_storage_profiles.py`` (see its README line);
+real images compress differently from the synthetic ones.  For a
 camera that delivers more frames per second than the *Default* or *Compatible*
 HDF5 rate above, choose *Uncompressed* or *Fast (lz4)*; *Small (zstd)* is the
 better small-file choice in HDF5, and not a good one in TIFF.
@@ -401,7 +411,7 @@ Session notes
 -------------
 
 **File → Session notes…** opens a free-text editor whose contents are
-written into the metadata of every recording and snapshot saved from then
+written into the metadata of the recordings and snapshots saved from then
 until ImSwitch2 is closed.  It is the place for what no widget captures —
 "measured 10 mW in the BFP for the 405 laser", which coverslip batch is on
 the stage, that the 561 line was misbehaving after lunch.
@@ -442,12 +452,19 @@ the project, the condition -- describes them once in
     ]}
 
 The fields then appear at the top of **File → Session notes…**, required ones
-marked with ``*``. Each value is written into every recording and snapshot as
+marked with ``*``. Each value is written into the recordings and snapshots as
 ``notes:<key>`` (HDF5 and Zarr: ``metadata/notes/<key>``; OME-TIFF: a map
 annotation of that name). While a required field is empty, a recording or a
 snapshot that writes a file is refused before anything starts, and the
-message names the fields to fill in; a snapshot kept only in memory is not
-affected. Like the note, the values hold until ImSwitch2 is closed. Scripts
+message names the fields to fill in. A lapse, a tiling run and armed
+triggered scans are asked once, when they start, and keep that answer.
+
+Where the template does not apply: a recording or snapshot kept only in memory
+(*Save in memory*, NumPy) writes no file and is never refused. Live
+Reconstruction's raw saves carry the notes but are not refused when a field is
+empty. The files of time-resolved measurements (``save_h5``), Smart Pipeline
+event archives and bead-recording TIFFs are written without the notes and
+without the check. Like the note, the values hold until ImSwitch2 is closed. Scripts
 use ``api.imcontrol.setSessionField(key, value)`` and ``getSessionField(key)``.
 
 A key is letters, digits and ``_`` (``session`` is the note's own); ``choices``
