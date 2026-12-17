@@ -44,7 +44,7 @@ from imswitch.imcommon.model.viewer_actions import (
 )
 from .display_transform import (
     DisplayTransform, display_rect_to_raw_rect, display_to_raw_point,
-    display_transform_from_properties,
+    display_transform_of,
 )
 
 #: The largest single move a right-click may command, per axis (µm). A click
@@ -112,7 +112,14 @@ def positionerLimits(manager, axis: str) -> Optional[Tuple[float, float]]:
     """The (low, high) bounds of an axis in µm from the positioner's setup
     properties, or None if the setup declares none. Understands
     ``positionLimitsUm`` / ``limitsUm`` (``{axis: [low, high]}``),
-    ``posRangeUm`` and ``travelRangeUm`` (``[0, travel]``)."""
+    ``posRangeUm`` and ``travelRangeUm`` (``[0, travel]``). The manager's
+    own travel range (``rangeUm``, setup format 2) comes first."""
+    try:
+        managed = getattr(manager, 'rangeUm', None)
+    except Exception:
+        managed = None
+    if isinstance(managed, (list, tuple)) and len(managed) == 2:
+        return float(managed[0]), float(managed[1])
     info = getattr(manager, '_positionerInfo', None)
     props = getattr(info, 'managerProperties', None)
     if not isinstance(props, Mapping):
@@ -265,9 +272,7 @@ class ImControlViewerActions:
         return name
 
     def _displayTransform(self, detectorName: str) -> DisplayTransform:
-        info = self._setup.detectors.get(detectorName)
-        props = getattr(info, 'managerProperties', None)
-        return display_transform_from_properties(props if isinstance(props, Mapping) else None)
+        return display_transform_of(self._setup.detectors.get(detectorName))
 
     def _rawShape(self, detectorName: str) -> Tuple[int, int]:
         shape = self._master.detectorsManager[detectorName].shape
