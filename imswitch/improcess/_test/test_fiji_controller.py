@@ -35,6 +35,7 @@ from imswitch.improcess.fiji.protocol import (  # noqa: E402
     PingInfo,
 )
 from imswitch.improcess.fiji.session import FijiDied, FijiSession, FijiStartError  # noqa: E402
+from imswitch.imcommon.model.tool_environment import array_digest  # noqa: E402
 from imswitch.improcess.model.array_result import ArrayProcessingResult  # noqa: E402
 from imswitch.improcess.model.napari_import import NotImportable  # noqa: E402
 from imswitch.improcess.model.provenance import derive_history, graph_of, output_node  # noqa: E402
@@ -145,7 +146,8 @@ class FakeSession:
     def send(self, plan):
         image_id, self._next = self._next, self._next - 1
         uid = plan.properties.get(PROP_RESULT_UID, "")
-        self.sent[image_id] = SentRecord(image_id, uid, tuple(plan.source_axes), tuple(plan.data.shape))
+        self.sent[image_id] = SentRecord(image_id, uid, tuple(plan.source_axes), tuple(plan.data.shape),
+                                         digest=array_digest(plan.data))
         self.images[image_id] = (_desc(image_id, uid=uid, title=plan.title), np.asarray(plan.data))
         return image_id
 
@@ -388,6 +390,47 @@ def test_an_import_emits_a_result_with_external_import_provenance(env):
     assert node["op"] == "external-import" and node["tool"] == "fiji"
     assert node["details"]["imagej"] == "2.18.0" and node["details"]["java"] == "21.0.7"
     assert "metadata notes; see Metadata" in env.status
+
+
+def test_the_import_node_has_the_digests_of_what_was_sent_and_fetched(env):
+    env.recon.active = _result()
+    env.controller.sendCurrent()
+    ((image_id, record),) = env.session.sent.items()
+    env.controller._importIds([image_id])
+    ((result, _),) = env.comm.sigResultProduced.emitted
+    node = output_node(result)
+    digests = node["details"]["digests"]
+    assert digests["sent"] == record.digest == digests["fetched"] and digests["unchanged_in_fiji"] is True
+    assert digests["layout"] == "T,Z,C,Y,X"
+    assert node["replayable"] is False and "environment" not in node["details"]   # this fake host cannot say
+
+
+def test_the_import_node_carries_the_hosts_environment_when_the_host_reports_one(env):
+    from imswitch.improcess._test.fiji_fake_host import FAKE_IJ1, fake_environment
+
+    env.controller.startFiji()
+    env.session.environment = lambda: fake_environment()
+    image_id = env.session.add_foreign()
+    env.controller.importNewImages()
+    ((result, _),) = env.comm.sigResultProduced.emitted
+    node = output_node(result)
+    environment = node["details"]["environment"]
+    assert environment["extra"]["fiji.ij1"] == FAKE_IJ1 and set(environment["packages"]) == {
+        "pyimagej", "scyjava", "jpype1"}
+    digests = node["details"]["digests"]
+    assert digests["sent"] is None and digests["fetched"].startswith("sha256:")
+    assert "unchanged_in_fiji" not in digests and node["replayable"] is False
+
+
+def test_pixels_changed_in_fiji_are_visible_in_the_digests(env):
+    env.recon.active = _result()
+    env.controller.sendCurrent()
+    ((image_id, _record),) = env.session.sent.items()
+    desc, data = env.session.images[image_id]
+    env.session.images[image_id] = (desc, data + 1)
+    env.controller._importIds([image_id])
+    ((result, _),) = env.comm.sigResultProduced.emitted
+    assert output_node(result)["details"]["digests"]["unchanged_in_fiji"] is False
 
 
 def _sent_with_log(env, events, recorder=None):
