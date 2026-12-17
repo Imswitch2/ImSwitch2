@@ -336,10 +336,15 @@ apply to the next files written.
    between two timepoints**: the runs are queued, in the order their files
    were written, and start only when the lapse has ended, one at a time.  The
    status line says when runs are held.  A script that was held when ImSwitch2
-   closes is not run, and the log says so.  Acquisitions that hold no
-   acquisition ticket, such as an autofocus run from its panel, are not
-   known to this rule; do not let a script action move the stage if you
-   run those at the same time.
+   closes is not run, and the log says so.
+
+What "anything acquires" covers: every scan and recording (they hold an
+acquisition ticket), a lapse (also between its timepoints), the Tiling run,
+every activity that takes part in the common Stop (Timelapse, Smart Pipeline,
+event-triggered runs, Lifetime, live reconstruction), the brightfield
+timelapse and Autofocus, and a script somebody else runs.  An acquisition of
+a plugin is covered only if it uses the acquisition gate or the common Stop;
+if one does not, do not let a script action move the stage while it runs.
 
 An action that cannot work -- a script file that is gone, a destination that
 cannot be written, a kind from a newer file -- is not dropped: it stays in

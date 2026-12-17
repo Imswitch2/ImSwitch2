@@ -14,6 +14,7 @@ from imswitch.imcontrol.model import (
     DetectorsManager, RecMode, RecordingManager, SaveFormat, SaveMode,
 )
 from imswitch.imcontrol.model import recording_actions as ra
+from imswitch.imcontrol.model.stop_coordinator import StopCoordinator
 from . import detectorInfosBasic
 
 NAME = next(iter(detectorInfosBasic))
@@ -131,7 +132,7 @@ def _scriptRig(rig, tmp_path):
     rig.controller._moduleCommChannel = channel
     channel.sigScriptRunStarted.connect(rig.controller._onScriptStarted)
     channel.sigScriptRunFinished.connect(rig.controller._onScriptFinished)
-    rig.recordingPanel = SimpleNamespace(recording=False, lapseCurrent=-1, specLapseCurrent=-1)
+    rig.recordingPanel = SimpleNamespace(recording=False, lapseCurrent=-1)
     rig.tiling = SimpleNamespace(running=False, isTilingRunning=lambda: rig.tiling.running)
     rig.controller.setControllers({'Recording': rig.recordingPanel, 'Tiling': rig.tiling})
     script = tmp_path / 'on_file.py'
@@ -148,7 +149,7 @@ def _result(requestId, status='succeeded'):
                            status=SimpleNamespace(value=status))
 
 
-def test_every_state_the_app_exposes_holds_a_script(qtbot, rig, monkeypatch):
+def test_the_states_the_controller_checks_hold_a_script(qtbot, rig, monkeypatch):
     from imswitch.imcontrol.model.devices.acquisition_gate import AcquisitionGate, set_acquisition_gate
     monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
     gate = AcquisitionGate()
@@ -173,6 +174,23 @@ def test_every_state_the_app_exposes_holds_a_script(qtbot, rig, monkeypatch):
         assert 'script' in controller._busyReason()
         controller._onScriptFinished(_result('someone-elses'))
         assert controller._busyReason() is None
+        # activities that only take part in the common Stop (no gate ticket)
+        from types import SimpleNamespace as NS
+        coordinator = StopCoordinator()
+        controller._commChannel = NS(stopCoordinator=coordinator)
+        participant = coordinator.register('Timelapse', requestNow=lambda: True)
+        assert 'Timelapse' in controller._busyReason()
+        participant.end()
+        assert controller._busyReason() is None
+        # BFTimelapse and Autofocus register nowhere: asked directly
+        bf = NS(_BFTimelapseController__running=True)
+        controller.setControllers({'BFTimelapse': bf})
+        assert 'brightfield' in controller._busyReason()
+        bf._BFTimelapseController__running = False
+        controller.setControllers({'Autofocus': NS(_focusing=True)})
+        assert 'autofocus' in controller._busyReason()
+        controller.setControllers({'Autofocus': NS(_focusing=False)})
+        assert controller._busyReason() is None
     finally:
         set_acquisition_gate(previous)
 
@@ -196,3 +214,21 @@ def test_a_snap_during_a_lapse_runs_its_script_only_after_the_lapse(qtbot, rig, 
     rig.channel.sigScriptRunFinished.emit(_result(requestId))
     _wait(qtbot, lambda: len(rig.runs) == 2)
     assert [os.path.basename(p) for p in rig.runs[1][1]['paths']] == [f'tp1_{NAME}.h5']
+
+
+def test_a_script_is_held_while_a_common_stop_activity_runs(qtbot, rig, monkeypatch):
+    """Timelapse, Smart Pipeline, event-triggered runs register with the common
+    Stop and hold no gate ticket between their timepoints; their snaps announce
+    files, and the hook script must wait for them."""
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    _scriptRig(rig, rig.tmp)
+    coordinator = StopCoordinator()
+    rig.controller._commChannel = SimpleNamespace(stopCoordinator=coordinator)
+    participant = coordinator.register('Timelapse', requestNow=lambda: True, unit='timepoint',
+                                       drives=True)
+    assert coordinator.hasParticipants()
+    rig.manager.snap([NAME], str(rig.tmp / 'tp0'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    qtbot.wait(300)
+    assert rig.runs == [], f'hook script started during a running Timelapse: {rig.runs}'
+    participant.end()
+    _wait(qtbot, lambda: rig.runs)

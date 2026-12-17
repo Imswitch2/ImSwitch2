@@ -4,6 +4,7 @@ from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcontrol.model import recording_actions
 from imswitch.imcontrol.model.recording_action_runner import ActionRunner
 from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+from imswitch.imcontrol.model.stop_coordinator import stop_coordinator_of
 from ..basecontrollers import ImConWidgetController
 
 #: How often held scripts ask whether the instrument is idle yet.
@@ -31,6 +32,7 @@ class AfterRecordingController(ImConWidgetController):
         super().__init__(*args, **kwargs)
         self._statusLine = None
         self._controllers = {}
+        self._hookParticipant = None  # our hook script's entry in the common Stop (S5)
         self._otherScripts = set()  # ids of script runs somebody else started
         self._closeDeadline = None
         self._closed = False
@@ -57,22 +59,45 @@ class AfterRecordingController(ImConWidgetController):
         self._controllers = controllers
 
     def _busyReason(self):
-        """What is acquiring now, or None. Read-only: asks the acquisition
-        gate (every scan and recording holds a ticket for its whole run), the
-        Recording panel (a lapse is busy between its timepoints too), the
-        Tiling panel, and a running script."""
+        """What is acquiring now, or None. Read-only. Looks at, in order:
+
+        * the acquisition gate (every scan and recording holds a ticket);
+        * the Recording panel (a lapse is busy between its timepoints too);
+        * the Tiling panel;
+        * every activity registered with the common Stop (Timelapse, Smart
+          Pipeline, event-triggered runs, Lifetime, live reconstruction, ...):
+          these hold no gate ticket between their snaps;
+        * BFTimelapse and Autofocus, which take part in neither the gate nor
+          the common Stop, asked directly;
+        * a script somebody else runs.
+
+        An acquisition of a plugin is covered only when it uses the gate or
+        the common Stop.
+        """
         active = get_acquisition_gate().active()
         if active:
             return f'the running {", ".join(active)}'
         recording = self._controllers.get('Recording')
         if recording is not None and (
                 getattr(recording, 'recording', False)
-                or getattr(recording, 'lapseCurrent', -1) >= 0
-                or getattr(recording, 'specLapseCurrent', -1) >= 0):
+                or getattr(recording, 'lapseCurrent', -1) >= 0):
             return 'the recording or lapse'
         tiling = self._controllers.get('Tiling')
         if tiling is not None and tiling.isTilingRunning():
             return 'the tiling run'
+        coordinator = stop_coordinator_of(self._commChannel)
+        if coordinator is not None:
+            names = [p.name for p in coordinator.participants()
+                     if p is not self._hookParticipant]
+            if names:
+                return f'the running {", ".join(dict.fromkeys(names))}'
+        bfTimelapse = self._controllers.get('BFTimelapse')
+        if bfTimelapse is not None and getattr(
+                bfTimelapse, '_BFTimelapseController__running', False):
+            return 'the running brightfield timelapse'
+        autofocus = self._controllers.get('Autofocus')
+        if autofocus is not None and getattr(autofocus, '_focusing', False):
+            return 'the running autofocus'
         if self._otherScripts:
             return 'the running script'
         return None
