@@ -908,13 +908,14 @@ is given ``overwrite=True`` (``--overwrite``).
 source's file name without suffixes), ``{step}`` (the save step's id),
 ``{input_step}``, ``{name}`` (the result's display name), ``{fmt}``,
 ``{ext}`` (the format's default suffix: ``.ome.tif``, ``.h5``, ``.ome.zarr``,
-``.csv``, ``.hdf5`` for ``picasso``, ``.tif`` for ``imagej``, ``.json``).
+``.csv`` also for ``thunderstorm``, ``.hdf5`` for ``picasso``, ``.tif`` for
+``imagej``, ``.json``).
 The default is ``{out_dir}/{source_stem}_{step}{ext}``. A template that
 resolves outside the output directory (through ``..`` or an absolute
 path elsewhere) is refused.
 
 Formats are what the result type supports (``tiff``, ``hdf5``, ``zarr``;
-``csv`` / ``picasso`` for localizations; ``imagej`` for MoNaLISA's classic
+``csv`` / ``picasso`` / ``thunderstorm`` for localizations; ``imagej`` for MoNaLISA's classic
 hyperstack). A format the type cannot write fails validation of the save
 step at run time, before any file is touched.
 

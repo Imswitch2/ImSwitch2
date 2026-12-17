@@ -41,6 +41,7 @@ from .segmentation import SegmentationProcessor
 from .threshold import ThresholdProcessor
 from .transform import TransformProcessor
 from .smlm_drift import SmlmDriftProcessor
+from .smlm_drift_apply import SmlmApplyDriftProcessor
 from .smlm_drift_comet import SmlmCometDriftProcessor
 from .smlm_filter import SmlmFilterProcessor
 from .smlm_group import SmlmGroupProcessor
@@ -87,6 +88,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'tile-spots': TileSpotsProcessor,
     'transform': TransformProcessor,
     'smlm-drift': SmlmDriftProcessor,
+    'smlm-drift-apply': SmlmApplyDriftProcessor,
     'smlm-drift-comet': SmlmCometDriftProcessor,
     'smlm-filter': SmlmFilterProcessor,
     'smlm-group': SmlmGroupProcessor,
@@ -329,6 +331,7 @@ __all__ = [
     "SubtractBackgroundProcessor",
     "ThresholdProcessor",
     "TransformProcessor",
+    "SmlmApplyDriftProcessor",
     "SmlmDriftProcessor",
     "SmlmFilterProcessor",
     "SmlmGroupProcessor",
