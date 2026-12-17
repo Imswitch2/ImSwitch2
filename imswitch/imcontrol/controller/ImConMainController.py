@@ -222,6 +222,12 @@ class ImConMainController(MainController):
             self.viewerActions = ImControlViewerActions(
                 imageWidget, self.controllers, self.__mainView.widgets,
                 self.__masterController, self.__setupInfo)
+            # One Python file per extra menu entry (<ImSwitchConfig>/viewer_actions/).
+            from types import SimpleNamespace
+            from imswitch.imcommon.model.viewer_actions import UserActionLoader
+            self._userViewerActions = UserActionLoader(
+                imageWidget.viewerActions, 'imcontrol',
+                lambda: SimpleNamespace(imcontrol=self.api))
 
         # Measure calibration window (Hardware → Measure calibration…): the
         # scripting API's calibration measurements, from a window.
@@ -1282,6 +1288,9 @@ class ImConMainController(MainController):
                 + ', '.join(f'{r.owner} ({", ".join(sorted(r.resources))})' for r in ended)
             )
 
+        if getattr(self, '_userViewerActions', None) is not None:
+            self._userViewerActions.close()
+            self._userViewerActions = None
         if getattr(self, 'viewerActions', None) is not None:
             self.viewerActions.close()
             self.viewerActions = None

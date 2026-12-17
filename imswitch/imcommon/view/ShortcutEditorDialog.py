@@ -49,6 +49,8 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         ``viewer_actions.json``)."""
         super().__init__(parent)
         self._registry = viewerActionRegistry
+        if self._registry is not None:
+            self._registry.refresh()  # user action files added since the last menu
         self._viewerConfigPath = viewerConfigPath
         self._manager = shortcutManager
         self._persistCallback = persistCallback

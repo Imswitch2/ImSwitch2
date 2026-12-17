@@ -120,12 +120,19 @@ class ImProcessViewerActions:
 
         self.handler = ViewerGestureHandler(
             self._viewer(), self.registry, contextExtra=lambda: {'module': 'improcess'})
+        from types import SimpleNamespace
+        from imswitch.imcommon.model.viewer_actions import UserActionLoader
+        # ImProcess has no scripting API yet: user entries for it get an empty ``api``.
+        self._userActions = UserActionLoader(self.registry, 'improcess', lambda: SimpleNamespace())
 
     def detach(self):
         """Stop listening to the viewer and drop the actions (window close)."""
         if self.handler is not None:
             self.handler.detach()
             self.handler = None
+        if getattr(self, '_userActions', None) is not None:
+            self._userActions.close()
+            self._userActions = None
         self.registry.unregisterOwner(self)
 
     def _register(self):

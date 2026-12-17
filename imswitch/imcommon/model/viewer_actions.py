@@ -20,8 +20,10 @@ given (``context.layer``).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import types
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -164,6 +166,7 @@ class ViewerActionRegistry:
         self._actions: Dict[str, ViewerAction] = {}
         self._configLoader = configLoader or ViewerActionConfig.load
         self._logger = initLogger(self)
+        self._refreshHooks: List[Callable[[], None]] = []
 
     # -- registration ----------------------------------------------------
     def register(self, action: ViewerAction) -> None:
@@ -184,6 +187,18 @@ class ViewerActionRegistry:
     def allActions(self) -> List[ViewerAction]:
         return sorted(self._actions.values(),
                       key=lambda a: (_groupKey(a.group), a.label))
+
+    def addRefreshHook(self, hook: Callable[[], None]) -> None:
+        """``hook()`` is called before every menu (user action files are
+        looked at again there)."""
+        self._refreshHooks.append(hook)
+
+    def refresh(self) -> None:
+        for hook in list(self._refreshHooks):
+            try:
+                hook()
+            except Exception as err:
+                self._logger.error(f'refreshing the viewer actions failed: {err}', exc_info=True)
 
     # -- queries ---------------------------------------------------------
     def config(self) -> ViewerActionConfig:
@@ -236,3 +251,122 @@ class ViewerActionRegistry:
             self._logger.error(f'{action.actionId} failed: {err}', exc_info=True)
             return False
         return True
+
+
+# ---------------------------------------------------------------------------
+# User actions: a Python file per menu entry
+# ---------------------------------------------------------------------------
+
+USER_ACTIONS_FOLDER = 'viewer_actions'
+
+
+def userActionsDir() -> str:
+    return os.path.join(dirtools.UserFileDirs.Root, USER_ACTIONS_FOLDER)
+
+
+class UserActionLoader:
+    """Menu entries from ``<ImSwitchConfig>/viewer_actions/*.py``.
+
+    A file defines ``LABEL`` (required), ``GESTURES`` (default ``['point']``;
+    any of ``'point'``, ``'rect'``, ``'line'``), ``GROUP`` (default
+    ``'Custom'``), ``MODULES`` (default: every module; ``['imcontrol']`` or
+    ``['improcess']`` to limit it), ``run(context, api)`` and optionally
+    ``enabled(context, api)`` (True/False or ``(False, reason)``). ``api`` is
+    what ImScripting scripts get as ``api``: ``api.imcontrol.<call>`` (and
+    ``api.improcess`` where the module has one), so everything a script can do
+    a menu entry can do, nothing more -- a file runs with the user's rights,
+    like a script or a plugin, and is read only from this folder. The id of an
+    entry is ``user.<file name without .py>``, usable in ``viewer_actions.json``
+    (``hidden``, ``order``, ``direct``).
+
+    The folder is looked at again before each menu: an edited file is reloaded,
+    a removed one disappears, a broken one is logged and skipped (the rest
+    stay).
+    """
+
+    def __init__(self, registry: ViewerActionRegistry, module: str,
+                 apiProvider: Callable[[], Any], folder: Optional[str] = None):
+        self._registry = registry
+        self._module = module
+        self._apiProvider = apiProvider
+        self._folder = folder
+        self._loaded: Dict[str, float] = {}   # action id -> mtime it was loaded at
+        self._logger = initLogger(self)
+        self._failed: Dict[str, float] = {}
+        registry.addRefreshHook(self.refresh)
+
+    @property
+    def folder(self) -> str:
+        return self._folder or userActionsDir()
+
+    def close(self) -> None:
+        self._registry.unregisterOwner(self)
+        self._loaded.clear()
+
+    def refresh(self) -> None:
+        folder = self.folder
+        try:
+            names = sorted(n for n in os.listdir(folder)
+                           if n.endswith('.py') and not n.startswith('_'))
+        except OSError:
+            names = []
+        present = set()
+        for name in names:
+            actionId = 'user.' + name[:-3]
+            present.add(actionId)
+            path = os.path.join(folder, name)
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            if self._loaded.get(actionId) == mtime or self._failed.get(actionId) == mtime:
+                continue
+            self._registry.unregister(actionId)
+            self._loaded.pop(actionId, None)
+            try:
+                action = self._load(actionId, path)
+            except Exception as err:
+                self._failed[actionId] = mtime
+                self._logger.error(f'Viewer action file {path} skipped: {err}')
+                continue
+            if action is not None:
+                self._registry.register(action)
+                self._loaded[actionId] = mtime
+        for actionId in list(self._loaded):
+            if actionId not in present:
+                self._registry.unregister(actionId)
+                del self._loaded[actionId]
+
+    def _load(self, actionId: str, path: str) -> Optional[ViewerAction]:
+        spec = importlib.util.spec_from_file_location(
+            f'imswitch_viewer_action_{actionId.replace(".", "_")}', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        modules = getattr(module, 'MODULES', None)
+        if modules is not None and self._module not in modules:
+            return None
+        label = getattr(module, 'LABEL', None)
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError('LABEL (the menu text) is missing')
+        run = getattr(module, 'run', None)
+        if not callable(run):
+            raise ValueError('run(context, api) is missing')
+        gestures = tuple(getattr(module, 'GESTURES', (POINT,)))
+        for gesture in gestures:
+            if gesture not in GESTURES:
+                raise ValueError(f'unknown gesture {gesture!r} in GESTURES')
+        check = getattr(module, 'enabled', None)
+
+        def runAction(context, _run=run):
+            return _run(context, self._apiProvider())
+
+        enabled = None
+        if callable(check):
+            def enabled(context, _check=check):
+                return _check(context, self._apiProvider())
+
+        return ViewerAction(
+            actionId=actionId, label=label.strip(), gestures=gestures, run=runAction,
+            enabled=enabled, group=str(getattr(module, 'GROUP', 'Custom')), owner=self,
+            tooltip=(getattr(module, '__doc__', None) or '').strip().splitlines()[0]
+            if getattr(module, '__doc__', None) else '')
