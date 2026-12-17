@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -396,6 +397,15 @@ class InstalledWidget:
     plugin_name: str
     display_name: str
     command: str = ""
+    #: The installed distribution behind the manifest and its version (npe2's
+    #: ``package_metadata``); a manifest's name need not be its package's name.
+    distribution: str = ""
+    version: str = ""
+    #: The command's ``module:attribute`` and whether the manifest asks napari
+    #: to build the widget from the function's signature (``autogenerate``);
+    #: what :mod:`.napari_functions` needs to tell a plain function from a widget.
+    python_name: str = ""
+    autogenerate: bool = False
 
 
 @dataclass(frozen=True)
@@ -414,24 +424,57 @@ class InstalledPlugins:
         return [w for w in self.widgets if w.plugin_name == plugin_name]
 
 
-def inspect_installed_plugins(manager=None) -> InstalledPlugins:
-    """Read the npe2 plugin manager once; never raises.
+#: What discovery learned about the real npe2 manager, per process: ``{include_npe1: InstalledPlugins}``.
+#: Discovering costs seconds (it imports every first-generation plugin to index
+#: its adapters), so it is done once; :func:`inspect_installed_plugins` with
+#: ``refresh=True`` (the panel's *Check all*) reads the environment again.
+_INSTALLED: dict[bool, "InstalledPlugins"] = {}
+_INSTALLED_LOCK = threading.RLock()
 
-    npe1 plugins are indexed too (napari still loads them through npe2's
-    adapter), so a plugin that only has an old-style hook is not invisible.
+
+def clear_installed_cache() -> None:
+    with _INSTALLED_LOCK:
+        _INSTALLED.clear()
+
+
+def inspect_installed_plugins(manager=None, *, include_npe1: bool = True, refresh: bool = False) -> InstalledPlugins:
+    """Read the npe2 plugin manager; never raises.
+
+    ``manager=None`` reads npe2's own, once per process (cached; ``refresh``
+    reads it again). npe1 plugins are indexed too (napari still loads them
+    through npe2's adapter), so a plugin that only has an old-style hook is not
+    invisible; ``include_npe1=False`` skips that, which reads manifests only and
+    imports no plugin module -- a cached full reading serves it as well.
+    A manager given (a test's fake) is read as it is, uncached.
     """
-    if manager is None:
-        try:
-            from npe2 import PluginManager
+    if manager is not None:
+        return _inspect(manager)
+    with _INSTALLED_LOCK:
+        if refresh:
+            _INSTALLED.clear()
+        found = _INSTALLED.get(True) or (None if include_npe1 else _INSTALLED.get(False))
+        if found is None:
+            found = _INSTALLED[include_npe1] = _discover(include_npe1)
+        return found
 
-            manager = PluginManager.instance()
-            try:
-                manager.discover(include_npe1=True)
+
+def _discover(include_npe1: bool) -> InstalledPlugins:
+    try:
+        from npe2 import PluginManager
+
+        manager = PluginManager.instance()
+        try:
+            manager.discover(include_npe1=include_npe1)
+            if include_npe1:
                 manager.index_npe1_adapters()
-            except Exception:
-                pass
         except Exception:
-            return InstalledPlugins()
+            pass
+    except Exception:
+        return InstalledPlugins()
+    return _inspect(manager)
+
+
+def _inspect(manager) -> InstalledPlugins:
     names: set[str] = set()
     widgets: list[InstalledWidget] = []
     readers: set[str] = set()
@@ -446,9 +489,19 @@ def inspect_installed_plugins(manager=None) -> InstalledPlugins:
             continue
         names.add(name)
         contributions = getattr(manifest, "contributions", None)
+        package = getattr(manifest, "package_metadata", None)
+        distribution = str(getattr(package, "name", "") or "")
+        version = str(getattr(package, "version", "") or "")
+        python_names = {
+            str(getattr(command, "id", "") or ""): str(getattr(command, "python_name", "") or "")
+            for command in (getattr(contributions, "commands", None) or [])
+        }
         for widget in (getattr(contributions, "widgets", None) or []):
+            command_id = str(getattr(widget, "command", "") or "")
             widgets.append(InstalledWidget(
-                name, str(getattr(widget, "display_name", "") or ""), str(getattr(widget, "command", "") or "")
+                name, str(getattr(widget, "display_name", "") or ""), command_id,
+                distribution, version, python_names.get(command_id, ""),
+                bool(getattr(widget, "autogenerate", False)),
             ))
         if getattr(contributions, "readers", None):
             readers.add(name)
@@ -699,6 +752,47 @@ def writer_accepts(writer: NapariWriterFormat, layer_types: Iterable[str]) -> bo
     return True
 
 
+def import_details(
+    plugin_name: str,
+    widget_name: str | None,
+    *,
+    endpoint: "NapariEndpoint | None" = None,
+    installed: InstalledPlugins | None = None,
+    session_uid: str | None = None,
+) -> dict:
+    """What an import's provenance node records about the plugin that made
+    the layer: its distribution and version, the npe2 command of the widget,
+    napari's and npe2's versions, the endpoint and whether it is verified,
+    and the session the data were sent in. The step stays non-replayable --
+    ImSwitch did not run it -- but it can say what produced the result and
+    notice another version later."""
+    from imswitch.imcommon.model.tool_environment import distribution_version
+
+    mine = [w for w in (installed.widgets if installed is not None else ()) if w.plugin_name == plugin_name]
+    # The widget that made the layer; with none named, a command is recorded
+    # only when the plugin has exactly one widget (else it would be a guess).
+    chosen = [w for w in mine if w.display_name == widget_name] if widget_name is not None else mine
+    command = chosen[0].command if len(chosen) == 1 else ""
+    # The manifest name is not always the package name (pip's): prefer what
+    # npe2 read from the package itself.
+    known = next((w for w in mine if w.distribution), None)
+    distribution = known.distribution if known is not None else str(plugin_name)
+    version = (known.version if known is not None and known.version else None) or distribution_version(distribution)
+    details = {
+        "plugin_distribution": distribution,
+        "plugin_version": version,
+        "command": command,
+        "napari_version": distribution_version("napari"),
+        "npe2_version": distribution_version("npe2"),
+    }
+    if endpoint is not None:
+        details.update(endpoint_id=endpoint.id, lane=endpoint.lane, verified=bool(endpoint.verified),
+                       include_preview=bool(endpoint.include_preview))
+    if session_uid:
+        details["session_uid"] = str(session_uid)
+    return details
+
+
 def writer_formats_for(layer_types: Iterable[str], installed: InstalledPlugins) -> list[NapariWriterFormat]:
     """Writer contributions able to save exactly these layers (by type and count)."""
     wanted = [str(t).lower() for t in layer_types]
@@ -728,6 +822,7 @@ __all__ = [
     "export_filename",
     "export_result",
     "exporter_for",
+    "clear_installed_cache",
     "inspect_installed_plugins",
     "register_user_endpoints",
     "resolve_widget",
