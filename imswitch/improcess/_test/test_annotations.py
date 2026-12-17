@@ -75,6 +75,20 @@ def test_a_scale_bar_saved_without_thickness_gets_twice_its_line_width():
     assert Annotation.from_dict(data).thickness_pt == 1.0
 
 
+def test_arrowhead_size_is_fractional_and_survives_json():
+    arrow = Annotation(ARROW, [(1, 1), (5, 9)], AnnotationStyle(head_length_pt=2.25, head_width_pt=0.75))
+    back = AnnotationSet.from_json(AnnotationSet(items=[arrow]).to_json()).items[0]
+    assert (back.style.head_length_pt, back.style.head_width_pt) == (2.25, 0.75)
+
+
+def test_an_arrow_saved_without_a_head_size_keeps_the_automatic_head():
+    data = AnnotationSet(items=[Annotation(ARROW, [(1, 1), (5, 9)])]).to_dict()
+    del data["items"][0]["style"]["head_length_pt"]
+    del data["items"][0]["style"]["head_width_pt"]
+    style = AnnotationSet.from_dict(data).items[0].style
+    assert (style.head_length_pt, style.head_width_pt) == (0.0, 0.0)
+
+
 def test_unknown_schema_is_refused():
     with pytest.raises(ValueError):
         AnnotationSet.from_dict({"schema": "something else", "items": []})
@@ -249,6 +263,54 @@ def test_model_is_drawn_into_the_shapes_layer(synced):
     np.testing.assert_allclose(layer.data[arrow_index], [tail, tip])
 
 
+def test_text_has_no_outline_and_no_fill_but_can_still_be_grabbed(synced):
+    viewer, sync, annotations = synced
+    layer = sync.items_layer
+    alone = sync.add(Annotation(TEXT, [(6.0, 11.0)], text="Nucleus"))  # under no other shape
+    index = list(layer.features["annotation_id"]).index(alone.id)
+    for text_index in (0, index):
+        assert layer.edge_width[text_index] == 0
+        assert layer.edge_color[text_index, 3] == 0 and layer.face_color[text_index, 3] == 0
+    assert layer.get_value((6.0, 11.0))[0] == index
+
+
+def test_text_keeps_its_size_against_the_image_when_zooming(synced):
+    from imswitch.improcess.controller.AnnotationLayerSync import (
+        DEFAULT_CANVAS_DPI, TEXT_CAP_HEIGHT_EM)
+
+    viewer, sync, annotations = synced
+    for layer in (sync.items_layer, sync.details_layer):
+        assert layer.text.scaling
+    # napari's size is a capital's height in screen points per world unit
+    cap_height = annotations.items[0].style.font_size_pt * sync.world_per_pt() * TEXT_CAP_HEIGHT_EM
+    assert sync.items_layer.text.size == pytest.approx(cap_height * 72.0 / DEFAULT_CANVAS_DPI)
+
+
+def test_the_screen_arrowhead_has_the_size_set_on_the_arrow(synced):
+    viewer, sync, annotations = synced
+    arrow = annotations.items[1]
+    viewer.dims.set_current_step(0, 3)
+    sync.apply_style([arrow.id], head_length_pt=2.5, head_width_pt=0.75)
+    k = sync.world_per_pt()
+    shaft, head = sync.details_layer.data
+    np.testing.assert_allclose(np.linalg.norm(head[0] - head[1:].mean(axis=0)), 2.5 * k, rtol=1e-5)
+    np.testing.assert_allclose(np.linalg.norm(head[1] - head[2]), 0.75 * k, rtol=1e-5)
+
+
+def test_a_hairline_is_drawn_at_least_one_screen_pixel_wide(synced):
+    viewer, sync, annotations = synced
+    layer = sync.items_layer
+    rectangle = annotations.items[3]
+    index = list(layer.features["annotation_id"]).index(rectangle.id)
+    sync.apply_style([rectangle.id], line_width_pt=0.25)
+    true_width = 0.25 * sync.world_per_pt()
+    viewer.camera.zoom = 0.5 / true_width  # the line would be half a pixel
+    assert layer.edge_width[index] == pytest.approx(1.0 / viewer.camera.zoom)
+    viewer.camera.zoom = 8.0 / true_width  # zoomed in, it has its own width
+    assert layer.edge_width[index] == pytest.approx(true_width)
+    assert rectangle.style.line_width_pt == 0.25  # the model never changes
+
+
 def test_drawing_in_napari_adds_to_the_model(synced):
     viewer, sync, annotations = synced
     layer = sync.items_layer
@@ -284,6 +346,28 @@ def test_moving_and_deleting_in_napari_updates_the_model(synced):
     assert annotations.find(text_id) is None
     sync.undo()
     assert annotations.find(text_id) is not None
+
+
+def test_resizing_a_text_box_changes_its_font_size_and_moving_it_does_not(synced):
+    viewer, sync, annotations = synced
+    layer = sync.items_layer
+    text = annotations.items[0]
+    data = list(layer.data)
+    data[0] = data[0] + np.array([0.5, 0.25])
+    layer.data = data
+    assert text.style.font_size_pt == 12.0
+    centre = np.asarray(layer.data[0]).mean(axis=0)
+    data = list(layer.data)
+    data[0] = centre + (data[0] - centre) * 1.5
+    layer.data = data
+    assert text.style.font_size_pt == 18.0
+    assert text.points[0] == pytest.approx(tuple(centre))
+    data = list(layer.data)
+    data[0] = centre + (data[0] - centre) * 100.0
+    layer.data = data
+    assert text.style.font_size_pt == 72.0  # the panel's largest
+    sync.undo()
+    assert annotations.find(text.id).style.font_size_pt == 18.0
 
 
 def test_resizing_a_scale_bar_changes_its_length(synced):
@@ -437,6 +521,60 @@ def test_panel_style_applies_to_selection_and_defaults(panel):
     widget.colorButton.setColor("#00ff00")
     assert annotations_of(result).items[0].style.color == "#00ff00"
     assert widget.sync.default_style.color == "#00ff00"
+
+
+def test_panel_sizes_take_hundredths_of_a_point(panel):
+    viewer, widget, result = panel
+    widget.lineWidthSpin.setValue(0.25)
+    assert widget.lineWidthSpin.value() == 0.25
+    assert widget.sync.default_style.line_width_pt == 0.25
+
+
+def test_panel_arrowhead_size_applies_to_the_selected_arrow_and_the_next(panel):
+    viewer, widget, result = panel
+    annotations = annotations_of(result)
+    widget.sync.add(Annotation(ARROW, [(1, 1), (5, 9)]))
+    arrow = annotations.items[0]
+    assert widget.headLengthSpin.text() == "Auto" and widget.headWidthSpin.text() == "Auto"
+    widget._selectRows([arrow.id])
+    widget.headLengthSpin.setValue(2.25)
+    widget.headWidthSpin.setValue(0.75)
+    assert (arrow.style.head_length_pt, arrow.style.head_width_pt) == (2.25, 0.75)
+    assert widget.sync.default_style.head_width_pt == 0.75
+    widget.headWidthSpin.setValue(0.0)
+    assert arrow.style.head_width_pt == 0.0 and widget.headWidthSpin.text() == "Auto"
+
+
+def test_panel_arrowhead_steps_from_the_automatic_size(panel):
+    viewer, widget, result = panel
+    widget.lineWidthSpin.setValue(2.0)  # automatic head: 8 pt long, 6.4 pt wide
+    widget.headLengthSpin.stepBy(-1)
+    assert widget.headLengthSpin.value() == pytest.approx(7.5)
+    widget.headWidthSpin.stepBy(1)
+    assert widget.headWidthSpin.value() == pytest.approx(6.5)  # 0.8 x 7.5, one step up
+    widget.headWidthSpin.setValue(0.5)
+    widget.headWidthSpin.stepBy(-1)
+    assert widget.headWidthSpin.value() == 0.5  # stepping down never lands on automatic
+
+
+def test_panel_shows_the_style_of_the_selected_item_without_editing_it(panel):
+    viewer, widget, result = panel
+    annotations = annotations_of(result)
+    widget.sync.add(Annotation(ARROW, [(1, 1), (5, 9)], AnnotationStyle(
+        color="#ff0000", line_width_pt=0.75, head_length_pt=3.5)))
+    widget.sync.add(Annotation(LINE, [(2, 1), (6, 9)]))
+    arrow, line = annotations.items
+    before = annotations.to_dict()
+    widget._selectRows([arrow.id])
+    assert widget.lineWidthSpin.value() == 0.75
+    assert widget.headLengthSpin.value() == 3.5
+    assert widget.colorButton.color() == "#ff0000"
+    widget._selectRows([line.id])
+    assert widget.lineWidthSpin.value() == line.style.line_width_pt
+    assert annotations.to_dict() == before
+    assert not widget.sync.can_undo() or len(widget.sync._undo) == 2  # only the two adds
+    # the bar is what the next item gets
+    assert widget.sync.default_style.color == line.style.color
 
 
 def test_panel_hide_duplicate_reorder_delete(panel):
