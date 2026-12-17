@@ -14,6 +14,27 @@ DEADLINE_S = 20.0
 POLL_S = 0.002
 
 
+class RecordingCore:
+    """Wraps the real core and records the calls of the named methods (default: the move commands).
+
+    Install it with ``host._core = RecordingCore(host.core)`` and restore ``host._core = recording._real``.
+    """
+
+    MOVES = ("setPosition", "setRelativePosition", "setXYPosition", "setRelativeXYPosition")
+
+    def __init__(self, core, names=MOVES):
+        self._real, self._names, self.sent = core, tuple(names), []
+
+    def __getattr__(self, name):
+        attr = getattr(self._real, name)
+        if name in self._names:
+            def recorded(*args):
+                self.sent.append((name, args))
+                return attr(*args)
+            return recorded
+        return attr
+
+
 def wait_until(predicate, timeout=DEADLINE_S, message="condition"):
     """Poll ``predicate`` until it is truthy or the deadline passes."""
     end = time.monotonic() + timeout

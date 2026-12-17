@@ -33,7 +33,8 @@ PROVENANCE_KEYS = [
     "MM core version", "MM device API version", "MM module API version", "pymmcore version",
     "pymmcore-plus version", "imswitch-device-micromanager version", "MM adapter library", "MM device name",
     "MM device description", "MM adapter library path", "MM adapter library sha256", "MM cfg path",
-    "MM cfg sha256", "MM pre-init properties", "MM system state", "MM system state captured"]
+    "MM cfg sha256", "MM pre-init properties", "MM system state", "MM system state source", "MM system state captured", "MM system state note",
+    "MM adapter library identified by"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -99,7 +100,8 @@ def test_a_30_frame_recording_carries_the_provenance_and_the_system_state(booted
     assert json.loads(attrs["MM pre-init properties"]) == {"MaximumExposureMs": "10000.0000"}
     state = json.loads(attrs["MM system state"])
     assert state["Camera"]["Exposure"] and "Z" in state and "XY" in state       # every device of the core
-    assert attrs["MM system state captured"].endswith("Z")
+    assert attrs["MM system state captured"].endswith("Z") and attrs["MM system state source"] == "cache"
+    assert attrs["MM adapter library identified by"].startswith("adapter search path order")
 
 
 def test_every_bridged_manager_carries_the_provenance(booted):

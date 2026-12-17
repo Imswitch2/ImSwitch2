@@ -21,7 +21,7 @@ from imswitch_device_micromanager import _cfg_safety
 from imswitch_device_micromanager._core import MMCoreHost, StartupMotionRefusedError
 from imswitch_device_micromanager.core import MicroManagerCoreManager
 from imswitch_device_micromanager.stage import MicroManagerStageManager
-from mm_helpers import DEMO_CONFIG
+from mm_helpers import DEMO_CONFIG, RecordingCore
 
 Z, XY = "Z", "XY"
 STARTUP = "ConfigGroup,System,Startup,"
@@ -488,24 +488,6 @@ def test_a_directory_or_missing_cfg_is_not_found(adapter_dir, tmp_path):
 
 
 # ------------------------------- the value that was checked is the value that is sent (relative moves)
-class RecordingCore:
-    """Delegates to the real core and records every move command that reaches it."""
-
-    MOVES = ("setPosition", "setRelativePosition", "setXYPosition", "setRelativeXYPosition")
-
-    def __init__(self, core):
-        self._real, self.sent = core, []
-
-    def __getattr__(self, name):
-        attr = getattr(self._real, name)
-        if name in self.MOVES:
-            def recorded(*args):
-                self.sent.append((name, args))
-                return attr(*args)
-            return recorded
-        return attr
-
-
 def test_a_relative_z_move_is_sent_as_the_absolute_target_that_was_checked(hub):
     stage = make_stage(hub, Z, ["Z"], [-100, 100])
     try:

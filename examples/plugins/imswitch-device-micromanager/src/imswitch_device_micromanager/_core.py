@@ -245,8 +245,9 @@ class MMCoreHost:
         self.config_path: Optional[str] = None
         self.config_sha256: Optional[str] = None
         self.startup_lines: Tuple[Any, ...] = ()
-        #: ``(json, utc time)`` of the last ``getSystemState`` snapshot (see ``_provenance.system_state_json``).
-        self.last_system_state: Optional[Tuple[str, str]] = None
+        #: ``{library: {'path', 'sha256', 'identified by'}}``: the adapter file MMCore loaded for each library,
+        #: identified and hashed ONCE when the library was loaded (``_provenance.identify_adapter_file``).
+        self.adapter_files: Dict[str, Dict[str, str]] = {}
 
     # ------------------------------------------------------------- basic access
     @property
@@ -347,12 +348,13 @@ class MMCoreHost:
 
         self.config_path = self.config_sha256 = None
         self.startup_lines = ()
-        self.last_system_state = None
+        self.adapter_files = {}
         if self.config_file:
             config = Path(str(self.config_file)).expanduser()
             if not config.exists() and not config.is_absolute() and getattr(core, '_mm_path', None):
                 config = Path(core._mm_path) / str(self.config_file)       # as CMMCorePlus resolves it
             self._load_checked_config(core, config)
+        self._record_adapter_files(core)
 
         # After the config: a .cfg may switch it on, and MMCore would then open and
         # close a shutter around every snap behind the bridge's back.
@@ -404,6 +406,24 @@ class MMCoreHost:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         self._logger.info("Loaded Micro-Manager configuration %s (sha256 %s)", config, self.config_sha256)
+
+    def _record_adapter_files(self, core) -> None:
+        """Identify and hash, once, the adapter file of every loaded library not recorded yet.
+
+        Called right after the libraries were loaded (the configuration, an inline ``loadDevice``), so the
+        hash is of what MMCore had just opened. Never raises: a library that cannot be identified is
+        recorded as unknown, with the reason.
+        """
+        from . import _provenance
+
+        try:
+            paths = [str(p) for p in core.getDeviceAdapterSearchPaths()]
+            libraries = {str(core.getDeviceLibrary(label)) for label in core.getLoadedDevices() if label != 'Core'}
+        except Exception as exc:                      # noqa: BLE001 - recorded as unknown by the provenance
+            self._logger.warning('Could not list the loaded adapter libraries: %s', exc)
+            return
+        for library in sorted(libraries - set(self.adapter_files)):
+            self.adapter_files[library] = _provenance.identify_adapter_file(paths, library)
 
     def _resolve_adapter_paths(self) -> Tuple[List[str], str]:
         """Explicit ``adapterPaths`` > ``MICROMANAGER_PATH`` > ``find_micromanager()``."""
@@ -501,6 +521,7 @@ class MMCoreHost:
         with self._lock:
             core = self.core
             core.loadDevice(label, adapter, device)
+            self._record_adapter_files(core)
             try:
                 if parent:
                     core.setParentLabel(label, parent)

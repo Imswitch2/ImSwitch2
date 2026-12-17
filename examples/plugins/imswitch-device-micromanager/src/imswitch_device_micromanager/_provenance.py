@@ -17,13 +17,23 @@ Keys (all values are text):
 ``MM adapter library``                  library the device label was loaded from
 ``MM device name``                      device name inside that library
 ``MM device description``               what the adapter says the device is
-``MM adapter library path``             the library file found on the adapter search path
-``MM adapter library sha256``           sha256 of that file
+``MM adapter library path``             the library file MMCore loaded (see below), or ``unknown``
+``MM adapter library sha256``           sha256 of that file, taken ONCE when the library was loaded
+``MM adapter library identified by``    how the file was identified, or why it is ``unknown``
 ``MM cfg path``, ``MM cfg sha256``      the ``.cfg`` the hub loaded and the hash of the bytes checked
 ``MM pre-init properties``              JSON ``{property: value}`` of the device's pre-init properties
-``MM system state``                     compact JSON of ``core.getSystemState()`` (camera only)
-``MM system state captured``            UTC time of that snapshot
+``MM system state``                     compact JSON of ``core.getSystemStateCache()`` (camera only)
+``MM system state source``              ``cache``: MMCore's cache, no device was asked
+``MM system state captured``            UTC time the cache was read
+``MM system state note``                what the cache does and does not hold (stage positions are cached)
 ======================================  =====================================================
+
+Which library file. MMCore finds ``libmmgr_dal_<Library>`` (platform suffix: ``.so.0`` on Linux, none or
+``.dylib`` on macOS, ``mmgr_dal_<Library>.dll`` on Windows) in its adapter search paths, in order; no other
+file name counts (no globbing: ``.old`` or ``.so`` neighbours are never picked). On Linux the file found is
+cross-checked against ``/proc/self/maps``: a file MMCore did not map is not reported. The hash is computed
+once, when the host records the library at load time (``MMCoreHost.adapter_files``); nothing is hashed
+later, so a file replaced after load does not change what a recording says.
 
 A fact that cannot be found is the text ``unknown`` (or ``none`` for "there is no such thing",
 e.g. no ``.cfg`` in inline mode) -- never left out, so a recording says what it does not know.
@@ -33,20 +43,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
+import os
+import sys
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 UNKNOWN = 'unknown'
 NONE = 'none'
 
 PLUGIN_DISTRIBUTION = 'imswitch-device-micromanager'
-
-_sha_cache: Dict[Tuple[str, int, int], str] = {}
-_sha_lock = threading.Lock()
-
 
 def distribution_version(name: str) -> str:
     """Installed version of distribution ``name``, or ``unknown``."""
@@ -56,43 +63,100 @@ def distribution_version(name: str) -> str:
         return UNKNOWN
 
 
-def file_sha256(path: Path) -> str:
-    """sha256 of a file, cached by path, size and modification time; ``unknown`` if it cannot be read."""
+def adapter_file_names(library: str, platform: Optional[str] = None) -> Tuple[str, ...]:
+    """The exact file names MMCore looks for ``library`` under, most specific first."""
+    platform = platform or sys.platform
+    if platform.startswith('win'):
+        return (f'mmgr_dal_{library}.dll',)
+    if platform == 'darwin':
+        return (f'libmmgr_dal_{library}', f'libmmgr_dal_{library}.dylib')
+    return (f'libmmgr_dal_{library}.so.0',)
+
+
+def find_adapter_library(search_paths, library: str, platform: Optional[str] = None) -> Optional[Path]:
+    """The file of adapter ``library`` in the first search folder that has it, or ``None``.
+
+    Exact names only (:func:`adapter_file_names`), folders in the core's order.
+    """
+    for folder in search_paths or ():
+        for name in adapter_file_names(library, platform):
+            candidate = Path(str(folder), name)
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+    return None
+
+
+def mapped_adapter_files(library: str) -> Optional[List[str]]:
+    """Real paths of the ``mmgr_dal_<library>`` files mapped into this process (Linux), else ``None``."""
     try:
-        stat = path.stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
-        with _sha_lock:
-            cached = _sha_cache.get(key)
-        if cached is not None:
-            return cached
+        with open('/proc/self/maps', encoding='utf-8', errors='replace') as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    stem = f'mmgr_dal_{library}'
+    found: List[str] = []
+    for line in lines:
+        parts = line.split(None, 5)
+        if len(parts) < 6 or not parts[5].startswith('/'):
+            continue
+        path = parts[5].removesuffix(' (deleted)')
+        base = os.path.basename(path)
+        if (base.startswith(f'lib{stem}') and base[len(f'lib{stem}'):len(f'lib{stem}') + 1] in ('', '.')) \
+                or (base.startswith(stem) and base[len(stem):len(stem) + 1] in ('', '.')):
+            if path not in found:
+                found.append(path)
+    return found
+
+
+def sha256_of_file(path: Path) -> str:
+    """sha256 of a file, read once now (no cache); ``unknown`` if it cannot be read."""
+    try:
         digest = hashlib.sha256()
         with open(path, 'rb') as handle:
             for block in iter(lambda: handle.read(1 << 20), b''):
                 digest.update(block)
-        with _sha_lock:
-            _sha_cache[key] = digest.hexdigest()
         return digest.hexdigest()
     except OSError:
         return UNKNOWN
 
 
-def find_adapter_library(search_paths, library: str) -> Optional[Path]:
-    """The file of adapter ``library`` on the search path, in search order, or ``None``.
+def identify_adapter_file(search_paths: Sequence, library: str, *, platform: Optional[str] = None,
+                          mapped: Optional[Iterable[str]] = None) -> Dict[str, str]:
+    """``{'path', 'sha256', 'identified by'}`` of the file MMCore loaded for ``library``; hashed once, here.
 
-    MMCore names the file ``libmmgr_dal_<library>`` with the platform's suffix (``.so.0``, ``.dll``,
-    ``.dylib``; Windows has no ``lib`` prefix). The match needs the dot after the name, so
-    ``DemoCamera`` does not find ``DemoCameraExtra``.
+    Every field is ``unknown`` (with the reason in ``identified by``) when the file cannot be pinned down:
+    not on the search path, not mapped into the process (Linux), or unreadable. ``mapped`` replaces the
+    ``/proc/self/maps`` read (tests).
     """
-    for folder in search_paths or ():
-        root = Path(str(folder))
-        try:
-            hits = sorted(p for pattern in (f'*mmgr_dal_{library}.*', f'*mmgr_dal_{library}')
-                          for p in root.glob(pattern) if p.is_file())
-        except OSError:
-            continue
-        if hits:
-            return hits[0]
-    return None
+    def unknown(why: str) -> Dict[str, str]:
+        return {'path': UNKNOWN, 'sha256': UNKNOWN, 'identified by': f'{UNKNOWN}: {why}'}
+
+    paths = [str(p) for p in search_paths or ()]
+    found = find_adapter_library(paths, library, platform)
+    if found is None:
+        return unknown(f'no file named {" or ".join(adapter_file_names(library, platform))} in the adapter '
+                       f'search paths {paths}')
+    source = 'adapter search path order'
+    on_linux = (platform or sys.platform).startswith('linux')
+    if mapped is None and on_linux:
+        mapped = mapped_adapter_files(library)
+    if on_linux and mapped is not None:
+        mapped = list(mapped)
+        real = os.path.realpath(found)
+        if not mapped:
+            return unknown(f'{found} is on the search path but no mmgr_dal_{library} file is mapped in this process')
+        if real not in {os.path.realpath(m) for m in mapped}:
+            return unknown(f'the file found on the search path ({found}) is not what is mapped: {mapped}')
+        source += ', confirmed in /proc/self/maps'
+        if len(mapped) > 1:
+            source += f' (other files of that name are mapped in this process: {[m for m in mapped if os.path.realpath(m) != real]})'
+    digest = sha256_of_file(found)
+    if digest == UNKNOWN:
+        return unknown(f'{found} could not be read')
+    return {'path': str(found), 'sha256': digest, 'identified by': source}
 
 
 def _versions(core) -> Dict[str, str]:
@@ -139,11 +203,6 @@ def device_provenance(host, label: str) -> Dict[str, str]:
         attrs['MM adapter library'] = library
         attrs['MM device name'] = _text(lambda: core.getDeviceName(label))
         attrs['MM device description'] = _text(lambda: core.getDeviceDescription(label))
-        paths: List[str] = []
-        try:
-            paths = [str(p) for p in core.getDeviceAdapterSearchPaths()]
-        except Exception:                                   # noqa: BLE001
-            pass
         pre_init: Dict[str, str] = {}
         try:
             for name in core.getDevicePropertyNames(label):
@@ -151,34 +210,37 @@ def device_provenance(host, label: str) -> Dict[str, str]:
                     pre_init[str(name)] = str(core.getProperty(label, name))
         except Exception:                                   # noqa: BLE001 - recorded as unknown below
             pre_init = {'error': UNKNOWN}
-    found = None if library == UNKNOWN else find_adapter_library(paths, library)
-    attrs['MM adapter library path'] = str(found) if found else UNKNOWN
-    attrs['MM adapter library sha256'] = file_sha256(found) if found else UNKNOWN
+    recorded = (getattr(host, 'adapter_files', None) or {}).get(library) if library != UNKNOWN else None
+    if recorded is None:
+        recorded = {'path': UNKNOWN, 'sha256': UNKNOWN, 'identified by': (
+            f'{UNKNOWN}: the device has no known library' if library == UNKNOWN
+            else f'{UNKNOWN}: library {library!r} was not recorded when it was loaded')}
+    attrs['MM adapter library path'] = recorded['path']
+    attrs['MM adapter library sha256'] = recorded['sha256']
+    attrs['MM adapter library identified by'] = recorded['identified by']
     attrs['MM pre-init properties'] = json.dumps(pre_init, sort_keys=True, separators=(',', ':'))
     return attrs
 
 
-def system_state_json(host) -> Tuple[str, str]:
-    """``(compact JSON of core.getSystemState(), UTC time it was taken)``.
+SYSTEM_STATE_NOTE = (
+    "MMCore's system state cache, read without asking any device: a value is as fresh as MMCore's last write "
+    "or update of it. Stage and XYStage Position entries are cached values, not the position now; devices "
+    "loaded after the configuration may be missing.")
 
-    The state is read from the devices only while no camera stream runs: ``getSystemState`` asks
-    every device for its properties, which is no business of a running acquisition. During a stream
-    the last snapshot is returned (with its own time), or an ``unknown`` one when there is none yet.
-    A snapshot that cannot be read says so instead of raising.
+
+def system_state_json(host) -> Tuple[str, str]:
+    """``(compact JSON of core.getSystemStateCache(), UTC time the cache was read)``.
+
+    Never asks a device (``getSystemState`` would query every one of them, which is no business of a
+    running acquisition or of a recording attribute). A cache that cannot be read says so instead of raising.
     """
-    if host.running_streams():
-        last = getattr(host, 'last_system_state', None)
-        if last is not None:
-            return last
     taken = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     try:
         with host.lock:
-            state = host.core.getSystemState().dict()
+            state = host.core.getSystemStateCache().dict()
     except Exception:                                       # noqa: BLE001 - a snapshot that failed says so
         return json.dumps({'error': UNKNOWN}), taken
-    snapshot = (json.dumps(state, sort_keys=True, separators=(',', ':')), taken)
-    host.last_system_state = snapshot
-    return snapshot
+    return json.dumps(state, sort_keys=True, separators=(',', ':')), taken
 
 
 def _text(read) -> str:
@@ -203,7 +265,9 @@ def provenance(host, label: Optional[str] = None, *, system_state: bool = False)
         if system_state:
             state, taken = system_state_json(host)
             attrs['MM system state'] = state
+            attrs['MM system state source'] = 'cache'
             attrs['MM system state captured'] = taken
+            attrs['MM system state note'] = SYSTEM_STATE_NOTE
         return attrs
     except Exception as exc:                                # noqa: BLE001
         return {'MM provenance': f'unavailable: {type(exc).__name__}: {exc}'}
