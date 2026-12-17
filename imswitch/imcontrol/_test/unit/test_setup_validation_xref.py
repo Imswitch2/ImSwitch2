@@ -388,6 +388,16 @@ def test_processing_unknown_ids_are_an_error_that_says_what_happens():
     assert "'nope'" in found["xref.processing.unknown-reconstructor"].message
 
 
+def test_processing_retired_ids_are_a_warning_naming_the_replacement():
+    found = _processing_codes(
+        {"reconstructors": ["view-only", "monalisa-lattice", "monalisa-legacy"]}, **_BUILTIN,
+    )
+    assert set(found) == {"xref.processing.retired-reconstructor"}
+    diag = found["xref.processing.retired-reconstructor"]
+    assert diag.severity == "warning"
+    assert "loads without them" in diag.message and "'monalisa'" in diag.message
+
+
 def test_processing_mixed_ids_report_each_kind_once():
     found = _processing_codes(
         {"reconstructors": ["view-only", "user.recon", "nope"]},
