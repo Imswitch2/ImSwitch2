@@ -2656,6 +2656,10 @@ class RecordingManager(SignalInterface):
         # snap that writes a file does anything (the metadata template's
         # required fields, say).
         self._startChecks = []
+        # The profile a multi-timepoint lapse started with, so that editing or
+        # switching profiles between its timepoints cannot change the files:
+        # (saveFormat, recLapseTotal, profile), set at timepoint 0.
+        self._lapseProfile = None
         self._memRecordings = {}  # { filePath: bytesIO }
         # Where the current single-file lapse is writing, resolved once at its
         # first timepoint: { requested base path: path actually opened }.
@@ -2721,13 +2725,18 @@ class RecordingManager(SignalInterface):
                 self.__logger.warning(why)
                 raise RuntimeError(why)
 
-    def resolveStorageProfile(self, saveFormat, saveMode=None) -> '_storage.StorageProfile':
+    def resolveStorageProfile(self, saveFormat, saveMode=None,
+                              detectorNames=None) -> '_storage.StorageProfile':
         """The profile to write a ``saveFormat`` file with, checked usable.
 
         Called before a recording or snap does anything, so an unusable choice
-        (an unknown name, a codec this format or installation cannot write)
-        refuses it with the reason and leaves no file. Raises RuntimeError.
+        (an unknown name, a codec this format or installation cannot write, a
+        chunk size above the cap for one of ``detectorNames``) refuses it with
+        the reason and leaves no file. Raises RuntimeError.
         ``saveMode`` RAM: HDF5 kept in memory is uncompressed, so needs no codec.
+        ``detectorNames``: the detectors of a streaming recording; their frame
+        shape and dtype are checked against the chunk cap
+        (:data:`storage_profiles.MAX_CHUNK_BYTES`).
         """
         self._runStartChecks()
         try:
@@ -2735,6 +2744,9 @@ class RecordingManager(SignalInterface):
             ok, why = _storage.availability(
                 profile, getattr(saveFormat, 'name', saveFormat),
                 ram=(saveMode == SaveMode.RAM))
+            if ok and detectorNames and saveMode != SaveMode.RAM:
+                why = self.__chunkSizeProblem(profile, detectorNames)
+                ok = not why
         except _storage.StorageProfileError as error:
             ok, why = False, str(error)
         if not ok:
@@ -2744,6 +2756,25 @@ class RecordingManager(SignalInterface):
             self.__logger.warning(message)
             raise RuntimeError(message)
         return profile
+
+    def __chunkSizeProblem(self, profile, detectorNames) -> str:
+        if isinstance(detectorNames, str):
+            detectorNames = (detectorNames,)
+        try:
+            detectorNames = tuple(dict.fromkeys(detectorNames))
+        except TypeError:
+            return ''   # the selection's own validation reports this
+        for detectorName in detectorNames:
+            try:
+                detector = self.__detectorsManager[detectorName]
+                shape = tuple(int(n) for n in detector.shape)
+                dtype = np.dtype(detector.dtype)
+            except Exception:  # noqa: BLE001 - unknown shape: the writer's own check stands
+                continue
+            why = _storage.chunk_size_problem(profile, dtype, shape)
+            if why:
+                return f'{detectorName}: {why}'
+        return ''
 
     def __del__(self):
         try:
@@ -3169,7 +3200,18 @@ class RecordingManager(SignalInterface):
                                  recLapseIntervalS, recLapseScheduledTime,
                                  acquisitionLayouts, holdUntilScanBoundary=False):
         # Before anything changes: an unusable storage profile refuses here.
-        storageProfile = self.resolveStorageProfile(saveFormat, saveMode)
+        # A lapse resolves it once, at its first timepoint, and keeps it: a
+        # profile edited, switched or deleted meanwhile must not change the
+        # codec between timepoints (or inside one single-file lapse).
+        pinned = self._lapseProfile
+        if (recLapseTotal and recLapseTotal > 1 and recLapseIndex and pinned is not None
+                and pinned[:2] == (saveFormat, recLapseTotal)):
+            self._runStartChecks()
+            storageProfile = pinned[2]
+        else:
+            storageProfile = self.resolveStorageProfile(saveFormat, saveMode, detectorNames)
+            self._lapseProfile = ((saveFormat, recLapseTotal, storageProfile)
+                                  if recLapseTotal and recLapseTotal > 1 else None)
         detectorNames = self.__normalizeDetectorNames(detectorNames)
         acquisitionLayouts = self.__normalizeAcquisitionLayouts(
             acquisitionLayouts,

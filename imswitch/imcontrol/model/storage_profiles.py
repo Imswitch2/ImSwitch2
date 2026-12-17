@@ -46,9 +46,10 @@ import numpy as np
 
 __all__ = [
     "BUILTIN_PROFILES", "CODECS", "DEFAULT_PROFILE", "DEFAULT_PROFILE_NAME", "FORMATS",
-    "MAX_CHUNK_FRAMES", "StorageProfile", "StorageProfileError",
+    "MAX_CHUNK_BYTES", "MAX_CHUNK_FRAMES", "StorageProfile", "StorageProfileError",
     "TARGET_CHUNK_BYTES", "all_profiles", "availability", "builtin_profile",
-    "default_chunk_frames", "default_user_profiles_path", "hdf5_dataset_kwargs",
+    "chunk_size_problem", "default_chunk_frames", "default_user_profiles_path",
+    "hdf5_dataset_kwargs",
     "load_user_profiles", "resolve_profile", "save_user_profiles",
     "tiff_write_kwargs", "zarr_array_kwargs",
 ]
@@ -61,6 +62,13 @@ SCHEMA_VERSION = 1
 #: recording writer; ``test_storage_profiles_recording`` pins that they agree.
 TARGET_CHUNK_BYTES = 4 * 1024 * 1024
 MAX_CHUNK_FRAMES = 32
+
+#: The most bytes one on-disk chunk may hold when a profile sets the chunk
+#: size. HDF5 (before library version 2.0) cannot write a chunk of 4 GiB or
+#: more and a chunk is read and decompressed whole, so 1 GiB leaves a wide
+#: margin. A profile that would exceed it is refused before a recording starts
+#: (:func:`chunk_size_problem`); the chunk rule never goes beyond it.
+MAX_CHUNK_BYTES = 1 << 30
 
 FORMATS = ("HDF5", "ZARR", "TIFF")
 
@@ -236,8 +244,9 @@ BUILTIN_PROFILES: Tuple[StorageProfile, ...] = (
                     "package, Zarr uses Blosc; not available for TIFF."),
     StorageProfile(
         "Small (zstd)", "zstd", level=9,
-        description="Zstandard level 9: smallest files, more CPU. HDF5 needs "
-                    "hdf5plugin, TIFF needs imagecodecs; Zarr uses Blosc."),
+        description="Zstandard level 9: files as small as gzip, written faster "
+                    "in HDF5 (slow in TIFF). HDF5 needs hdf5plugin, TIFF needs "
+                    "imagecodecs; Zarr uses Blosc."),
     StorageProfile(
         "Compatible (gzip)", "gzip",
         description="Deflate/gzip: readable by Fiji and plain h5py without "
@@ -266,11 +275,13 @@ def default_chunk_frames(dtype: Any, frame_shape: Iterable[int], *,
     return int(max(1, min(MAX_CHUNK_FRAMES, target_bytes // frame_bytes)))
 
 
-def _chunk_frames(profile: StorageProfile, dtype: Any, frame_shape: Iterable[int],
-                  n_frames: Optional[int]) -> int:
-    """Frames per chunk for ``profile``. ``n_frames`` None: a stream that
-    grows; a number: a fixed array of that many frames (a snapshot), which
-    keeps today's one frame per chunk unless the profile says otherwise."""
+def _frame_bytes(dtype: Any, frame_shape: Iterable[int]) -> int:
+    return int(np.dtype(dtype).itemsize) * int(np.prod(tuple(frame_shape), dtype=np.int64))
+
+
+def _requested_chunk_frames(profile: StorageProfile, dtype: Any, frame_shape: Iterable[int],
+                            n_frames: Optional[int]) -> int:
+    """Frames per chunk the profile asks for, before the byte cap."""
     if n_frames is None:
         if profile.chunk_frames is not None:
             return int(profile.chunk_frames)
@@ -283,6 +294,40 @@ def _chunk_frames(profile: StorageProfile, dtype: Any, frame_shape: Iterable[int
             default_chunk_frames(dtype, frame_shape, target_bytes=profile.chunk_bytes),
             n_frames)))
     return 1
+
+
+def _chunk_frames(profile: StorageProfile, dtype: Any, frame_shape: Iterable[int],
+                  n_frames: Optional[int]) -> int:
+    """Frames per chunk for ``profile``, never more than fit in
+    :data:`MAX_CHUNK_BYTES` (one frame at least). ``n_frames`` None: a stream
+    that grows; a number: a fixed array of that many frames (a snapshot),
+    which keeps today's one frame per chunk unless the profile says otherwise."""
+    frame_shape = tuple(frame_shape)
+    frames = _requested_chunk_frames(profile, dtype, frame_shape, n_frames)
+    frame_bytes = _frame_bytes(dtype, frame_shape)
+    if frame_bytes > 0:
+        frames = min(frames, max(1, MAX_CHUNK_BYTES // frame_bytes))
+    return int(frames)
+
+
+def chunk_size_problem(profile: StorageProfile, dtype: Any, frame_shape: Iterable[int]) -> str:
+    """Why ``profile`` cannot chunk a stream of ``frame_shape`` frames of
+    ``dtype``, or ``""``. A chunk above :data:`MAX_CHUNK_BYTES` is refused
+    with the largest ``chunk_frames`` that fits, so it fails before a
+    recording starts and not in the writer after the detectors are armed.
+    The default rule (no ``chunk_frames``/``chunk_bytes``) never exceeds the
+    cap with more than one frame, so the Default profile is never refused."""
+    frame_shape = tuple(frame_shape)
+    frames = _requested_chunk_frames(profile, dtype, frame_shape, None)
+    frame_bytes = _frame_bytes(dtype, frame_shape)
+    if frames <= 1 or frame_bytes <= 0 or frames * frame_bytes <= MAX_CHUNK_BYTES:
+        return ""
+    fits = max(1, MAX_CHUNK_BYTES // frame_bytes)
+    shape = "x".join(str(int(n)) for n in frame_shape)
+    return (f'storage profile {profile.name!r} would write chunks of {frames} frames of '
+            f'{shape} {np.dtype(dtype).name} ({frames * frame_bytes / 2**30:.1f} GiB); '
+            f'a chunk may hold at most {MAX_CHUNK_BYTES // 2**30} GiB, which is '
+            f'{fits} frame(s) at this frame size. Lower chunk_frames to {fits} or less')
 
 
 def _describe_chunking(profile, dtype, frame_shape, n_frames) -> Dict[str, Any]:
@@ -510,7 +555,9 @@ def _describe_hdf5(profile: StorageProfile, ram: bool) -> Dict[str, Any]:
     shuffle = True if profile.shuffle is None else bool(profile.shuffle)
     if codec == "default":
         return {"codec": "gzip", "codec_key": "gzip", "level": "library default (4)",
-                "shuffle": True, "notes": ["Default: gzip with shuffle, as before storage profiles"]}
+                "shuffle": shuffle,
+                "notes": ["Default: gzip" + (" with shuffle" if shuffle else "")
+                          + ", as before storage profiles"]}
     if codec in _DEFLATE_FAMILY:
         return {"codec": "gzip", "codec_key": "gzip",
                 "level": profile.level if profile.level is not None else "library default (4)",

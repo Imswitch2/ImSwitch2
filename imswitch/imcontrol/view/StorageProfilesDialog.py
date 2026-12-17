@@ -14,7 +14,9 @@ from __future__ import annotations
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcontrol.model import storage_profile_editor as _editor
-from imswitch.imcontrol.model.storage_profiles import StorageProfileError
+from imswitch.imcontrol.model.storage_profiles import MAX_CHUNK_BYTES, StorageProfileError
+
+_MAX_CHUNK_GIB = MAX_CHUNK_BYTES // 2 ** 30
 
 _NAME_ROLE = QtCore.Qt.UserRole
 
@@ -27,6 +29,8 @@ class StorageProfilesDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None, *, path=None):
         super().__init__(parent)
+        #: ``{old name: new name}`` of the profiles renamed by the last save.
+        self.lastRenames = {}
         self._path = path
         self._editor = _editor.ProfileEditor(path)
         self._current = None          # name of the profile shown in the form
@@ -61,6 +65,10 @@ class StorageProfilesDialog(QtWidgets.QDialog):
         self.shuffleBox.addItems(list(_editor.SHUFFLE_CHOICES))
         self.chunkEdit = QtWidgets.QLineEdit()
         self.chunkEdit.setPlaceholderText('0 = automatic')
+        self.chunkEdit.setToolTip(
+            'Frames per on-disk chunk. A chunk may hold at most '
+            f'{_MAX_CHUNK_GIB} GiB (frame size x frames); a recording whose '
+            'detector would exceed that is refused before it starts.')
         self.descriptionEdit = QtWidgets.QPlainTextEdit()
         self.descriptionEdit.setFixedHeight(60)
         self.builtinLabel = QtWidgets.QLabel('built-in: read-only, duplicate to change')
@@ -230,11 +238,13 @@ class StorageProfilesDialog(QtWidgets.QDialog):
     def save(self) -> None:
         if not self.saveButton.isEnabled():
             return
+        renames = self._editor.renames()
         try:
             self._editor.save()
         except (StorageProfileError, OSError) as error:
             self.statusLabel.setText(f'Could not save the storage profiles: {error}')
             self.statusLabel.setVisible(True)
             return
+        self.lastRenames = renames
         self.sigProfilesChanged.emit()
         self.accept()
