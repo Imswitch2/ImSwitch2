@@ -273,7 +273,14 @@ class CalibrationRunController(ImConWidgetController):
         axis = axis or manager.axes[0]
         if axis not in manager.axes:
             raise KeyError(f'positioner {positioner!r} has no axis {axis!r}')
-        pixel = float(np.mean(cam.pixelSizeUm[1:3]))
+        if self._acquisitionRunning():
+            raise PositionerScaleError(
+                'a scan or recording is running; the scale measurement moves the '
+                'positioner, so it waits until that has finished')
+        # The size of a pixel of the frames the camera delivers: at 2x2
+        # binning twice pixelSizeUm, which is the unbinned size.
+        from imswitch.imcontrol.model.managers.RecordingManager import framePixelSizeUm
+        pixel = float(np.mean(framePixelSizeUm(cam)[-2:]))
         shape = np.asarray(cam.getLatestFrameShared()).shape
         if len(shape) != 2:
             raise PositionerScaleError('the detector does not deliver 2D images')
@@ -318,6 +325,21 @@ class CalibrationRunController(ImConWidgetController):
         if apply or save_to_setup:
             info.update(self._applyScale(result, apply, save_to_setup))
         return info
+
+    def _acquisitionRunning(self) -> bool:
+        """Whether a scan or a recording is under way (False when nobody can say)."""
+        # Through __dict__: tests build the controller without QObject.__init__.
+        channel = self.__dict__.get('_commChannel')
+        try:
+            if channel is not None and channel.isScanRunning():
+                return True
+        except Exception:
+            pass
+        recording = getattr(self._master, 'recordingManager', None)
+        try:
+            return bool(getattr(recording, 'record', False))
+        except Exception:
+            return False
 
     def _applyScale(self, result, apply: bool, save: bool) -> dict:
         if result.new_conversion is None:

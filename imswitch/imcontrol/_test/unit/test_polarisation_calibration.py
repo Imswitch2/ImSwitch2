@@ -363,6 +363,55 @@ def test_positioner_scale_corrects_a_wrong_conversion(monkeypatch, tmp_path):
     assert info['applied'] and info['saved']
 
 
+def _scale_controller(master):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(_master=master, _lastScale=None,
+                               _CalibrationRunController__logger=SimpleNamespace(
+                                   warning=lambda *a: None))
+    return controller
+
+
+def test_positioner_scale_uses_the_pixel_size_of_binned_frames(monkeypatch, tmp_path):
+    # At 2x2 binning pixelSizeUm (the unbinned size) is half a frame pixel;
+    # taking it as the frame pixel halved the corrected conversion factor.
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    cam = master.detectorsManager['cam']
+    cam.binning = 2
+    cam.pixelSizeUm = [1.0, 0.05, 0.05]
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    info = _scale_controller(master).measurePositionerScale(
+        'stageX', 'cam', step_um=2.0, settle_s=0.0)
+    assert info['factor'] == pytest.approx(1.25, rel=0.02)
+    assert info['new_conversion'] == pytest.approx(10.0, rel=0.02)
+
+
+def test_positioner_scale_waits_for_a_running_scan_or_recording(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.model.calibrations.positioner_scale import PositionerScaleError
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    master.recordingManager = SimpleNamespace(record=True)
+    with pytest.raises(PositionerScaleError, match='running'):
+        _scale_controller(master).measurePositionerScale('stageX', 'cam', step_um=2.0,
+                                                          settle_s=0.0)
+    assert daq.voltage == pytest.approx(5.0)                 # nothing moved
+
+    master.recordingManager = SimpleNamespace(record=False)
+    controller = _scale_controller(master)
+    controller.__dict__['_commChannel'] = SimpleNamespace(isScanRunning=lambda: True)
+    with pytest.raises(PositionerScaleError, match='running'):
+        controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0)
+
+
 def test_positioner_scale_refuses_a_scanned_detector_and_a_blank_image():
     from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
         CalibrationRunController)

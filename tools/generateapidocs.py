@@ -45,6 +45,7 @@ _ALWAYS_LOADED = {
     'WorkflowFacadeController': 'imswitch.imcontrol.controller.controllers.WorkflowFacadeController',
     'ReplayController': 'imswitch.imcontrol.controller.controllers.ReplayController',
     'CalibrationsController': 'imswitch.imcontrol.controller.controllers.CalibrationsController',
+    'CalibrationRunController': 'imswitch.imcontrol.controller.controllers.CalibrationRunController',
 }
 
 
