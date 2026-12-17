@@ -34,7 +34,9 @@ def _data():
 
 class _Rig:
     """The managers of the setup, and the shared attributes the Laser and
-    Positioner panels publish, which is what the mock camera reads."""
+    Positioner panels publish. The mock camera reads the lasers from those
+    attributes and the stage from the positioner managers (where an axis was
+    sent), so ``stage`` moves both, as the Positioner panel does."""
 
     def __init__(self):
         setup = ViewSetupInfo.from_dict(_data(), infer_missing=True)
@@ -49,9 +51,9 @@ class _Rig:
         self.attributes[('Laser', LASER, 'Value')] = value
 
     def stage(self, x=0.0, y=0.0, z=0.0):
-        self.attributes[('Positioner', STAGE, 'X', 'Position')] = x
-        self.attributes[('Positioner', STAGE, 'Y', 'Position')] = y
-        self.attributes[('Positioner', FOCUS, 'Z', 'Position')] = z
+        for name, axis, value in ((STAGE, 'X', x), (STAGE, 'Y', y), (FOCUS, 'Z', z)):
+            self.master.positionersManager[name].setPosition(value, axis)
+            self.attributes[('Positioner', name, axis, 'Position')] = value
 
     def frame(self):
         return np.asarray(self.camera.getLatestFrame()).astype(float)

@@ -3,6 +3,7 @@
 Docs does not run the generator). This fails when a page is older than the
 code, and when a function a script can call has no docstring."""
 import os
+import site
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,9 @@ def test_the_reference_is_current_and_every_export_is_documented(forbid_slmcore)
 def _check_reference(home, forbid_slmcore):
     env = dict(os.environ, QT_QPA_PLATFORM='offscreen', PYTHONPATH=str(REPO),
                HOME=home, USERPROFILE=home)
+    # A throwaway HOME also hides the user site-packages (pip install --user),
+    # so the child could not import e.g. colorama; point it at this process's.
+    env.setdefault('PYTHONUSERBASE', site.getuserbase())
     script = str(REPO / 'tools' / 'generateapidocs.py')
     command = [sys.executable, script, '--check']
     if forbid_slmcore:
