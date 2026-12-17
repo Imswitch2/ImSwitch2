@@ -703,6 +703,23 @@ class _Private:
         return getattr(self._main.workflowController, '_thread', None) is not None
 
 
+def _filterFor(path, nameFilter):
+    """The entry of a Qt name filter (``'A (*.x);;B (*.y *.z)'``) whose
+    patterns match ``path``'s name, or None."""
+    import fnmatch
+    import re
+
+    if not path or not nameFilter or isinstance(path, (list, tuple)):
+        return None
+    name = os.path.basename(str(path)).lower()
+    for entry in str(nameFilter).split(';;'):
+        patterns = re.findall(r'\(([^)]*)\)', entry)
+        globs = patterns[-1].split() if patterns else entry.split()
+        if any(fnmatch.fnmatch(name, glob.lower()) for glob in globs):
+            return entry.strip()
+    return None
+
+
 class _FileDialogAnswer:
     """While active, the application's file dialog answers with a given path.
 
@@ -722,12 +739,22 @@ class _FileDialogAnswer:
         self._file, self._folder = guitools.askForFilePath, guitools.askForFolderPath
 
         def askForFilePath(widget, caption=None, defaultFolder=None, nameFilter=None,
-                           isSaving=False, multiFiles=False):
+                           isSaving=False, multiFiles=False, initialFilter=None,
+                           returnSelectedFilter=False):
+            # Same signature as guitools.askForFilePath. With returnSelectedFilter
+            # the dialog also tells which filter was selected: the first one whose
+            # patterns match the answer's name, as a user picks the entry of the
+            # format they type. None when no pattern matches (``.hdf5`` against
+            # ``HDF5 (*.h5)``), so the caller goes by the suffix of the name.
             self.asked.append(caption)
             answer = self._answer
             if multiFiles:
-                return list(answer) if isinstance(answer, (list, tuple)) else [answer]
-            return answer[0] if isinstance(answer, (list, tuple)) else answer
+                path = list(answer) if isinstance(answer, (list, tuple)) else [answer]
+            else:
+                path = answer[0] if isinstance(answer, (list, tuple)) else answer
+            if not returnSelectedFilter:
+                return path
+            return path, _filterFor(path, nameFilter)
 
         def askForFolderPath(widget, caption=None, defaultFolder=None):
             self.asked.append(caption)
