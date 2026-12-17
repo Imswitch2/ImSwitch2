@@ -91,11 +91,24 @@ def _calibrations_root(folder=None) -> Path:
     return calibrations_root(folder)
 
 
+def _setup_key(setup_name) -> Path:
+    """The setup file's name as the options hold it (relative to the setup
+    folder, '/' separators) without its suffix, so ``rigA/setup.json`` and
+    ``rigB/setup.json`` differ. An absolute path is keyed by its parent
+    folder's name and stem. Never climbs out of the placement folder."""
+    path = Path(str(setup_name or "setup").replace("\\", "/"))
+    if path.is_absolute():
+        path = Path(path.parent.name) / path.name
+    parts = [p for p in path.with_suffix("").parts if p not in ("", ".", "..") and p != path.anchor]
+    return Path(*parts) if parts else Path("setup")
+
+
 def config_path(setup_name: str, folder=None) -> Path:
-    """``calibrations/placement/<setup stem>.json``: one per setup file, so
-    two setups on one computer keep their own."""
-    stem = Path(str(setup_name or "setup")).stem or "setup"
-    return _calibrations_root(folder) / PLACEMENT_DIRNAME / f"{stem}.json"
+    """``calibrations/placement/<setup name>.json``: one per setup file, so two
+    setups on one computer keep their own, even with the same file name in
+    different subfolders (``rigA/setup.json`` -> ``placement/rigA/setup.json``)."""
+    key = _setup_key(setup_name)
+    return _calibrations_root(folder) / PLACEMENT_DIRNAME / key.parent / f"{key.name}.json"
 
 
 def load_config(setup_name: str, folder=None) -> PlacementConfig:

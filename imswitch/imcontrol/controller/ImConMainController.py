@@ -953,8 +953,8 @@ class ImConMainController(MainController):
         """ Where each detector's pixels are in the sample
         (controller/placement_service.py). Never stops start-up: without it
         recordings simply carry no placement. """
-        from imswitch.imcontrol.controller.placement_service import PlacementService
         try:
+            from imswitch.imcontrol.controller.placement_service import PlacementService
             return PlacementService(self.__setupInfo, self.__masterController.detectorsManager,
                                     getattr(self.__options, 'setupFileName', '') or 'setup',
                                     self.__commChannel.sharedAttrs)

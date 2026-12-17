@@ -183,3 +183,15 @@ def test_the_calibration_part_needs_no_frame():
                                  load_record={"beads": _bead_record()}.__getitem__)
     assert np.allclose(resolver.calibration_part("Cam").matrix(), np.diag([0.1, 0.1, 1.0]))
     assert np.allclose(resolver.calibration_part("APD").matrix(), np.eye(3))
+
+
+def test_same_file_name_in_two_setup_subfolders_keeps_two_configs(tmp_path):
+    from imswitch.imcontrol.model.placement_store import PlacementConfig, config_path, load_config, save_config
+    a = config_path('rigA/setup.json', tmp_path)
+    b = config_path('rigB/setup.json', tmp_path)
+    assert a != b and a.parent.name == 'rigA'
+    assert config_path('setup.json', tmp_path).name == 'setup.json'
+    save_config(PlacementConfig(reference='cam'), 'rigA/setup.json', tmp_path)
+    assert load_config('rigA/setup.json', tmp_path).reference == 'cam'
+    assert load_config('rigB/setup.json', tmp_path).reference == ''
+    assert '..' not in config_path('../../x.json', tmp_path).relative_to(tmp_path).parts
