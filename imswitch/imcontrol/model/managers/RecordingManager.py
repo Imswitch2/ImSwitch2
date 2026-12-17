@@ -25,6 +25,9 @@ import tifffile as tiff
 from qtpy import QtCore
 
 from imswitch.imcommon.framework import Signal, SignalInterface, Thread, Worker
+from imswitch.imcontrol.model.recording_actions import (
+    FILES_RECORDING, FILES_SNAP, FilesWritten, saveFormatOfPath,
+)
 from imswitch.imcommon.model import (
     ACQUISITION_LAYOUT_SCHEMA,
     AcquisitionLayout,
@@ -2555,6 +2558,15 @@ class RecordingManager(SignalInterface):
     #: message, generation, FailureKind value. The typed form; the two
     #: above stay for callers that only want to know that it failed.
     sigRecordingFailedTyped = Signal(str, int, str)
+    #: Files a successful recording or a snap has written and closed:
+    #: one :class:`~imswitch.imcontrol.model.recording_actions.FilesWritten`
+    #: (paths on disk, kind ``recording`` or ``snap``, detectors, save format).
+    #: The trigger of Preferences > After recording... Emitted after the
+    #: writer has closed the files, on the thread that finished them. Never
+    #: for an aborted or failed recording, for one that stopped early, for a
+    #: RAM-only one (no file exists), nor for a point of a single-file lapse
+    #: until the lapse file is complete.
+    sigFilesWritten = Signal(object)
     sigRecordingStalled = Signal(str)  # (detectorName) - emitted when watchdog detects zero-progress stall
     sigRecordingFrameNumUpdated = Signal(int)  # (frameNumber)
     sigRecordingTimeUpdated = Signal(int)  # (recTime)
@@ -3210,12 +3222,52 @@ class RecordingManager(SignalInterface):
             if self.__endSignalEmitted:
                 return False
             self.__endSignalEmitted = True
-            if not self.stoppedEarlyReason(generation):
+            successful = not self.stoppedEarlyReason(generation)
+            if successful:
                 self.__dict__.setdefault('_successfulPayloadGenerations', set()).add(generation)
         self.sigRecordingEndedDetailed.emit(int(generation))
         if emitLegacy:
             self.sigRecordingEnded.emit()
+        if successful:
+            self._announceRecordedFiles(generation)
         return True
+
+    def _announceRecordedFiles(self, generation) -> None:
+        """Publish :attr:`sigFilesWritten` for a successfully ended session.
+
+        A point of a single-file lapse is not announced until the lapse file
+        is complete: HDF5 when it is published (:meth:`publishPendingHdf5Lapse`,
+        which is why a still-pending file is skipped here), Zarr at the last
+        point. A lapse stopped early therefore announces its Zarr file never;
+        the file is intact and can be copied by hand.
+        """
+        try:
+            worker = self.__recordingWorker
+            if (getattr(worker, 'singleLapseFile', False)
+                    and getattr(worker, 'recMode', None) in (RecMode.ScanLapse, RecMode.CameraLapse)
+                    and int(getattr(worker, 'recLapseIndex', 0) or 0) + 1
+                    < int(getattr(worker, 'recLapseTotal', 1) or 1)):
+                return
+            locators = {name: locator for name, locator
+                        in self.payloadLocators(generation).items() if locator.complete}
+            self._emitFilesWritten(
+                [locator.path for locator in locators.values()], FILES_RECORDING,
+                tuple(locators))
+        except Exception:
+            self.__logger.error('Could not announce the files of the recording',
+                                exc_info=True)
+
+    def _emitFilesWritten(self, paths, kind, detectors) -> Optional[FilesWritten]:
+        """Emit :attr:`sigFilesWritten` for those of ``paths`` that exist on
+        disk (a RAM-only recording has none, and then nothing is emitted)."""
+        written = tuple(dict.fromkeys(
+            str(path) for path in paths if path and os.path.exists(str(path))))
+        if not written:
+            return None
+        record = FilesWritten(paths=written, kind=kind, detectors=tuple(detectors),
+                              saveFormat=saveFormatOfPath(written[0]))
+        self.sigFilesWritten.emit(record)
+        return record
 
     def registerPayloadLocators(self, generation, locators) -> None:
         """Record where a session's files were actually written.
@@ -3527,6 +3579,9 @@ class RecordingManager(SignalInterface):
                         for det, img in images.items()
                     }
                     store.snap(images, attrs)
+                    self._emitFilesWritten(
+                        self._snapSavePaths(savename, saveFormat, detectorNames),
+                        FILES_SNAP, tuple(images))
 
                 if saveMode == SaveMode.RAM or saveMode == SaveMode.DiskAndRAM:
                     for channel, image in images.items():
@@ -3619,6 +3674,7 @@ class RecordingManager(SignalInterface):
 
         store.omeMeta = omeMeta
         storedShapes = store.snap(dict(images), attrs)
+        self._emitFilesWritten(savePaths, FILES_SNAP, detectorNames)
 
         # What the container actually wrote, which the caller cannot infer: an
         # HDF5 snapshot of a 2-D image gains a leading frame axis, a TIFF does
@@ -3783,7 +3839,15 @@ class RecordingManager(SignalInterface):
         with self.__recordingSignalLock:
             locators = self.__payloadLocators.get(int(generation), {})
             public_paths = tuple(locator.path for locator in locators.values())
-        return self._hdf5Publication.publish_pending_finalized(public_paths)
+        published = self._hdf5Publication.publish_pending_finalized(public_paths)
+        try:
+            self._emitFilesWritten(
+                published, FILES_RECORDING,
+                tuple(name for name, locator in locators.items() if locator.path in published))
+        except Exception:
+            self.__logger.error('Could not announce the published lapse file',
+                                exc_info=True)
+        return published
 
     def releaseMemoryRecording(self, filePath) -> bool:
         """Forget the in-memory buffer of a RAM recording that was handed over.
