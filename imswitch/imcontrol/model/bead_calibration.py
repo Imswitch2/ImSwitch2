@@ -870,11 +870,15 @@ def compare_summaries(camera: RecordingSummary | None, scan: RecordingSummary | 
                       running_setup_hash: str | None = None, current_camera_identity=None) -> list[str]:
     """Warnings that need both files, the running setup or the camera's
     current grid."""
+    from imswitch.imcontrol.model.replay import setupHashesComparable
+
     warnings = []
-    if camera and scan and camera.setup_hash and scan.setup_hash and camera.setup_hash != scan.setup_hash:
+    if camera and scan and setupHashesComparable(camera.setup_hash, scan.setup_hash) \
+            and camera.setup_hash != scan.setup_hash:
         warnings.append(f"the two files come from different setups ({camera.setup_name} / {scan.setup_name})")
     for summary in (camera, scan):
-        if summary and running_setup_hash and summary.setup_hash and summary.setup_hash != running_setup_hash:
+        if summary and setupHashesComparable(summary.setup_hash, running_setup_hash) \
+                and summary.setup_hash != running_setup_hash:
             warnings.append(f"{summary.path.name} was recorded with another setup ({summary.setup_name}) "
                             "than the one running")
     if camera and camera.context is not None and current_camera_identity is not None:

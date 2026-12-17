@@ -101,6 +101,25 @@ def test_same_setup_everything_matches_and_in_range_values_are_proposed():
 
 # ------------------------------------------------------------ decision 1
 
+def test_a_recording_from_before_setup_format_2_is_not_called_another_setup():
+    # The same rig hashes differently once its setup is read as format 2.
+    plan = _plan({'Laser:488:Value': 50.0, 'setup:hash': 'sha256:before'},
+                 snapshot=_snapshot(setupHash='sha256-f2:now'))
+    assert plan.sameSetup is None
+    assert 'setup format 2' in plan.setupNote
+    plan = _plan({'Laser:488:Value': 50.0, 'setup:hash': 'sha256-f2:other'},
+                 snapshot=_snapshot(setupHash='sha256-f2:now'))
+    assert plan.sameSetup is False and plan.setupNote == ''
+
+
+def test_the_setup_hash_carries_the_setup_format():
+    assert replay.computeSetupHash({'detectors': {}}).startswith('sha256:')
+    assert replay.computeSetupHash({'setupFormat': 2, 'detectors': {}}).startswith('sha256-f2:')
+    assert replay.setupHashesComparable('sha256-f2:a', 'sha256-f2:b')
+    assert not replay.setupHashesComparable('sha256:a', 'sha256-f2:a')
+    assert not replay.setupHashesComparable(None, 'sha256-f2:a')
+
+
 def test_enabled_state_is_shown_and_never_becomes_an_action():
     for enabled in [True, np.bool_(True), 'true']:
         plan = _plan({'Laser:488:Enabled': enabled, 'Laser:488:Value': 5.0})
