@@ -738,7 +738,7 @@ class ReconstructionViewController(ImProcessWidgetController):
 
         # A points, value or event result without display layers is a table:
         # its array is rows x columns, and with nothing found it has zero rows.
-        if result_kind(result) in ("curve", "table", "points", "value", "event"):
+        if result_kind(result) in ("curve", "table", "points", "value", "event", "tracks"):
             self._transposeOrder = []
             self._displayedAxisLabels = []
             self._widget.clearImage()

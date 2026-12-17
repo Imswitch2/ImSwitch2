@@ -31,7 +31,7 @@ from .image_window import ImageWindow
 
 #: Result kinds that have no image to put in a window (they live in the
 #: Results table / Graph panel / point-cloud display).
-_NO_IMAGE_KINDS = ("curve", "table", "localization", "points", "value", "event")
+_NO_IMAGE_KINDS = ("curve", "table", "localization", "points", "value", "event", "tracks")
 
 
 def has_window_image(result) -> bool:

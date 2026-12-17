@@ -24,7 +24,14 @@ This module records a graph instead, under ``metadata["provenance"]``:
   reference saying which node and port *this* result is;
 * parameters are encoded **strictly**: what cannot be written down losslessly
   marks the node ``replayable: false`` with a reason, instead of a summary
-  quietly standing in for the value.
+  quietly standing in for the value;
+* a plugin that hands the work to other software declares it
+  (``tool_packages``, optionally ``tool_environment()``): its node then
+  carries the **environment** (versions of those packages, Python, platform,
+  tool-specific extras; :mod:`imswitch.imcommon.model.tool_environment`) and
+  the **digests** of what went in and came out. A replay warns about what
+  changed (:func:`environment_drift_of`); the replayed result carries its own
+  digests, so the two runs can be compared (nothing compares them for you yet).
 
 Saves are not nodes. A written file describes itself with an ``artifact``
 record added by the writer; the computational identity of a result is never
@@ -438,10 +445,93 @@ def make_node(
         node.update({str(key): value for key, value in extra.items()})
     if plugin is not None and op == "reconstruct":
         node["recipe_id"] = recipe_id_for(plugin, encoded)
+    environment = tool_environment_of(plugin, node.get("params"))
+    if environment is not None:
+        node["environment"] = environment
     if op == "opaque":
         node["replayable"] = False
         node.setdefault("reasons", ["origin not recorded"])
     return mint_uid("step"), node
+
+
+def _accepts_params(method) -> bool:
+    """Whether ``method`` (a bound ``tool_environment``) takes a parameter."""
+    import inspect
+
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return False
+    for parameter in signature.parameters.values():
+        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD, parameter.VAR_POSITIONAL):
+            return True
+    return False
+
+
+def tool_environment_of(plugin, params: dict | None = None) -> dict | None:
+    """The environment manifest of a plugin that declares the software it
+    hands work to (``tool_packages``: distribution names; optionally a
+    ``tool_environment()`` returning JSON-able extras such as a solver), or
+    None for a plugin that declares none. A failing ``tool_environment`` is
+    noted in the manifest, never raised: the run must not be lost to it.
+
+    An environment may depend on the run: a plugin whose ``tool_environment``
+    accepts a parameter is given the run's (plain, recorded) ``params``, so a
+    step that runs one of many external functions can name which one. A
+    zero-argument ``tool_environment()`` is called as before."""
+    if plugin is None:
+        return None
+    packages = tuple(getattr(plugin, "tool_packages", ()) or ())
+    extra_of = getattr(plugin, "tool_environment", None)
+    if not packages and not callable(extra_of):
+        return None
+    from imswitch.imcommon.model.tool_environment import environment_manifest
+
+    extra = None
+    if callable(extra_of):
+        try:
+            extra = dict((extra_of(dict(params or {})) if _accepts_params(extra_of) else extra_of()) or {})
+            json.dumps(extra, allow_nan=False)
+        except Exception as exc:  # noqa: BLE001
+            extra = {"error": f"tool_environment() failed: {exc}"}
+    return environment_manifest(packages, extra)
+
+
+def environment_drift_of(node: dict, plugin) -> list[str]:
+    """What differs between the environment ``node`` recorded and the one
+    ``plugin`` would record now (empty when nothing that matters changed, or
+    when either says nothing)."""
+    from imswitch.imcommon.model.tool_environment import environment_drift
+
+    recorded = node or {}
+    return environment_drift(recorded.get("environment"), tool_environment_of(plugin, recorded.get("params")))
+
+
+#: Recorded in place of the digest of an input that is not in memory.
+NOT_DIGESTED_LAZY = "not digested (lazy)"
+
+
+def content_digest(result, *, only_in_memory: bool = False) -> str | None:
+    """sha256 of what a result holds: its ``digest_payload()`` if it has one
+    (a table's rows), else its ``data``; None when there is no array.
+
+    A lazily loaded array (dask, HDF5, zarr, a memory map) is read in full to
+    be hashed. ``only_in_memory`` hashes only what is already an in-memory
+    array and returns :data:`NOT_DIGESTED_LAZY` for anything else, so
+    recording a step never reads a stack from disk that the step did not."""
+    from imswitch.imcommon.model.tool_environment import array_digest
+
+    payload = getattr(result, "digest_payload", None)
+    try:
+        value = payload() if callable(payload) else getattr(result, "data", None)
+    except Exception:  # noqa: BLE001
+        return None
+    if value is None:
+        return None
+    if only_in_memory and not callable(payload) and not (
+            isinstance(value, np.ndarray) and not isinstance(value, np.memmap)):
+        return NOT_DIGESTED_LAZY
+    return array_digest(value)
 
 
 def new_graph(nodes: dict, node_id: str, port: str = DEFAULT_PORT) -> dict:
@@ -568,6 +658,16 @@ def record_process(
         input_labels=labels,
         outputs=port_names,
     )
+    if "environment" in node:
+        # Work done by other software: what went in and what came out, so
+        # two runs (a result and its replay) can be compared by their data.
+        # Outputs were just made, in memory: always digested (``verify`` compares
+        # them). An input is digested only when it is already in memory; one
+        # backed by a file or a lazy array is not read in full for this.
+        node["digests"] = {
+            "inputs": [content_digest(item, only_in_memory=True) for item in consumed],
+            "outputs": {port: content_digest(result) for result, port in zip(results, port_names)},
+        }
     if restriction is not None:
         encoded, reasons = encode_restriction(restriction)
         node["restriction"] = encoded
@@ -1972,6 +2072,7 @@ __all__ = [
     "SOURCE_PORT",
     "decode_strict",
     "derive_history",
+    "NOT_DIGESTED_LAZY",
     "attrs_digest",
     "describe_source",
     "encode_params",

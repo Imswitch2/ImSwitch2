@@ -1310,6 +1310,32 @@ its second input), and ``pick`` accepts only ``points``.
        lateral pixel size and Z step; ``table``: the table's own per-axis
        scale and unit). The only path from a points table to emitters.
 
+Tracks
+------
+
+A tracker's output (the napari plugin ultrack, a script, a napari ``Tracks``
+layer taken back through *Import layer*) is a ``TracksResult``, kind
+``tracks``. It is not a points table, because its rows are linked through
+time, and it is not a localization result. It holds:
+
+- ``tracks``: an ``(N, 2 + D)`` float64 array in napari's column order,
+  ``[track_id, t, (z), y, x]`` with ``D`` = 2 or 3. ``track_id`` and ``t``
+  are integer-valued, every value is finite.
+- ``graph``: ``{track_id: [parent_track_id, ...]}`` for divisions and
+  merges; every id must be a track in the rows.
+- ``properties``: one value per row (score, label, ...).
+- ``coordinate_scale`` (one value per spatial axis, in ``scale_unit``) and
+  ``time_step`` (per frame, in ``time_unit``); the rows themselves stay in
+  index units.
+
+The results list shows ``12 tracks, 340 points, 2 divisions``; the Results
+table lists the rows. The result opens in napari as a ``Tracks`` layer and
+saves as **HDF5** (datasets ``tracks`` and ``properties/*``, the rest as JSON
+attributes) or **CSV** (rows, plus ``<name>.tracks.json`` for the graph and
+scales and ``<name>.provenance.json``); both carry the provenance graph, and
+``TracksResult.load(path)`` reads either back unchanged. Provenance hashes the
+rows (``digest_payload``).
+
 Kinds the axis processors do not take
 -------------------------------------
 
@@ -3364,6 +3390,64 @@ corrections': the input stays in the list, the drift trace is drawn over the
 table's own frames, and the metadata names where the drift came from
 (``drift_source``, ``drift_source_kind``, ``drift_source_method``).  In a
 workflow the step takes ``drift_file``, or two inputs.
+
+Cell tracking with ultrack
+--------------------------
+
+**Track cells (ultrack)** (``track-ultrack``) links a labels result over time
+(axes ``T, Y, X`` or ``T, Z, Y, X``) into tracks with `ultrack
+<https://github.com/royerlab/ultrack>`_, the napari plugin, run by ImSwitch
+itself instead of through the plugin's dock widget. It returns two results:
+the **tracks** (a ``TracksResult``) and the **segments**, relabelled by track
+id on the input's grid. ultrack is optional, needs Python 3.11 or newer and a
+pip installation (``pip install 'imswitch2[ultrack]'``); without it the panel
+says so.
+
+It is the model for running another package reproducibly, so what the step
+records is part of its contract:
+
+- the parameters of the panel, and on the tracks (``ultrack_config``) the
+  **complete** ultrack configuration of the run, every default included, in
+  ultrack's own section names. Before ultrack runs, the configuration it
+  actually holds is compared with the intended one and the run is refused on
+  any difference: ultrack ignores an unknown setting without a word.
+  Settings the panel does not show are given in a workflow or script as
+  ``overrides`` (``{"tracking": {"power": 3}}``); a misspelt one is refused.
+- the **solver**, always named (*Solver*, CBC by default). Left empty,
+  ultrack picks Gurobi when it is installed and CBC when not, so the same
+  parameters would give different tracks on two computers. The solver runs
+  on one thread with a time limit (*Time limit*, 600 s by default).
+- the **software** -- ultrack, mip (CBC), gurobipy and Python versions -- and
+  the **digests** of the labels in and the tracks and segments out, on the
+  provenance node; a workflow replay warns when the software changed.
+- a **fresh database** for every run, in a temporary folder deleted
+  afterwards, so an earlier run's state never reaches a result.
+
+ultrack runs in a child process: *Cancel* stops it at once (its solver
+cannot be interrupted otherwise) and keeps nothing. ultrack's per-stage times
+and the end of its log are on the tracks (``ultrack_stages_s``,
+``ultrack_log_tail``). A script that calls the step directly must guard its
+top level with ``if __name__ == "__main__":``, as any Python program that
+starts a child process this way.
+
+Fiji macro as a step
+--------------------
+
+**Fiji macro** (``fiji-macro``) runs an ImageJ1 macro on an image in a
+headless Fiji that ImProcess starts for its steps (never in your own Fiji),
+and returns the image the macro leaves current. It is to the Fiji link what
+*Track cells (ultrack)* is to napari plugins: the macro text and its
+arguments are the step's parameters (replayable), and the provenance node
+records the software (ImageJ, Java, the bridge packages, the update sites,
+the sha256 of ij.jar, all from the host that ran it) and the digests of the
+image in and out; a replay warns when the software changed (Fiji's own
+versions only while a headless host is running, see :doc:`improcess-fiji`). The output keeps the input's grid only when
+every statement of the macro is known to keep every pixel where it was.
+Parameters: *Macro* (the panel's default is the role-model example: median,
+fixed threshold, mask), *Arguments* (what ``getArgument()`` returns) and
+*Time limit* (600 s). It needs the ``fiji`` extra and a Fiji folder, as the
+Fiji link; without them the panel says how to configure it. Details,
+guarantees and limits: :doc:`improcess-fiji`, *Reproducible Fiji steps*.
 
 Localization precision versus PSF width
 ---------------------------------------

@@ -30,6 +30,7 @@ ICONS = {
     "table": "mdi6.table",
     "curve": "mdi6.chart-line",
     "points": "mdi6.scatter-plot",
+    "tracks": "mdi6.chart-timeline-variant",
     "rgb": "mdi6.palette-outline",
     "composite": "mdi6.layers-triple-outline",
     "number": "mdi6.numeric",
@@ -83,6 +84,8 @@ def describe_result(result) -> ContentSummary:
         summary = ContentSummary("points", "localizations", _count(result, "localizations"))
     elif kind == "table":
         summary = ContentSummary("table", "table", _count(result, "rows", shape))
+    elif kind == "tracks" and callable(getattr(result, "summary_text", None)):
+        summary = ContentSummary("tracks", "tracks", result.summary_text())
     elif kind == "rgb":
         summary = ContentSummary("rgb", "RGB image", _dims(shape, labels, drop=("RGB", "C")))
     elif kind == "composite":
