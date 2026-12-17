@@ -831,8 +831,9 @@ The 3D view
 -----------
 
 napari's **3D** button (the cube in the viewer's bottom-left column) shows the
-layers as a volume.  A 2-D live frame is padded with one axis for it, and goes
-back to 2-D when you return.
+layers as a volume.  A 2-D live frame is padded with one axis for it.  Only a
+*result* layer (one a processing job made) loses its padding when you return to
+2-D.
 
 *What the axes are.*  The viewer's sliders are labelled with what the axes of
 the frame are: ``y`` and ``x`` for the image, ``z`` for a stack and, for a
