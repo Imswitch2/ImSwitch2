@@ -382,6 +382,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "denoise",
     "drift-correct",
     "etsted-pipeline",
+    "fiji-macro",
     "filter",
     "frc",
     "image-calculator",
@@ -392,6 +393,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "math",
     "multicolor-apply",
     "multicolor-registration",
+    "napari-function",
     "pick",
     "placement-overlay",
     "projection",
@@ -416,6 +418,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "table-to-localizations",
     "threshold",
     "tile-spots",
+    "track-ultrack",
     "transform",
 ]
 

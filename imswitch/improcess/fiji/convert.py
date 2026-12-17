@@ -274,6 +274,9 @@ class SentRecord:
     source_axes: tuple
     shape_tzcyx: tuple
     notes: tuple[str, ...] = ()
+    #: sha256 of the (T,Z,C,Y,X) array that was sent (``array_digest``), so an
+    #: import can say whether what came back is what went out; None when unknown.
+    digest: str | None = None
 
 
 # --------------------------------------------------------------------------

@@ -30,6 +30,7 @@ from imswitch.improcess.model.napari_endpoints import (
     NapariEndpoint,
     availability,
     discover_endpoints,
+    import_details,
     endpoints_for,
     export_result,
     inspect_installed_plugins,
@@ -861,11 +862,16 @@ class NapariEndpointController(QtCore.QObject):
             endpoint = endpoint or mapping_endpoint
         session = self._sessionForSource(source_result)
         plugin_name, widget_name, preserves = self._importContext(endpoint, session, layer)
+        details = import_details(
+            plugin_name, widget_name,
+            endpoint=endpoint or (session.endpoint if session is not None else None),
+            installed=self._installed, session_uid=session.uid if session is not None else None,
+        )
         try:
             imported = import_layer(
                 snapshot_layer(layer), source_result,
                 plugin_name=plugin_name, widget_name=widget_name,
-                preserves_grid=preserves, name=name,
+                preserves_grid=preserves, name=name, details=details,
             )
         except NotImportable as exc:
             self._status(str(exc))

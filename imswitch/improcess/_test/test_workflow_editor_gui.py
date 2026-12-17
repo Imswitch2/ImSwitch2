@@ -693,6 +693,7 @@ def test_the_workflow_commands_have_a_menu_of_their_own(qapp):
         sigOpenWorkflowEditor = QtCore.Signal()
         sigEditWorkflowOfResultRequested = QtCore.Signal()
         sigExportWorkflowRequested = QtCore.Signal()
+        sigReproducibilityRequested = QtCore.Signal()
         sigRunWorkflowRequested = QtCore.Signal()
         sigRunWorkflowOnResultsRequested = QtCore.Signal()
         sigRunWorkflowOverFilesRequested = QtCore.Signal()
@@ -701,7 +702,8 @@ def test_the_workflow_commands_have_a_menu_of_their_own(qapp):
     menu = QtWidgets.QMenu()
     ImProcessMainView._buildWorkflowsMenu(host, menu)
     assert [a.text() or "—" for a in menu.actions()] == [
-        "Workflow editor…", "Edit workflow of current result…", "—", "Export workflow of current result…", "—",
+        "Workflow editor…", "Edit workflow of current result…", "—", "Export workflow of current result…",
+        "Methods and reproducibility of current result…", "—",
         "Run workflow…", "Run workflow on selected results…", "Run workflow over files…"]
     fired = []
     host.sigOpenWorkflowEditor.connect(lambda: fired.append("editor"))

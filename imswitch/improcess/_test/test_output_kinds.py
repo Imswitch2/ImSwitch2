@@ -136,9 +136,38 @@ def _drifting_cloud(n_frames=40):
     })
 
 
-def _fixture(pid, processor, tmp_path, monkeypatch):
+def _fixture(pid, processor, tmp_path, monkeypatch, request=None):
     """``(inputs, params)`` a built-in can run on; skips only for a missing optional package."""
     params = dict(type(processor).default_params())
+    if pid == "fiji-macro":
+        # No Fiji here: the fake host stands in (its interpreter runs the role-model macro).
+        from imswitch.improcess.fiji import steps
+        from imswitch.improcess.fiji.protocol import HostLaunchConfig
+        from imswitch.improcess.fiji.session import FijiSession
+
+        config = HostLaunchConfig(fiji_dir=tmp_path, java_home=tmp_path, max_heap_mb=64, classpath_jars=())
+        provider = steps.HeadlessFiji(
+            factory=lambda: FijiSession(config, host_module="imswitch.improcess._test.fiji_fake_host",
+                                        temp_root=tmp_path, headless=True),
+            problem=lambda: "",
+        )
+        monkeypatch.setattr(steps, "_HEADLESS", provider)
+        if request is not None:
+            request.addfinalizer(provider.stop)
+        plane = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 5)
+        return [ArrayProcessingResult("plane", plane, ["Y", "X"], axis_scales=[0.1, 0.1], scale_unit="um")], params
+    if pid == "napari-function":
+        # A stand-in plugin of one function (an array in, labels out) behind a fake npe2 manager.
+        from napari_fn_fake_plugin import __name__ as _unused  # noqa: F401 - the module must import
+        from test_napari_functions import PLUGIN, fake_manager
+
+        from imswitch.improcess.processors.napari_function import processor as napari_function
+
+        manager = fake_manager(("fake.binarize", f"{PLUGIN}:binarize", True))
+        monkeypatch.setattr(napari_function, "plugin_manager", lambda: manager)
+        napari_function.clear_function_cache()
+        request.addfinalizer(napari_function.clear_function_cache)
+        return [_image_2d()], {**params, "command": "fake.binarize", "kwargs": {"threshold": 0.2}}
     if pid == "channel-merge":
         return [_image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])], params
     if pid == "placement-overlay":
@@ -156,6 +185,13 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
         pytest.importorskip("torch", reason="denoise needs PyTorch")
     if pid == "smlm-drift-comet":
         pytest.importorskip("comet", reason="COMET drift needs the optional comet-smlm package")
+    if pid == "track-ultrack":
+        pytest.importorskip("ultrack", reason="tracking needs the optional ultrack package")
+        from imswitch.improcess.model.labels_result import LabelsResult
+        labels = np.zeros((3, 32, 32), np.int32)
+        for t in range(3):
+            labels[t, 5 + 2 * t:15 + 2 * t, 5:15] = 1
+        return [LabelsResult("cells", labels, axis_labels=["T", "Y", "X"])], params
     if pid in ("smlm-drift", "smlm-drift-comet"):
         from imswitch.improcess.model import LocalizationResult
 
@@ -239,9 +275,10 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("pid", sorted(_AVAILABLE_PROCESSOR_CLASSES))
-def test_a_run_returns_the_declared_kind_and_does_not_modify_its_inputs(pid, registry, tmp_path, monkeypatch):
+def test_a_run_returns_the_declared_kind_and_does_not_modify_its_inputs(pid, registry, tmp_path, monkeypatch,
+                                                                         request):
     processor = registry.get_processor(pid)
-    inputs, params = _fixture(pid, processor, tmp_path, monkeypatch)
+    inputs, params = _fixture(pid, processor, tmp_path, monkeypatch, request)
     before = [_snapshot(item) for item in inputs]
     results, failures = run_processor(processor, inputs, params, _Logger())
     assert failures == [] and results, f"{pid} did not run on its fixture: {failures}"
