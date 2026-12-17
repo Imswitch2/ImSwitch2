@@ -1,9 +1,13 @@
 """The after-recording runner: which actions run for which files, and how a
 refusal is reported. Qt-free; the copy worker is real, on real files."""
 import os
+import threading
+import time
 
 from imswitch.imcontrol.model import recording_actions as ra
+from imswitch.imcontrol.model import recording_copy as rc
 from imswitch.imcontrol.model.recording_action_runner import ActionRunner
+from imswitch.imcontrol.model.recording_copy import CopyJob, CopyQueue
 
 
 def _files(tmp_path, *names, kind=ra.FILES_RECORDING):
@@ -427,3 +431,91 @@ def test_a_destination_is_never_probed_on_the_calling_thread_and_its_problem_com
     assert rig.runner._copy.waitUntilIdle(20)
     assert seen == ['AfterRecordingCopy']
     assert len(rig.errors()) == 1 and 'not a folder' in rig.errors()[0] and 'a.h5' in rig.errors()[0]
+
+
+# -- N1: copies are handed to the worker one at a time, asking isBusy() before each -------------------
+
+
+def test_N1_a_released_batch_is_fed_one_file_at_a_time_and_waits_when_a_recording_starts(tmp_path):
+    import threading
+    import time
+    from imswitch.imcontrol.model import recording_copy as rc
+    from imswitch.imcontrol.model.recording_copy import CopyQueue
+    record = _files(tmp_path, *[f't{i}.h5' for i in range(4)])
+    state = {'busy': 'the running lapse'}
+    started, gate = [], threading.Event()
+
+    def slowCopy(job, **kwargs):
+        started.append((job.source, state['busy']))
+        gate.wait(0.2)
+        return rc.copyVerified(job, **kwargs)
+
+    queue = CopyQueue(lambda outcome: None, copy=slowCopy)
+    reports = []
+    runner = ActionRunner(
+        loadActions=lambda: ra.LoadResult([ra.AfterRecordingAction(kind=ra.KIND_COPY,
+                                                                   destination=str(tmp_path / 'nas'))]),
+        setup='s.json', report=lambda *a: reports.append(a), copyQueue=queue,
+        isBusy=lambda: state['busy'])
+    runner.onFilesWritten(record)
+    assert runner.heldCount() == 1 and started == []
+    state['busy'] = None
+    runner.releaseHeld()                      # the lapse is over: file 1 goes to the worker
+    assert [job.source for job in queue.pending()] == [record.paths[0]], 'only one file is handed over'
+    state['busy'] = 'the running recording'   # the next recording starts meanwhile
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not (tmp_path / 'nas' / 't0.h5').exists():
+        time.sleep(0.01)
+    time.sleep(0.4)
+    assert [s for s, busy in started] == [record.paths[0]], 'no further copy starts while acquiring'
+    assert runner.heldCount() == 3
+    state['busy'] = None                      # it ended: the rest follows, one at a time
+    runner.releaseHeld()
+    assert runner.waitForCopies(20)
+    assert sorted(os.listdir(tmp_path / 'nas')) == [f't{i}.h5' for i in range(4)]
+
+
+def test_N1_a_copy_that_may_run_while_acquiring_is_not_held_back(tmp_path):
+    action = ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'),
+                                     copyWhileAcquiring=True)
+    runner = ActionRunner(loadActions=lambda: ra.LoadResult([action]), setup=None,
+                          report=lambda *a: None, isBusy=lambda: 'the running recording')
+    runner.onFilesWritten(_files(tmp_path, 'a.h5', 'b.h5'))
+    assert runner.waitForCopies(20)
+    assert sorted(os.listdir(tmp_path / 'nas')) == ['a.h5', 'b.h5']
+
+
+# N1 (S7 partly open): released copies are all submitted to the queue at once;
+# the queue never asks isBusy() again, so when the next recording starts the
+# rest of the batch still competes with it for the disk.
+def test_reviewer_N1_queued_copies_wait_when_a_new_acquisition_starts(tmp_path):
+    data = tmp_path / 'data'
+    data.mkdir()
+    paths = []
+    for i in range(4):
+        p = data / f't{i}.h5'
+        p.write_bytes(os.urandom(1000))
+        paths.append(str(p))
+    state = {'busy': None}
+    copiedWhileBusy = []
+    gate = threading.Event()
+
+    def slowCopy(job, **kw):
+        if state['busy']:
+            copiedWhileBusy.append(job.source)
+        gate.wait(0.2)
+        return rc.copyVerified(job, **kw)
+
+    q = CopyQueue(lambda o: None, copy=slowCopy)
+    runner = ActionRunner(
+        loadActions=lambda: ra.LoadResult([ra.AfterRecordingAction(kind=ra.KIND_COPY,
+                                                                   destination=str(tmp_path / 'nas'))]),
+        setup='s.json', report=lambda *a: None, copyQueue=q, isBusy=lambda: state['busy'])
+    state['busy'] = 'the running lapse'
+    runner.onFilesWritten(ra.FilesWritten(paths=tuple(paths)))
+    state['busy'] = None
+    runner.releaseHeld()            # lapse over: 4 copies queued
+    time.sleep(0.05)
+    state['busy'] = 'the running recording'   # user starts the next recording
+    q.waitUntilIdle(10)
+    assert copiedWhileBusy == [], f'copies started while acquiring: {copiedWhileBusy}'

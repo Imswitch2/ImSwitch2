@@ -28,6 +28,8 @@ class AfterRecordingController(ImConWidgetController):
 
     #: (level, text) from any thread; delivered on the GUI thread.
     sigReport = Signal(str, str)
+    #: A function to run on the GUI thread (a copy's outcome arrives on the copy worker).
+    _sigCall = Signal(object)
 
     def __init__(self, *args, setupName=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,11 +41,12 @@ class AfterRecordingController(ImConWidgetController):
         self._closeDeadline = None
         self._closed = False
         self.sigReport.connect(self._deliver)
+        self._sigCall.connect(lambda function: function())
         self.runner = ActionRunner(
             loadActions=recording_actions.loadActions, setup=setupName,
             report=self.sigReport.emit, openInImProcess=self._openInImProcess,
             runScript=self._runScript, isBusy=self._busyReason,
-            isScriptModuleLoaded=self._scriptModuleLoaded)
+            isScriptModuleLoaded=self._scriptModuleLoaded, callLater=self._sigCall.emit)
         self._heldPoll = Timer()
         self._heldPoll.setInterval(HELD_POLL_MS)
         self._heldPoll.timeout.connect(self._releaseScripts)

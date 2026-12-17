@@ -313,3 +313,23 @@ def test_the_persistent_status_label_shows_until_cleared(qapp):
     window.showPersistentStatus(None)
     assert not window._persistentStatusLabel.isVisible()
     window.close()
+
+
+def test_N1_the_copy_outcome_feeds_the_next_job_on_the_gui_thread(qtbot, rig, monkeypatch):
+    """A batch released together reaches the worker one file at a time; the next is handed over from
+    the GUI thread (through the controller's signal), and only if nothing acquires."""
+    seen = []
+    runner = rig.controller.runner
+    original = runner._feedCopy
+
+    def spy():
+        seen.append(threading.current_thread() is threading.main_thread())
+        return original()
+
+    runner._feedCopy = spy
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(rig.nas)))
+    for n in range(3):
+        rig.manager.snap([NAME], str(rig.tmp / f's{n}'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: len(os.listdir(rig.nas)) == 3 if rig.nas.exists() else False)
+    qtbot.wait(100)
+    assert seen and all(seen[1:]) , 'the feed after an outcome runs on the GUI thread'

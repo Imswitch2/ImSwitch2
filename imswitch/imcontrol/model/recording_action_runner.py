@@ -12,15 +12,23 @@ competes with the acquisition: a script can move hardware, a copy takes disk
 and network bandwidth the next recording needs, and opening data in ImProcess
 takes memory and CPU. A copy action opts out with ``copyWhileAcquiring``.
 Waiting runs are **merged** per (action, kind of files): when released, a
-script is started once with every path in order, a copy job is queued per
+script is started once with every path in order, a copy job is made per
 path, and ImProcess is asked once to open all of them.
+
+Copies are fed to the copy worker **one at a time**: the runner keeps the
+released jobs and hands the next one over only when the previous one has
+ended (``onCopyOutcome``, moved to the GUI thread by ``callLater``), asking
+``isBusy()`` again before each. A recording that starts in the middle of a
+200-file batch therefore has to share the disk with one file, not with the
+rest of the batch.
 """
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -68,6 +76,7 @@ class ActionRunner:
                  runScript: Optional[Callable[[str, Dict[str, Any], str], None]] = None,
                  isBusy: Callable[[], Optional[str]] = lambda: None,
                  isScriptModuleLoaded: Callable[[], bool] = lambda: True,
+                 callLater: Callable[[Callable[[], None]], None] = lambda function: function(),
                  clock: Callable[[], float] = time.monotonic):
         self._loadActions = loadActions
         #: ``open(paths) -> bool``: False when ImProcess is not loaded.
@@ -78,12 +87,19 @@ class ActionRunner:
         self._isBusy = isBusy
         #: ``isScriptModuleLoaded() -> bool``: whether anything answers a script request.
         self._scriptModuleLoaded = isScriptModuleLoaded
+        #: ``callLater(function)`` runs ``function`` on the caller's (GUI) thread;
+        #: a copy's outcome arrives on the copy worker.
+        self._callLater = callLater
         self._clock = clock
         self._holdReportedAt: Optional[float] = None
         #: Waiting for the instrument to be idle, merged per (action, kind), in order.
         self._heldScripts: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
         self._heldCopies: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
         self._heldOpens: 'OrderedDict[Tuple[str, str], _Waiting]' = OrderedDict()
+        #: Released copy jobs not yet handed to the copy worker, in order, and the one it has.
+        self._copyJobs: 'deque[Tuple[AfterRecordingAction, CopyJob]]' = deque()
+        self._copyInFlight: Optional[CopyJob] = None
+        self._copyLock = threading.RLock()
         self._scriptRequest: Optional[str] = None  # the run in flight
         self._scriptPaths: List[str] = []  # its files
         self._setup = setup
@@ -136,7 +152,7 @@ class ActionRunner:
         if action.kind == KIND_COPY:
             folder = expandDestination(action.destination, setup=self._setup)
             if action.copyWhileAcquiring:
-                self._submitCopies(action, folder, list(record.paths))
+                self._queueCopies(action, folder, list(record.paths))
             else:
                 self._wait(self._heldCopies, action, record, folder)
         elif action.kind == KIND_SCRIPT:
@@ -164,7 +180,8 @@ class ActionRunner:
 
     def heldCount(self) -> int:
         """Everything waiting for the instrument to be idle (runs, not files)."""
-        return len(self._heldScripts) + len(self._heldCopies) + len(self._heldOpens)
+        return (len(self._heldScripts) + len(self._heldCopies) + len(self._heldOpens)
+                + len(self._copyJobs))
 
     def discardHeld(self) -> int:
         """Drop every held script run (the escape from a hold that will not end);
@@ -187,11 +204,13 @@ class ActionRunner:
             return
         busy = self._isBusy()
         if busy:
+            self._feedCopy()  # only a copy that may run while acquiring goes on
             self._reportHold(busy)
             return
         self._holdReportedAt = None
         while self._heldCopies:
-            self._submitCopies(*self._take(self._heldCopies))
+            self._queueCopies(*self._take(self._heldCopies))
+        self._feedCopy()
         while self._heldOpens:
             action, _folder, paths = self._take(self._heldOpens)
             self._openMerged(action, paths)
@@ -208,19 +227,59 @@ class ActionRunner:
             return
         self._holdReportedAt = now
         parts = []
-        for table, what in ((self._heldScripts, 'script run(s)'), (self._heldCopies, 'copy job(s)'),
-                            (self._heldOpens, '"open in ImProcess" request(s)')):
-            if table:
-                parts.append(f'{len(table)} {what}')
+        copies = len(self._heldCopies) + sum(
+            1 for action, _job in self._copyJobs if not action.copyWhileAcquiring)
+        for count, what in ((len(self._heldScripts), 'script run(s)'), (copies, 'copy job(s)'),
+                            (len(self._heldOpens), '"open in ImProcess" request(s)')):
+            if count:
+                parts.append(f'{count} {what}')
+        if not parts:
+            return
         self._report('info', f'After recording: {", ".join(parts)} held until {busy} has ended '
                              f'(scripts can move hardware; copies would compete with the '
                              f'recording for the disk).')
 
-    def _submitCopies(self, action: AfterRecordingAction, folder: str, paths: List[str]) -> None:
-        for path in paths:
-            if not self._copy.submit(CopyJob(path, folder, action.describe())):
-                self._report('error', f'After recording: {path} was not copied to '
-                                      f'{folder}: ImSwitch is closing.')
+    def _queueCopies(self, action: AfterRecordingAction, folder: str, paths: List[str]) -> None:
+        """Keep one job per path for the copy worker, which gets them one at a time."""
+        with self._copyLock:
+            for path in paths:
+                self._copyJobs.append((action, CopyJob(path, folder, action.describe())))
+        self._feedCopy()
+
+    def _feedCopy(self) -> None:
+        """Give the copy worker the next job if it has none: asks ``isBusy()``
+        first unless the action copies while acquiring (a recording that
+        started meanwhile then waits for nothing but this one file)."""
+        with self._copyLock:
+            while not self._closing and self._copyInFlight is None and self._copyJobs:
+                action, job = self._copyJobs[0]
+                if not action.copyWhileAcquiring:
+                    busy = self._isBusy()
+                    if busy:
+                        self._reportHold(busy)
+                        return
+                self._copyJobs.popleft()
+                self._handOver(job)
+
+    def _handOver(self, job: CopyJob) -> None:
+        if self._copy.submit(job):
+            self._copyInFlight = job
+        else:
+            self._report('error', f'After recording: {job.source} was not copied to '
+                                  f'{job.destinationFolder}: ImSwitch is closing.')
+
+    def waitForCopies(self, timeout: Optional[float] = None) -> bool:
+        """Wait until every released copy has ended (also the ones the worker
+        has not been given yet); False on timeout. For tests and shutdown."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self._copyLock:
+                done = not self._copyJobs and self._copyInFlight is None
+            if done and self._copy.waitUntilIdle(0):
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
 
     def _openMerged(self, action: AfterRecordingAction, paths: Optional[List[str]] = None) -> None:
         paths = list(paths or [])
@@ -291,7 +350,13 @@ class ActionRunner:
     # -- copy -----------------------------------------------------------------
 
     def _onCopyOutcome(self, outcome: CopyOutcome) -> None:
+        """On the copy worker's thread: say how the job ended, then let the GUI
+        thread give the worker its next one."""
+        with self._copyLock:
+            if self._copyInFlight == outcome.job:
+                self._copyInFlight = None
         self._report('info' if outcome.ok else 'error', outcome.message())
+        self._callLater(self._feedCopy)
 
     def copyPending(self) -> List[CopyJob]:
         return self._copy.pending()
@@ -302,11 +367,25 @@ class ActionRunner:
         """No new work is taken; copies already queued may finish. Held copies
         are queued first when nothing acquires any more; what is still held is
         reported, not run."""
-        if self._heldCopies and not self._isBusy():
+        busy = self._isBusy()
+        if not busy:
             while self._heldCopies:
-                self._submitCopies(*self._take(self._heldCopies))
-        self._closing = True
+                self._queueCopies(*self._take(self._heldCopies))
+        with self._copyLock:
+            # everything released goes to the worker now; no outcome will feed it later
+            leftover = []
+            while self._copyJobs:
+                action, job = self._copyJobs.popleft()
+                if busy and not action.copyWhileAcquiring:
+                    leftover.append(job)
+                else:
+                    self._handOver(job)
+            self._closing = True
         self._copy.close()
+        if leftover:
+            self._report('error', f'ImSwitch closed before {len(leftover)} copy job(s) were not '
+                                  f'made; copy the files by hand: '
+                                  f'{_names([job.source for job in leftover], 10)}.')
         for table, what in ((self._heldScripts, 'script run(s) were not started'),
                             (self._heldCopies, 'copy job(s) were not made; copy the files by hand'),
                             (self._heldOpens, '"open in ImProcess" request(s) were not made')):
