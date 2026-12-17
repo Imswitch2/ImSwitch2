@@ -228,6 +228,15 @@ class ImConMainController(MainController):
                 imageWidget.viewerActions, 'imcontrol',
                 lambda: SimpleNamespace(imcontrol=self.api))
 
+        # Measure calibration window (Hardware → Measure calibration…): the
+        # scripting API's calibration measurements, from a window.
+        self.calibrationRunController = self.__factory.createController(
+            resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
+            instrumentsController=self.instrumentsController,
+            calibrationsController=self.calibrationsController,
+            setupModeController=self.setupModeController,
+        )
+
         # Generate API
         self.__api = None
         apiObjs = (
@@ -235,7 +244,7 @@ class ImConMainController(MainController):
             + [self.setupModeController, self.__commChannel,
                self.workflowFacadeController, self.reservationController,
                self.replayController,
-               self.calibrationsController]
+               self.calibrationsController, self.calibrationRunController]
             + ([self.instrumentsController]
                if self.instrumentsController not in self.controllers.values() else [])
         )
