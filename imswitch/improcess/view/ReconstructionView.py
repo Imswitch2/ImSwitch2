@@ -6,6 +6,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_camera import Viewer3D, is_3d
 from imswitch.improcess.model.content_summary import describe_result
 from imswitch.improcess.model.contrast import safe_display_levels
 from imswitch.improcess.model.lazy_array import is_dask_array
@@ -125,6 +126,8 @@ class ReconstructionView(QtWidgets.QFrame):
         # Image Widget
         naparitools.addNapariGrayclipColormap()
         self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
+        #: The camera rule of the 3D view (guitools.napari_camera).
+        self.viewer3d = Viewer3D(self.napariViewer)
         self.napariViewer.dims.events.connect(self.dimsChanged)
         # `dims.events.current_step` is NOT an input-intent event: napari also
         # emits it when live image layers swap their data or change extent.
@@ -721,7 +724,13 @@ class ReconstructionView(QtWidgets.QFrame):
             return ()
 
     def getCameraState(self):
-        """Return the small part of the 2-D napari camera worth preserving."""
+        """Return the small part of the 2-D napari camera worth preserving.
+
+        None in 3D: a 2-D zoom and centre mean nothing to the 3-D camera,
+        and putting one back would shift a rotated volume off screen.
+        """
+        if is_3d(self.napariViewer):
+            return None
         try:
             camera = self.napariViewer.camera
             return {
@@ -734,6 +743,10 @@ class ReconstructionView(QtWidgets.QFrame):
     def setCameraState(self, state):
         """Restore a camera state captured by :meth:`getCameraState`."""
         if not state:
+            return
+        if is_3d(self.napariViewer):
+            # No 2-D camera to give back: fit the new layers, keep the angles.
+            self.viewer3d.reset_view()
             return
         try:
             camera = self.napariViewer.camera
@@ -1481,7 +1494,8 @@ class ReconstructionView(QtWidgets.QFrame):
         self.sigResultsRemoved.emit()
 
     def resetView(self):
-        self.napariViewer.reset_view()
+        """Fit the view to the layers; in 3D the camera angles are kept."""
+        self.viewer3d.reset_view()
 
     @staticmethod
     def _colormapName(layer) -> str:

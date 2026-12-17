@@ -8,6 +8,7 @@ from imswitch.imcommon.algorithms.transforms.conventions import pixel_matrix_to_
 from imswitch.imcommon.model import initLogger, shortcut
 from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_camera import Viewer3D
 from imswitch.imcontrol.model.scan_frame import (
     SCAN_GEOMETRY_METADATA_KEY,
     ScanFrame,
@@ -117,6 +118,8 @@ class ImageWidget(QtWidgets.QWidget):
         # computation (extent.data[:, displayed_axes]) raises IndexError for
         # 2D layers while the user slides through a 3D scan result.
         self.napariViewer.dims.events.ndisplay.connect(self._on_ndisplay_changed)
+        #: The camera rule of the 3D view (guitools.napari_camera).
+        self.viewer3d = Viewer3D(self.napariViewer)
         try:
             self.napariViewer.layers.events.inserted.connect(
                 self._registrationTargetsChanged
@@ -1086,7 +1089,9 @@ class ImageWidget(QtWidgets.QWidget):
                 setter((sx, sy))
 
     def resetView(self):
-        self.napariViewer.reset_view()
+        """Fit the view to the layers. In 3D the camera angles are kept: this
+        runs on every new frame size, and must not snap a rotated volume back."""
+        self.viewer3d.reset_view()
 
     def addItem(self, item):
         try:
