@@ -735,8 +735,16 @@ class ImConMainController(MainController):
         try:
             persistence = getWidgetStatePersistence()
             restoreWarnings = []
-            persistence.load_from_file(filePath, warnings_out=restoreWarnings)
+            restored = persistence.load_from_file(filePath, warnings_out=restoreWarnings)
             self.__logger.info(f'Widget states loaded from {filePath}')
+            if not restored:
+                QtWidgets.QMessageBox.warning(
+                    self.__mainView,
+                    'Nothing loaded',
+                    f'{filePath} holds no saved settings for the panels of this '
+                    f'setup, so nothing was changed.'
+                )
+                return
             reported = self._showWidgetStateRestoreWarnings(
                 'Settings loaded with warnings', restoreWarnings
             )

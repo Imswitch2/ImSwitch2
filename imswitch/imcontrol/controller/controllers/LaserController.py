@@ -896,6 +896,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         stored context even when coupled mode can see every preset.
         """
         self._requireLaserEditsAllowed()
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError('A laser preset needs a name')
         requestedContext = normalizeLaserPowerContext(context)
         existingContext, existingPowers = self._presetDefinition(name)
         isNew = existingPowers is None
