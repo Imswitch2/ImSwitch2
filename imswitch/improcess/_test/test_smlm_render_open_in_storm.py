@@ -163,6 +163,60 @@ def test_a_session_without_the_endpoint_controller_says_so_instead_of_offering_a
     assert channel.getNapariStormProblem() == "why not"
 
 
+class _SuppressingChannel(_Channel):
+    """A channel whose embedded viewer has handed ``held`` to napari-storm."""
+
+    def __init__(self):
+        super().__init__()
+        self.held = set()
+        self.sigPointCloudSuppressionChanged = _Signal()
+
+    def getPointCloudViewerProblem(self, result=None):
+        if result is not None and id(result) in self.held:
+            return "This result is shown in napari-storm's dock; use the controls there."
+        return ""
+
+
+def test_the_controls_step_aside_while_the_result_is_in_napari_storms_dock(qtbot):
+    channel = _SuppressingChannel()
+    widget, controller = _controller(qtbot, channel)
+    channel.sigPointCloudSuppressionChanged.connect(controller._onPointCloudSuppressionChanged)
+    result = _result()
+    controller.setResult(result)
+    assert widget.controlsEnabled()
+
+    channel.held.add(id(result))
+    channel.sigPointCloudSuppressionChanged.emit(result)
+    assert not widget.controlsEnabled()
+    assert "napari-storm's dock" in widget._status.text()
+    # The settings would change a hidden cloud: nothing is sent.
+    assert controller._result is None
+
+    channel.held.discard(id(result))
+    channel.sigPointCloudSuppressionChanged.emit(result)
+    assert widget.controlsEnabled()
+
+
+def test_the_viewer_names_a_result_it_handed_to_napari_storm():
+    from imswitch.improcess.controller.CommunicationChannel import CommunicationChannel
+    from imswitch.improcess.controller.ReconstructionViewController import (
+        ReconstructionViewController,
+    )
+
+    result = _result()
+    display = type("Display", (), {
+        "problem": "", "is_suppressed": lambda self, r: r is result,
+    })()
+    provider = ReconstructionViewController.__new__(ReconstructionViewController)
+    provider._widget = type("W", (), {"napariStormDisplay": display})()
+    channel = CommunicationChannel(None)
+    channel.setResultProvider(provider)
+
+    assert "napari-storm's dock" in channel.getPointCloudViewerProblem(result)
+    assert channel.getPointCloudViewerProblem(_result("other")) == ""
+    assert channel.getPointCloudViewerProblem() == ""
+
+
 # Copyright (C) 2020-2026 ImSwitch developers
 # This file is part of ImSwitch.
 #

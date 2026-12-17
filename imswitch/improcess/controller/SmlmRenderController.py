@@ -29,6 +29,9 @@ class SmlmRenderController(ImProcessWidgetController):
         self._widget.sigOpenInNapariStormRequested.connect(self._onOpenInNapariStorm)
         self._commChannel.sigCurrentResultChanged.connect(self.setResult)
         self._commChannel.sigNapariStormAvailabilityChanged.connect(self._refreshNapariStormContext)
+        suppression = getattr(self._commChannel, "sigPointCloudSuppressionChanged", None)
+        if suppression is not None:
+            suppression.connect(self._onPointCloudSuppressionChanged)
 
         # The panel is usually opened after a result is already selected, and
         # the signal above only reports *future* changes — seed from whatever
@@ -55,7 +58,7 @@ class SmlmRenderController(ImProcessWidgetController):
         self._stormResult = result
         self._refreshNapariStormContext()
 
-        problem = self._viewerProblem()
+        problem = self._viewerProblem(result)
         if problem:
             # Nothing would draw the change, so say why instead of offering
             # controls that do nothing.
@@ -73,9 +76,20 @@ class SmlmRenderController(ImProcessWidgetController):
             count=len(result),
         )
 
-    def _viewerProblem(self) -> str:
-        """Why the point-cloud viewer cannot draw, or "" when it can."""
+    def _onPointCloudSuppressionChanged(self, result) -> None:
+        """The held result moved into napari-storm's dock or came back."""
+        held = getattr(self, "_stormResult", None)
+        if held is not None and result is held:
+            self.setResult(held)
+
+    def _viewerProblem(self, result=None) -> str:
+        """Why the point-cloud viewer cannot draw ``result``, or "" when it can."""
         try:
+            if result is not None:
+                try:
+                    return self._commChannel.getPointCloudViewerProblem(result)
+                except TypeError:
+                    pass  # a channel that only answers for the viewer as a whole
             return self._commChannel.getPointCloudViewerProblem()
         except Exception as exc:
             self._logger.debug("Could not ask for the point-cloud viewer: %s", exc)
