@@ -49,3 +49,21 @@ def test_the_setups_first_dwell_and_delay_are_seeded_without_an_error(qtbot):
         assert rig.channel.sharedAttrs[('ScanTTL', 'sequence_time')] == 0.01
     finally:
         rig.close()
+
+
+def test_a_dwell_or_delay_field_being_retyped_keeps_its_last_number(qtbot):
+    """Selecting the field and typing passes through empty, ``-`` and ``1e``:
+    each keystroke rebuilt the scan from float('') and logged a ValueError
+    traceback (an error dialog in the application)."""
+    rig = _SeededRig()
+    try:
+        widget = rig.widget
+        for text in ('', '-', '1e', 'abc', 'nan', 'inf'):
+            widget.seqTimePar.setText(text)       # pytest-qt fails on a slot's exception
+            widget.phaseDelayPar.setText(text)
+            assert widget.getSeqTimePar() == 0.01
+            assert widget.getPhaseDelayPar() == 40.0
+        widget.seqTimePar.setText('0.5')
+        assert widget.getSeqTimePar() == 0.0005
+    finally:
+        rig.close()

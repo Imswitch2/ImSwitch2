@@ -189,6 +189,30 @@ def unsupported_memory_save_mode(saveMode, saveFormat):
     )
 
 
+def recording_length_problem(widget, recMode):
+    """Why the "Number of frames" / "Time (s)" field cannot start a recording
+    (empty, not a number, below 1 frame, not above 0 s), or ``None``.
+
+    Such a recording used to start, write nothing and finish "stopped early"
+    without a word to the user.
+    """
+    try:
+        if recMode == RecMode.SpecFrames:
+            frames = widget.getNumExpositions()
+            if frames < 1:
+                return 'Number of frames must be at least 1.'
+        elif recMode == RecMode.SpecTime:
+            seconds = widget.getTimeToRec()
+            if not seconds > 0 or seconds == float('inf'):
+                return 'Time (s) must be a number above 0.'
+    except ValueError:
+        what = 'Number of frames' if recMode == RecMode.SpecFrames else 'Time (s)'
+        return f'{what} must be a number.'
+    except Exception:
+        return None
+    return None
+
+
 def memory_save_mode_problem(widget):
     """Why the widget's selected save mode and format cannot be recorded, or ``None``.
 
@@ -451,7 +475,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         folder = self._widget.getRecFolder()
         if not os.path.exists(folder):
             os.makedirs(folder)
-        ostools.openFolderInOS(folder)
+        try:
+            ostools.openFolderInOS(folder)
+        except ostools.OSToolsError as err:
+            # No file manager (headless Linux, no xdg-open): say so, do not crash.
+            self.__logger.warning(f'Could not open the recording folder {folder}: {err}')
 
     def _scanSeriesSettingsSnapshot(self) -> ScanSeriesSettings:
         workflow = getattr(
@@ -693,6 +721,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     self._finalizingRecCycle = False
                 return
             problem = memory_save_mode_problem(getattr(self, '_widget', None))
+            if problem is None:
+                problem = recording_length_problem(
+                    getattr(self, '_widget', None), self.recMode)
             if problem is not None:
                 # Refused before anything is armed; keep the button honest
                 # without re-entering the stop path.
@@ -5190,6 +5221,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         else:
             if isinstance(detectorName, str):
                 detectorName = [detectorName]
+            listNames = getattr(self._master.detectorsManager, 'getAllDeviceNames', None)
+            known = set(listNames()) if callable(listNames) else None
+            unknown = [] if known is None else [n for n in detectorName if n not in known]
+            if unknown:
+                raise ValueError(f'Unknown detector(s) {unknown}; this setup has {sorted(known)}.')
             self._widget.setDetectorMode(-3)
             self._widget.setSelectedSpecificDetectors(detectorName)
             self._widget.setMultiDetectorSingleFile(multiDetectorSingleFile)
@@ -5206,7 +5242,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setRecFolder(self, folderPath: str) -> None:
-        """ Sets the folder to save recordings into. """
+        """ Sets the folder to save recordings into. Raises ValueError for an
+        empty path. """
+        if not str(folderPath or '').strip():
+            raise ValueError('The recording folder must not be empty.')
         self._widget.setRecFolder(folderPath)
     
     @APIExport(runOnUIThread=True)

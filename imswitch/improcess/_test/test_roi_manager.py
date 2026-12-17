@@ -84,3 +84,19 @@ def test_roi_manager_mask_roi_stats_use_exact_pixels():
     assert stats.area_pixels == 3
     assert stats.total == pytest.approx(float(image[0, 0] + image[0, 1] + image[1, 0]))
     assert stats.total != pytest.approx(float(image[0:2, 0:2].sum()))
+
+
+def test_an_unmeasured_roi_does_not_add_legacy_columns_to_the_rows():
+    """An ROI off the image used to add empty ``area_pixels``/``finite_pixels``
+    columns to the CSV, next to the measured rows' own ``area_px``/``finite_px``."""
+    from imswitch.improcess.analysis.roi_report import rows_to_columns
+
+    model = ROIManagerModel()
+    model.add(ROIRecord("in", "rectangle", (0, 2, 0, 2)))
+    model.add(ROIRecord("out", "rectangle", (50, 60, 50, 60)))
+    selection = ("area_px", "finite_px", "mean")
+    records = model.compute_stats(np.ones((5, 5)), selection=selection)
+    rows = [{**r.to_row(), **r.values} for r in records]
+
+    columns = rows_to_columns(rows)
+    assert "area_pixels" not in columns and "finite_pixels" not in columns

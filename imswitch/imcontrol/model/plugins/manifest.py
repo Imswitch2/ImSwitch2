@@ -112,6 +112,36 @@ def parse_manifest(
                     f"Missing required field '{field}' in plugin '{plugin_name}'"
                 )
         
+        # Validate types: a bare string for a list field would be split into
+        # one-letter aliases, a non-string id could never be matched.
+        for field in ["id", "kind", "display_name", "python_name"]:
+            if not isinstance(entry[field], str) or not entry[field].strip():
+                raise ManifestError(
+                    f"Field '{field}' of a device manager in plugin "
+                    f"'{plugin_name}' must be a non-empty string, got "
+                    f"{entry[field]!r}"
+                )
+        for field in ["manager_name_aliases", "setup_templates",
+                      "supported_platforms"]:
+            value = entry.get(field, [])
+            if not isinstance(value, (list, tuple)) or not all(
+                    isinstance(v, str) for v in value):
+                raise ManifestError(
+                    f"Field '{field}' of device manager '{entry['id']}' in "
+                    f"plugin '{plugin_name}' must be a list of strings, got "
+                    f"{value!r}"
+                )
+        for field in ["python_name", "mock_python_name"]:
+            value = entry.get(field)
+            if value is not None and (not isinstance(value, str)
+                                      or value.count(":") != 1
+                                      or not all(value.split(":"))):
+                raise ManifestError(
+                    f"Field '{field}' of device manager '{entry['id']}' in "
+                    f"plugin '{plugin_name}' must look like "
+                    f"'package.module:ClassName', got {value!r}"
+                )
+
         # Validate kind
         kind = entry["kind"]
         if kind not in ALL_VALID_KINDS:

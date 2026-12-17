@@ -533,3 +533,28 @@ def test_build_default_registry_logs_counts(caplog, monkeypatch):
     # Should say 1 registered, 1 skipped (duplicate)
     assert "1 registered" in summary_msg or "registered" in summary_msg
     assert "1 skipped" in summary_msg or "skipped" in summary_msg
+
+
+def test_a_contribution_refused_for_an_alias_is_not_left_half_registered():
+    # The id was registered before the aliases were checked, so a plugin the
+    # log called "skipped" still resolved and was listed.
+    from imswitch.imcontrol.model.plugins.manifest import DeviceManagerContribution
+    from imswitch.imcontrol.model.plugins.registry import (
+        DuplicateContributionError, build_default_registry)
+
+    registry = build_default_registry(discover=False)
+    builtin = next(c for c in registry.list_contributions('detector')
+                   if c.manager_name_aliases)
+    plugin = DeviceManagerContribution(
+        id='plug.new', kind='detector', display_name='New', python_name='m:C',
+        plugin_name='plug',
+        manager_name_aliases=('FreshAlias', builtin.manager_name_aliases[0]))
+
+    import pytest
+    with pytest.raises(DuplicateContributionError):
+        registry.register(plugin)
+
+    assert registry.resolve('detector', 'plug.new') is None
+    assert registry.resolve('detector', 'FreshAlias') is None
+    assert plugin not in registry.list_contributions('detector')
+    assert registry.resolve('detector', builtin.manager_name_aliases[0]) == builtin

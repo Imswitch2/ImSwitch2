@@ -346,6 +346,24 @@ def test_a_power_setting_that_cannot_be_built_refuses_the_start(rig):
     assert 'Not started' in rig.widget.messageLabel.text()
 
 
+def test_a_refusal_message_does_not_outlive_the_next_start(rig):
+    """The red *Not started: ...* stayed on the panel after the plan was fixed
+    and the scan ran, and "Stopped." stayed after the next run began."""
+    rig.scan.setSimpleScanMode('acquisition')
+    _edit(rig, channel_power_on=True, channel_power={'405 (ON)': (50.0,)})
+    rig.widget.startButton.click()
+    QtTest.QTest.qWait(300)
+    assert 'Not started' in rig.widget.messageLabel.text()
+
+    _edit(rig, channel_power_on=False, channel_power={})
+    rig.widget.startButton.click()
+    QtTest.QTest.qWait(300)
+    assert 'Not started' not in rig.widget.messageLabel.text()
+    rig.widget.stopButton.click()
+    rig.widget.stopButton.click()
+    assert rig.waitForEnd()
+
+
 def test_a_plan_without_lasers_is_refused_and_survives_the_advanced_page(rig, monkeypatch):
     """Every chip dragged off the lanes: Start is refused with the reason
     (not a failed scan), and the trip to the Advanced page and back asks

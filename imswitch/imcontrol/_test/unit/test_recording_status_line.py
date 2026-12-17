@@ -188,3 +188,23 @@ def test_an_update_from_a_worker_thread_lands_on_the_gui_thread(qtbot, widget):
 
     qtbot.waitUntil(lambda: _shown(widget)[0] == 'Recording failed: stalled')
     assert seen == [True]
+
+
+@pytest.mark.parametrize('mode, field, text, reason', [
+    (RecMode.SpecFrames, 'numExpositionsEdit', '0', 'at least 1'),
+    (RecMode.SpecFrames, 'numExpositionsEdit', '-5', 'at least 1'),
+    (RecMode.SpecFrames, 'numExpositionsEdit', '', 'must be a number'),
+    (RecMode.SpecTime, 'timeToRec', '0', 'above 0'),
+    (RecMode.SpecTime, 'timeToRec', '-1', 'above 0'),
+    (RecMode.SpecTime, 'timeToRec', 'abc', 'must be a number'),
+])
+def test_an_empty_recording_length_is_refused_with_its_reason(widget, mode, field, text, reason):
+    getattr(widget, field).setText(text)
+    ctrl = _controller(widget)
+    ctrl.recMode = mode
+
+    ctrl.toggleREC(True)
+
+    shown, level = _shown(widget)
+    assert shown.startswith('Recording not started:') and reason in shown
+    assert level == 'warning'
