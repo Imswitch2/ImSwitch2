@@ -11,7 +11,14 @@ States:
 * ``starting`` :meth:`FijiSession.start` is running;
 * ``ready``    the host answered a ping and speaks our protocol;
 * ``failed``   it could not be started (:class:`FijiStartError`);
-* ``dead``     it was ready and then died or the connection broke (:class:`FijiDied`).
+* ``dead``     it was ready and then died or the connection broke (:class:`FijiDied`),
+  or a request got no reply within its bound (:class:`FijiRequestTimeout`;
+  the host is then killed, because a reply that arrives late would be read
+  as the reply to the next request).
+
+A session is either the user's GUI Fiji (the default) or, with
+``headless=True``, a windowless host that only the processors use
+(:mod:`steps`); only the latter can run macros.
 
 A JVM can never be restarted inside a process, which is why the host is a
 separate process: after ``failed`` or ``dead``, :meth:`~FijiSession.start`
@@ -44,7 +51,9 @@ import numpy as np
 
 from imswitch.improcess.fiji.convert import PROP_RESULT_UID, SentRecord
 from imswitch.improcess.fiji.protocol import (
+    REQUEST_TIMEOUTS_S,
     CloseImage,
+    Environment,
     Events,
     Fetch,
     FetchInfo,
@@ -53,14 +62,18 @@ from imswitch.improcess.fiji.protocol import (
     HostError,
     HostLaunchConfig,
     ListImages,
+    MacroRun,
     Ping,
     PingInfo,
     ProtocolError,
     Quit,
     RunCommand,
+    RunMacro,
     Send,
     check_ping,
+    environment_from_reply,
     images_from_reply,
+    raise_for_reply,
     reply_value,
 )
 
@@ -126,6 +139,18 @@ class FijiDied(FijiLinkError):
     """The host process died or the connection to it broke."""
 
 
+class FijiRequestTimeout(FijiDied):
+    """A request got no reply within its bound; the host was killed (see the module docstring)."""
+
+
+#: ``timeout_s`` of :meth:`FijiSession.request` when the caller gives none:
+#: the per-op bound of :data:`~imswitch.improcess.fiji.protocol.REQUEST_TIMEOUTS_S`.
+DEFAULT_TIMEOUT = object()
+
+#: How often :meth:`FijiSession.request` calls its ``interrupt`` while it waits.
+INTERRUPT_POLL_S = 0.2
+
+
 def _host_pythonpath(existing: str) -> str:
     """``existing`` with this ImSwitch's package root in front.
 
@@ -155,8 +180,11 @@ class FijiSession:
         extra_env: Mapping[str, str] | None = None,
         startup_timeout_s: float = STARTUP_TIMEOUT_S,
         on_exit: Callable[[int | None], None] | None = None,
+        headless: bool = False,
     ):
         self.config = config
+        #: A windowless host for processors (macros), not the user's Fiji.
+        self.headless = bool(headless)
         self._python = python
         self._host_module = host_module
         self._temp_root = temp_root
@@ -183,6 +211,8 @@ class FijiSession:
         self.sent: dict[int, SentRecord] = {}
         #: Pixel fingerprint the host reported with the last fetch of each image (None when it gave none).
         self.fetch_fingerprints: dict[int, str | None] = {}
+        #: The host's Environment reply, asked once per host (see :meth:`environment`).
+        self._environment: dict | None = None
 
     # -- state ------------------------------------------------------------
 
@@ -276,7 +306,8 @@ class FijiSession:
         authkey = secrets.token_bytes(32)
         self._listener = Listener(("127.0.0.1", 0), authkey=authkey)
         host, port = self._listener.address
-        env = {**os.environ, **self.config.env(), "IMSWITCH_FIJI_ADDR": f"{host}:{port}", **self._extra_env}
+        env = {**os.environ, **self.config.env(), "IMSWITCH_FIJI_ADDR": f"{host}:{port}",
+               "IMSWITCH_FIJI_MODE": "headless" if self.headless else "gui", **self._extra_env}
         env["PYTHONPATH"] = _host_pythonpath(env.get("PYTHONPATH", ""))
         with open(self.log_path, "wb") as log:
             self._proc = subprocess.Popen(
@@ -352,7 +383,7 @@ class FijiSession:
 
         try:
             info = PingInfo.from_dict(reply_value(self._exchange(Ping(), deadline - time.monotonic())))
-            check_ping(info)
+            check_ping(info, allow_headless=self.headless)
         except (FijiLinkError, EOFError, OSError) as exc:
             if self._stopping:              # stop() killed the host under the ping
                 raise fail("stopped while starting") from exc
@@ -469,24 +500,76 @@ class FijiSession:
         self.ping_info = None
         self.sent = {}
         self.fetch_fingerprints = {}
+        self._environment = None
 
     # -- requests ----------------------------------------------------------
 
-    def request(self, message):
+    def request(self, message, timeout_s=DEFAULT_TIMEOUT, interrupt: Callable[[], None] | None = None):
         """Send one request, return the value of its reply.
 
+        ``timeout_s`` bounds the wait for the reply; by default the op's entry
+        in :data:`~imswitch.improcess.fiji.protocol.REQUEST_TIMEOUTS_S`, and no
+        bound for an op that is not listed (``None`` means no bound either).
+
         Raises :class:`HostError` when the host ran it and failed (the session
-        stays ready), :class:`FijiDied` when the process or connection is gone.
+        stays ready; a failed macro is a :class:`~imswitch.improcess.fiji.protocol.MacroError`),
+        :class:`FijiDied` when the process or connection is gone, and
+        :class:`FijiRequestTimeout` (a FijiDied) when the reply did not come in
+        time: the host is killed then, and the next start launches a new one.
+
+        ``interrupt`` is called every :data:`INTERRUPT_POLL_S` while waiting
+        (a cancellation checkpoint); when it raises, the host is killed the
+        same way (it may be in the middle of a macro that cannot be stopped
+        otherwise) and the exception goes to the caller.
         """
+        if timeout_s is DEFAULT_TIMEOUT:
+            timeout_s = REQUEST_TIMEOUTS_S.get(getattr(message, "op", ""))
         with self._lock:
             if self._state == "dead":
                 raise FijiDied(self._error)
             if self._state != "ready":
                 raise FijiLinkError(f"the Fiji session is {self._state}, not ready")
             try:
-                return reply_value(self._exchange(message, None))
+                self._conn.send(message.to_dict())
+                if not self._wait_for_reply(message, timeout_s, interrupt):
+                    raise self._timed_out(message, float(timeout_s))
+                return raise_for_reply(self._conn.recv())
             except (EOFError, OSError) as exc:
                 raise self._mark_dead(exc) from exc
+
+    def _wait_for_reply(self, message, timeout_s, interrupt) -> bool:
+        """With the lock held: True once a reply is waiting, False when ``timeout_s`` passed first."""
+        if interrupt is None:
+            return True if timeout_s is None else self._conn.poll(max(float(timeout_s), 0.0))
+        deadline = None if timeout_s is None else time.monotonic() + max(float(timeout_s), 0.0)
+        while True:
+            left = INTERRUPT_POLL_S if deadline is None else min(INTERRUPT_POLL_S, deadline - time.monotonic())
+            if self._conn.poll(max(left, 0.0)):
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            try:
+                interrupt()
+            except BaseException:
+                self._kill()
+                self._close_channels()
+                self._state = "dead"
+                self._error = self._describe(
+                    f"{getattr(message, 'op', 'a request')!r} was cancelled; the Fiji host was stopped "
+                    "and the next request starts a new one")
+                raise
+
+    def _timed_out(self, message, timeout_s: float) -> FijiRequestTimeout:
+        """With the lock held: kill the host that did not answer ``message`` in time."""
+        self._kill()
+        self._close_channels()
+        self._state = "dead"
+        self._error = self._describe(
+            f"the Fiji host did not answer {getattr(message, 'op', 'a request')!r} within {timeout_s:g} s "
+            "(a macro that does not end, or a dialog waiting for an answer); the host was stopped "
+            "and the next request starts a new one"
+        )
+        return FijiRequestTimeout(self._error)
 
     def _exchange(self, message, timeout_s: float | None) -> dict:
         """Send ``message`` and return the raw reply dict; ``timeout_s`` bounds the wait."""
@@ -573,6 +656,30 @@ class FijiSession:
     def close_image(self, image_id: int) -> None:
         self.request(CloseImage(int(image_id)))
 
+    def run_macro(self, image_id: int, macro: str, args: str = "", *, timeout_s=DEFAULT_TIMEOUT,
+                  interrupt: Callable[[], None] | None = None) -> MacroRun:
+        """Run an ImageJ1 macro on image ``image_id`` (headless sessions only); see :class:`RunMacro`.
+
+        ``interrupt`` as in :meth:`request`: a cancel stops the macro by stopping its host."""
+        if not self.headless:
+            raise FijiLinkError("macros run on the headless Fiji host only, never in the user's Fiji")
+        return MacroRun.from_dict(self.request(RunMacro(int(image_id), str(macro), str(args)), timeout_s, interrupt))
+
+    def environment(self) -> dict:
+        """What the host runs (ImageJ, Java, packages, update sites, ij.jar sha256); asked once per host."""
+        cached = self._environment
+        if cached is not None:
+            return dict(cached)
+        with self._lock:
+            if self._environment is None:
+                self._environment = environment_from_reply(self.request(Environment()))
+            return dict(self._environment)
+
+    def cached_environment(self) -> dict | None:
+        """The environment this host already reported, or None; never asks, never waits on a request."""
+        cached = self._environment
+        return None if cached is None else dict(cached)
+
     def events(self, clear: bool = False) -> dict:
         """``{"events": [...], "recorder": text or None}``; ``clear`` empties the events only."""
         return self.request(Events(clear=clear))
@@ -586,5 +693,6 @@ class FijiSession:
 
 
 __all__ = [
-    "STARTUP_TIMEOUT_S", "STOP_TIMEOUT_S", "STOP_HANDOVER_S", "STATES", "FijiStartError", "FijiDied", "FijiSession", "HostError",
+    "STARTUP_TIMEOUT_S", "STOP_TIMEOUT_S", "STOP_HANDOVER_S", "STATES", "FijiStartError", "FijiDied",
+    "FijiRequestTimeout", "FijiSession", "HostError", "DEFAULT_TIMEOUT", "INTERRUPT_POLL_S",
 ]

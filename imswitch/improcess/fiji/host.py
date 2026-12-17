@@ -20,6 +20,11 @@ Thread layout (verified in the P0 prototype on macOS):
 
 * the main thread runs ``imagej.init(mode="gui")``, which blocks in the AppKit
   loop until Fiji quits;
+* a **headless** host (``IMSWITCH_FIJI_MODE=headless``, started by
+  :mod:`steps` for processors that run macros) has no window and no AppKit
+  loop: ``imagej.init(mode="headless")`` returns, and the request loop runs on
+  the main thread until ``quit``. Its images are held here, not by
+  ``WindowManager`` (which is empty without windows);
 * ``on_start`` runs on a Java thread when ImageJ is up; it installs the
   provenance probes and starts the request loop on a daemon Python thread, so
   the callback returns and pyimagej can finish.
@@ -30,7 +35,10 @@ stdout and stderr go to the session's log file, hence the plain prefixed
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import os
+import platform
 import re
 import sys
 import threading
@@ -45,17 +53,21 @@ from imswitch.improcess.fiji.protocol import (
     IMAGEJ_DTYPE_NAMES,
     PROTOCOL_VERSION,
     CloseImage,
+    Environment,
     Events,
     Fetch,
     FetchInfo,
     FijiImageDescription,
     ListImages,
+    MacroError,
+    MacroRun,
     Ping,
     PingInfo,
     ProtocolError,
     Quit,
     Reply,
     RunCommand,
+    RunMacro,
     Send,
     request_from_dict,
 )
@@ -100,6 +112,11 @@ class HostEnv:
     classpath: tuple
     max_heap_mb: int | None
     address: tuple            # (host, port)
+    mode: str = "gui"         # "gui" | "headless" (IMSWITCH_FIJI_MODE)
+
+
+#: The modes a host can start in; ``gui`` when IMSWITCH_FIJI_MODE is unset.
+HOST_MODES = ("gui", "headless")
 
 
 def parse_env(environ: Mapping[str, str]) -> HostEnv:
@@ -118,10 +135,13 @@ def parse_env(environ: Mapping[str, str]) -> HostEnv:
     if not host:
         raise HostConfigError(f"IMSWITCH_FIJI_ADDR must be host:port, got {environ['IMSWITCH_FIJI_ADDR']!r}")
     classpath = tuple(p for p in environ["IMSWITCH_FIJI_CLASSPATH"].split(os.pathsep) if p)
+    mode = environ.get("IMSWITCH_FIJI_MODE") or "gui"
+    if mode not in HOST_MODES:
+        raise HostConfigError(f"IMSWITCH_FIJI_MODE must be one of {HOST_MODES}, got {mode!r}")
     return HostEnv(
         fiji_dir=environ["FIJI_DIR"], java_home=environ["JAVA_HOME"],
         java_fetch=environ["IMSWITCH_FIJI_JAVA_FETCH"], classpath=classpath,
-        max_heap_mb=heap, address=address,
+        max_heap_mb=heap, address=address, mode=mode,
     )
 
 
@@ -191,6 +211,75 @@ def plane_order(n_frames: int, n_slices: int, n_channels: int) -> Iterator[tuple
         for z in range(n_slices):
             for c in range(n_channels):
                 yield t, z, c
+
+
+# --------------------------------------------------------------------------
+# pure parts: what the host runs (the Environment reply)
+# --------------------------------------------------------------------------
+
+#: The host interpreter's distributions that decide how Python reaches Java.
+HOST_PACKAGES = ("pyimagej", "scyjava", "jpype1", "imglyb")
+
+#: Tags of an update site in Fiji's ``db.xml.gz``; the second is how the
+#: updater keeps a site the user switched off.
+_UPDATE_SITE_TAGS = {"update-site": True, "disabled-update-site": False}
+
+
+def host_package_versions(names: Sequence[str] = HOST_PACKAGES) -> dict:
+    """Versions of ``names`` in THIS interpreter (the host's), ``None`` when not installed."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    out = {}
+    for name in names:
+        try:
+            out[name] = str(version(name))
+        except PackageNotFoundError:
+            out[name] = None
+        except Exception:  # noqa: BLE001  (a broken install is "not known")
+            out[name] = None
+    return out
+
+
+def read_update_sites(fiji_dir: str) -> list[dict]:
+    """The update sites Fiji's updater recorded in ``<fiji_dir>/db.xml.gz``, in file order.
+
+    Each is the element's attributes as written (``name``, ``url``,
+    ``timestamp`` and whatever else the updater keeps) plus ``active``. Only
+    the head of the file is read: the sites come before the first
+    ``plugin`` record, so the (megabytes of) file records are never parsed.
+    A missing or unreadable database gives ``[]``: a Fiji that was never
+    updated has none, and that is not an error.
+    """
+    import xml.etree.ElementTree as ET
+
+    path = os.path.join(str(fiji_dir), "db.xml.gz")
+    sites: list[dict] = []
+    try:
+        with gzip.open(path, "rb") as stream:
+            for _event, element in ET.iterparse(stream, events=("start",)):
+                tag = element.tag
+                if tag == "plugin":
+                    break
+                if tag in _UPDATE_SITE_TAGS:
+                    site = {str(k): str(v) for k, v in element.attrib.items()}
+                    if "active" not in site:
+                        site["active"] = "true" if _UPDATE_SITE_TAGS[tag] else "false"
+                    sites.append(site)
+    except (OSError, EOFError, ET.ParseError):
+        return []
+    return sites
+
+
+def sha256_file(path: str) -> str | None:
+    """``"sha256:<hex>"`` of a file, or ``None`` when it cannot be read."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+    except OSError:
+        return None
+    return "sha256:" + digest.hexdigest()
 
 
 # --------------------------------------------------------------------------
@@ -371,8 +460,13 @@ class _RunLocal(threading.local):
 class FijiState:
     """The live ImageJ plus the things that must stay referenced for Java."""
 
-    def __init__(self, ij):
+    def __init__(self, ij, *, headless: bool = False, fiji_dir: str = ""):
         self.ij = ij
+        self.headless = bool(headless)
+        self.fiji_dir = str(fiji_dir)
+        #: Images this host made and holds itself (a headless host has no
+        #: WindowManager windows, so an id is resolved here first).
+        self._held: dict[int, Any] = {}
         self.events = EventLog(origin=_T0)
         self.recorder = None
         self._jar_cache: dict[str, str | None] = {}
@@ -577,6 +671,10 @@ class FijiState:
         if data.dtype.name != req.dtype:
             raise ValueError(f"file holds dtype {data.dtype.name}, the message declares {req.dtype}")
         imp = build_imageplus(data, req)
+        if self.headless:
+            # No window to show it in; held here so fetch, run_macro and close find it.
+            self._held[int(imp.getID())] = imp
+            return {"image_id": int(imp.getID())}
         imp.show()
         self.drain_edt()          # its "opened" must precede whatever command comes next
         return {"image_id": int(imp.getID())}
@@ -584,7 +682,10 @@ class FijiState:
     def list_images(self, _req: ListImages) -> list:
         WindowManager = _jimport("ij.WindowManager")
         ids = WindowManager.getIDList()
-        return [describe(WindowManager.getImage(int(i))).to_dict() for i in (ids if ids is not None else [])]
+        listed = [describe(WindowManager.getImage(int(i))).to_dict() for i in (ids if ids is not None else [])]
+        seen = {item["image_id"] for item in listed}
+        listed.extend(describe(imp).to_dict() for i, imp in self._held.items() if i not in seen)
+        return listed
 
     def fetch(self, req: Fetch) -> dict:
         imp = self._image(req.image_id)
@@ -627,7 +728,104 @@ class FijiState:
         imp = self._image(req.image_id)
         imp.changes = False          # otherwise ImageJ asks the user whether to save
         imp.close()
+        self._held.pop(int(req.image_id), None)
         return {}
+
+    def run_macro(self, req: RunMacro) -> dict:
+        """Run ``req.macro`` with ``req.args`` on image ``req.image_id``; see :class:`RunMacro`.
+
+        Headless only: a GUI host belongs to the user, and a macro there would
+        act on whatever they have open. The macro runs on this thread with
+        ImageJ's batch mode on, so images it creates are not shown but kept by
+        ImageJ's Interpreter; they are held here as well, so they can be
+        fetched and closed by id. ImageJ's error dialog is suppressed
+        (``setIgnoreErrors``); its message comes back as a :class:`MacroError`.
+        """
+        if not self.headless:
+            raise RuntimeError("run_macro runs on a headless Fiji host only; the GUI host belongs to the user")
+        WindowManager = _jimport("ij.WindowManager")
+        Interpreter = _jimport("ij.macro.Interpreter")
+        imp = self._image(req.image_id)
+        before = self._known_ids()
+        WindowManager.setTempCurrentImage(imp)
+        seqs: list[int] = []
+        self._run_local.seqs = seqs           # commands of the macro end with the macro, on this thread
+        interp = Interpreter()
+        _call_if_present(interp, "setIgnoreErrors", True)
+        failure = None
+        value = None
+        capture = _JavaOutputCapture()
+        try:
+            with capture:
+                try:
+                    value = interp.run(req.macro, req.args)
+                except Exception as exc:  # noqa: BLE001  (a Java exception: reported as the macro's failure)
+                    failure = str(exc)
+        finally:
+            self._run_local.seqs = None
+            for seq in seqs:
+                self.events.end_command(seq)
+        log_text = capture.text
+        if log_text:
+            log("macro output:", log_text.rstrip())
+        message = _call_if_present(interp, "getErrorMessage")
+        value = str(value) if value is not None else None
+        if message or failure or value == "[aborted]":
+            line = _call_if_present(interp, "getLineNumber")
+            where = f" (line {int(line)})" if isinstance(line, int) and line > 0 else ""
+            text = str(message or failure or "the macro was aborted")
+            raise MacroError(f"{text.strip()}{where}" + (f"\n--- log ---\n{log_text.strip()}" if log_text.strip() else ""))
+        new_ids = []
+        for image_id in sorted(self._known_ids() - before, reverse=True):     # ImageJ ids count down
+            found = WindowManager.getImage(int(image_id))
+            if found is not None:
+                self._held[int(image_id)] = found
+                new_ids.append(int(image_id))
+        current = WindowManager.getCurrentImage()
+        return MacroRun(
+            output_id=int(current.getID()) if current is not None else None,
+            new_ids=new_ids, return_value=value if value != "" else None, log=log_text,
+        ).to_dict()
+
+    def environment(self, _req: Environment) -> dict:
+        """See :class:`~imswitch.improcess.fiji.protocol.Environment`."""
+        IJ = _jimport("ij.IJ")
+        System = _jimport("java.lang.System")
+        full = _call_if_present(IJ, "getFullVersion")
+        jar = self._ij_jar_path()
+
+        def prop(name: str) -> str | None:
+            value = System.getProperty(name)
+            return str(value) if value is not None else None
+
+        return {
+            "imagej": str(self.ij.getVersion()),
+            "ij1": str(full) if full else str(IJ.getVersion()),
+            "fiji_dir": self.fiji_dir,
+            "headless": self.headless,
+            "java": {"vendor": prop("java.vendor"), "version": prop("java.version"),
+                     "runtime": prop("java.runtime.version"), "vm": prop("java.vm.name")},
+            "host_python": platform.python_version(),
+            "host_packages": host_package_versions(),
+            "update_sites": read_update_sites(self.fiji_dir),
+            "ij_jar": {"name": os.path.basename(jar) if jar else None,
+                       "sha256": sha256_file(jar) if jar else None},
+        }
+
+    def _ij_jar_path(self) -> str | None:
+        """The file ij.IJ was loaded from (the ij-*.jar ImageJ1 actually runs), or None."""
+        try:
+            location = _jimport("ij.IJ").class_.getProtectionDomain().getCodeSource().getLocation()
+            path = str(_jimport("java.io.File")(location.toURI()).getPath())
+            return path if os.path.isfile(path) else None
+        except Exception:  # noqa: BLE001  (no code source: "not known")
+            return None
+
+    def _known_ids(self) -> set:
+        WindowManager = _jimport("ij.WindowManager")
+        ids = WindowManager.getIDList()
+        known = {int(i) for i in (ids if ids is not None else [])}
+        return known | set(self._held)
 
     def events_reply(self, req: Events) -> dict:
         """The events, the recorder text and the commands whose end was still being stamped.
@@ -655,7 +853,7 @@ class FijiState:
         }
 
     def _image(self, image_id: int):
-        imp = _jimport("ij.WindowManager").getImage(int(image_id))
+        imp = self._held.get(int(image_id)) or _jimport("ij.WindowManager").getImage(int(image_id))
         if imp is None:
             raise KeyError(f"no open image with id {image_id}")
         return imp
@@ -675,7 +873,61 @@ class FijiState:
             return self.close_image(request)
         if isinstance(request, Events):
             return self.events_reply(request)
+        if isinstance(request, RunMacro):
+            return self.run_macro(request)
+        if isinstance(request, Environment):
+            return self.environment(request)
         raise ProtocolError(f"the host has no handler for {type(request).__name__}")
+
+
+def _call_if_present(obj, name: str, *args):
+    """``obj.name(*args)``, or ``None`` when this ImageJ has no such method or it fails."""
+    method = getattr(obj, name, None)
+    if method is None:
+        return None
+    try:
+        return method(*args)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class _JavaOutputCapture:
+    """Collects what Java writes to ``System.out``/``System.err`` while the block runs.
+
+    A headless ImageJ1 has no Log window: ``IJ.log`` and a macro's
+    ``print`` go to ``System.out``. Python's own prints are not affected
+    (they write to the file descriptor, not through Java). Process-wide, so
+    only used on the headless host, whose one thread runs one request at a time.
+    """
+
+    def __init__(self):
+        self.text = ""
+        self._old = None
+        self._buffer = None
+
+    def __enter__(self):
+        try:
+            System = _jimport("java.lang.System")
+            self._buffer = _jimport("java.io.ByteArrayOutputStream")()
+            stream = _jimport("java.io.PrintStream")(self._buffer, True, "UTF-8")
+            self._old = (System.out, System.err)
+            System.setOut(stream)
+            System.setErr(stream)
+        except Exception:  # noqa: BLE001  (no capture: the log comes back empty, the run goes on)
+            self._old = None
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._old is None:
+            return
+        System = _jimport("java.lang.System")
+        System.out.flush()
+        System.setOut(self._old[0])
+        System.setErr(self._old[1])
+        try:
+            self.text = str(self._buffer.toString("UTF-8"))
+        except Exception:  # noqa: BLE001
+            self.text = ""
 
 
 def build_imageplus(data, send: Send):
@@ -917,10 +1169,22 @@ def main() -> int:
 
     _use_vendored_bridge(scyjava, env)
 
+    if env.mode == "headless":
+        log("imagej.init", env.fiji_dir, "(headless)")
+        ij = imagej.init(env.fiji_dir, mode="headless")
+        log("ImageJ started:", ij.getVersion())
+        # Batch mode for the whole life of this host: images a macro creates
+        # are kept by the Interpreter instead of being shown (there is no screen).
+        _jimport("ij.macro.Interpreter").batchMode = True
+        state = FijiState(ij, headless=True, fiji_dir=env.fiji_dir)
+        state.install_probes()
+        serve(state, env, authkey)          # returns only by exiting Java
+        return 0
+
     def on_start(ij) -> None:
         try:
             log("ImageJ started:", ij.getVersion())
-            state = FijiState(ij)
+            state = FijiState(ij, fiji_dir=env.fiji_dir)
             state.install_probes()
             # On macOS this callback runs on a Java thread; serving from a
             # daemon Python thread lets it return so pyimagej can finish.
