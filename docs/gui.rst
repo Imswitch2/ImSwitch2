@@ -367,8 +367,17 @@ ImProcess" actions skip it, and the status line says so, unless the action has
 **Also for recordings stopped early** ticked (``includeStoppedEarly`` in the
 file; default off).
 
-Closing ImSwitch2 waits up to 10 seconds for queued copies, then lists the
-files that were not copied in the log.
+Closing ImSwitch2 waits up to 10 seconds for queued copies, then stops the
+running one (the bytes are moved in 8 MiB chunks and the stop is looked at
+between them, so even one very large file is interrupted promptly), removes
+its scratch folder, and lists the files that were not copied in the log.
+
+An interrupted copy can leave its scratch folder, ``.imswitch-copy-`` and eight
+characters, in the destination (power loss, the process killed).  Each copy to
+a destination first removes the scratch folders of that exact name that nothing
+has written to for an hour, and says which on the status line.  A destination
+that goes away during a copy (an unmounted share) is reported with the path of
+the unfinished scratch folder.
 
 
 .. _named-layouts:

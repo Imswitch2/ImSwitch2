@@ -14,13 +14,30 @@ The rules, all pinned by ``test_recording_copy.py``:
   the same size, the same sha256, the original read again after the copy.
 * Jobs run one at a time in the order they were submitted, off the GUI thread
   and off the recording writer thread.
+* The bytes are moved in chunks of 8 MiB, and the stop flag is looked at
+  between chunks and between the blocks of the sha256 reads, so closing
+  ImSwitch2 interrupts even a single file of many gigabytes; the scratch
+  folder is removed when a copy is stopped.
+* The copy is given its name with a hard link (a file; the original name is
+  claimed atomically, so nothing is replaced even by a race) or by claiming the
+  name with a new folder first (a Zarr store). Where hard links are not
+  supported (some network shares) a rename is used after checking again that
+  the name is free.
+* An interrupted copy (power loss, the process killed) can leave its scratch
+  folder, ``.imswitch-copy-XXXXXXXX``, in the destination. Each copy to a
+  destination first removes the scratch folders of this feature that nothing
+  has written to for an hour, and says which.
+* The destination is probed here, on the worker, never on the window's thread:
+  a share that does not answer must not freeze the window.
 """
 from __future__ import annotations
 
 import hashlib
 import logging
 import os
+import errno
 import queue
+import re
 import shutil
 import tempfile
 import threading
@@ -30,7 +47,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-_CHUNK = 4 * 1024 * 1024
+_CHUNK = 8 * 1024 * 1024
+
+#: The scratch folder's name: this prefix and the 8 random characters mkdtemp adds.
+SCRATCH_PREFIX = '.imswitch-copy-'
+_SCRATCH_NAME = re.compile(r'^\.imswitch-copy-[A-Za-z0-9_]{8}$')
+#: A scratch folder untouched for this long (seconds) is taken to be left by an interrupted copy.
+STALE_SCRATCH_S = 3600.0
 
 
 @dataclass(frozen=True)
@@ -53,13 +76,20 @@ class CopyOutcome:
     nbytes: int = 0
     #: Stopped because the queue was shut down, not because it failed.
     stopped: bool = False
+    #: Stale scratch folders of an interrupted copy removed from the destination.
+    staleRemoved: Tuple[str, ...] = ()
 
     def message(self) -> str:
         name = os.path.basename(self.job.source.rstrip('/\\')) or self.job.source
         if self.ok:
-            return (f'Copied {name} to {self.destination} and verified it '
+            text = (f'Copied {name} to {self.destination} and verified it '
                     f'({_describeBytes(self.nbytes)}, sha256 matches).')
-        return f'Did not copy {name} to {self.job.destinationFolder}: {self.reason}'
+        else:
+            text = f'Did not copy {name} to {self.job.destinationFolder}: {self.reason}'
+        if self.staleRemoved:
+            text += (f' Removed {len(self.staleRemoved)} scratch folder(s) left in the destination '
+                     f'by an earlier interrupted copy: {", ".join(self.staleRemoved)}.')
+        return text
 
 
 class CopyStopped(Exception):
@@ -74,46 +104,138 @@ def _describeBytes(n: int) -> str:
     return f'{n} B'
 
 
-def sha256Of(path: str) -> str:
+def _checkStop(shouldStop) -> None:
+    if shouldStop is not None and shouldStop():
+        raise CopyStopped()
+
+
+def sha256Of(path: str, shouldStop: Optional[Callable[[], bool]] = None) -> str:
     digest = hashlib.sha256()
     with open(path, 'rb') as file:
-        for block in iter(lambda: file.read(_CHUNK), b''):
+        while True:
+            _checkStop(shouldStop)
+            block = file.read(_CHUNK)
+            if not block:
+                break
             digest.update(block)
     return digest.hexdigest()
 
 
-def _manifest(root: str) -> Dict[str, Tuple[int, str]]:
+def chunkedCopy(source: str, target: str, shouldStop: Optional[Callable[[], bool]] = None) -> None:
+    """Copy the bytes of ``source`` to a new file ``target`` in chunks, looking
+    at ``shouldStop`` between them (raises :class:`CopyStopped`)."""
+    with open(source, 'rb') as reader, open(target, 'xb') as writer:
+        while True:
+            _checkStop(shouldStop)
+            block = reader.read(_CHUNK)
+            if not block:
+                break
+            writer.write(block)
+
+
+def _manifest(root: str, shouldStop=None) -> Dict[str, Tuple[int, str]]:
     """``{relative path: (size, sha256)}`` of a file, or of every file below
     a directory. Empty directories are listed with size -1."""
     if os.path.isfile(root):
-        return {'': (os.path.getsize(root), sha256Of(root))}
+        return {'': (os.path.getsize(root), sha256Of(root, shouldStop))}
     found: Dict[str, Tuple[int, str]] = {}
     for folder, dirs, files in os.walk(root):
+        _checkStop(shouldStop)
         relFolder = os.path.relpath(folder, root)
         if not dirs and not files and relFolder != '.':
             found[relFolder.replace(os.sep, '/') + '/'] = (-1, '')
         for name in files:
             full = os.path.join(folder, name)
             rel = os.path.relpath(full, root).replace(os.sep, '/')
-            found[rel] = (os.path.getsize(full), sha256Of(full))
+            found[rel] = (os.path.getsize(full), sha256Of(full, shouldStop))
     return found
 
 
 def _copyTree(source: str, target: str, copyFile, shouldStop) -> None:
+    mover = copyFile or (lambda a, b: chunkedCopy(a, b, shouldStop))
     if os.path.isfile(source):
-        copyFile(source, target)
+        mover(source, target)
         return
     os.makedirs(target)
     for folder, dirs, files in os.walk(source):
-        if shouldStop():
-            raise CopyStopped()
+        _checkStop(shouldStop)
         relFolder = os.path.relpath(folder, source)
         targetFolder = target if relFolder == '.' else os.path.join(target, relFolder)
         os.makedirs(targetFolder, exist_ok=True)
         for name in files:
-            if shouldStop():
-                raise CopyStopped()
-            copyFile(os.path.join(folder, name), os.path.join(targetFolder, name))
+            _checkStop(shouldStop)
+            mover(os.path.join(folder, name), os.path.join(targetFolder, name))
+
+
+def _newestWrite(path: str, cutoff: float) -> bool:
+    """Whether anything in the folder ``path`` was written after ``cutoff``
+    (stops at the first that was)."""
+    try:
+        if os.path.getmtime(path) > cutoff:
+            return True
+        for folder, dirs, files in os.walk(path):
+            for name in dirs + files:
+                if os.path.getmtime(os.path.join(folder, name)) > cutoff:
+                    return True
+    except OSError:
+        return True  # cannot tell: leave it alone
+    return False
+
+
+def removeStaleScratch(folder: str, *, now: Optional[float] = None,
+                       olderThan: float = STALE_SCRATCH_S) -> List[str]:
+    """Remove the scratch folders an interrupted copy left in ``folder``:
+    directories named exactly like this feature's scratch folders
+    (``.imswitch-copy-`` and 8 characters) in which nothing was written for
+    ``olderThan`` seconds. Nothing else is touched. Returns their names."""
+    cutoff = (time.time() if now is None else now) - olderThan
+    removed: List[str] = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return removed
+    for name in sorted(names):
+        full = os.path.join(folder, name)
+        if (not _SCRATCH_NAME.match(name) or os.path.islink(full) or not os.path.isdir(full)
+                or _newestWrite(full, cutoff)):
+            continue
+        shutil.rmtree(full, ignore_errors=True)
+        if not os.path.lexists(full):
+            removed.append(name)
+    return removed
+
+
+def _publish(partial: str, target: str) -> None:
+    """Give the verified copy its name without ever replacing something.
+    Raises FileExistsError when the name is taken."""
+    if os.path.isdir(partial):
+        if os.name == 'nt':
+            os.rename(partial, target)  # Windows does not replace an existing folder
+            return
+        os.mkdir(target)  # claims the name atomically
+        try:
+            os.rename(partial, target)  # replaces only our own empty folder
+        except BaseException:
+            try:
+                os.rmdir(target)
+            except OSError:
+                pass
+            raise
+        return
+    try:
+        os.link(partial, target)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS,
+                               errno.EMLINK, errno.EXDEV, errno.EACCES, errno.EINVAL):
+            raise
+        # no hard links here (some network shares): a rename, once more checked
+        if os.path.lexists(target):
+            raise FileExistsError(errno.EEXIST, 'File exists', target) from None
+        os.rename(partial, target)
+        return
+    os.unlink(partial)
 
 
 def _firstDifference(original: Dict[str, Tuple[int, str]],
@@ -132,11 +254,32 @@ def _firstDifference(original: Dict[str, Tuple[int, str]],
     return None
 
 
-def copyVerified(job: CopyJob, *, copyFile: Callable[[str, str], object] = shutil.copyfile,
-                 shouldStop: Callable[[], bool] = lambda: False) -> CopyOutcome:
+def destinationProblems(folder: str) -> List[str]:
+    """Why files cannot be copied into ``folder`` now, as sentences; empty
+    when they can. Touches the file system (a share may be slow): call it on a
+    worker, never on the window's thread."""
+    anchor = os.path.abspath(folder)
+    while anchor and not os.path.exists(anchor):
+        parent = os.path.dirname(anchor)
+        if parent == anchor:
+            break
+        anchor = parent
+    if not os.path.isdir(anchor):
+        return [f'The destination {folder!r} would be inside {anchor!r}, which is not a folder.']
+    if not os.access(anchor, os.W_OK | os.X_OK):
+        return [f'The destination {folder!r} cannot be written: {anchor!r} is not writable by this user.']
+    return []
+
+
+def copyVerified(job: CopyJob, *, copyFile: Optional[Callable[[str, str], object]] = None,
+                 shouldStop: Callable[[], bool] = lambda: False,
+                 onScratch: Callable[[Optional[str]], None] = lambda path: None) -> CopyOutcome:
     """Copy ``job.source`` (file or directory) into ``job.destinationFolder``,
     verified, never overwriting. Never raises: a failure is an outcome with a
-    reason. ``copyFile(src, dst)`` is the byte mover (replaceable in tests)."""
+    reason. ``copyFile(src, dst)`` is the byte mover (replaceable in tests;
+    the default copies in chunks and looks at ``shouldStop`` between them).
+    ``onScratch(path)`` is told where the scratch folder is, and ``None`` when
+    it is gone."""
     source = job.source.rstrip('/\\') or job.source
     name = os.path.basename(source)
     if not os.path.lexists(source):
@@ -144,35 +287,55 @@ def copyVerified(job: CopyJob, *, copyFile: Callable[[str, str], object] = shuti
     target = os.path.join(job.destinationFolder, name)
     if os.path.lexists(target):
         return CopyOutcome(job, False, reason=f'{target} already exists; it was not overwritten')
+    problems = destinationProblems(job.destinationFolder)
+    if problems:
+        return CopyOutcome(job, False, reason=' '.join(problems))
     try:
         os.makedirs(job.destinationFolder, exist_ok=True)
     except OSError as error:
         return CopyOutcome(job, False, reason=f'the destination folder cannot be made ({error})')
+    stale = tuple(removeStaleScratch(job.destinationFolder))
     try:
-        scratch = tempfile.mkdtemp(prefix='.imswitch-copy-', dir=job.destinationFolder)
+        scratch = tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=job.destinationFolder)
     except OSError as error:
-        return CopyOutcome(job, False, reason=f'the destination folder cannot be written ({error})')
+        return CopyOutcome(job, False, staleRemoved=stale,
+                           reason=f'the destination folder cannot be written ({error})')
+    onScratch(scratch)
     try:
         partial = os.path.join(scratch, name)
         _copyTree(source, partial, copyFile, shouldStop)
-        if shouldStop():
-            raise CopyStopped()
-        difference = _firstDifference(_manifest(source), _manifest(partial))
+        _checkStop(shouldStop)
+        partialManifest = _manifest(partial, shouldStop)
+        difference = _firstDifference(_manifest(source, shouldStop), partialManifest)
         if difference is not None:
-            return CopyOutcome(job, False, reason=f'verification failed, the copy was removed: {difference}')
-        nbytes = sum(max(size, 0) for size, _ in _manifest(partial).values())
-        if os.path.lexists(target):  # appeared while copying
-            return CopyOutcome(job, False, reason=f'{target} appeared meanwhile; it was not overwritten')
-        os.rename(partial, target)
-        return CopyOutcome(job, True, destination=target, nbytes=nbytes)
+            if not os.path.isdir(job.destinationFolder):
+                raise OSError(errno.ENOENT, 'the destination folder is gone')
+            return CopyOutcome(job, False, staleRemoved=stale,
+                               reason=f'verification failed, the copy was removed: {difference}')
+        nbytes = sum(max(size, 0) for size, _ in partialManifest.values())
+        _checkStop(shouldStop)
+        try:
+            _publish(partial, target)
+        except FileExistsError:  # appeared while copying
+            return CopyOutcome(job, False, staleRemoved=stale,
+                               reason=f'{target} appeared meanwhile; it was not overwritten')
+        return CopyOutcome(job, True, destination=target, nbytes=nbytes, staleRemoved=stale)
     except CopyStopped:
-        return CopyOutcome(job, False, stopped=True,
+        return CopyOutcome(job, False, stopped=True, staleRemoved=stale,
                            reason='ImSwitch was closing; the copy was stopped and removed')
     except Exception as error:  # noqa: BLE001 -- a failure is an outcome
         logger.warning('Copy of %s failed', source, exc_info=True)
-        return CopyOutcome(job, False, reason=f'{type(error).__name__}: {error}')
+        if not os.path.isdir(job.destinationFolder):
+            return CopyOutcome(
+                job, False, staleRemoved=stale,
+                reason=f'the destination went away while copying ({type(error).__name__}: {error}); '
+                       f'the unfinished copy was in {scratch} and is gone with it, or, if the '
+                       f'destination comes back, is still there: delete that folder')
+        return CopyOutcome(job, False, staleRemoved=stale,
+                           reason=f'{type(error).__name__}: {error}')
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+        onScratch(None)
 
 
 class CopyQueue:
@@ -194,6 +357,7 @@ class CopyQueue:
         self._thread: Optional[threading.Thread] = None
         self._closed = False
         self._stop = threading.Event()
+        self._scratch: Optional[str] = None  # the running copy's scratch folder
 
     def submit(self, job: CopyJob) -> bool:
         """Queue a job. False when the queue has been shut down."""
@@ -240,7 +404,17 @@ class CopyQueue:
         thread = self._thread
         if thread is not None:
             thread.join(2.0)
+            if thread.is_alive():
+                # One long write that does not look at the stop flag (a custom
+                # mover, a share that hangs): do not leave its scratch folder
+                # behind when the process ends.
+                scratch = self._scratch
+                if scratch:
+                    shutil.rmtree(scratch, ignore_errors=True)
         return self.pending()
+
+    def _noteScratch(self, path: Optional[str]) -> None:
+        self._scratch = path
 
     def _run(self) -> None:
         while True:
@@ -250,7 +424,8 @@ class CopyQueue:
             if self._stop.is_set():
                 continue
             try:
-                outcome = self._copy(job, shouldStop=self._stop.is_set, **self._copyKwargs)
+                outcome = self._copy(job, shouldStop=self._stop.is_set,
+                                     onScratch=self._noteScratch, **self._copyKwargs)
             except Exception as error:  # noqa: BLE001 -- never lose a job silently
                 outcome = CopyOutcome(job, False, reason=f'{type(error).__name__}: {error}')
             with self._idle:

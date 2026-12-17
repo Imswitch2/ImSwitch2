@@ -7,12 +7,13 @@ import hashlib
 import os
 import shutil
 import threading
+import time
 
 import h5py
 import numpy as np
 
 from imswitch.imcontrol.model.recording_copy import (
-    CopyJob, CopyQueue, copyVerified, sha256Of,
+    CopyJob, CopyQueue, chunkedCopy, copyVerified, removeStaleScratch, sha256Of,
 )
 
 
@@ -104,7 +105,7 @@ def test_a_missing_original_and_an_unwritable_destination_are_reasons(tmp_path):
     blocker = tmp_path / 'file'
     blocker.write_text('x')
     outcome = copyVerified(CopyJob(src, str(blocker / 'sub')))
-    assert not outcome.ok and 'cannot be made' in outcome.reason
+    assert not outcome.ok and 'not a folder' in outcome.reason
 
 
 def test_queue_copies_in_order_off_the_calling_thread(tmp_path):
@@ -157,3 +158,150 @@ def test_a_failure_reaches_the_callback(tmp_path):
     queue.submit(CopyJob(str(tmp_path / 'gone.h5'), str(tmp_path / 'nas')))
     assert queue.waitUntilIdle(10)
     assert len(seen) == 1 and not seen[0].ok and 'does not exist' in seen[0].message()
+
+
+# -- stopping, scratch folders, naming ----------------------------------------------------------------
+
+
+def test_shutdown_during_a_long_copy_leaves_no_scratch(tmp_path):
+    src = tmp_path / 'big.h5'
+    src.write_bytes(b'x' * 1024)
+    dest = tmp_path / 'nas'
+    release = threading.Event()
+
+    def slowCopy(a, b):
+        with open(b, 'wb') as f:
+            f.write(b'x' * 10)
+        release.wait(10)  # one big write that never looks at the stop flag
+
+    q = CopyQueue(lambda o: None, copyFile=slowCopy)
+    q.submit(CopyJob(str(src), str(dest)))
+    time.sleep(0.3)
+    left = q.shutdown(0)
+    try:
+        scratch = [n for n in os.listdir(dest) if n.startswith('.imswitch-copy-')]
+        assert left and not scratch, f'scratch left after shutdown returned: {scratch}'
+    finally:
+        release.set()
+
+
+def test_the_stop_flag_is_looked_at_between_chunks_and_removes_the_scratch(tmp_path, monkeypatch):
+    from imswitch.imcontrol.model import recording_copy
+    monkeypatch.setattr(recording_copy, '_CHUNK', 1000)
+    src = tmp_path / 'big.bin'
+    src.write_bytes(os.urandom(50_000))
+    reads = [0]
+    original = recording_copy.chunkedCopy
+
+    def stopAfterThree():
+        reads[0] += 1
+        return reads[0] > 3
+
+    outcome = copyVerified(CopyJob(str(src), str(tmp_path / 'nas')), shouldStop=stopAfterThree)
+    assert outcome.stopped and not outcome.ok
+    assert reads[0] < 10  # it did not copy the whole file first
+    assert os.listdir(tmp_path / 'nas') == []
+    assert original is chunkedCopy
+
+
+def test_the_sha_loop_stops_too(tmp_path, monkeypatch):
+    from imswitch.imcontrol.model import recording_copy
+    monkeypatch.setattr(recording_copy, '_CHUNK', 1000)
+    src = tmp_path / 'big.bin'
+    src.write_bytes(os.urandom(50_000))
+    calls = [0]
+
+    def stop():
+        calls[0] += 1
+        return calls[0] > 2
+
+    import pytest
+    with pytest.raises(recording_copy.CopyStopped):
+        sha256Of(str(src), stop)
+    assert calls[0] == 3
+
+
+def test_stale_scratch_folders_of_this_feature_are_removed_and_reported(tmp_path):
+    nas = tmp_path / 'nas'
+    stale = nas / '.imswitch-copy-abcd1234'
+    (stale / 'rec.h5').parent.mkdir(parents=True)
+    (stale / 'rec.h5').write_bytes(b'half')
+    fresh = nas / '.imswitch-copy-wxyz5678'
+    fresh.mkdir()
+    lookalike = nas / '.imswitch-copy-notmine-and-longer'
+    lookalike.mkdir()
+    plainFile = nas / '.imswitch-copy-file0001'
+    plainFile.write_bytes(b'a file, not a folder')
+    own = nas / 'results'
+    own.mkdir()
+    old = time.time() - 7200
+    for path in (stale / 'rec.h5', stale, lookalike, plainFile, own):
+        os.utime(path, (old, old))
+    src = _h5(tmp_path / 'rec.h5')
+    outcome = copyVerified(CopyJob(src, str(nas)))
+    assert outcome.ok and outcome.staleRemoved == ('.imswitch-copy-abcd1234',)
+    assert '.imswitch-copy-abcd1234' in outcome.message() and 'interrupted' in outcome.message()
+    assert not stale.exists() and fresh.exists() and lookalike.exists()
+    assert plainFile.exists() and own.exists()
+
+
+def test_a_scratch_folder_still_being_written_is_not_taken_for_stale(tmp_path):
+    scratch = tmp_path / '.imswitch-copy-abcd1234'
+    scratch.mkdir()
+    (scratch / 'big.h5').write_bytes(b'x')  # written just now by another ImSwitch
+    old = time.time() - 7200
+    os.utime(scratch, (old, old))
+    assert removeStaleScratch(str(tmp_path)) == []
+    assert scratch.exists()
+
+
+def test_a_name_taken_in_the_last_moment_is_not_replaced(tmp_path, monkeypatch):
+    from imswitch.imcontrol.model import recording_copy
+    src = _h5(tmp_path / 'rec.h5')
+    nas = tmp_path / 'nas'
+    real = recording_copy._manifest
+
+    def late(root, shouldStop=None):
+        result = real(root, shouldStop)
+        if root.startswith(str(nas)) and not (nas / 'rec.h5').exists():
+            (nas / 'rec.h5').write_bytes(b'somebody else')  # appears after the check
+        return result
+
+    monkeypatch.setattr(recording_copy, '_manifest', late)
+    outcome = copyVerified(CopyJob(src, str(nas)))
+    assert not outcome.ok and 'appeared meanwhile' in outcome.reason
+    assert (nas / 'rec.h5').read_bytes() == b'somebody else'
+    assert [n for n in os.listdir(nas) if n.startswith('.imswitch-copy-')] == []
+
+
+def test_without_hard_links_a_checked_rename_is_used(tmp_path, monkeypatch):
+    import errno
+    src = _h5(tmp_path / 'rec.h5')
+
+    def noLinks(a, b):
+        raise OSError(errno.EPERM, 'Operation not permitted')
+
+    monkeypatch.setattr(os, 'link', noLinks)
+    outcome = copyVerified(CopyJob(src, str(tmp_path / 'nas')))
+    assert outcome.ok and os.path.exists(outcome.destination)
+
+
+def test_a_zarr_name_is_claimed_before_the_rename(tmp_path):
+    src = _zarr_dir(tmp_path / 'rec.zarr')
+    nas = tmp_path / 'nas'
+    outcome = copyVerified(CopyJob(src, str(nas)))
+    assert outcome.ok and os.path.isdir(nas / 'rec.zarr')
+    again = copyVerified(CopyJob(src, str(nas)))
+    assert not again.ok and 'already exists' in again.reason
+
+
+def test_a_destination_that_vanishes_is_reported_with_the_scratch_path(tmp_path):
+    src = _h5(tmp_path / 'rec.h5')
+    nas = tmp_path / 'nas'
+
+    def vanishing(a, b):
+        shutil.copyfile(a, b)
+        shutil.rmtree(nas)  # the share went away mid-copy
+
+    outcome = copyVerified(CopyJob(src, str(nas)), copyFile=vanishing)
+    assert not outcome.ok and 'went away' in outcome.reason and '.imswitch-copy-' in outcome.reason
