@@ -369,8 +369,9 @@ class ReconstructionViewController(ImProcessWidgetController):
             return
         display.set_appearance(result, **appearance)
 
-    def getPointCloudViewerProblem(self) -> str:
-        """Why localization results are not drawn as point clouds; "" if they are.
+    def getPointCloudViewerProblem(self, result=None) -> str:
+        """Why localization results (or ``result``) are not drawn as point
+        clouds; "" if they are.
 
         For the render-controls panel, which would otherwise offer controls
         that silently change nothing.
@@ -382,7 +383,39 @@ class ReconstructionViewController(ImProcessWidgetController):
                 "(\"napariStormViewer\" in the processing block), so these "
                 "controls have nothing to change."
             )
-        return display.problem
+        if display.problem:
+            return display.problem
+        is_suppressed = getattr(display, "is_suppressed", None)
+        if result is not None and callable(is_suppressed) and is_suppressed(result):
+            return (
+                "This result is shown in napari-storm's dock; use the controls "
+                "there. Close it in napari-storm to use these again."
+            )
+        return ""
+
+    def setPointCloudSuppressed(self, result, suppressed: bool) -> bool:
+        """Hide (or give back) the embedded point cloud of ``result``.
+
+        For a napari-storm endpoint session, whose dock draws the same
+        localizations on this canvas. Returns whether there was an embedded
+        cloud to act on; without the point-cloud viewer nothing is drawn
+        twice and nothing changes.
+        """
+        display = self._napariStormDisplay()
+        if display is None or result is None:
+            return False
+        display.set_suppressed(result, bool(suppressed))
+        try:
+            self._commChannel.sigPointCloudSuppressionChanged.emit(result)
+        except Exception:
+            self._logger.debug("Could not announce the point-cloud hand-over", exc_info=True)
+        try:
+            if self._widget.getCurrentItemData() is result:
+                # Redraw the selection: hidden now, or back on the canvas.
+                self.setImgSlice()
+        except Exception as exc:  # noqa: BLE001 - display only
+            self._logger.debug("Could not refresh after a point-cloud handover: %s", exc)
+        return True
 
     def _napariStormDisplay(self):
         """The point-cloud backend, if there is one and it can draw.

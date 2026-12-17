@@ -15,6 +15,7 @@ from imswitch.imcommon.model.cancellation import (
     clearCurrentCancelToken,
     setCurrentCancelToken,
 )
+from imswitch.improcess.analysis.smlm_comet import FiducialCandidate
 from imswitch.improcess.model import LocalizationResult, localizations_from_columns
 from imswitch.improcess.processors import available_processor_ids
 from imswitch.improcess.processors.smlm_drift import DriftCorrectedLocalizationResult
@@ -39,6 +40,22 @@ def qapp():
     from qtpy import QtWidgets
 
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def roomy_machine(monkeypatch):
+    """A machine with memory to spare, so no test depends on the one it runs on."""
+    from imswitch.improcess.analysis import smlm_comet
+
+    monkeypatch.setattr(smlm_comet, "system_memory", lambda: (64 * 10**9, 10**9))
+
+
+def _small_machine(monkeypatch, physical_gb=1.0, resident_gb=0.2):
+    from imswitch.improcess.analysis import smlm_comet
+
+    monkeypatch.setattr(
+        smlm_comet, "system_memory", lambda: (int(physical_gb * 1e9), int(resident_gb * 1e9))
+    )
 
 
 def _drifting_cloud(n_frames=40, drift_per_frame=(4.0, -3.0, 0.0), seed=0, with_z=False):
@@ -72,7 +89,7 @@ def _slope(trace, frames):
     return (trace[-1] - trace[0]) / span
 
 
-def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234):
+def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234, knot_drift=(0.0, 0.0, 0.0)):
     """A stand-in ``comet`` module that records what it was called with.
 
     Its ``comet_run_kd`` reports a few progress stages the way the real one
@@ -86,11 +103,13 @@ def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234):
         sigma_accepted_nm = TARGET_SIGMA_NM
         auto_downsampled = False
         timings_s = {"pairs": 0.1, "optimization": 0.2}
-        knot_frames = np.arange(8)
+        knot_frames = np.linspace(2.0, n_frames - 3.0, 8)
+        knot_drift_nm = np.tile(np.asarray(knot_drift, dtype=float), (8, 1))
         segmentation = None
 
     def comet_run_kd(dataset, **kwargs):
         captured.update(kwargs)
+        captured["dataset"] = np.array(dataset, copy=True)
         progress = kwargs.get("progress")
         if progress is not None:
             progress("segmentation", {"n_segments": 8, "n_locs_valid": len(dataset),
@@ -108,7 +127,7 @@ def _fake_comet(captured: dict, n_frames=40, estimated_pairs=1234):
             progress("apply", {"n_locs": len(dataset)})
         drift = np.zeros((n_frames, 4))
         drift[:, 3] = np.arange(n_frames)
-        return drift, dataset, Details()
+        return drift, Details()
 
     fake = types.ModuleType("comet")
     fake.comet_run_kd = comet_run_kd
@@ -138,7 +157,11 @@ def test_the_panel_defaults_to_500_localizations_per_window():
     assert defaults["window_size"] == 500
     # The former advanced group is gone from the contract; the two settings a
     # script may still want are accepted without being offered.
-    assert set(defaults) == {"window_mode", "window_size", "max_drift_nm", "backend", "stage"}
+    assert set(defaults) == {
+        "window_mode", "window_size", "max_drift_nm", "backend", "stage",
+        "input_mode", "group_radius_nm", "group_dark_frames", "keep_percent",
+        "exclude_discs_nm", "allow_over_budget",
+    }
     assert defaults["stage"] == "run"
     assert SmlmCometDriftProcessor.param_keys() == set(defaults) | {"max_locs_per_window", "seed"}
 
@@ -473,6 +496,476 @@ def test_summarize_run_reads_the_recorded_metadata():
     assert summarize_run({}) == ""
 
 
+# --- what the drift is estimated from, and what it is applied to ---------------
+
+
+def _blinking_cloud(n_emitters=50, n_frames=30, seed=3):
+    """Emitters that each light up for two consecutive frames, at random times."""
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(0, 20000, n_emitters)
+    y = rng.uniform(0, 20000, n_emitters)
+    start = rng.integers(0, n_frames - 1, n_emitters)
+    start[:2] = (0, n_frames - 2)
+    frames = np.concatenate([start, start + 1])
+    order = np.argsort(frames, kind="stable")
+    return localizations_from_columns(
+        {
+            "frame": frames[order],
+            "x_nm": np.concatenate([x, x + 1.0])[order],
+            "y_nm": np.concatenate([y, y - 1.0])[order],
+            "z_nm": np.zeros(2 * n_emitters),
+            "photons": np.full(2 * n_emitters, 1000.0),
+        }
+    )
+
+
+def test_a_share_is_estimated_from_and_every_row_is_corrected(monkeypatch, capsys):
+    captured = {}
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet(captured, knot_drift=(5.0, -2.0, 0.0)))
+    result = _result(_drifting_cloud())
+
+    corrected = SmlmCometDriftProcessor().apply(result, {**_PARAMS, "keep_percent": 25})
+
+    first = captured["dataset"]
+    assert len(first) == 600  # a quarter of the 2400 rows went to COMET
+    assert corrected.count == result.count == 2400  # and all of them were corrected
+    np.testing.assert_allclose(corrected.locs.x_nm, result.locs.x_nm - 5.0, atol=1e-3)
+    np.testing.assert_allclose(corrected.locs.y_nm, result.locs.y_nm + 2.0, atol=1e-3)
+    meta = corrected.metadata
+    assert meta["drift_keep_percent"] == 25.0
+    assert meta["drift_seed"] == 0
+    assert meta["drift_input_rows"] == 600
+    assert (
+        "Estimating from 600 of 2,400 localizations (a random 25 % kept); "
+        "the drift is applied to all of them."
+    ) in capsys.readouterr().out
+    assert "estimated from 600 localizations" in summarize_run(meta)
+
+    # The same share every time; another seed draws another.
+    SmlmCometDriftProcessor().apply(result, {**_PARAMS, "keep_percent": 25})
+    np.testing.assert_array_equal(captured["dataset"], first)
+    seeded = SmlmCometDriftProcessor().apply(result, {**_PARAMS, "keep_percent": 25, "seed": 7})
+    assert not np.array_equal(captured["dataset"], first)
+    assert seeded.metadata["drift_seed"] == 7
+    assert captured["random_state"] == 7
+
+
+def test_keep_percent_outside_1_to_100_is_refused(monkeypatch):
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    for bad in (0, 101):
+        with pytest.raises(ValueError, match="keep_percent"):
+            SmlmCometDriftProcessor().apply(_result(_drifting_cloud()), {**_PARAMS, "keep_percent": bad})
+
+
+def test_group_means_are_estimated_from_and_every_row_is_corrected(monkeypatch):
+    captured = {}
+    monkeypatch.setitem(
+        sys.modules, "comet", _fake_comet(captured, n_frames=30, knot_drift=(3.0, 0.0, 0.0))
+    )
+    result = _result(_blinking_cloud())
+
+    corrected = SmlmCometDriftProcessor().apply(
+        result, {**_PARAMS, "input_mode": "groups", "group_radius_nm": 20.0}
+    )
+
+    assert len(captured["dataset"]) == 50  # one mean per emitter, not its two rows
+    assert corrected.count == 100
+    np.testing.assert_allclose(corrected.locs.x_nm, result.locs.x_nm - 3.0, atol=1e-3)
+    assert corrected.metadata["drift_input_mode"] == "groups"
+    assert corrected.metadata["drift_input_groups"] == 50
+    assert corrected.metadata["drift_input_rows"] == 50
+    assert "estimated from 50 group means" in summarize_run(corrected.metadata)
+
+    with pytest.raises(ValueError, match="Unknown input mode"):
+        SmlmCometDriftProcessor().apply(result, {**_PARAMS, "input_mode": "clusters"})
+
+
+def test_an_excluded_disc_leaves_the_estimate_and_is_corrected_all_the_same(monkeypatch):
+    captured = {}
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet(captured, knot_drift=(5.0, 0.0, 0.0)))
+    locs = _drifting_cloud(drift_per_frame=(0.0, 0.0, 0.0))
+    result = _result(locs)
+    disc = [float(locs.x_nm[0]), float(locs.y_nm[0]), 1.0]  # one emitter: 40 rows
+
+    corrected = SmlmCometDriftProcessor().apply(result, {**_PARAMS, "exclude_discs_nm": [disc]})
+
+    assert len(captured["dataset"]) == 2400 - 40
+    assert not np.any(
+        np.hypot(captured["dataset"][:, 0] - disc[0], captured["dataset"][:, 1] - disc[1]) <= 1.0
+    )
+    assert corrected.count == 2400
+    np.testing.assert_allclose(corrected.locs.x_nm, locs.x_nm - 5.0, atol=1e-3)  # the bead too
+    assert corrected.metadata["drift_excluded_rows"] == 40
+    assert corrected.metadata["drift_exclude_discs_nm"] == [disc]
+
+    with pytest.raises(ValueError, match="excluded disc"):
+        SmlmCometDriftProcessor().apply(result, {**_PARAMS, "exclude_discs_nm": [[0.0, 0.0]]})
+    with pytest.raises(ValueError, match="Every localization lies inside"):
+        SmlmCometDriftProcessor().apply(
+            result, {**_PARAMS, "exclude_discs_nm": [[2000.0, 2000.0, 1e6]]}
+        )
+
+
+def test_a_count_is_only_good_for_the_rows_it_was_made_from(monkeypatch):
+    calls = []
+    fake = _fake_comet({})
+    fake.estimate_pairs = lambda coordinates, radius: calls.append(len(coordinates)) or 1234
+    monkeypatch.setitem(sys.modules, "comet", fake)
+    processor = SmlmCometDriftProcessor()
+    result = _result(_drifting_cloud())
+
+    processor.apply(result, {**_PARAMS, "stage": "estimate", "keep_percent": 50})
+    processor.apply(result, {**_PARAMS, "keep_percent": 50})
+    assert calls == [1200]  # the run reused the count of the same share
+    processor.apply(result, _PARAMS)
+    assert calls == [1200, 2400]  # all of them: counted afresh
+
+
+# --- memory --------------------------------------------------------------------
+
+
+def test_the_estimate_says_the_memory_and_a_run_over_budget_is_refused(monkeypatch, capsys):
+    from imswitch.improcess.processors.base import ProcessorInputError
+
+    captured = {}
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet(captured))
+    _small_machine(monkeypatch)  # 1 GB: the 256 MiB floor alone leaves no reserve
+    processor = SmlmCometDriftProcessor()
+    result = _result(_drifting_cloud())
+
+    processor.apply(result, {**_PARAMS, "stage": "estimate"})
+    assert processor.last_memory.verdict == "possible"
+    assert "over the comfortable memory budget" in capsys.readouterr().out
+
+    with pytest.raises(ProcessorInputError) as refused:
+        processor.apply(result, _PARAMS)
+    message = str(refused.value)
+    assert "over the comfortable memory budget" in message
+    assert "Keep localizations" in message and "allow_over_budget" in message
+    assert "dataset" not in captured  # COMET was never started
+
+    corrected = processor.apply(result, {**_PARAMS, "allow_over_budget": True})
+    assert corrected.count == result.count
+    assert corrected.metadata["drift_memory_verdict"] == "possible"
+    assert corrected.metadata["drift_memory_gb"] > 0.25
+
+
+def test_more_than_the_machine_has_is_said_and_can_still_be_overridden(monkeypatch):
+    from imswitch.improcess.processors.base import ProcessorInputError
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    _small_machine(monkeypatch, physical_gb=0.1, resident_gb=0.05)
+    processor = SmlmCometDriftProcessor()
+    result = _result(_drifting_cloud())
+
+    with pytest.raises(ProcessorInputError, match="more than this machine's 0.1 GB"):
+        processor.apply(result, _PARAMS)
+    assert processor.last_memory.verdict == "impossible"
+    assert processor.apply(result, {**_PARAMS, "allow_over_budget": True}).count == result.count
+
+
+def test_within_budget_runs_and_without_psutil_nothing_is_refused(monkeypatch):
+    from imswitch.improcess.analysis import smlm_comet
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    corrected = SmlmCometDriftProcessor().apply(_result(_drifting_cloud()), _PARAMS)
+    assert corrected.metadata["drift_memory_verdict"] == "fits"
+
+    monkeypatch.setattr(smlm_comet, "system_memory", lambda: None)
+    corrected = SmlmCometDriftProcessor().apply(_result(_drifting_cloud()), _PARAMS)
+    assert corrected.metadata["drift_memory_verdict"] is None
+    assert corrected.metadata["drift_memory_gb"] is None
+
+
+def test_no_pairs_at_all_is_refused_before_comet_starts(monkeypatch):
+    captured = {}
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet(captured, estimated_pairs=0))
+    with pytest.raises(ValueError, match="No two localizations lie within 300 nm"):
+        SmlmCometDriftProcessor().apply(_result(_drifting_cloud()), _PARAMS)
+    assert "dataset" not in captured
+
+
+def test_the_panel_asks_before_a_run_over_budget(monkeypatch, qapp):
+    from imswitch.improcess.view.ResultProcessorWidget import ResultProcessorWidget
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    _small_machine(monkeypatch)
+    processor = SmlmCometDriftProcessor()
+    panel = ResultProcessorWidget(processor)
+    result = _result(_drifting_cloud())
+    panel.setCurrentResult(result)
+    widget = panel.paramWidget
+    requested = []
+    panel.sigRunRequested.connect(lambda inputs, params: requested.append(params))
+    questions = []
+
+    # The estimate itself is never questioned.
+    widget.ask = lambda text: questions.append(text) or False
+    panel._run()
+    assert [params["stage"] for params in requested] == ["estimate"] and questions == []
+    widget.before_run()
+    processor.apply(result, requested[-1])
+    widget.after_run([], [])
+
+    assert widget.memory.verdict == "possible"
+    assert "over the comfortable memory budget" in widget.memoryLabel.text()
+    assert not widget.memoryLabel.isHidden()
+    assert panel.runButton.text() == "Run COMET"
+
+    panel._run()  # answered no: nothing runs
+    assert len(requested) == 1 and len(questions) == 1
+    assert "Run anyway?" in questions[0]
+    assert widget.statusLabel.text() == "Not run: over the memory budget."
+    assert widget.get_values()["allow_over_budget"] is False
+
+    widget.ask = lambda text: questions.append(text) or True
+    panel._run()  # answered yes: the run is asked for, allowed over budget
+    assert len(requested) == 2
+    assert requested[-1]["stage"] == "run" and requested[-1]["allow_over_budget"] is True
+
+    # A yes is for that estimate only.
+    widget.keepSlider.setValue(50)
+    assert widget.get_values()["allow_over_budget"] is False
+    assert panel.runButton.text() == "Estimate pairs"
+    assert widget.memoryLabel.isHidden()
+
+
+def test_within_budget_the_panel_does_not_ask(monkeypatch, qapp):
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    processor = SmlmCometDriftProcessor()
+    widget = processor.make_param_widget(None)
+    result = _result(_drifting_cloud())
+    widget.setResult(result)
+    widget.ask = lambda text: pytest.fail("asked within budget")
+
+    processor.apply(result, {**widget.get_values(), "backend": "cpu"})
+    widget.after_run([], [])
+
+    assert widget.memory.fits and "within budget" in widget.memoryLabel.text()
+    assert widget.confirm_run() is True
+
+
+def test_what_is_estimated_from_voids_the_count_in_the_panel(monkeypatch, qapp):
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    processor = SmlmCometDriftProcessor()
+    widget = processor.make_param_widget(None)
+    result = _result(_drifting_cloud())
+    widget.setResult(result)
+    widget.keepSlider.setValue(50)
+    assert widget.keepLabel.text() == "50 %"
+
+    def estimate():
+        processor.apply(result, {**widget.get_values(), "backend": "cpu"})
+        widget.after_run([], [])
+        assert widget.run_label() == "Run COMET"
+
+    estimate()
+    assert widget.estimate.input_key[2] == (50.0, 0)
+    widget.keepSlider.setValue(40)
+    assert widget.run_label() == "Estimate pairs"
+    estimate()
+    widget.inputCombo.setCurrentIndex(widget.inputCombo.findData("groups"))
+    assert widget.run_label() == "Estimate pairs"
+    assert not widget.groupRow.isHidden()
+    widget.inputCombo.setCurrentIndex(widget.inputCombo.findData("localizations"))
+    assert widget.groupRow.isHidden()
+    estimate()
+    widget.setFiducials([FiducialCandidate(1.0, 2.0, 30.0, 400)])
+    assert widget.run_label() == "Estimate pairs"
+
+
+# --- progress ------------------------------------------------------------------
+
+
+def test_a_run_reports_its_step_kernel_width_and_fraction_to_the_panel(monkeypatch, qapp):
+    from imswitch.improcess.processors.execution import execute_run
+    from imswitch.improcess.view.ResultProcessorWidget import ResultProcessorWidget
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    processor = SmlmCometDriftProcessor()
+    assert processor.reports_progress
+    events = []
+
+    outcome = execute_run(
+        processor, [_result(_drifting_cloud())], dict(_PARAMS), None,
+        on_output=lambda text: None, on_progress=events.append,
+    )
+
+    assert len(outcome.results) == 1 and not outcome.failures
+    texts = [event.text for event in events]
+    # Max drift 300 nm to the 10 nm target: about 7 steps, 13 at the most.
+    assert "Step 1 of ~7 (≤ 13) · σ 100.0 nm" in texts
+    assert texts[-1] == "Done" and events[-1].completed == events[-1].total == 1000
+    fractions = [event.fraction for event in events]
+    assert fractions == sorted(fractions)
+    # Fifty evaluations of one step move nothing: they are one event, not fifty.
+    assert len(events) < 15
+
+    panel = ResultProcessorWidget(processor)
+    panel.setRunning(True)
+    assert panel.progressLabel.text() == "Starting…"
+    step = next(event for event in events if event.text.startswith("Step 1"))
+    panel.setProgressEvent(step)
+    assert panel.progressLabel.text() == step.text
+    assert panel.progressBar.maximum() == 1000 and panel.progressBar.value() == step.completed
+    panel.setRunning(False)
+
+
+def test_the_reporter_gives_an_eta_from_the_second_step_on():
+    from imswitch.improcess.analysis.smlm_comet import RunProgress
+
+    ticks = iter([0.0, 10.0, 10.0, 20.0])
+    events = []
+    reporter = ProgressReporter(
+        write=lambda line: None,
+        tracker=RunProgress(300.0, TARGET_SIGMA_NM, clock=lambda: next(ticks)),
+        emit=events.append,
+    )
+    reporter("run_start", {"run": 1, "sigma_nm": 100.0})
+    reporter("run_end", {"run": 1, "sigma_nm": 100.0, "accepted": True})
+    reporter("run_start", {"run": 2, "sigma_nm": 66.7})
+    assert events[0].eta_s is None
+    assert events[-1].text == "Step 2 of ~7 (≤ 13) · σ 66.7 nm · ETA 60 s"
+    assert events[-1].eta_s == pytest.approx(60.0)
+
+
+# --- fiducials -----------------------------------------------------------------
+
+
+_CANDIDATES = (
+    FiducialCandidate(1000.0, 2000.0, 80.0, 600, "accepted"),
+    FiducialCandidate(5000.0, 500.0, 120.0, 90, "needs_review"),
+)
+
+
+def test_the_fiducials_stage_lists_candidates_and_publishes_nothing(monkeypatch, capsys):
+    from imswitch.improcess.processors.base import normalize_processor_output
+    from imswitch.improcess.processors.smlm_drift_comet import processor as module
+
+    captured = {}
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet(captured))
+    seen = {}
+
+    def detect(coords, frames, max_drift_nm, progress=None):
+        seen.update(rows=len(frames), max_drift_nm=max_drift_nm)
+        return list(_CANDIDATES)
+
+    monkeypatch.setattr(module, "detect_fiducials", detect)
+    processor = SmlmCometDriftProcessor()
+    result = _result(_drifting_cloud())
+
+    output = processor.apply(result, {**_PARAMS, "stage": "fiducials", "keep_percent": 10})
+
+    assert normalize_processor_output(output) == ()
+    assert seen == {"rows": 2400, "max_drift_nm": 300.0}  # the whole table, never a share
+    assert processor.last_fiducials.candidates == _CANDIDATES
+    assert processor.last_fiducials.matches(result.result_uid, 2400)
+    assert "dataset" not in captured
+    out = capsys.readouterr().out
+    assert "2 fiducial candidate(s)" in out and "(1 accepted, 1 to review)" in out
+    assert "(1,000, 2,000) nm · r 80 nm · 600 locs" in out
+
+
+def test_detect_is_a_run_of_its_own_and_ticked_candidates_become_excluded_discs(monkeypatch, qapp):
+    from imswitch.improcess.processors.smlm_drift_comet import processor as module
+    from imswitch.improcess.view.ResultProcessorWidget import ResultProcessorWidget
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}))
+    monkeypatch.setattr(module, "detect_fiducials", lambda *a, **k: list(_CANDIDATES))
+    processor = SmlmCometDriftProcessor()
+    panel = ResultProcessorWidget(processor)
+    result = _result(_drifting_cloud())
+    panel.setCurrentResult(result)
+    widget = panel.paramWidget
+    requested = []
+    panel.sigRunRequested.connect(lambda inputs, params: requested.append(params))
+    assert widget.fiducialBox.isHidden()  # folded away until asked for
+
+    widget.detectButton.click()
+
+    assert [params["stage"] for params in requested] == ["fiducials"]
+    # The main button still does what it did.
+    assert panel.parameterValues()["stage"] == "estimate"
+
+    widget._pendingStage = "fiducials"  # as it is while the controller starts the run
+    widget.before_run()
+    widget._pendingStage = None
+    processor.apply(result, requested[-1])
+    assert widget.no_results_status().startswith("Fiducials detected.")
+    widget.after_run([], [])
+
+    assert not widget.fiducialBox.isHidden()
+    assert widget.fiducialList.count() == 2
+    assert widget.fiducialList.item(0).text() == "(1,000, 2,000) nm · r 80 nm · 600 locs"
+    assert widget.fiducialList.item(1).text().endswith("· review")
+    # Accepted ones start ticked, the ones to review do not.
+    assert widget.get_values()["exclude_discs_nm"] == [[1000.0, 2000.0, 80.0]]
+    assert "2 fiducial candidate(s)" in widget.statusLabel.text()
+
+    from qtpy import QtCore
+
+    widget.fiducialList.item(1).setCheckState(QtCore.Qt.Checked)
+    assert widget.get_values()["exclude_discs_nm"] == [
+        [1000.0, 2000.0, 80.0], [5000.0, 500.0, 120.0],
+    ]
+    widget.fiducialList.item(0).setCheckState(QtCore.Qt.Unchecked)
+    widget.fiducialList.item(1).setCheckState(QtCore.Qt.Unchecked)
+    assert widget.get_values()["exclude_discs_nm"] == []
+
+    # Candidates belong to their table.
+    panel.setCurrentResult(_result(_drifting_cloud(n_frames=10)))
+    assert widget.fiducialList.count() == 0
+
+
+# --- the drift as a file -------------------------------------------------------
+
+
+def test_save_drift_writes_the_drift_of_the_last_run(monkeypatch, qapp, tmp_path):
+    from imswitch.improcess.analysis.smlm_comet import load_drift
+    from imswitch.improcess.processors.smlm_drift import save_dialog
+
+    monkeypatch.setitem(sys.modules, "comet", _fake_comet({}, knot_drift=(5.0, -2.0, 0.0)))
+    processor = SmlmCometDriftProcessor()
+    widget = processor.make_param_widget(None)
+    result = _result(_drifting_cloud())
+    widget.setResult(result)
+    assert not widget.saveDriftButton.isEnabled()  # a plain table has no drift to save
+
+    corrected = processor.apply(result, _PARAMS)
+    widget.after_run([corrected], [])
+    assert widget.saveDriftButton.isEnabled() and widget.drift_result() is corrected
+
+    target = tmp_path / "bead drift"
+    monkeypatch.setattr(
+        save_dialog.QtWidgets.QFileDialog, "getSaveFileName",
+        lambda *args: (str(target), "napari-storm drift (*.h5 *.hdf5)"),
+    )
+    widget.saveDriftButton.click()
+
+    written = tmp_path / "bead drift.h5"  # the filter's suffix was added
+    assert widget.statusLabel.text() == f"Drift saved to {written}"
+    np.testing.assert_allclose(load_drift(written).evaluate([0, 20, 39]), [[5.0, -2.0, 0.0]] * 3)
+
+    picasso = tmp_path / "drift.txt"
+    monkeypatch.setattr(
+        save_dialog.QtWidgets.QFileDialog, "getSaveFileName",
+        lambda *args: (str(picasso), "Picasso drift (*.txt)"),
+    )
+    widget.saveDriftButton.click()
+    rows = np.loadtxt(picasso)
+    assert rows.shape == (40, 2)  # one row per frame, x and y in camera pixels
+    np.testing.assert_allclose(rows, [[0.05, -0.02]] * 40)
+
+    # A drift-corrected result that is selected is the one saved.
+    widget.setResult(corrected)
+    assert widget.drift_result() is corrected
+    monkeypatch.setattr(
+        save_dialog.QtWidgets.QFileDialog, "getSaveFileName", lambda *args: ("", "")
+    )
+    widget.saveDriftButton.click()  # dismissed: nothing happens
+
+
+
 # --- with the package ---------------------------------------------------------
 
 
@@ -621,3 +1114,102 @@ def test_a_seeded_capped_run_repeats_exactly():
     second = SmlmCometDriftProcessor().apply(_result(_drifting_cloud()), params)
     np.testing.assert_array_equal(first.drift_x_nm, second.drift_x_nm)
     assert first.metadata["drift_params"]["seed"] == 7
+
+
+def test_the_model_on_the_result_is_the_drift_comet_itself_subtracts():
+    """The window drifts, evaluated here, are COMET's own per-frame curve and correction."""
+    locs = _drifting_cloud(with_z=True, drift_per_frame=(4.0, -3.0, 2.0))
+    result = _result(locs, dims="3D")
+
+    corrected = SmlmCometDriftProcessor().apply(result, _PARAMS)
+
+    dataset = np.column_stack([locs.x_nm, locs.y_nm, locs.z_nm, locs.frame]).astype(np.float64)
+    drift, comet_corrected = comet.comet_run_kd(
+        dataset, segmentation_mode=0, segmentation_var=8, max_drift_nm=300.0,
+        target_sigma_nm=TARGET_SIGMA_NM, mode="cpu", return_corrected_locs=True,
+    )
+    np.testing.assert_allclose(corrected.drift_x_nm, drift[:, 0], atol=1e-6)
+    np.testing.assert_allclose(corrected.drift_z_nm, drift[:, 2], atol=1e-6)
+    np.testing.assert_allclose(corrected.locs.x_nm, comet_corrected[:, 0], atol=1e-2)
+    np.testing.assert_allclose(corrected.locs.z_nm, comet_corrected[:, 2], atol=1e-2)
+
+    model = corrected.drift_model
+    assert model is corrected.drift_as_model()
+    assert model.interpolation == "cubic" and model.frame_range == (0.0, 39.0)
+    np.testing.assert_allclose(model.evaluate(corrected.drift_frames)[:, 1], corrected.drift_y_nm)
+    assert model.provenance["method"] == "comet"
+    assert model.provenance["parameters"]["window"] == 8
+
+
+def test_half_the_localizations_give_the_drift_for_all_of_them_and_the_same_each_time():
+    locs = _drifting_cloud()
+    result = _result(locs)
+    params = {**_PARAMS, "keep_percent": 50}
+
+    corrected = SmlmCometDriftProcessor().apply(result, params)
+
+    assert corrected.count == result.count
+    assert corrected.metadata["drift_input_rows"] == 1200
+    assert _slope(corrected.drift_x_nm, corrected.drift_frames) == pytest.approx(4.0, rel=0.05)
+    spread_before = locs.x_nm.reshape(-1, N_EMITTERS).std(axis=0).mean()
+    spread_after = corrected.locs.x_nm.reshape(-1, N_EMITTERS).std(axis=0).mean()
+    assert spread_after < 0.05 * spread_before  # every row, not only the half estimated from
+
+    again = SmlmCometDriftProcessor().apply(result, params)
+    np.testing.assert_array_equal(again.locs.x_nm, corrected.locs.x_nm)
+    np.testing.assert_array_equal(again.drift_y_nm, corrected.drift_y_nm)
+
+
+def _field_with_a_bead(n_frames=200, n_emitters=300, seed=0):
+    """Sparse blinking emitters and one bead seen three times in every frame."""
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(0, 20000, n_emitters)
+    y = rng.uniform(0, 20000, n_emitters)
+    columns = {"frame": [], "x_nm": [], "y_nm": []}
+    for frame in range(n_frames):
+        on = rng.random(n_emitters) < 0.05
+        columns["frame"].append(np.full(on.sum() + 3, frame))
+        columns["x_nm"].append(
+            np.concatenate([x[on] + rng.normal(0, 10, on.sum()), 10000 + rng.normal(0, 5, 3)])
+            + frame * 1.0
+        )
+        columns["y_nm"].append(
+            np.concatenate([y[on] + rng.normal(0, 10, on.sum()), 10000 + rng.normal(0, 5, 3)])
+        )
+    flat = {key: np.concatenate(value) for key, value in columns.items()}
+    flat["z_nm"] = np.zeros(len(flat["frame"]))
+    flat["photons"] = np.full(len(flat["frame"]), 1000.0)
+    return localizations_from_columns(flat)
+
+
+def test_a_real_bead_is_found_and_left_out_of_the_estimate_but_corrected(qapp):
+    locs = _field_with_a_bead()
+    result = _result(locs)
+    processor = SmlmCometDriftProcessor()
+    widget = processor.make_param_widget(None)
+    widget.setResult(result)
+
+    processor.apply(result, {**_PARAMS, "stage": "fiducials"})
+    widget._runningStage = "fiducials"
+    widget.after_run([], [])
+
+    candidates = processor.last_fiducials.candidates
+    assert len(candidates) == 1 and candidates[0].status == "accepted"
+    bead = candidates[0]
+    assert bead.n_locs == 600  # three per frame over 200 frames
+    assert abs(bead.x_nm - 10100.0) < 60 and abs(bead.y_nm - 10000.0) < 30
+    discs = widget.get_values()["exclude_discs_nm"]
+    assert discs == [bead.disc]
+
+    corrected = processor.apply(result, {**_PARAMS, "window_size": 10, "exclude_discs_nm": discs})
+
+    assert corrected.count == result.count
+    # The disc is the bead cloud's 99th-percentile radius: all but a few of its rows.
+    excluded = corrected.metadata["drift_excluded_rows"]
+    assert 585 <= excluded <= 600
+    assert corrected.metadata["drift_input_rows"] == result.count - excluded
+    # The bead rows were not estimated from, and are corrected like the rest:
+    # their 1 nm/frame smear is gone.
+    is_bead = np.hypot(locs.x_nm - bead.x_nm, locs.y_nm - bead.y_nm) <= 2 * bead.radius_nm
+    assert np.count_nonzero(is_bead) >= 600
+    assert corrected.locs.x_nm[is_bead].std() < 0.25 * locs.x_nm[is_bead].std()

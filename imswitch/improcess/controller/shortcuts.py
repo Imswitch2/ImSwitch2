@@ -8,8 +8,8 @@ Action                       Default       Fiji/ImageJ equivalent
 ===========================  ============  ==============================
 Quick load data              Ctrl+O        File > Open
 Virtual load data            Ctrl+Shift+O  (Open as virtual stack)
-Save reconstruction          Ctrl+S        File > Save
-Save all reconstructions     Ctrl+Shift+S  File > Save As
+Save result                  Ctrl+S        File > Save
+Save all results             Ctrl+Shift+S  File > Save As
 Brightness/Contrast          Ctrl+Shift+C  Image > Adjust > B&C
 Channels dialog              Ctrl+Shift+Z  Image > Color > Channels Tool
 Duplicate                    Ctrl+Shift+D  Image > Duplicate
@@ -39,9 +39,9 @@ _SIGNAL_SPECS = (
     ("file.quick-load", "Quick load data", "Ctrl+O", "sigQuickLoadData"),
     ("file.quick-load-virtual", "Virtual load data", "Ctrl+Shift+O",
      "sigQuickLoadVirtualData"),
-    ("file.save-reconstruction", "Save reconstruction", "Ctrl+S",
+    ("file.save-reconstruction", "Save result", "Ctrl+S",
      "sigSaveReconstruction"),
-    ("file.save-reconstruction-all", "Save all reconstructions", "Ctrl+Shift+S",
+    ("file.save-reconstruction-all", "Save all results", "Ctrl+Shift+S",
      "sigSaveReconstructionAll"),
     ("file.save-coeffs", "Save coefficients", None, "sigSaveCoeffs"),
     ("file.save-coeffs-all", "Save all coefficients", None, "sigSaveCoeffsAll"),

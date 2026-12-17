@@ -396,9 +396,65 @@ class CommunicationChannel(SignalInterface):
     Listeners: ReconstructionViewController
     """
 
+    sigOpenInNapariStormRequested = Signal(object)
+    """(result) — load this localization result into napari-storm's dock.
+
+    The render-controls panel's *Open in napari-storm* button. The endpoint
+    controller does it, the same way as *Plugins > napari plugins > Send
+    current result to > Open in napari-storm*; whether the button can be
+    offered is asked with :meth:`getNapariStormProblem`.
+
+    Emitters: SmlmRenderController
+    Listeners: NapariEndpointController
+    """
+
+    sigNapariStormAvailabilityChanged = Signal()
+    """Whether results can be opened in napari-storm may have changed.
+
+    Emitted when the endpoint controller registers and after every rescan
+    of the installed napari plugins, so the render-controls panel can
+    re-ask :meth:`getNapariStormProblem` without waiting for the next
+    selection.
+
+    Emitters: NapariEndpointController
+    Listeners: SmlmRenderController
+    """
+
+    sigPointCloudSuppressionChanged = Signal(object)
+    """(result) — the embedded point cloud of ``result`` was hidden or given back.
+
+    Hidden while the same result is open in napari-storm's dock, which draws
+    it instead; the render-controls panel would otherwise offer controls that
+    change a cloud nobody sees.
+
+    Emitters: ReconstructionViewController
+    Listeners: SmlmRenderController
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.__resultProvider = None
+        self.__napariStormOpener = None
+
+    def setNapariStormOpener(self, opener) -> None:
+        """Register who opens results in napari-storm (the endpoint controller).
+
+        It implements ``napariStormProblem()``, returning why that cannot be
+        done right now, or "" when it can.
+        """
+        self.__napariStormOpener = opener
+
+    def getNapariStormProblem(self) -> str:
+        """Why a result cannot be opened in napari-storm; "" when it can.
+
+        Unlike :meth:`getPointCloudViewerProblem` a missing opener *is* a
+        problem: without the endpoint controller nobody would act on the
+        request.
+        """
+        getter = getattr(self.__napariStormOpener, "napariStormProblem", None)
+        if not callable(getter):
+            return "napari plugin endpoints are not available in this session."
+        return str(getter() or "")
 
     def setResultProvider(self, provider) -> None:
         """Register who can enumerate the loaded/selected results.
@@ -420,8 +476,9 @@ class CommunicationChannel(SignalInterface):
         """The selected results as ``(displayName, result)``; empty if unknown."""
         return self.__queryProvider("getSelectedResults")
 
-    def getPointCloudViewerProblem(self) -> str:
-        """Why localization results are not drawn as point clouds; "" if they are.
+    def getPointCloudViewerProblem(self, result=None) -> str:
+        """Why localization results (or ``result``) are not drawn as point
+        clouds; "" if they are.
 
         Empty as well when nobody can say, so a missing provider never
         disables the render controls.
@@ -430,7 +487,13 @@ class CommunicationChannel(SignalInterface):
         getter = getattr(provider, "getPointCloudViewerProblem", None)
         if not callable(getter):
             return ""
-        return str(getter() or "")
+        if result is None:
+            return str(getter() or "")
+        try:
+            return str(getter(result) or "")
+        except TypeError:
+            # A provider that only answers for the viewer as a whole.
+            return str(getter() or "")
 
     def __queryProvider(self, method: str) -> list:
         provider = self.__resultProvider
