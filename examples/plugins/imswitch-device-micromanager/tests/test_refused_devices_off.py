@@ -192,3 +192,63 @@ def test_a_light_whose_off_cannot_be_resolved_says_it_was_not_switched_off_and_t
         light(hub, label="DA", enable=_property_enable(1, 99), hi=1)
     assert float(core.getProperty("DA", "Voltage")) == 5.0                   # nothing could be driven
     assert hub.connectionState is DeviceConnectionState.ERROR
+
+
+# ------------------------------------- third review, SF2: a power write that changes the gate is detected, not listed
+def _property_shutter_hub(adapter_dir, tmp_path):
+    cfg = tmp_path / "ps.cfg"
+    cfg.write_text("Device,Laser,NotificationTester,NTSyncProperty\nDevice,PS,Utilities,Property Shutter\n"
+                   "Property,Core,Initialize,1\nProperty,PS,Target Device,Laser\nProperty,PS,Target Property,TestProperty\n",
+                   encoding="utf-8")
+    return MicroManagerCoreManager(RS232Info(managerName="micromanager.core", managerProperties={
+        "adapterPaths": [adapter_dir], "configFile": str(cfg), "allowStartupMotion": True}), "MMCore")
+
+
+def test_a_power_property_that_flips_the_gate_switches_the_light_off_and_errors_cex_invert_logic(adapter_dir, tmp_path):
+    """The Utilities Property Shutter's 'Invert Logic' is a writable 0/1 property that no name list knew about."""
+    from imswitch.imcontrol.model.devices.status import DeviceConnectionState
+
+    h = _property_shutter_hub(adapter_dir, tmp_path)
+    try:
+        m = light(h, label="PS", power={"label": "PS", "property": "Invert Logic", "units": "a.u.", "decimals": 0}, hi=1)
+        assert m._ready
+        assert m.setValue(1) is False
+        assert "power and gate are coupled" in m.lastError and "switched off and read back off" in m.lastError
+        assert m.connectionState is DeviceConnectionState.ERROR and not m._ready
+        assert h.host.core.getShutterOpen("PS") is False
+        m.finalize()
+    finally:
+        h.finalize()
+
+
+def test_a_coupled_power_write_is_a_checked_command_error_too(adapter_dir, tmp_path):
+    from imswitch.imcontrol.model.managers.lasers.LaserManager import RawDriveError
+
+    h = _property_shutter_hub(adapter_dir, tmp_path)
+    try:
+        m = light(h, label="PS", power={"label": "PS", "property": "Invert Logic", "units": "a.u.", "decimals": 0}, hi=1)
+        with pytest.raises(RawDriveError, match="power and gate are coupled"):
+            m.applyRawDrive(1)
+        m.finalize()
+    finally:
+        h.finalize()
+
+
+def test_the_rule_also_catches_a_gate_alias_the_early_refusal_does_not_know(hub, monkeypatch):
+    """cex_gate_alias with the early name refusal switched off: power 'State' of a Shutter opens it."""
+    import imswitch_device_micromanager.light as light_module
+
+    monkeypatch.setattr(light_module, "SWITCH_PROPERTIES", ())
+    core = hub.host.core
+    m = light(hub, power={"label": WHITE, "property": "State", "units": "a.u.", "decimals": 0}, hi=1)
+    assert m.setValue(1) is False
+    assert "power and gate are coupled" in m.lastError
+    assert core.getShutterOpen(WHITE) is False
+    m.finalize()
+
+
+def test_a_power_write_that_leaves_the_gate_alone_is_not_an_error(hub):
+    hub.host.load_device("DA", "DemoCamera", "D-DA")
+    m = light(hub, power=VOLTAGE)
+    assert m.setValue(2.5) is True and m.lastError is None and m._ready
+    m.finalize()

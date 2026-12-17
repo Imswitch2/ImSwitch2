@@ -558,7 +558,9 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
             core.setState(label, int(target))
         else:
             core.setProperty(label, spec.name, target)
+        core.waitForDevice(label)                         # a busy device may not show the new state yet
         shown = self._read_enabled(core)
+        self._believed_on = shown
         if shown is not bool(enabled):
             raise RuntimeError(
                 f"{label!r} was told to switch {'on' if enabled else 'off'} but shows "
@@ -594,11 +596,40 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
             core = host.core
             core.setProperty(power.label, power.property, text)
             applied = float(core.getProperty(power.label, power.property))
+            self._check_gate_unchanged(core, f'writing power {text} to {power.property!r}')
         tolerance = READBACK_TOLERANCE_ULP * 10.0 ** -power.decimals
         if abs(applied - float(text)) > tolerance:
             self.__logger.warning(
                 '%s: asked for %s %s, the device shows %g', self._setupName, text, power.units, applied)
         return applied
+
+    def _check_gate_unchanged(self, core, what: str) -> None:
+        """After a power write: the gate must still read what the manager last drove it to.
+
+        This is the rule behind the early refusals of a power property that is a Shutter's or State
+        device's own ``State`` / ``Label`` / ``State Device``: whatever else couples a power property to
+        the gate (the Utilities shutter's ``Invert Logic``, an adapter-specific alias) shows up here as
+        a gate that reads differently after the write. The light is then switched off, read back, and
+        the manager goes to ERROR with the reason. Hub lock held.
+        """
+        believed = self._believed_on
+        shown = self._read_enabled(core)
+        if shown is believed and believed is not None:
+            return
+        detail = (f"{what}: the manager believed {'on' if believed else 'off' if believed is False else 'nothing'}, "
+                  f"the device then showed {'nothing definite' if shown is None else 'on' if shown else 'off'}")
+        try:
+            self._drive(core, False)
+            outcome = 'The light was switched off and read back off; check the target device with a power meter.'
+        except Exception as exc:                          # noqa: BLE001 - the error carries the outcome
+            outcome = (f'WARNING: it could NOT be verified off ({type(exc).__name__}: {exc}); it may be '
+                       f'emitting: switch it off by hand.')
+        message = (f"{self._where()}: writing power changed the light's on/off state; power and gate are coupled "
+                   f"({detail}). {outcome}")
+        self._ready = False
+        self.__logger.error('Light %s: %s', self._setupName, message)
+        self._setConnectionError(message, summary=f'{self._label}: power and gate are coupled, light switched off')
+        raise RuntimeError(message)
 
     # ------------------------------------------------------------------ laser
     def setEnabled(self, enabled):
