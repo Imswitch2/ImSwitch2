@@ -8,6 +8,7 @@ one that changes its input in place. A real plugin's module looks the same.
 """
 
 import enum
+import typing
 
 import napari
 import napari.layers
@@ -90,3 +91,25 @@ def needs_viewer(viewer: napari.Viewer, layer: napari.layers.Image) -> napari.ty
 
 def only_a_points_layer(points: napari.layers.Points) -> napari.types.LayerDataTuple:
     return points.data, {}, "points"
+
+
+def int_with_a_float_default(image: napari.types.ImageData, ksize: int = 3.0) -> napari.types.ImageData:
+    """napari-skimage's laplace: magicgui builds an int field, the function is given 3."""
+    assert isinstance(ksize, int), f"ksize is {ksize!r}"
+    return np.asarray(image) * ksize
+
+
+@magic_factory(mode={"choices": {"reflect", "nearest", "wrap"}})
+def set_choices(layer: napari.layers.Image, mode: str = "nearest") -> napari.types.LayerDataTuple:
+    """napari-skimage's median: the choices are a set."""
+    return np.asarray(layer.data) + (1 if mode == "wrap" else 0), {}, "image"
+
+
+def optional_mask(image: napari.layers.Image, mask: "typing.Optional[napari.layers.Labels]" = None) -> napari.types.LayerDataTuple:
+    data = np.asarray(image.data)
+    return (data if mask is None else data * (np.asarray(mask.data) > 0)), {}, "image"
+
+
+def string_annotations(image: "napari.layers.Image", note: "Image" = None) -> napari.types.LayerDataTuple:  # noqa: F821
+    """``'Image'`` names nothing here (not imported): not a napari layer."""
+    return np.asarray(image.data), {}, "image"

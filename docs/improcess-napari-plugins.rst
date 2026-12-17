@@ -296,9 +296,12 @@ an image, labels or points: as an array by its return annotation, a
 ``LayerDataTuple`` or a list of them, or a napari layer. Its other parameters
 become form fields: ``int``, ``float``, ``bool``, ``str``, ``Literal``, an
 ``Enum`` (recorded by member name) or ``choices`` from ``param_options``, with
-``min``, ``max`` and ``step`` where the plugin gives them. A parameter of any
+``min``, ``max`` and ``step`` where the plugin gives them. An ``int``
+parameter whose default is a whole float (``ksize: int = 3.0``) is an int field, as
+napari makes it, and a set of choices is listed sorted. A parameter of any
 other type that has a default stays at it and is listed as *kept at its
-default*. Layer parameters are bound to the selected results in order.
+default*. Layer parameters are bound to the selected results in order; one
+annotated ``Optional[...] = None`` may be left out (the last ones only).
 
 **What is refused, and why.** The panel lists every widget of every installed
 plugin; the ones that cannot run as a step are greyed out with the reason
@@ -320,7 +323,11 @@ A plugin that fails to import never stops discovery: it is one refused entry.
 **What is recorded.** The step's parameters are ``{"command": ..., "kwargs":
 {...}}``: the npe2 command id and *every* exposed parameter with the value used,
 defaults included, so a replay does not depend on what a later version of the
-plugin defaults to. The environment adds, next to napari, npe2 and magicgui:
+plugin defaults to. The parameters the form cannot show (the *kept at their
+default* ones) are recorded too, as ``"fixed": {name: repr(default)}``, and a
+replay is refused, naming the parameter, when the installed plugin's default
+for one of them is not what was recorded (delete the ``fixed`` entry to accept
+the new default). The environment adds, next to napari, npe2 and magicgui:
 
 - ``napari_plugin.distribution``, ``napari_plugin.version``,
   ``napari_plugin.command`` and ``napari_plugin.python_name``, and

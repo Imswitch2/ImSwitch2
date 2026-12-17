@@ -21,7 +21,8 @@ This module finds them and runs them:
   parameters, in order: image or labels, as a napari layer or as an array),
   ``params`` (a :class:`~imswitch.imcommon.model.param_spec.ParamField` for
   every scalar, choice or enum parameter), ``fixed`` (parameters of another
-  type that have a default and stay at it) and what it ``output``\\ s. A
+  type that have a default and stay at it; the step records their ``repr`` and
+  :func:`fixed_changes` compares it on a replay) and what it ``output``\\ s. A
   parameter of another type without a default makes the function refused.
 * :func:`call_function` builds the inputs from results, calls the function and
   turns what it returns (arrays by their return annotation, ``LayerDataTuple``
@@ -78,6 +79,8 @@ class LayerInput:
     name: str
     kind: str
     as_layer: bool = True
+    #: ``Optional[...] = None``: the function runs without it (only trailing inputs may be left out).
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,11 @@ class NapariFunction:
     @property
     def title(self) -> str:
         return self.display_name or self.command
+
+    @property
+    def fixed_values(self) -> dict:
+        """``{name: repr(default)}`` of the parameters kept at their default."""
+        return dict(self.fixed)
 
     @property
     def default_kwargs(self) -> dict:
@@ -239,8 +247,9 @@ def _name_of(annotation) -> str:
 
 def _is_napari(annotation) -> bool:
     if isinstance(annotation, str):
-        text = annotation.strip().strip("'\"")
-        return text.startswith("napari.") or "." not in text
+        # An annotation still a string was not resolved to an object (see
+        # :func:`_resolved`): only an explicit napari path is taken for napari.
+        return annotation.strip().strip("'\"").startswith("napari.")
     return str(getattr(annotation, "__module__", "")).startswith("napari")
 
 
@@ -314,6 +323,24 @@ def _hints(function) -> dict:
         return {}
 
 
+def _resolved(annotation, function):
+    """A string annotation looked up in the function's module (what it names
+    there), else left as written."""
+    if not isinstance(annotation, str):
+        return annotation
+    text = annotation.strip().strip("'\"")
+    head, *rest = text.split(".")
+    target = getattr(function, "__globals__", {}).get(head)
+    if target is None:
+        return annotation
+    try:
+        for part in rest:
+            target = getattr(target, part)
+    except AttributeError:
+        return annotation
+    return target
+
+
 def _describe(base: dict, function: Callable, options: dict) -> NapariFunction:
     signature = inspect.signature(function)
     hints = _hints(function)
@@ -325,7 +352,8 @@ def _describe(base: dict, function: Callable, options: dict) -> NapariFunction:
         if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
             raise FunctionRefused(f"it takes *{name}, which a step cannot be given")
         annotation = hints.get(name, parameter.annotation)
-        annotation, annotated, _nullable = _strip(annotation)
+        annotation, annotated, nullable = _strip(_resolved(annotation, function))
+        annotation = _resolved(annotation, function)
         if _needs_viewer(annotation):
             raise FunctionRefused(f"it needs the napari viewer ({INTERACTIVE})")
         layer = _layer_kind(annotation)
@@ -333,7 +361,8 @@ def _describe(base: dict, function: Callable, options: dict) -> NapariFunction:
             kind, as_layer = layer
             if kind not in INPUT_KINDS:
                 raise FunctionRefused(f"parameter '{name}' is a {kind} layer; only image and labels inputs are supported")
-            inputs.append(LayerInput(name, kind, as_layer))
+            optional = nullable or (parameter.default is None)
+            inputs.append(LayerInput(name, kind, as_layer, optional))
             continue
         merged = {**annotated, **dict(options.get(name) or {})}
         has_default = parameter.default is not parameter.empty
@@ -392,6 +421,9 @@ def _scalar_field(name, annotation, default, has_default, options) -> tuple[Para
     else:
         raise _Unsupported(f"type {getattr(annotation, '__name__', annotation)!r}")
     if kind == "select":
+        if isinstance(choices, (set, frozenset)):
+            # An unordered set has no order of its own: sorted, so the list is the same every run.
+            choices = sorted(choices, key=lambda c: (type(c).__name__, str(c)))
         if callable(choices) or not isinstance(choices, (list, tuple)) or not choices:
             raise _Unsupported("choices computed at run time")
         if not all(isinstance(c, (str, int, float, bool)) and not isinstance(c, enum.Enum) for c in choices):
@@ -403,7 +435,11 @@ def _scalar_field(name, annotation, default, has_default, options) -> tuple[Para
         if kind == "float" and (not isinstance(default, numbers.Real) or isinstance(default, bool)
                                 or not math.isfinite(default)):
             raise _Unsupported("a default that is not a finite number")
-        if kind == "int" and not isinstance(default, numbers.Integral):
+        if kind == "int" and isinstance(default, numbers.Real) and not isinstance(default, (bool, numbers.Integral)) \
+                and math.isfinite(default) and float(default).is_integer():
+            # ``ksize: int = 3.0``: magicgui builds an int field, so the function is given 3.
+            default = int(default)
+        if kind == "int" and (not isinstance(default, numbers.Integral) or isinstance(default, bool)):
             raise _Unsupported("a default that is not an integer")
         if kind == "bool" and not isinstance(default, bool):
             raise _Unsupported("a default that is not true or false")
@@ -459,14 +495,32 @@ def coerce_kwargs(fn: NapariFunction, kwargs: dict | None) -> dict:
     return out
 
 
+def fixed_changes(fn: NapariFunction, recorded: dict | None) -> list[str]:
+    """Lines saying how the installed plugin's kept-at-default parameters differ
+    from the ``recorded`` ``{name: repr(default)}``; empty when they agree."""
+    recorded = {str(k): str(v) for k, v in dict(recorded or {}).items()}
+    now = fn.fixed_values
+    lines = []
+    for name in sorted(set(recorded) | set(now)):
+        if name not in now:
+            lines.append(f"'{name}' was kept at {recorded[name]}; the installed plugin no longer has it as a fixed parameter")
+        elif name not in recorded:
+            lines.append(f"'{name}' is kept at {now[name]}; the recording does not have it")
+        elif recorded[name] != now[name]:
+            lines.append(f"'{name}' was kept at {recorded[name]}, the installed plugin's default is now {now[name]}")
+    return lines
+
+
 def check_function_inputs(fn: NapariFunction, results) -> tuple[bool, str]:
     """Whether ``results`` can be bound to the function's layer parameters, in order."""
     results = list(results or [])
     if not fn.available:
         return False, fn.reason or "this function is not available"
-    if len(results) != len(fn.inputs):
-        wanted = ", ".join(f"{i.name} ({i.kind})" for i in fn.inputs)
-        return False, f"{fn.title} takes {len(fn.inputs)} input(s), in this order: {wanted}; {len(results)} given"
+    required = max((n for n, spec in enumerate(fn.inputs, 1) if not spec.optional), default=0)
+    if not required <= len(results) <= len(fn.inputs):
+        wanted = ", ".join(f"{i.name} ({i.kind}{', optional' if i.optional else ''})" for i in fn.inputs)
+        count = str(len(fn.inputs)) if required == len(fn.inputs) else f"{required} to {len(fn.inputs)}"
+        return False, f"{fn.title} takes {count} input(s), in this order: {wanted}; {len(results)} given"
     for spec, result in zip(fn.inputs, results):
         kind = result_kind(result)
         if kind != spec.kind:
@@ -586,6 +640,7 @@ __all__ = [
     "describe_widget",
     "discover_functions",
     "find_function",
+    "fixed_changes",
     "plugin_dependencies",
     "resolve_python_name",
 ]

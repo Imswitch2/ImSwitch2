@@ -88,3 +88,32 @@ def test_automated_threshold_otsu_equals_skimage_threshold_otsu():
     assert out.coordinate_space_uid == source.coordinate_space_uid
     print("otsu: mask pixels", int(out.data.sum()), "of", out.data.size, "| differing pixels",
           int(np.count_nonzero(out.data.astype(bool) != expected)))
+
+
+def test_laplace_with_its_float_default_for_an_int_runs_and_equals_skimage():
+    # ``ksize: int = 3.0``: magicgui gives the function an int; the step used to pass 3.0 and fail.
+    source = _image()
+    fn = nf.find_function("napari-skimage.make_laplace_widget")
+    assert fn.available and [(p.key, p.type, p.default) for p in fn.params] == [("ksize", "int", 3)] and fn.fixed == ()
+    out = _run(source, {"command": "napari-skimage.make_laplace_widget"})
+    assert np.array_equal(out.data, filters.laplace(source.data, ksize=3))
+    assert prov.output_node(out)["params"]["kwargs"] == {"ksize": 3}
+
+
+def test_median_mode_with_a_set_of_choices_is_a_field_not_refused():
+    fn = nf.find_function("napari-skimage.make_median_widget")
+    by_key = {p.key: p for p in fn.params}
+    assert fn.available and by_key["mode"].options == ("constant", "mirror", "nearest", "reflect", "wrap")
+    assert by_key["mode"].default == "nearest" and fn.fixed == ()
+
+
+def test_the_classification_of_the_whole_plugin():
+    found = [f for f in nf.discover_functions() if f.plugin == "napari-skimage"]
+    available = sorted(f.command.split(".")[-1] for f in found if f.available)
+    refused = {f.command.split(".")[-1]: f.reason for f in found if not f.available}
+    print(f"napari-skimage: {len(found)} widgets, {len(available)} available, {len(refused)} refused")
+    for name, reason in sorted(refused.items()):
+        print("   refused", name, "-", reason[:100])
+    assert len(found) == 28 and len(available) + len(refused) == 28
+    assert not any("computed at run time" in r and name == "make_median_widget" for name, r in refused.items())
+    assert all(not f.fixed for f in found if f.available)     # nothing of this plugin is silently kept

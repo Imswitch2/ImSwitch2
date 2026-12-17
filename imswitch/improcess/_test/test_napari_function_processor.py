@@ -69,7 +69,7 @@ def test_it_is_a_processor_with_the_documented_shape():
     assert (cls.min_inputs, cls.max_inputs, cls.preserves_grid) == (1, None, None)
     assert cls.tool_packages == ("napari", "npe2", "magicgui") and cls.citations == ("napari",)
     assert cls.default_params() == {"command": "", "kwargs": {}}
-    assert cls.param_keys() == {"command", "kwargs"}
+    assert cls.param_keys() == {"command", "kwargs", "fixed"}   # fixed is recorded, never entered
 
 
 def test_the_node_records_the_exact_parameters_the_plugin_and_the_digests():
@@ -78,8 +78,10 @@ def test_the_node_records_the_exact_parameters_the_plugin_and_the_digests():
     node = prov.output_node(out)
     assert node["plugin_id"] == "napari-function" and node["replayable"] is True
     # complete: every exposed parameter with the value used, the defaults included
+    # (``note`` is a dict parameter no form shows: kept at the plugin's default, recorded as ``fixed``)
     assert node["params"] == {"command": "fake.scaled",
-                              "kwargs": {"gain": 3.0, "mode": "times", "repeat": 1, "speed": "fast"}}
+                              "kwargs": {"gain": 3.0, "mode": "times", "repeat": 1, "speed": "fast"},
+                              "fixed": {"note": "None"}}
     env = node["environment"]
     assert set(env["packages"]) == {"napari", "npe2", "magicgui"}
     assert env["extra"]["napari_plugin.distribution"] == "fake-dist"
@@ -89,6 +91,26 @@ def test_the_node_records_the_exact_parameters_the_plugin_and_the_digests():
     assert node["digests"]["inputs"] == [array_digest(source.data)]
     assert node["digests"]["outputs"] == {"out": array_digest(out.data)}
     assert np.allclose(out.data, source.data * 3.0)
+
+
+def test_a_replay_refuses_when_a_default_the_step_kept_has_changed(monkeypatch):
+    import dataclasses
+
+    (out,) = _run(_image(), {"command": "fake.scaled"})
+    recorded = prov.output_node(out)["params"]
+    assert recorded["fixed"] == {"note": "None"}
+    assert len(_run(_image(), recorded)) == 1                       # same default: replays
+    fn = module.function_for("fake.scaled")
+    monkeypatch.setattr(module, "function_for", lambda command: dataclasses.replace(fn, fixed=(("note", "{'a': 1}"),)))
+    with pytest.raises(ValueError, match=r"'note' was kept at None, the installed plugin's default is now \{'a': 1\}"):
+        _run(_image(), recorded)
+    without = {key: value for key, value in recorded.items() if key != "fixed"}
+    assert len(_run(_image(), without)) == 1                        # an old recording is not compared
+
+
+def test_a_function_with_nothing_kept_at_a_default_records_no_fixed():
+    (out,) = _run(_image(), {"command": "fake.binarize"})
+    assert "fixed" not in prov.output_node(out)["params"]
 
 
 def test_a_run_with_no_kwargs_records_the_defaults_it_used():

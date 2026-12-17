@@ -11,10 +11,12 @@ here refused, with the reason.
 
 The node records
 
-* the **parameters** ``{"command": npe2 command id, "kwargs": {...}}``, the
-  kwargs *complete* (every exposed parameter with the value used, defaults
-  included), so a replay does not depend on what a later plugin version
-  defaults to;
+* the **parameters** ``{"command": npe2 command id, "kwargs": {...}, "fixed":
+  {...}}``, the kwargs *complete* (every exposed parameter with the value used,
+  defaults included) and ``fixed`` the ``repr`` of the default of every
+  parameter the step cannot expose (a type no form expresses). A replay
+  refuses when the installed plugin's default for one of those differs, so it
+  never depends silently on what a later plugin version defaults to;
 * the **software**: napari, npe2 and magicgui (``tool_packages``), and per run
   the plugin's distribution, version, command and python name
   (``napari_plugin.*``) with the installed versions of the packages the plugin
@@ -107,6 +109,9 @@ class NapariFunctionProcessor(Processor):
     #: Decided per output and run (see the module docstring), never declared.
     preserves_grid = None
     reports_progress = False
+    #: Recorded, never entered: ``{name: repr(default)}`` of the parameters the
+    #: step cannot show (a type no form expresses) and keeps at the plugin's default.
+    extra_param_keys = ("fixed",)
 
     @classmethod
     def default_params(cls) -> dict:
@@ -136,6 +141,8 @@ class NapariFunctionProcessor(Processor):
         params = dict(params or {})
         fn = function_for(params.get("command", "")) if params.get("command") else None
         if fn is not None and fn.available:
+            if fn.fixed and "fixed" not in params:
+                params["fixed"] = fn.fixed_values
             try:
                 params["kwargs"] = nf.coerce_kwargs(fn, params.get("kwargs"))
             except ValueError:
@@ -199,6 +206,11 @@ class NapariFunctionProcessor(Processor):
         if not ok:
             raise ValueError(why)
         fn = function_for(command)
+        changed = nf.fixed_changes(fn, params["fixed"]) if params.get("fixed") is not None else []
+        if changed:
+            raise ValueError(
+                f"{fn.title} would not compute what was recorded: " + "; ".join(changed)
+                + ". Delete the step's 'fixed' parameter to accept the installed plugin's defaults.")
         checkpoint()
         outputs = nf.call_function(fn, inputs, params.get("kwargs"))
         checkpoint()

@@ -48,6 +48,10 @@ ENTRIES = (
     ("fake.broken", "imswitch.improcess._test.napari_fn_does_not_exist:thing", True),
     ("fake.missing_attribute", f"{PLUGIN}:nothing_here", True),
     ("fake.a_function_not_marked", f"{PLUGIN}:binarize", False),
+    ("fake.int_float_default", f"{PLUGIN}:int_with_a_float_default", True),
+    ("fake.set_choices", f"{PLUGIN}:set_choices", False),
+    ("fake.optional_mask", f"{PLUGIN}:optional_mask", True),
+    ("fake.string_annotations", f"{PLUGIN}:string_annotations", True),
 )
 
 
@@ -92,6 +96,49 @@ def test_a_magic_factory_gives_choices_bounds_and_enum_names(functions):
 def test_a_parameter_of_another_type_with_a_default_stays_at_it(functions):
     f = functions["odd_parameter_with_default"]
     assert f.available and [p.key for p in f.params] == ["k"] and [n for n, _ in f.fixed] == ["table"]
+
+
+def test_an_int_parameter_with_an_integral_float_default_is_an_int_field(functions):
+    f = functions["int_float_default"]
+    (field,) = f.params
+    assert f.available and (field.key, field.type, field.default) == ("ksize", "int", 3) and f.fixed == ()
+    assert type(field.default) is int
+    out = nf.call_function(f, [image()])           # the function asserts it is given an int
+    assert out[0].data.shape == (6, 8)
+
+
+def test_a_set_of_choices_is_accepted_sorted(functions):
+    f = functions["set_choices"]
+    (field,) = f.params
+    assert f.available and field.type == "select"
+    assert field.options == ("nearest", "reflect", "wrap") and field.default == "nearest"
+
+
+def test_an_optional_layer_input_is_optional(functions):
+    f = functions["optional_mask"]
+    assert [(i.name, i.kind, i.optional) for i in f.inputs] == [("image", "image", False), ("mask", "labels", True)]
+    labels = LabelsResult("m", np.zeros((6, 8), np.uint8), ["Y", "X"])
+    assert nf.check_function_inputs(f, [image()]) == (True, "")
+    assert nf.check_function_inputs(f, [image(), labels]) == (True, "")
+    ok, why = nf.check_function_inputs(f, [])
+    assert not ok and "1 to 2 input(s)" in why and "mask (labels, optional)" in why
+    (alone,) = nf.call_function(f, [image()])
+    (masked,) = nf.call_function(f, [image(), labels])
+    assert alone.data.any() and not masked.data.any()
+
+
+def test_a_bare_string_annotation_is_not_taken_for_a_napari_type(functions):
+    f = functions["string_annotations"]          # 'Image' is not importable there: a fixed parameter, not a layer
+    assert f.available and [i.name for i in f.inputs] == ["image"] and [n for n, _ in f.fixed] == ["note"]
+
+
+def test_the_defaults_kept_by_a_step_are_compared_with_the_installed_ones(functions):
+    f = functions["scaled"]
+    assert f.fixed_values == {"note": "None"}
+    assert nf.fixed_changes(f, {"note": "None"}) == []
+    assert nf.fixed_changes(f, {"note": "{'a': 1}"}) == ["'note' was kept at {'a': 1}, the installed plugin's default is now None"]
+    assert "no longer has it" in nf.fixed_changes(f, {"note": "None", "old": "1"})[0]
+    assert "does not have it" in nf.fixed_changes(f, {})[0]
 
 
 @pytest.mark.parametrize("name, words", [
