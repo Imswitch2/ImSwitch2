@@ -147,6 +147,10 @@ def _decode(node: dict, plugin, warnings: list[str], label: str) -> dict:
             f"{label}: {node.get('plugin_id')!r} was version {recorded_plugin_version}, "
             f"installed is {installed}"
         )
+    from imswitch.improcess.model.provenance import environment_drift_of
+
+    for line in environment_drift_of(node, plugin):
+        warnings.append(f"{label}: the software it uses changed: {line}")
     return plugin.decode_params(encoded)
 
 

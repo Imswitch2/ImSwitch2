@@ -24,7 +24,14 @@ This module records a graph instead, under ``metadata["provenance"]``:
   reference saying which node and port *this* result is;
 * parameters are encoded **strictly**: what cannot be written down losslessly
   marks the node ``replayable: false`` with a reason, instead of a summary
-  quietly standing in for the value.
+  quietly standing in for the value;
+* a plugin that hands the work to other software declares it
+  (``tool_packages``, optionally ``tool_environment()``): its node then
+  carries the **environment** (versions of those packages, Python, platform,
+  tool-specific extras; :mod:`imswitch.imcommon.model.tool_environment`) and
+  the **digests** of what went in and came out. A replay warns about what
+  changed (:func:`environment_drift_of`); the replayed result carries its own
+  digests, so the two runs can be compared (nothing compares them for you yet).
 
 Saves are not nodes. A written file describes itself with an ``artifact``
 record added by the writer; the computational identity of a result is never
@@ -438,10 +445,59 @@ def make_node(
         node.update({str(key): value for key, value in extra.items()})
     if plugin is not None and op == "reconstruct":
         node["recipe_id"] = recipe_id_for(plugin, encoded)
+    environment = tool_environment_of(plugin)
+    if environment is not None:
+        node["environment"] = environment
     if op == "opaque":
         node["replayable"] = False
         node.setdefault("reasons", ["origin not recorded"])
     return mint_uid("step"), node
+
+
+def tool_environment_of(plugin) -> dict | None:
+    """The environment manifest of a plugin that declares the software it
+    hands work to (``tool_packages``: distribution names; optionally a
+    ``tool_environment()`` returning JSON-able extras such as a solver), or
+    None for a plugin that declares none. A failing ``tool_environment`` is
+    noted in the manifest, never raised: the run must not be lost to it."""
+    if plugin is None:
+        return None
+    packages = tuple(getattr(plugin, "tool_packages", ()) or ())
+    extra_of = getattr(plugin, "tool_environment", None)
+    if not packages and not callable(extra_of):
+        return None
+    from imswitch.imcommon.model.tool_environment import environment_manifest
+
+    extra = None
+    if callable(extra_of):
+        try:
+            extra = dict(extra_of() or {})
+            json.dumps(extra, allow_nan=False)
+        except Exception as exc:  # noqa: BLE001
+            extra = {"error": f"tool_environment() failed: {exc}"}
+    return environment_manifest(packages, extra)
+
+
+def environment_drift_of(node: dict, plugin) -> list[str]:
+    """What differs between the environment ``node`` recorded and the one
+    ``plugin`` would record now (empty when nothing that matters changed, or
+    when either says nothing)."""
+    from imswitch.imcommon.model.tool_environment import environment_drift
+
+    return environment_drift((node or {}).get("environment"), tool_environment_of(plugin))
+
+
+def content_digest(result) -> str | None:
+    """sha256 of what a result holds: its ``digest_payload()`` if it has one
+    (a table's rows), else its ``data``; None when there is no array."""
+    from imswitch.imcommon.model.tool_environment import array_digest
+
+    payload = getattr(result, "digest_payload", None)
+    try:
+        value = payload() if callable(payload) else getattr(result, "data", None)
+    except Exception:  # noqa: BLE001
+        return None
+    return None if value is None else array_digest(value)
 
 
 def new_graph(nodes: dict, node_id: str, port: str = DEFAULT_PORT) -> dict:
@@ -568,6 +624,13 @@ def record_process(
         input_labels=labels,
         outputs=port_names,
     )
+    if "environment" in node:
+        # Work done by other software: what went in and what came out, so
+        # two runs (a result and its replay) can be compared by their data.
+        node["digests"] = {
+            "inputs": [content_digest(item) for item in consumed],
+            "outputs": {port: content_digest(result) for result, port in zip(results, port_names)},
+        }
     if restriction is not None:
         encoded, reasons = encode_restriction(restriction)
         node["restriction"] = encoded

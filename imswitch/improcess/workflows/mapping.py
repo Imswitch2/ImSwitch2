@@ -260,7 +260,7 @@ def _own_copy(result):
 #: plugin's own codec, so exactly as a standalone step would record them),
 #: and whether that can be replayed.
 _BODY_NODE_KEYS = ("op", "plugin_id", "plugin_version", "params_version", "params", "replayable",
-                   "reasons", "iterated_over", "iterate", "restriction")
+                   "reasons", "iterated_over", "iterate", "restriction", "environment")
 
 
 def _body_nodes(step: Map, inner) -> dict[str, dict]:

@@ -174,6 +174,12 @@ class Processor(ABC):
     #: to run (the Python step: user code may draw random numbers); a cache of
     #: results must then not mix outputs of two different runs.
     deterministic: bool = True
+    #: Distributions (pip names) of the other software this processor hands
+    #: the work to -- a napari plugin, Fiji's bridge, a solver. Their versions,
+    #: with Python's and any ``tool_environment()`` extras, are recorded on
+    #: every run's provenance node with the digests of its inputs and outputs,
+    #: and a replay warns when they changed (``provenance.tool_environment_of``).
+    tool_packages: tuple[str, ...] = ()
     #: How many results this processor consumes in one run. The default 1..1
     #: is the ordinary "one result in, one result out" processor.
     #:
