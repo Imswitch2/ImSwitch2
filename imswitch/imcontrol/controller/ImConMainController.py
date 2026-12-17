@@ -106,6 +106,7 @@ class ImConMainController(MainController):
         self.__factory = None
         self.__masterController = MasterController(self.__setupInfo, self.__commChannel,
                                                    self._moduleCommChannel)
+        self.__commChannel.placement = self._createPlacementService()
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImConWidgetControllerFactory(
@@ -230,15 +231,6 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
-        # Measure calibration window (Hardware → Measure calibration…): the
-        # scripting API's calibration measurements, from a window.
-        self.calibrationRunController = self.__factory.createController(
-            resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
-            instrumentsController=self.instrumentsController,
-            calibrationsController=self.calibrationsController,
-            setupModeController=self.setupModeController,
-        )
-
         # Right-click actions of the live view; the panels are looked up when
         # the menu is built, so none is needed here.
         self.viewerActions = None
@@ -255,6 +247,18 @@ class ImConMainController(MainController):
                 imageWidget.viewerActions, 'imcontrol',
                 lambda: SimpleNamespace(imcontrol=self.api))
 
+        # Measure calibration window (Hardware → Measure calibration…): the
+        # scripting API's calibration measurements, from a window.
+        self.calibrationRunController = self.__factory.createController(
+            resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
+            instrumentsController=self.instrumentsController,
+            calibrationsController=self.calibrationsController,
+            setupModeController=self.setupModeController,
+        )
+
+        # Detector placement window and Transforms menu. Never stops start-up.
+        self.placementController = self._createPlacementController()
+
         # Generate API
         self.__api = None
         apiObjs = (
@@ -263,6 +267,7 @@ class ImConMainController(MainController):
                self.workflowFacadeController, self.reservationController,
                self.replayController,
                self.calibrationsController, self.calibrationRunController]
+            + ([self.placementController] if self.placementController is not None else [])
             + ([self.instrumentsController]
                if self.instrumentsController not in self.controllers.values() else [])
         )
@@ -964,6 +969,35 @@ class ImConMainController(MainController):
                            f'{" (dated subfolders)" if recording.includeDateInOutputFolder else ""}')
         dialog.setStatus('')
         dialog.accept()
+
+    def _createPlacementService(self):
+        """ Where each detector's pixels are in the sample
+        (controller/placement_service.py). Never stops start-up: without it
+        recordings simply carry no placement. """
+        try:
+            from imswitch.imcontrol.controller.placement_service import PlacementService
+            return PlacementService(self.__setupInfo, self.__masterController.detectorsManager,
+                                    getattr(self.__options, 'setupFileName', '') or 'setup',
+                                    self.__commChannel.sharedAttrs)
+        except Exception as e:  # noqa: BLE001
+            self.__logger.warning(f'Detector placement is not available: {e}')
+            return None
+
+    def _createPlacementController(self):
+        """ The Detector placement window's controller, which also owns the
+        live overlay behind Transforms > Overlay detectors. Without it the
+        menu entries do nothing and the API has no placement calls. """
+        try:
+            controller = self.__factory.createController(
+                resolve_controller('PlacementController'), self.__mainView.placementWidget,
+                imageWidget=self.__mainView.widgets.get('Image'),
+            )
+            self.__mainView.sigDetectorOverlayToggled.connect(controller.setOverlay)
+            controller.sigOverlayChanged.connect(self.__mainView.setDetectorOverlayChecked)
+            return controller
+        except Exception as e:  # noqa: BLE001
+            self.__logger.warning(f'The Detector placement window is not available: {e}')
+            return None
 
     # -- View > Layouts: named panel arrangements, per setup ---------------------
 

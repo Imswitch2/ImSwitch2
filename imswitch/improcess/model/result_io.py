@@ -298,6 +298,9 @@ def result_annotations(result, extra: dict | None = None) -> dict[str, Any]:
     roi_provenance = getattr(result, "roi_provenance", None)
     if roi_provenance:
         annotations["roi_provenance"] = dict(roi_provenance)
+    placement = getattr(result, "sample_placement", None)
+    if placement is not None:
+        annotations["sample_placement"] = placement.to_dict()
     return annotations
 
 

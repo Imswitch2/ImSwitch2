@@ -28,6 +28,7 @@ _WIDGET_MODULES = {
     "HardwareStatusWidget": "HardwareStatusWidget",
     "CalibrationsWidget": "CalibrationsWidget",
     "CalibrationRunWidget": "CalibrationRunWidget",
+    "PlacementWidget": "PlacementWidget",
     "InstrumentsWidget": "InstrumentsWidget",
     "LaserWidget": "LaserWidget",
     "LifetimeWidget": "LifetimeWidget",
