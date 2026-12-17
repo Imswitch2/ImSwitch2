@@ -191,6 +191,13 @@ class SegmentationProcessor(Processor):
         image, plane_indices = self._extract_2d(result, params)
         axis_scales = self._spatial_axis_scales(result)
         threshold_method = params.get("threshold_method", "otsu")
+        pixels = np.asarray(image, dtype=float)
+        pixels = pixels[np.isfinite(pixels)]
+        if (threshold_method != "manual" and pixels.size
+                and float(pixels.max()) == float(pixels.min())):
+            raise ValueError(
+                f"The image is constant (every pixel is {float(pixels[0]):g}): there is "
+                "nothing to separate, so no threshold method can segment it.")
         analysis = segment_image(
             image,
             threshold_method=threshold_method,

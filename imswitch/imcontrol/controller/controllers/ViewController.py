@@ -2,9 +2,10 @@ from typing import Optional
 
 import numpy as np
 
-from imswitch.imcommon.model import APIExport
+from imswitch.imcommon.model import APIExport, getWidgetStatePersistence
 from imswitch.imcontrol.model.managers import LeasePurpose
 from ..basecontrollers import ImConWidgetController
+from .._panel_settings import PanelSettingsAdapter
 
 
 class ViewController(ImConWidgetController):
@@ -31,6 +32,23 @@ class ViewController(ImConWidgetController):
         self._master.detectorsManager.sigDetectorSelectionChanged.connect(
             self._onDetectorSelectionApplied
         )
+
+        # Which detectors are ticked under "Acquire with" is remembered, so a
+        # detector left out last session stays out. Live view itself is not.
+        getWidgetStatePersistence().register('View', PanelSettingsAdapter('View', {
+            'detectorsAcquiring': (self._selectedForPersistence, self._restoreSelection),
+        }, logger=self._logger))
+
+    def _selectedForPersistence(self):
+        return {name: bool(box.isChecked())
+                for name, box in self._widget.detectorSelectionBoxes.items()}
+
+    def _restoreSelection(self, chosen):
+        # Through the checkbox, so the manager gets the change the way a click gives it.
+        for name, selected in dict(chosen).items():
+            box = self._widget.detectorSelectionBoxes.get(name)
+            if box is not None and box.isChecked() != bool(selected):
+                box.setChecked(bool(selected))
 
     def _populateDetectorSelection(self):
         detectorsManager = self._master.detectorsManager

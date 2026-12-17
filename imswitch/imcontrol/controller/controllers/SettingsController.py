@@ -1,4 +1,5 @@
 import contextlib
+import math
 import copy
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Tuple, Dict
@@ -940,7 +941,16 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
     @APIExport(runOnUIThread=True)
     def setDetectorParameter(self, detectorName: str, parameterName: str, value: Any) -> None:
         """ Sets the specified detector-specific parameter to the specified
-        value. """
+        value. Raises ValueError for an exposure that is not a positive,
+        finite number. """
+
+        if parameterName == 'exposure':
+            try:
+                valid = math.isfinite(float(value)) and float(value) > 0
+            except (TypeError, ValueError):
+                valid = False
+            if not valid:
+                raise ValueError(f'The exposure must be a positive number, not {value!r}.')
 
         if self._suppressWriteback:
             return

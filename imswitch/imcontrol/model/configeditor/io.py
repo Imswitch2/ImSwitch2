@@ -20,11 +20,25 @@ def load_config_file(path: str) -> dict:
     
     Raises:
         FileNotFoundError: If the file doesn't exist
-        json.JSONDecodeError: If the file is not valid JSON
+        ValueError: If the file is not valid JSON, or not a JSON object;
+            the message names the file and where the problem is
         Exception: For other I/O errors
     """
     with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+        try:
+            data = json.load(fh)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{path} is not valid JSON: {exc.msg} at line {exc.lineno}, "
+                f"column {exc.colno}. Fix the file in a text editor, or restore "
+                f"a copy of it."
+            ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"{path} does not hold a setup: a setup file is a JSON object "
+            f"({{...}}), this one holds {type(data).__name__}."
+        )
+    return data
 
 
 def prepare_for_save(data: dict) -> dict:

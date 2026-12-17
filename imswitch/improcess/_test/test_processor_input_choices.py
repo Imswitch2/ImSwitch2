@@ -106,3 +106,19 @@ def test_monalisa_processor_choices_include_named_bases():
     assert choices[1].result.axis_labels == ["Dataset", "T", "Z", "Y", "X"]
     assert choices[2].result.component == "background"
     np.testing.assert_array_equal(choices[1].result.data, data[:, 0])
+
+
+def test_an_rgb_result_is_not_offered_to_image_processors_as_a_component():
+    """The (Y, X, 3) RGB layer of a Make RGB result was offered as an image with
+    only Y, X labels; Crop/Substack then made a (128, 128, 3) result labelled
+    C, Y, X that the viewer could not draw."""
+    from imswitch.improcess.processors import StackSubsetProcessor
+    from imswitch.improcess.processors.make_rgb.result import RGBResult
+
+    result = RGBResult(
+        name="rgb", data=np.zeros((8, 6, 3), np.uint8), axis_labels=["Y", "X", "RGB"],
+        source_result=None, source_channel_axis="C", params={},
+    )
+    component = [c.result for c in result.processor_input_choices() if c.id != "result"][0]
+    assert component.kind == "rgb"
+    assert not StackSubsetProcessor().accepts(component)

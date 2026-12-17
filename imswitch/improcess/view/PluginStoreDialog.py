@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.plugins import plugin_store as store
 
@@ -185,7 +186,7 @@ class PluginStoreDialog(QtWidgets.QDialog):
         try:
             store.install(entry, self.state)
         except Exception as exc:  # noqa: BLE001 - surfaced to the user
-            QtWidgets.QMessageBox.critical(self, "Installation failed", str(exc))
+            QtWidgets.QMessageBox.critical(self, "Installation failed", describeError(exc, "Installation failed"))
             return
         self._notify_change()
         self._populate()

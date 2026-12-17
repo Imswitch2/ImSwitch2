@@ -106,6 +106,31 @@ def test_a_dwell_below_the_sample_step_is_one_sample_not_a_crash():
     assert info["scan_samples"][1] == info["img_dims"][0]
 
 
+def test_a_scan_of_single_pixel_axes_is_refused_with_a_reason_not_an_index_error():
+    """One pixel on every axis (a 1 x 1 or 1-pixel line scan in the point-scan
+    panel) left no active axis: the estimate and the run died with an
+    IndexError in make_signal. The length check now names the cause."""
+    designer = GalvoScanDesigner()
+    setup = _setup_sted_like()
+    for lengths in ([0.5, 1.0, 1.0], [0.001, 0.001, 1.0]):
+        params = _params(["GalvoX", "GalvoY", "PiezoZ"], lengths, lengths)
+        refusal = designer.signalLengthRefusal(params, setup)
+        assert "single pixel" in refusal
+    two_pixels = _params(["GalvoX", "GalvoY", "PiezoZ"], [1.0, 1.0, 1.0], [0.5, 1.0, 1.0])
+    assert designer.signalLengthRefusal(two_pixels, setup) == ""
+
+
+def test_a_phase_delay_longer_than_the_scan_is_refused():
+    """A phase delay of 1e9 µs (a stray zero in the field) delayed the digital
+    lines by 1e8 samples and the process ran out of memory."""
+    designer = GalvoScanDesigner()
+    setup = _setup_sted_like()
+    params = _params(["GalvoX", "GalvoY", "PiezoZ"], [10.0, 10.0, 1.0], [0.5, 0.5, 1.0])
+    assert designer.signalLengthRefusal(dict(params, phase_delay=100.0), setup) == ""
+    refusal = designer.signalLengthRefusal(dict(params, phase_delay=1e9), setup)
+    assert "Phase delay" in refusal and "limit" in refusal
+
+
 # --- Phase B: per-device smoothScan -> stepped fast axis -------------------
 
 
