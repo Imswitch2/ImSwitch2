@@ -206,12 +206,23 @@ class NapariLiveLayers(QtCore.QObject):
         host._registrationTargetsChanged()
         return layer
 
+    def setTrajectoryImage(self, name, isTrajectory):
+        """Whether ``name``'s frames are gridded trajectory images (the
+        detector says so): only those switch to the not-scanned-gray map."""
+        names = self.__dict__.setdefault('trajectoryNames', set())
+        if isTrajectory:
+            names.add(name)
+        else:
+            names.discard(name)
+
     def followNotScanned(self, name, im):
         """Show pixels nothing was measured in (NaN, as in a trajectory image
-        gridded onto a whole field) gray: a live layer on its default colormap
-        (or ``hot``) whose image has NaN is switched to the map that is the
-        same with NaN gray, and back when a frame without NaN arrives. A
-        colormap the user chose is left alone, and the data never changes."""
+        gridded onto a whole field) gray: a trajectory image's live layer on its
+        default colormap (or ``hot``) whose image has NaN is switched to the map
+        that is the same with NaN gray, and back when a frame without NaN, or
+        one that is no trajectory's, arrives. Other images (a TTL-gated raster
+        has NaN too) keep their map. A colormap the user chose is left alone,
+        and the data never changes."""
         layer = self.layers.get(name)
         if not _present(self.viewer, layer) or not isinstance(im, np.ndarray) \
                 or im.dtype.kind != 'f':
@@ -221,7 +232,8 @@ class NapariLiveLayers(QtCore.QObject):
         if metadata is None:
             return
         previous = metadata.get(NOT_SCANNED_METADATA_KEY)
-        hasNan = bool(np.isnan(im).any())
+        hasNan = (name in self.__dict__.get('trajectoryNames', ())
+                  and bool(np.isnan(im).any()))
         try:
             if hasNan and current in self._plainColormaps(name):
                 target = next((n for n, base in NAN_COLORMAPS.items() if base == 'hot'), None)

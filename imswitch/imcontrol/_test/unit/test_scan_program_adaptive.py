@@ -40,7 +40,8 @@ def _scan(mask, truth, rng):
     expected = np.where(bins >= 0, truth.ravel()[np.maximum(bins, 0)], 0.0)
     accumulator = GridAccumulator(realized.grid, 'counts')
     accumulator.add(bins, rng.poisson(expected).astype(float), realized.window_seconds())
-    return accumulator.image() * DWELL, plan        # counts per pixel, NaN unscanned
+    # the detector's image: a count rate (counts/s), NaN unscanned, and its coverage
+    return accumulator.image(), accumulator.coverage(), plan
 
 
 def test_a_moving_disc_is_followed_while_most_of_the_field_is_not_rescanned():
@@ -54,8 +55,8 @@ def test_a_moving_disc_is_followed_while_most_of_the_field_is_not_rescanned():
 
     for frame in range(12):
         mask = adaptive.choose(adaptive.next_mask(), duration)
-        image, plan = _scan(mask, _truth(frame), rng)
-        merged = adaptive.merge(image)
+        image, coverage, plan = _scan(mask, _truth(frame), rng)
+        merged = adaptive.merge(image, coverage)
         fractions.append(adaptive.summary(mask)['fraction'])
         durations.append(plan.duration_s)
     assert fractions[0] == 1.0                                  # the first frame is whole
@@ -64,7 +65,7 @@ def test_a_moving_disc_is_followed_while_most_of_the_field_is_not_rescanned():
     assert max(durations[1:]) <= durations[0] * (1 + 1e-9)       # never slower than whole
     # the merged image is the current sample: the disc where it is now
     truth = _truth(11)
-    bright = merged > 200
+    bright = merged * DWELL > 200                                 # counts per pixel
     assert np.array_equal(bright, truth > 200)
     assert np.isfinite(merged).all()
 
@@ -135,3 +136,21 @@ def test_a_mask_slower_than_the_whole_field_is_replaced_by_it():
     assert np.array_equal(adaptive.choose(sparse, lambda m: 5.0 if m.all() else 9.0),
                           adaptive.roi)
     assert np.array_equal(adaptive.choose(sparse, lambda m: 5.0 if m.all() else 1.0), sparse)
+
+
+def test_a_rate_is_scored_by_its_counts_through_the_coverage():
+    """The same change, given as counts or as a rate with its coverage, is the
+    same number of standard deviations; a rate taken for counts is not."""
+    dwell = 1e-5
+    first, second = np.array([[100.0, 100.0]]), np.array([[100.0, 140.0]])   # counts
+    by_counts = AdaptiveRescan((1, 2), max_age=0, revisit=0.0, margin_px=0, close_px=0)
+    by_counts.merge(first)
+    by_counts.merge(second)
+    by_rate = AdaptiveRescan((1, 2), max_age=0, revisit=0.0, margin_px=0, close_px=0)
+    coverage = np.full((1, 2), dwell)
+    by_rate.merge(first / dwell, coverage)
+    by_rate.merge(second / dwell, coverage)
+    assert np.allclose(by_rate.score, by_counts.score)
+    assert by_rate.next_mask().tolist() == [[False, True]]
+    with pytest.raises(AdaptiveError, match='no use with counts=False'):
+        by_rate.merge(second, coverage, counts=False)

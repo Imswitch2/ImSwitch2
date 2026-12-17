@@ -73,6 +73,7 @@ class _ExpertPanel:
     def setProgram(self, program, *, advancedOrigin=None):
         self._program = program
         self.set_programs.append(program)
+        self.origins = getattr(self, "origins", []) + [advancedOrigin]
 
     def _isBusy(self):
         return False
@@ -127,6 +128,29 @@ def test_the_action_sets_one_regions_program_runs_it_and_puts_the_panel_back():
     assert 0 < result["summary"]["scan_fraction"] < 0.05 and result["summary"]["duration_s"] > 0
     assert "path_extent_um" in result["summary"]
     assert panel.set_programs[-1] == "the user's program"        # put back (restore)
+
+
+def test_the_panel_is_put_back_before_the_action_resolves_with_its_advanced_origin():
+    """The pipeline's next action may start the moment this one resolves: the
+    panel must already hold what it held before, Advanced file origin too."""
+    panel = _ExpertPanel()
+    panel._advancedOrigin = ("advanced program", "analog", "digital")
+    workflow = _Workflow(panel)
+    seen = {}
+    adapter = _adapter(panel, workflow, capture=lambda metadata=None: True)
+    completion = adapter.start(_request(), None)
+    scan = workflow.next_scan()
+    original_complete = completion.complete
+
+    def complete(value):
+        seen["program"], seen["origin"] = panel._program, panel.origins[-1]
+        original_complete(value)
+
+    completion.complete = complete
+    scan.finish()
+    assert completion.wait(5) and completion.outcome == "ok"
+    assert seen == {"program": "the user's program",
+                    "origin": ("advanced program", "analog", "digital")}
 
 
 def test_the_overview_pixel_is_the_default_and_a_finer_one_resamples_the_mask():

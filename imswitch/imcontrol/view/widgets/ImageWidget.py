@@ -1031,6 +1031,13 @@ class ImageWidget(QtWidgets.QWidget):
         self._applyLiveSourceRegistration(name)
         self._followNotScanned(name, im)
 
+    def setTrajectoryImage(self, name, isTrajectory):
+        """Whether ``name`` shows gridded trajectory images (see
+        NapariLiveLayers.setTrajectoryImage)."""
+        liveLayers = self.__dict__.get('liveLayers')
+        if liveLayers is not None:
+            liveLayers.setTrajectoryImage(name, isTrajectory)
+
     def _followNotScanned(self, name, im):
         """Unscanned (NaN) pixels gray: see NapariLiveLayers.followNotScanned."""
         liveLayers = self.__dict__.get('liveLayers')

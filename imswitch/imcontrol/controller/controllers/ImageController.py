@@ -189,6 +189,17 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 actions = model.frame(detectorName, shape=np.shape(display_im),
                                       scale=display_scale, plane=plane, fast=fastAxes, geometry=shown)
                 self._applyLayerActions(actions)
+            setTrajectory = getattr(self._widget, 'setTrajectoryImage', None)
+            if setTrajectory is not None:
+                # Only a gridded trajectory image shows unscanned pixels gray.
+                # Through __dict__: a controller built without QObject.__init__
+                # (tests) raises RuntimeError on a missing attribute.
+                master = self.__dict__.get('_master')
+                try:
+                    manager = master.detectorsManager[detectorName]
+                except Exception:
+                    manager = None
+                setTrajectory(detectorName, bool(getattr(manager, '_trajectoryMode', False)))
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
             )

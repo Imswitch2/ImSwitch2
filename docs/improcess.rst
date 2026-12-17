@@ -2846,7 +2846,10 @@ in opposite directions land shifted against each other (a ghosted, doubled
 image). The ``trajectory-regrid`` reconstructor bins the recorded windows
 again:
 
-* **Galvo lag** -- *None* bins at the commanded centre, as recorded. *Fixed*
+* **Galvo lag** -- *None* bins at the commanded centre, as recorded (the
+  recording keeps the command even where the setup's ``trajectoryLagUs``
+  shifted the live image; ``position_lag_s`` in its reduction says by how
+  much, the value to give *Fixed*). *Fixed*
   places each window at the commanded path ``lag`` earlier, per axis (the
   first and second device of the trajectory; µs). *Fit* finds the lag per
   axis from the recording: the image of the windows moving in the ``+``

@@ -823,7 +823,6 @@ class ScanRegionsAdapter(RunScanAdapter):
     def __init__(self, controllers, scan_workflow, *, transforms=None, **kwargs):
         super().__init__(controllers, scan_workflow, **kwargs)
         self._transforms = transforms
-        self._program = None
 
     # -- planning (Qt-free apart from reading the panel's setup info) -----------------------------
 
@@ -886,7 +885,8 @@ class ScanRegionsAdapter(RunScanAdapter):
             mask, orientation.transform, devices=axes[:2], setup_info=getattr(controller, "_setupInfo", None),
             dwell_s=float(params.get("dwell_s") or 0.0), pixel_um=float(params.get("pixel_um") or 0.0),
             fast_axis=str(params.get("fast_axis") or "auto"), min_pixels=int(params.get("min_region_px") or 1),
-            margin_px=int(params.get("margin_px", 1)), context={"params": params})
+            margin_px=int(params.get("margin_px") if params.get("margin_px") is not None else 1),
+            context={"params": params})
         laser = str(params.get("laser") or "") or None
         program = region_scan_program(plan, x_device=record["x_device"], y_device=record["y_device"],
                                       approach_s=float(params.get("approach_s", 5e-3)), laser=laser,
@@ -908,9 +908,9 @@ class ScanRegionsAdapter(RunScanAdapter):
     # -- running ----------------------------------------------------------------------------------
 
     def _prepare(self, request: ActionRequest, centre=None, plan=None) -> dict:
-        """On the GUI thread: show the program in the Expert panel."""
+        """On the GUI thread: show this request's program (``plan['program']``) in the Expert panel."""
         controller = self._controller(str(request.params.get("source") or "Scan"))
-        controller.setProgram(self._program)
+        controller.setProgram((plan or {})["program"])
         return {"mode": "regions", "panel": "expert"}
 
     def start(self, request: ActionRequest, token: str | None) -> SimpleCompletion:
@@ -935,20 +935,22 @@ class ScanRegionsAdapter(RunScanAdapter):
         def run_all():
             controller = self._controller(source)
             previous, have_previous = None, False
+            outcome = ("fail", "scan-regions: ended without a result")
             try:
                 busy = self._busy_reason(source, BUSY_WAIT_S)
                 if busy:
-                    completion.fail(f"scan-regions: the scan panel {source!r} is busy: {busy}")
+                    outcome = ("fail", f"scan-regions: the scan panel {source!r} is busy: {busy}")
                     return
                 if restore:
-                    previous, have_previous = self._marshal(controller.program), True
+                    previous = self._marshal(lambda: (controller.program(),
+                                                      getattr(controller, "_advancedOrigin", None)))
+                    have_previous = True
                 if state["abort"].is_set():
-                    completion.cancel()
+                    outcome = ("cancel", None)
                     return
-                self._program = program
-                summary, request_completion = self._one_scan(request, None, state, None, None)
+                summary, request_completion = self._one_scan(request, None, state, {"program": program}, None)
                 if request_completion is None:
-                    completion.cancel()
+                    outcome = ("cancel", None)
                     return
                 request_completion.wait()
                 state["current"] = None
@@ -957,7 +959,7 @@ class ScanRegionsAdapter(RunScanAdapter):
                     what = "the regions scan was not saved" if recording is not None else "the regions scan failed"
                     if recording is not None:
                         self.recorder.failed(recording, request_completion.message or "the recording failed")
-                    completion.fail(f"scan-regions: {what}: {request_completion.message or 'no reason given'}")
+                    outcome = ("fail", f"scan-regions: {what}: {request_completion.message or 'no reason given'}")
                     return
                 if recording is not None:
                     from imswitch.imcontrol.model.smartpipeline.event_recording import utc_iso
@@ -971,23 +973,32 @@ class ScanRegionsAdapter(RunScanAdapter):
                 summary.update(record)
                 captured = self._capture_frame(self._capture, {"mode": "regions", **summary}, required)
                 if required and captured is not True:
-                    completion.fail(f"scan-regions: the scan's frame was not captured ({captured or 'no frame'}); "
-                                    "the pipeline's next decision needs it")
+                    outcome = ("fail", f"scan-regions: the scan's frame was not captured ({captured or 'no frame'}); "
+                                       "the pipeline's next decision needs it")
                     return
-                completion.complete({"scanned": True, "scans": 1, "mode": "regions", "skipped": [],
-                                     "nothing_done": False, "frame": captured, **summary,
-                                     "latency_s": dict(state.get("latency") or {})})
+                outcome = ("complete", {"scanned": True, "scans": 1, "mode": "regions", "skipped": [],
+                                        "nothing_done": False, "frame": captured, **summary,
+                                        "latency_s": dict(state.get("latency") or {})})
             except Exception as exc:  # noqa: BLE001 - the action failed
-                completion.fail(f"scan-regions: {type(exc).__name__}: {exc}")
+                outcome = ("fail", f"scan-regions: {type(exc).__name__}: {exc}")
             finally:
-                self._program = None
+                # The panel is put back before the action resolves, so the
+                # pipeline's next action finds the panel as it was.
                 if have_previous:
                     try:
                         self._wait_idle(source)
-                        self._marshal(lambda: controller.setProgram(previous))
+                        program_before, origin = previous
+                        self._marshal(lambda: controller.setProgram(program_before, advancedOrigin=origin))
                     except Exception as exc:  # noqa: BLE001 - say that the panel was not put back
                         if self._logger is not None:
                             self._logger.warning("scan-regions: the panel's program was not restored: %s", exc)
+                kind, value = outcome
+                if kind == "complete":
+                    completion.complete(value)
+                elif kind == "cancel":
+                    completion.cancel()
+                else:
+                    completion.fail(value)
 
         def abort():
             with state["lock"]:

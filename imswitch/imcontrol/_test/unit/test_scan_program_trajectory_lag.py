@@ -141,3 +141,26 @@ def test_the_nidaq_bins_with_each_positioners_trajectory_lag():
     again = plain.compile(program, setup_channels(setup_info), captured_um={'X': 0, 'Y': 0})
     assert np.array_equal(again.signalDict['scanSignalsDict']['X'],
                           compiled.signalDict['scanSignalsDict']['X'])
+
+
+@pytest.mark.parametrize('lags', [{'X': LAG, 'Y': 1.5 * LAG}, {'Y': LAG}, {'X': LAG}])
+def test_axes_with_their_own_lags_bin_each_pixel_once_and_nothing_on_the_edges(lags):
+    """A window with one axis on a line and the other still turning is not
+    measured, and nothing off the grid is clipped onto its edge pixels."""
+    plan, program = _raster_program()
+    lagged = _realize(program, lags)
+    bins = lagged.window_bins()
+    counts = np.bincount(bins[bins >= 0], minlength=lagged.grid.shape[0] * lagged.grid.shape[1])
+    assert counts.max() == 1
+    # unmeasured: the start (before the beam is on the path), the path's
+    # last lag (the read ends with the command), and where the axes' lags
+    # differ, that difference at both ends of every line -- one axis is
+    # already turning while the other is still on the line
+    lag_windows = int(round(max(lags.values()) / DWELL))
+    relative = int(round((max(lags.get('X', 0), lags.get('Y', 0))
+                          - min(lags.get('X', 0), lags.get('Y', 0))) / DWELL))
+    lines = plan.summary['lines']
+    lost = plan.summary['pixels_scanned'] - counts.sum()
+    assert lost <= 2 * lag_windows + 2 * lines * relative
+    if relative:
+        assert lost >= lines * relative                  # the loss is real, and stated

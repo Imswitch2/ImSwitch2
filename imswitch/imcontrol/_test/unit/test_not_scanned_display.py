@@ -75,6 +75,7 @@ def test_a_layer_leaving_improcess_carries_the_nan_colour_with_it():
 @pytest.fixture
 def rig(qapp):
     rig = imageControllerRig()
+    rig.detectors['APDred']._trajectoryMode = True          # gridded trajectory images
     yield rig
     rig.widget.close()
 
@@ -132,3 +133,23 @@ def test_the_gray_follows_visibility_and_the_2d_3d_switch(rig):
 def test_integer_images_are_not_looked_at(rig):
     rig.publish('APDred', np.ones((16, 16), np.uint16), None, (0.1, 0.1))
     assert _colormap(rig).name != 'hotgray'
+
+
+def test_a_raster_with_nan_keeps_its_map(rig):
+    """A TTL-gated raster has NaN too (pixels the laser skipped): it is no
+    trajectory image, so its map is not switched."""
+    rig.detectors['APDred']._trajectoryMode = False
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    default = _colormap(rig).name
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == default != 'hotgray'
+
+
+def test_a_trajectory_followed_by_a_raster_gets_its_map_back(rig):
+    rig.publish('APDred', np.ones((16, 16), np.float32), None, (0.1, 0.1))
+    default = _colormap(rig).name
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == 'hotgray'
+    rig.detectors['APDred']._trajectoryMode = False
+    rig.publish('APDred', _image(), None, (0.1, 0.1))
+    assert _colormap(rig).name == default

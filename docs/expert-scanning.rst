@@ -510,13 +510,16 @@ approach follows Draelos et al., *Optica* 9, 1276 (2022),
 
 The regions plan of a whole field is a **bidirectional raster**: lines in
 alternate directions, smooth turnarounds within the limits, no flyback
-(``plan_raster`` in ``scan_program/regions.py``). In simulation it takes
-about half the time of the flyback raster at short dwells; the Advanced
-panel's raster is unchanged.
+(``plan_raster`` in ``scan_program/regions.py``), made from a script: there
+is no preset or panel entry for it yet. Whether it is faster than a flyback
+raster depends on the turnarounds, so on ``acc_max``: measure that on the rig
+before relying on a gain. The Advanced panel's raster is unchanged.
 
 **Rescanning only what changed.** ``AdaptiveRescan`` in
-``scan_program/adaptive.py`` drives a loop of regions scans from a script or
-pipeline: each frame it merges the new partial image into the last full one
+``scan_program/adaptive.py`` drives a script's loop of regions scans (no
+pipeline action yet): each frame it merges the new partial image -- the
+detector's count rate with its coverage, ``merge(image, coverage)``, so the
+noise is counted in photons -- into the last full one
 and picks the next frame's pixels -- those whose last change was at least
 ``threshold`` standard deviations of the counting noise, those unmeasured for
 ``max_age`` frames, and a seeded random fraction ``revisit`` of the rest in
@@ -537,9 +540,14 @@ displaced in opposite directions. Give the positioner its lag in the setup,
 0), and each window is binned where the command was that long before -- where
 the beam really was. The waveforms are unchanged; a laser gated on the path
 (a regions scan's lines) switches that much later too, so it lights the line
-the beam is on. Windows before the beam reaches the path are measured
-nowhere. A lag that is negative, not a number, or not shorter than the path
-is refused. The gridded image records it (``measurement:reduction``:
+the beam is on. Each scanner may have its own lag; a window is measured only
+where the path is measured at every scanner's lagged time, and one that lands
+more than half a pixel off the grid is binned nowhere. Where the lags differ,
+each line loses that difference at both ends: one scanner is already turning
+while the other is still on the line. Windows before the
+beam reaches the path are measured nowhere, and the path's last ``lag`` is
+not measured at all: the read ends with the command. A lag that is negative,
+not a number, or not shorter than the path is refused. The gridded image records it (``measurement:reduction``:
 ``position_lag_s``). Measure it on the rig: scan a sharp edge both ways and
 take the lag at which the two passes agree -- the **Trajectory regrid**
 reconstructor's lag fit does this offline from recorded measurements.

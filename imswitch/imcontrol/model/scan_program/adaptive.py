@@ -1,6 +1,6 @@
 """Adaptive rescanning: each frame scans only what is likely to have changed.
 
-Qt-free. A loop of regions scans (``plan_regions`` → run → image) keeps an
+Qt-free. A script's loop of regions scans (``plan_regions`` → run → image) keeps an
 :class:`AdaptiveRescan`: it merges each new partial image into the last known
 full image, keeps each pixel's age (frames since it was last measured) and a
 change score, and says which pixels the next frame scans:
@@ -39,8 +39,9 @@ class AdaptiveRescan:
     """Merges partial frames and picks the next frame's pixels.
 
     ``roi``: the pixels that may be scanned at all (2-D bool; all when None
-    at the first :meth:`merge`). ``threshold``: the change, in standard
-    deviations of the counting noise, above which a pixel is rescanned.
+    at the first :meth:`merge`). ``threshold``: the change above which a
+    pixel is rescanned, in standard deviations of the counting noise (or, for
+    frames merged with ``counts=False``, in the frame's own unit).
     ``max_age``: the frames after which a pixel is rescanned anyway (0 = never
     by age). ``revisit``: the fraction of the remaining pixels rescanned at
     random. ``margin_px``: the rescanned pixels' neighbours (8-connected) are
@@ -119,21 +120,42 @@ class AdaptiveRescan:
             return mask
         return mask if duration_s(mask) < duration_s(self.roi) else self.roi.copy()
 
-    def merge(self, frame: np.ndarray, counts: bool = True) -> np.ndarray:
+    def merge(self, frame: np.ndarray, coverage_s: Optional[np.ndarray] = None,
+              counts: bool = True) -> np.ndarray:
         """Take a frame (NaN where it did not measure) into the full image.
 
-        ``counts``: the frame is in counts per pixel (or proportional to them),
-        so a change is scored against Poisson noise, sqrt of the larger of the
-        two values (at least 1). Otherwise the score is the change itself.
-        Returns the merged image (a copy)."""
+        With ``counts`` (the default) a change is scored against Poisson noise,
+        which needs counts per pixel: give ``coverage_s``, each pixel's
+        integration time in seconds (a detector's coverage), and the frame is
+        a count rate, as a detector grids it (counts/s); without it, the frame
+        must already be counts per pixel -- a rate or anything else scaled
+        would be scored as if far noisier or quieter than it is. The noise is
+        the square root of the larger count of the two frames (at least 1).
+        ``counts=False``: the score is the change itself, in the frame's unit.
+        The merged image keeps the frames as given. Returns it (a copy)."""
         frame = np.asarray(frame, dtype=float)
         if frame.shape != self.shape:
             raise AdaptiveError(f'The frame is {frame.shape}, the field {self.shape}.')
+        scale = None
+        if coverage_s is not None:
+            if not counts:
+                raise AdaptiveError('A coverage scores counts; it has no use with counts=False.')
+            scale = np.asarray(coverage_s, dtype=float)
+            if scale.shape != self.shape:
+                raise AdaptiveError(f'The coverage is {scale.shape}, the field {self.shape}.')
         measured = np.isfinite(frame) & self.roi
+        if scale is not None:
+            measured &= scale > 0
         known = measured & np.isfinite(self.image)
         change = np.abs(frame[known] - self.image[known])
         if counts:
-            noise = np.sqrt(np.maximum(np.maximum(frame[known], self.image[known]), 1.0))
+            if scale is not None:
+                # this frame's counts, and the last ones at this frame's time
+                new, old = frame[known] * scale[known], self.image[known] * scale[known]
+                change = change * scale[known]
+            else:
+                new, old = frame[known], self.image[known]
+            noise = np.sqrt(np.maximum(np.maximum(new, old), 1.0))
             change = change / noise
         self.score[known] = change
         # a pixel seen for the first time: scored low, so only age or a

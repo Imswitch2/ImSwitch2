@@ -229,6 +229,19 @@ class Grid:
             stride *= count
         return flat
 
+    def bins_within(self, centres_um: np.ndarray) -> np.ndarray:
+        """Each point's flat bin, or -1 for a point more than half a pixel
+        outside the grid (where :meth:`flat_index` would clip it to an edge)."""
+        centres_um = np.asarray(centres_um, dtype=float)
+        index = (centres_um - np.asarray(self.first_um)) / self.pixel_um
+        outside = ~np.all(np.isfinite(index), axis=1)
+        for axis, count in enumerate(self.shape):
+            with np.errstate(invalid='ignore'):
+                outside |= (index[:, axis] < -0.5) | (index[:, axis] >= count - 0.5)
+        flat = self.flat_index(np.where(np.isfinite(centres_um), centres_um, 0.0))
+        flat[outside] = -1
+        return flat
+
     def axis_um(self, axis) -> np.ndarray:
         return self.first_um[axis] + self.pixel_um * np.arange(self.shape[axis])
 
@@ -311,7 +324,7 @@ class RealizedTrajectory:
 
     def window_bins(self) -> np.ndarray:
         """Each window's flat bin on the grid; -1 for a window binned nowhere."""
-        bins = self.grid.flat_index(self.centres_um)
+        bins = self.grid.bins_within(self.centres_um)
         bins[~self.active] = -1
         return bins
 
@@ -489,28 +502,31 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
                              rest, 0.0, approach_s) if approach else np.array([rest]))
         positions[device] = np.concatenate([way_in, samples[row], way_back])
     total = approach + path_ticks + approach + 1
-    # Where the beam really is decides what is measured: the pattern's active
-    # test runs at the lagged time, with the largest lag of the devices, so a
-    # window counts only once every device has reached that part of the path;
-    # and the path's events (a laser gated per line) follow the beam, later by
-    # that lag, so a line is lit while the beam, not the command, is on it.
+    # The path's events (a laser gated per line) follow the beam, later by
+    # the largest lag, so a line is lit while the beam, not the command, is on it.
     lag_max = max(lags.values(), default=0.0)
     shift = int(round(lag_max * rate))
     digital = {}
     for event, start, end in edges:
         line = digital.setdefault(event.device, np.zeros(total, dtype=bool))
         line[min(total, approach + start + shift):min(total, approach + end + shift)] = True
+    # Where the beam really is decides what is measured: each device is where
+    # its command was its own lag earlier, so a window is measured only if the
+    # pattern measures there at every device's lagged time -- a window with X
+    # on a line and Y still on its turnaround is not.
     active = None
-    measured_t = centres_t - lag_max
-    if pattern.active is not None:
-        active = np.asarray(pattern.active(trajectory.params, np.clip(measured_t, 0.0, None),
-                                           float(trajectory.duration_s)), dtype=bool)
-        if active.shape != centres_t.shape:
-            raise ProgramError(f'The {pattern.title} pattern marked {active.shape} windows '
-                               f'active of {centres_t.shape}.')
-    if lag_max:
-        on_path = measured_t >= 0
-        active = on_path if active is None else active & on_path
+    for lag in sorted({float(lags.get(device, 0.0)) for device in trajectory.devices}):
+        measured_t = centres_t - lag
+        if pattern.active is not None:
+            part = np.asarray(pattern.active(trajectory.params, np.clip(measured_t, 0.0, None),
+                                             float(trajectory.duration_s)), dtype=bool)
+            if part.shape != centres_t.shape:
+                raise ProgramError(f'The {pattern.title} pattern marked {part.shape} windows '
+                                   f'active of {centres_t.shape}.')
+            active = part if active is None else active & part
+        if lag:
+            on_path = measured_t >= 0
+            active = on_path if active is None else active & on_path
     if active is not None and not active.any():
         raise ScheduleRefused([f'The {pattern.title} path measures in none of its windows.'])
     if pattern.extent is not None:
