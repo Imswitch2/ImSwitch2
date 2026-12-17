@@ -9,7 +9,7 @@ the same contract.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 import numpy as np
 from qtpy import QtWidgets
@@ -33,6 +33,14 @@ from .precision import localization_precision_nm
 #: Bin size (nm) of the histogram a fresh localization result is first shown
 #: as, unless the parameters say otherwise.
 DEFAULT_PREVIEW_PIXEL_SIZE_NM = 10.0
+
+#: Share of a batch run's progress bar given to reading the frames; the
+#: frame-by-frame localization owns the rest, because that is where the time
+#: goes.
+_LOAD_SHARE = 0.05
+#: At most this many progress updates per run, so a long movie does not send
+#: one signal per frame.
+_PROGRESS_STEPS = 200
 
 #: Loop kinds that advance a chronological frame stream, which is what SMLM
 #: localizes. Every other kind is a second physical dimension, and flattening
@@ -196,12 +204,20 @@ def localize_stack(
     sigma: float = 1.0,
     method: str = "gausslq",
     pixel_size_nm: float = 1.0,
+    on_frame: Callable[[int, int, int], None] | None = None,
 ) -> np.recarray:
     """Localize a whole stack into a canonical (nm) localization recarray.
 
     Pure function over an ndarray; used by both the batch reconstructor and
     the streaming session so their outputs are identical.
+
+    ``on_frame(done, total, localizations)`` is called after every frame with
+    the number of frames finished, the number in the stack and the
+    localizations found so far. An exception it raises ends the run, which is
+    how a caller cancels.
     """
+    array = np.asarray(data)
+    total_frames = 1 if array.ndim <= 2 else int(np.prod(array.shape[:-2]))
     frames: list[int] = []
     xs: list[float] = []
     ys: list[float] = []
@@ -210,7 +226,7 @@ def localize_stack(
     photons: list[float] = []
     backgrounds: list[float] = []
 
-    for frame_index, frame in iter_frames(data):
+    for frame_index, frame in iter_frames(array):
         coords = detect_spots(frame, threshold=threshold, roi=roi, sigma=sigma)
         for fit in fit_spots(frame, coords, roi=roi, method=method):
             frames.append(frame_index)
@@ -220,6 +236,8 @@ def localize_stack(
             sys.append(fit["sigma_y"])
             photons.append(fit["intensity"])
             backgrounds.append(fit.get("background", 0.0))
+        if on_frame is not None:
+            on_frame(frame_index + 1, total_frames, len(frames))
 
     if not frames:
         from imswitch.improcess.model.localization_schema import empty_localizations
@@ -365,6 +383,9 @@ class SmlmLocalizer(StreamingReconstructor):
     def process(
         self, data_obj: "DataObj", params: dict, context=None
     ) -> LocalizationResult:
+        if context is not None:
+            context.check_cancelled()
+            context.report("inspect", 0, 1, "reading frames", fraction=0.0)
         data, source_shape = self._load_frames(data_obj)
         data, selection = self._select_frame_stream(data_obj, data, params)
         pixel_size_nm, calibration = self._pixel_size_nm(data_obj, params)
@@ -375,7 +396,12 @@ class SmlmLocalizer(StreamingReconstructor):
             sigma=float(params.get("sigma", 1.0)),
             method=str(params.get("method", "gausslq")),
             pixel_size_nm=pixel_size_nm,
+            on_frame=self._frame_reporter(context),
         )
+        if context is not None:
+            context.report(
+                "finalize", 1, 1, f"{len(locs)} localizations", fraction=1.0
+            )
         if len(locs) == 0:
             self._logger.warning(
                 "0 localizations found. Tune the detection threshold with the "
@@ -397,6 +423,32 @@ class SmlmLocalizer(StreamingReconstructor):
                 **({"loop_selection": selection} if selection else {}),
             },
         )
+
+    @staticmethod
+    def _frame_reporter(context) -> Callable[[int, int, int], None] | None:
+        """Per-frame callback that reports progress and honours a cancel.
+
+        Cancellation is checked on every frame; progress is published at most
+        ``_PROGRESS_STEPS`` times, always including the last frame.
+        """
+        if context is None:
+            return None
+        last_step = -1
+
+        def on_frame(done: int, total: int, localizations: int) -> None:
+            nonlocal last_step
+            context.check_cancelled()
+            step = done * _PROGRESS_STEPS // max(1, total)
+            if step == last_step and done != total:
+                return
+            last_step = step
+            context.report(
+                "assemble", done, total,
+                f"frame {done}/{total}, {localizations} localizations",
+                fraction=_LOAD_SHARE + (1.0 - _LOAD_SHARE) * done / max(1, total),
+            )
+
+        return on_frame
 
     def _select_frame_stream(
         self, data_obj: "DataObj", data: np.ndarray, params: dict

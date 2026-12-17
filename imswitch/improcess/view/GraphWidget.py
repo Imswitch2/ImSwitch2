@@ -107,6 +107,15 @@ class GraphWidget(QtWidgets.QWidget):
             checkable=True,
         )
 
+        self.saveDataButton = iconButton(
+            "mdi6.content-save-outline",
+            "Save data…",
+            "Save the numbers behind the plot shown (every plot, when Overlay "
+            "is on) as HDF5, Zarr or CSV: the x and y of each curve, the "
+            "labels and the plot's parameters",
+        )
+        self.saveDataButton.clicked.connect(self._onSaveData)
+
         self.measurementLabel = QtWidgets.QLabel("")
         self.measurementLabel.setWordWrap(True)
         self.measurementLabel.setToolTip(
@@ -124,6 +133,7 @@ class GraphWidget(QtWidgets.QWidget):
             self.measureButton,
             self.pushMeasurementButton,
             self.logYButton,
+            self.saveDataButton,
             self.exportImageButton,
             self.exportWhiteButton,
         ):
@@ -213,6 +223,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.pushMeasurementButton.setEnabled(has_payloads)
         self.exportImageAction.setEnabled(has_payloads)
         self.exportWhiteButton.setEnabled(has_payloads)
+        self.saveDataButton.setEnabled(has_payloads)
         self.logYButton.setEnabled(has_payloads)
         self.overlayButton.setEnabled(len(payloads) > 1)
         self.unpinButton.setEnabled(bool(self._pinnedPayloads))
@@ -250,6 +261,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.pushMeasurementButton.setEnabled(False)
         self.exportImageAction.setEnabled(False)
         self.exportWhiteButton.setEnabled(False)
+        self.saveDataButton.setEnabled(False)
         self.logYButton.setEnabled(False)
         self.stack.setCurrentWidget(self.emptyLabel)
 
@@ -473,6 +485,54 @@ class GraphWidget(QtWidgets.QWidget):
             self.exportImage(path)
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Export graph image", f"Could not write {path}:\n{describeError(exc)}")
+
+    def shownPayloads(self) -> list[PlotPayload]:
+        """The plots on screen: the selected one, or all of them under Overlay."""
+        payloads = self._allPayloads()
+        if self.overlayButton.isChecked() and len(payloads) > 1:
+            return list(payloads)
+        current = self._currentPayload()
+        return [] if current is None else [current]
+
+    def saveData(self, path, fmt: str | None = None):
+        """Write the numbers of the plots shown to ``path``; returns the receipt.
+
+        HDF5 and Zarr hold every curve with its x, labels and the plot's
+        parameters (the layout of a measurement result, so the file reopens
+        in ImProcess as one); CSV holds the curves side by side. The format
+        comes from ``fmt`` or the suffix. Raises ``ValueError`` with nothing
+        shown.
+        """
+        from imswitch.improcess.model.measurement_result import MeasurementResult
+
+        payloads = self.shownPayloads()
+        if not payloads:
+            raise ValueError("there is no plot to save")
+        name = str(payloads[0].title or "graph") if len(payloads) == 1 else "graphs"
+        result = MeasurementResult(name, plots=payloads, kind="curve")
+        return result.save(path, fmt, overwrite=True)
+
+    def _onSaveData(self) -> None:
+        from imswitch.improcess.model.measurement_result import MeasurementResult
+        from imswitch.improcess.model.save_protocol import (
+            dialog_filter, resolve_save_target, save_choices_for,
+        )
+
+        if not self.shownPayloads():
+            return
+        # The formats are a measurement's, whatever is in the plots.
+        probe = MeasurementResult("graph")
+        choices = save_choices_for(probe)
+        path, chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save graph data", "", dialog_filter(choices)
+        )
+        if not path:
+            return
+        path, fmt = resolve_save_target(probe, path, chosen)
+        try:
+            self.saveData(path, fmt)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Save graph data", f"Could not write {path}:\n{exc}")
 
     def _currentPayload(self) -> PlotPayload | None:
         payloads = self._allPayloads()

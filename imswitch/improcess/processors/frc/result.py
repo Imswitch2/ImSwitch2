@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import h5py
 import numpy as np
 
 from imswitch.improcess.analysis.frc import FRCAnalysis
@@ -64,7 +63,7 @@ class FRCResult(ProcessingResult):
         ]
 
 
-    supported_formats = ("hdf5", "csv")
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def plan_save(self, path: Path, fmt: str):
         from imswitch.improcess.model.save_protocol import SavePlan, companion_json_path
@@ -75,16 +74,21 @@ class FRCResult(ProcessingResult):
         return SavePlan(path, fmt)
 
     def write_files(self, plan, document) -> None:
-        from imswitch.improcess.model.save_protocol import embed_hdf5_path, write_companion_json
+        from imswitch.improcess.model.save_protocol import write_companion_json
 
-        if plan.fmt == "hdf5":
-            self._save_hdf5(plan.primary)
-            embed_hdf5_path(plan.primary, document)
+        if plan.fmt in ("hdf5", "zarr"):
+            from imswitch.improcess.model.container_io import embed_document, open_container
+
+            with open_container(plan.primary, plan.fmt, "w") as container:
+                self.write_container(container)
+                embed_document(container, document)
         elif plan.fmt == "csv":
             self._save_text(plan.primary)
             write_companion_json(plan.primary, document)
         else:
-            raise ValueError(f"{type(self).__name__} supports HDF5 or CSV/TXT, got {plan.fmt!r}")
+            raise ValueError(
+                f"{type(self).__name__} supports HDF5, Zarr or CSV/TXT, got {plan.fmt!r}"
+            )
 
     def plot_payloads(self) -> list[PlotPayload]:
         series = [
@@ -132,26 +136,35 @@ class FRCResult(ProcessingResult):
             )
         ]
 
-    def _save_hdf5(self, path: Path) -> None:
-        with h5py.File(str(path), "w") as h5:
-            h5.create_dataset("frequency", data=self.analysis.frequency)
-            h5.create_dataset("frc", data=self.analysis.frc)
-            h5.create_dataset("threshold", data=self.analysis.threshold)
-            h5.attrs["cutoff_frequency"] = self.analysis.cutoff_frequency
-            h5.attrs["resolution"] = self.analysis.resolution
-            h5.attrs["frequency_unit"] = self.analysis.frequency_unit
-            h5.attrs["resolution_unit"] = self.analysis.resolution_unit
-            for key, value in self.params.items():
-                if value is None:
-                    continue
-                h5.attrs[str(key)] = value
-            for key, value in self.analysis.metadata.items():
-                if value is None:
-                    continue
-                attr_key = str(key)
-                if attr_key in h5.attrs:
-                    attr_key = f"frc_{attr_key}"
-                h5.attrs[attr_key] = value
+    def write_container(self, container) -> None:
+        """The curve and its numbers in an open HDF5 file or Zarr store:
+        ``frequency``, ``frc`` and ``threshold`` as arrays, the resolution,
+        the cutoff and the parameters as attributes. The graph and the
+        Results row are written as well (``plots``, ``table``), which is what
+        the file reopens from."""
+        from imswitch.improcess.model.measurement_result import write_measurement
+
+        container.write("frequency", self.analysis.frequency)
+        container.write("frc", self.analysis.frc)
+        container.write("threshold", self.analysis.threshold)
+        container.set_attrs({
+            "cutoff_frequency": self.analysis.cutoff_frequency,
+            "resolution": self.analysis.resolution,
+            "frequency_unit": self.analysis.frequency_unit,
+            "resolution_unit": self.analysis.resolution_unit,
+        })
+        written = set(container.attr_names())
+        for key, value in self.params.items():
+            container.set_attr(str(key), value)
+            written.add(str(key))
+        for key, value in self.analysis.metadata.items():
+            if value is None:
+                continue
+            attr_key = str(key)
+            if attr_key in written:
+                attr_key = f"frc_{attr_key}"
+            container.set_attr(attr_key, value)
+        write_measurement(container, self)
 
     def _save_text(self, path: Path) -> None:
         table = np.column_stack([self.analysis.frequency, self.analysis.frc, self.analysis.threshold])

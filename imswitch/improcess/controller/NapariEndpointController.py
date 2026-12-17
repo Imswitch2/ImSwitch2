@@ -7,6 +7,12 @@ stack; the worker hands the path back through a signal and the controller
 opens it. Sessions (:mod:`~imswitch.improcess.model.napari_sessions`) own
 whatever a send created, so closing one removes exactly its layers, dock,
 temp files and detached viewer and nothing else.
+
+napari-storm is the one plugin that is not handed layers or left to its
+reader hook: its dock lists datasets of its own, so the result is loaded
+into that list (:mod:`~imswitch.improcess.model.napari_storm_handoff`), in
+memory when the installed napari-storm can and through an exported file
+otherwise. The session then owns the dataset in the dock, not the dock.
 """
 
 from __future__ import annotations
@@ -17,7 +23,9 @@ from typing import Callable
 from qtpy import QtCore
 
 from imswitch.imcommon.model import initLogger
+from imswitch.improcess.model import napari_storm_handoff
 from imswitch.improcess.model.napari_endpoints import (
+    NAPARI_STORM_ENDPOINT_ID,
     InstalledPlugins,
     NapariEndpoint,
     availability,
@@ -169,6 +177,7 @@ class NapariEndpointController(QtCore.QObject):
         export_runner=None,
         add_layer_data=None,
         detached_viewer_factory=None,
+        storm_handoff=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -183,6 +192,8 @@ class NapariEndpointController(QtCore.QObject):
         self._export_runner = export_runner or self._run_export_threaded
         self._add_layer_data = add_layer_data or _default_add_layer_data
         self._detached_viewer_factory = detached_viewer_factory or _default_detached_viewer
+        self._storm = storm_handoff or napari_storm_handoff
+        self._stormPrunePending = False
         self._keepalive: list = []
         self._menu = None
         self._layerEventsConnected = False
@@ -196,6 +207,15 @@ class NapariEndpointController(QtCore.QObject):
         if closing is not None:
             closing.connect(self.closeAll)
         self.refreshEndpoints()
+        # The SMLM render panel's "Open in napari-storm" button: it asks on
+        # the channel, and asks the channel whether it can be offered.
+        requested = getattr(commChannel, "sigOpenInNapariStormRequested", None)
+        if requested is not None:
+            self._commChannel.sigOpenInNapariStormRequested.connect(self.openInNapariStorm)
+        register = getattr(commChannel, "setNapariStormOpener", None)
+        if callable(register):
+            register(self)
+        self._announceStormAvailability()
 
     # -- discovery ------------------------------------------------------------
 
@@ -210,9 +230,25 @@ class NapariEndpointController(QtCore.QObject):
     def refreshEndpoints(self, *, rescan: bool = False) -> None:
         if rescan or self._installed is None:
             self._installed = inspect_installed_plugins()
-        self._endpoints, errors = discover_endpoints(installed=self._installed, config=self._config)
+        notes: list[str] = []
+        self._endpoints, errors = discover_endpoints(
+            installed=self._installed, config=self._config, notes=notes
+        )
         for error in errors:
             self._logger.warning("Ignored napari endpoint config entry: %s", error)
+        for note in notes:
+            self._logger.info("napari endpoints: %s", note)
+        self._announceStormAvailability()
+
+    def _announceStormAvailability(self) -> None:
+        """Tell the render panel its "Open in napari-storm" button may have changed."""
+        changed = getattr(self._commChannel, "sigNapariStormAvailabilityChanged", None)
+        if changed is None:
+            return
+        try:
+            changed.emit()
+        except Exception:
+            self._logger.debug("Could not announce napari-storm availability", exc_info=True)
 
     def offeredEndpoints(self, result) -> list[tuple[NapariEndpoint, bool, str]]:
         """``(endpoint, available, reason)`` for every endpoint a result may go to."""
@@ -231,6 +267,7 @@ class NapariEndpointController(QtCore.QObject):
         if menu is None:
             return
         menu.clear()
+        self._pruneStormSessions()
         result = self._currentResult()
         send = menu.addMenu("Send current result to")
         offered = self.offeredEndpoints(result)
@@ -290,6 +327,20 @@ class NapariEndpointController(QtCore.QObject):
         if not ok:
             self._status(reason)
             return None
+        storm = self._storm.handles(endpoint)
+        if storm:
+            self._pruneStormSessions()
+            existing = self._stormSessionFor(result)
+            if existing is not None:
+                # One dataset per result in the dock; a second click brings
+                # the dock forward instead of loading the same table again.
+                if existing.widget is not None:
+                    self._storm.reveal(existing.widget)
+                self._status(
+                    f"{result.name} is already open in napari-storm."
+                    if existing.is_open else f"{result.name} is still being exported for napari-storm."
+                )
+                return existing
         session = self._registry.open(endpoint, result)
         viewer = self._viewer()
         # What the viewer held before this send: a layer that is not in this
@@ -299,6 +350,8 @@ class NapariEndpointController(QtCore.QObject):
         try:
             if endpoint.lane == "dock":
                 self._openDock(session, endpoint, result)
+            elif storm:
+                self._openInStorm(session, endpoint, result)
             else:
                 self._startExport(session, endpoint, result)
         except Exception as exc:  # noqa: BLE001 - surfaced, never swallowed
@@ -340,6 +393,181 @@ class NapariEndpointController(QtCore.QObject):
         self._connectLayerEvents(viewer)
         self._status(f"Sent {result.name} to {endpoint.label}.")
 
+    # -- napari-storm: a dataset in its dock ---------------------------------------
+
+    def napariStormEndpoint(self) -> NapariEndpoint | None:
+        """The endpoint "Open in napari-storm" uses, or None when there is none."""
+        candidates = [e for e in self._endpoints if self._storm.handles(e)]
+        for endpoint in candidates:
+            if endpoint.id == NAPARI_STORM_ENDPOINT_ID:
+                return endpoint
+        return candidates[0] if candidates else None
+
+    def napariStormProblem(self) -> str:
+        """Why a localization result cannot be opened in napari-storm; "" if it can.
+
+        Worded for a tooltip: it names the install line when the plugin is
+        missing.
+        """
+        endpoint = self.napariStormEndpoint()
+        if endpoint is None:
+            return "No napari-storm endpoint is defined in this setup."
+        installed = self._installed or InstalledPlugins()
+        if not installed.has_plugin(endpoint.plugin_name):
+            return (
+                'napari-storm is not installed. Install it with pip install "imswitch2[storm]" '
+                "(or pip install --no-deps napari-storm), then use Plugins > napari plugins > "
+                "Rescan installed napari plugins."
+            )
+        _ok, reason = availability(endpoint, installed)
+        return reason
+
+    @QtCore.Slot(object)
+    def openInNapariStorm(self, result=None):
+        """Load ``result`` (default: the current one) into napari-storm's dock."""
+        endpoint = self.napariStormEndpoint()
+        if endpoint is None:
+            self._status(self.napariStormProblem())
+            return None
+        return self.sendTo(endpoint, result)
+
+    def _stormSessionFor(self, result):
+        uid = str(getattr(result, "result_uid", "") or "")
+        for session in self._registry.sessions():
+            if not self._storm.handles(session.endpoint):
+                continue
+            same = session.result_uid == uid if uid else (
+                callable(session.result_ref) and session.result_ref() is result
+            )
+            if same:
+                return session
+        return None
+
+    def _openInStorm(self, session, endpoint, result) -> None:
+        """In memory when this napari-storm can take arrays, else through a file."""
+        viewer = self._viewer()
+        if viewer is None:
+            raise RuntimeError("no napari viewer is available")
+        # Feature detection on the class, before anything is opened or
+        # written. A napari-storm that cannot be imported has no in-memory
+        # route either; the file route then reports why its dock cannot open.
+        cls = self._storm.dock_class()
+        if cls is not None and self._storm.supports_in_memory(cls):
+            try:
+                dock = self._storm.ensure_dock(viewer, endpoint.widget_name, cls)
+                datasets = self._loadIntoStorm(
+                    session, dock, lambda: self._storm.add_from_result(dock, result)
+                )
+            except self._storm.StormDimensionConflict:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the file route still works
+                self._logger.warning(
+                    "napari-storm's in-memory import failed (%s); exporting a file instead", exc
+                )
+            else:
+                self._stormOpened(session, dock, datasets, how="in memory")
+                return
+        self._startExport(session, endpoint, result)
+
+    def _openStormFile(self, session, viewer, path) -> None:
+        endpoint = session.endpoint
+        dock = self._storm.ensure_dock(viewer, endpoint.widget_name, self._storm.dock_class())
+        datasets = self._loadIntoStorm(session, dock, lambda: self._storm.add_from_file(dock, path))
+        # napari-storm records the path on the dataset and reads the file
+        # again when a scene that contains it is reopened, so the pair stays
+        # until the session closes.
+        files = [Path(path)]
+        sidecar = Path(path).with_suffix(".yaml")
+        if sidecar.exists():
+            files.append(sidecar)
+        self._stormOpened(session, dock, datasets, files=files, how="from a temporary Picasso file")
+
+    def _loadIntoStorm(self, session, dock, load):
+        """Run ``load``; on a 2D/3D clash make room once, if the room is ours to make."""
+        try:
+            return load()
+        except self._storm.StormDimensionConflict:
+            if not self._releaseStormDock(dock, keep=session):
+                raise
+            return load()
+
+    def _releaseStormDock(self, dock, keep=None) -> bool:
+        """Close the sessions holding the dock's datasets, if they hold all of them.
+
+        A dataset the user loaded in napari-storm by hand is not ours to
+        unload, so then nothing is closed and the answer is False.
+        """
+        current = self._storm.loaded_datasets(dock)
+        owners = [
+            s for s in self._registry.sessions()
+            if s is not keep and s.is_open and s.widget is dock and s.plugin_objects
+        ]
+        owned = [d for s in owners for d in s.plugin_objects]
+        if not current or not all(any(d is o for o in owned) for d in current):
+            return False
+        if not callable(getattr(dock, "unload_dataset", None)):
+            return False
+        for owner in owners:
+            self.closeSession(owner.uid)
+        return not self._storm.loaded_datasets(dock)
+
+    def _stormOpened(self, session, dock, datasets, *, files=(), how: str = "") -> None:
+        self._registry.mark_open(session, files=files, widget=dock, plugin_objects=datasets)
+        session.watch_token = self._storm.watch(dock, self._scheduleStormPrune)
+        self._suppressEmbeddedCloud(session, True)
+        self.sigSessionsChanged.emit()
+        names = ", ".join(str(getattr(d, "name", "")) for d in datasets if getattr(d, "name", ""))
+        self._status(
+            f"Opened {session.result_name} in napari-storm"
+            + (f" as {names}" if names else "") + (f" ({how})." if how else ".")
+        )
+
+    def _suppressEmbeddedCloud(self, session, suppressed: bool) -> None:
+        """The embedded point cloud of the same result would be drawn on top
+        of napari-storm's own layer; it is hidden for as long as the session
+        is open and given back when it closes."""
+        result = session.result_ref() if callable(session.result_ref) else None
+        setter = getattr(self._reconstructionController, "setPointCloudSuppressed", None)
+        if result is None or not callable(setter):
+            return
+        try:
+            setter(result, suppressed)
+        except Exception:
+            self._logger.debug("Could not hand the point cloud over", exc_info=True)
+
+    def _closeStormSide(self, session) -> None:
+        """Take the session's datasets back out of napari-storm's dock."""
+        dock = session.widget
+        self._storm.unwatch(dock, session.watch_token)
+        session.watch_token = None
+        datasets = list(session.plugin_objects)
+        session.plugin_objects = []
+        if dock is not None and datasets and self._storm.still_loaded(dock, datasets):
+            _removed, supported = self._storm.remove(dock, datasets)
+            if not supported:
+                self._status(
+                    f"This napari-storm cannot unload a dataset; {session.result_name} stays "
+                    "in its dock until it is unloaded there."
+                )
+        self._suppressEmbeddedCloud(session, False)
+
+    def _scheduleStormPrune(self) -> None:
+        # napari-storm's store is in the middle of announcing a change; look
+        # at what is left once it has finished.
+        if self._stormPrunePending:
+            return
+        self._stormPrunePending = True
+        QtCore.QTimer.singleShot(0, self._pruneStormSessions)
+
+    def _pruneStormSessions(self) -> None:
+        """Close sessions whose dataset the user unloaded in napari-storm itself."""
+        self._stormPrunePending = False
+        for session in self._registry.sessions():
+            if not session.is_open or not session.plugin_objects:
+                continue
+            if not self._storm.still_loaded(session.widget, session.plugin_objects):
+                self.closeSession(session.uid)
+
     def _startExport(self, session, endpoint, result) -> None:
         directory = self._registry.temp_dir_for(session)
         self._registry.mark_exporting(session)
@@ -374,6 +602,9 @@ class NapariEndpointController(QtCore.QObject):
                 viewer = self._viewer()
                 if viewer is None:
                     raise RuntimeError("no napari viewer is available")
+                if self._storm.handles(endpoint):
+                    self._openStormFile(session, viewer, path)
+                    return
                 # A reader may add some layers and then fail on the rest;
                 # whatever it added is this session's to take back.
                 before = list(getattr(viewer, "layers", []) or [])
@@ -508,6 +739,8 @@ class NapariEndpointController(QtCore.QObject):
                 session.viewer.close()
             except Exception:
                 self._logger.debug("Could not close detached viewer", exc_info=True)
+        if session.plugin_objects or session.watch_token is not None:
+            self._closeStormSide(session)
         self._registry.close(session)
         self.sigSessionsChanged.emit()
 

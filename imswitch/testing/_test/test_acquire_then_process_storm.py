@@ -138,13 +138,15 @@ def test_a_recorded_stack_is_localized_in_physical_units(r):
     shown = [layer for layer in r['layers'] if layer['type'] == 'Image' and layer['visible']]
     assert len(shown) == 1 and shown[0]['shape'] == made['shape']
     assert shown[0]['scale'] == pytest.approx([10.0, 10.0])
-    assert r['renderPanel']['enabled']
     status = r['renderPanel']['status']
     if 'napari-storm package' in status:
-        # Without the optional napari-storm package the panel says so instead
-        # of counting (the CI test extra does not carry it).
+        # Without the optional napari-storm package nothing could draw a
+        # change, so the panel is disabled and says why instead of counting
+        # (the CI test extra does not carry it).
+        assert not r['renderPanel']['enabled']
         assert 'not installed' in status
     else:
+        assert r['renderPanel']['enabled']
         assert f"{made['count']:,}" in status
 
 
