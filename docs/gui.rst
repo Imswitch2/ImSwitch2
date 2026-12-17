@@ -265,6 +265,72 @@ computer and moves the Recording widget to the new folder straight away.  A
 recording that is already running keeps its file; later recordings and
 snapshots use the new folder.
 
+.. _storage-profiles:
+
+Storage profiles
+----------------
+
+A storage profile says how the image data of a recording or snapshot is
+compressed and cut into chunks.  Pick one in the **Storage** list next to
+**File format**; the choice is remembered on this computer
+(``recording.storageProfile`` in ``imcontrol_options.json``) and applies to
+recordings and snapshots started afterwards.  A profile that the chosen
+format cannot write, or whose library is missing, is greyed with the reason
+as its tooltip.  If the profile you chose becomes unusable (you changed the
+format, or deleted the profile), it stays selected and the status line under
+**REC** says why; the recording is refused instead of being written with a
+different profile.
+
+========================  ===========================================================
+Profile                   Use it when
+========================  ===========================================================
+Default                   you want what ImSwitch has always written: HDF5 gzip with
+                          shuffle, Zarr with its default compressor, uncompressed TIFF.
+Uncompressed              the disk is fast and the CPU is busy: biggest files,
+                          readable everywhere.
+Fast (lz4)                a camera is fast and files may be somewhat larger (HDF5
+                          and Zarr; not TIFF).
+Small (zstd)              storage is the limit: smallest files, more CPU (zstd, level 9).
+Compatible (gzip)         the files go to people or programs you do not control:
+                          deflate/gzip is read by Fiji and plain ``h5py`` as is.
+========================  ===========================================================
+
+Some codecs need an extra package: zstd and lz4 in HDF5 need ``hdf5plugin``,
+zstd in TIFF needs ``imagecodecs``::
+
+    pip install hdf5plugin imagecodecs
+
+Whoever opens the file needs the same package for zstd and lz4 (``import
+hdf5plugin`` before ``h5py.File(...)``; Fiji and other readers may not read them at all),
+whereas *Compatible (gzip)* needs nothing anywhere.  Without the package the
+profile is greyed, never replaced by another one.  *Save in memory* for HDF5
+is always uncompressed, whatever the profile says.  A compressed TIFF is
+written with one page per frame (an uncompressed one is appended as before).
+
+Every recording file carries two attributes: ``recording:storage_profile``
+(the profile as JSON, what was asked for) and ``recording:storage_written``
+(what was written: codec, level, shuffle, frames per chunk, and the library
+versions).  In a TIFF they are in the OME metadata's map annotation.  They
+tell you how to read a file years later, and the second one is true even where
+the profile could not be followed (RAM mode).
+
+**Preferences → Storage profiles…** edits your own profiles.  The built-in
+ones are listed greyed and cannot be changed; **Duplicate** one to start from
+it, or make a **New** one.  A profile has a name, a codec, a level (empty: the
+library's default), a shuffle setting (the format's default, on or off), the
+frames per chunk (0: chosen from the frame size) and a description.  Errors
+are shown under the form and **Save** waits until there are none.  Saving
+writes ``storage_profiles.json`` in the ``config`` folder of ``ImSwitchConfig``
+on this computer::
+
+    {"version": 1,
+     "profiles": [{"name": "Archive", "codec": "zstd", "level": 15,
+                   "shuffle": null, "chunk_frames": null, "chunk_bytes": null,
+                   "dtype": "native", "description": "Slow and small"}]}
+
+The file can also be edited by hand; an entry that is not valid is skipped
+with the reason in the log.
+
 When a recording cannot keep up
 -------------------------------
 
