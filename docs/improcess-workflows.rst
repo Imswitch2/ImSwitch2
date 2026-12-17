@@ -1720,6 +1720,50 @@ an unbound source, a view-only reconstruction if none was recorded, the
 processing steps with their (possibly summarised) parameters — and warns
 about every gap. That is where the next section comes in.
 
+.. _verify-and-report:
+
+Checking a result: verify, report and the reproducibility dialog
+-----------------------------------------------------------------
+
+Replay turns a result back into its recipe; **verify** goes one step further
+and runs that recipe here, on the recorded sources, then compares what comes
+out with the pixels the result holds::
+
+    python -m imswitch.improcess.workflows verify RESULT.h5
+    python -m imswitch.improcess.workflows verify RESULT.h5 --rtol 1e-6 --json
+
+The verdict is *identical* (bit for bit), *within-tolerance* (``--rtol`` of the
+stored data's range, or ``--atol``; the largest difference is reported),
+*different* or *unverifiable* (no provenance, a step done by hand, a source
+that changed or is missing, a recipe that cannot be rerun -- with the reason);
+the exit code is 0, 1 or 2, for a CI job or a data-management pipeline. Steps
+that recorded digests (work handed to other software: ultrack, Fiji, napari
+plugin functions, Python steps) are checked one by one, so a difference is
+traced to the step where it starts. A Python step and a processor declared not
+deterministic may legitimately give other pixels; the report names them, and
+a *different* then says it is not necessarily a broken record. The comparison
+needs nothing recorded beyond the graph: the file's own pixels are the
+reference.
+
+**report** writes what a methods section and a reviewer need::
+
+    python -m imswitch.improcess.workflows report RESULT.h5               # methods text, software, citations
+    python -m imswitch.improcess.workflows report RESULT.h5 --requirements > requirements.txt
+    python -m imswitch.improcess.workflows report RESULT.h5 --json
+
+One sentence per step with the parameters that were set, the software with
+the versions recorded by the steps that used it, a ``pip`` requirements list
+pinned to them (Python, Java and Fiji are listed as comments; two steps that
+recorded different versions of one package are reported, not pinned), and the
+citations of the software involved, each with a DOI. Steps done by hand or of
+unrecorded origin are named, and the report says the result cannot be rebuilt
+from its record.
+
+In the GUI, **Workflows > Methods and reproducibility of current result…**
+shows the same report for the selected result, with Copy and Save, and
+*Check by rerunning* runs the verification in the background (on results in
+memory too, saved or not).
+
 Reconstructing a pipeline with an LLM
 -------------------------------------
 
