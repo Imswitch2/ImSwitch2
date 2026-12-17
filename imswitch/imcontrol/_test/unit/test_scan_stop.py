@@ -52,9 +52,24 @@ def test_no_distance_is_no_ramp_and_no_limits_is_refused():
 
 
 def test_the_declared_limits_in_volts():
-    """vel_max µm/µs and acc_max µm/µs² over conversionFactor µm/V."""
-    assert axis_limits_volts({'vel_max': 0.1, 'acc_max': 1e-4, 'conversionFactor': 17.44}) == (
+    """maxVelocityUmPerUs µm/µs and maxAccelerationUmPerUs2 µm/µs² over conversionFactor µm/V."""
+    assert axis_limits_volts({'maxVelocityUmPerUs': 0.1, 'maxAccelerationUmPerUs2': 1e-4, 'conversionFactor': 17.44}) == (
         pytest.approx(0.1e6 / 17.44), pytest.approx(1e-4 * 1e12 / 17.44))
-    assert axis_limits_volts({'vel_max': 0.1, 'conversionFactor': 17.44}) is None
-    assert axis_limits_volts({'vel_max': 0.1, 'acc_max': 1e-4}) is None
-    assert axis_limits_volts({'vel_max': 0.0, 'acc_max': 1e-4, 'conversionFactor': 1.0}) is None
+    assert axis_limits_volts({'maxVelocityUmPerUs': 0.1, 'conversionFactor': 17.44}) is None
+    assert axis_limits_volts({'maxVelocityUmPerUs': 0.1, 'maxAccelerationUmPerUs2': 1e-4}) is None
+    assert axis_limits_volts({'maxVelocityUmPerUs': 0.0, 'maxAccelerationUmPerUs2': 1e-4, 'conversionFactor': 1.0}) is None
+
+
+@pytest.mark.parametrize('manager', ['NidaqPositionerManager', 'MockPositionerManager',
+                                     'StepBoardPositionerManager',
+                                     'TriggerScopePositionerManager'])
+def test_format_1_scan_axis_limits_are_read_after_the_upgrade(manager):
+    from imswitch.imcontrol.model.SetupInfo import PositionerInfo
+    info = PositionerInfo(managerName=manager, managerProperties={
+        'conversionFactor': 17.44, 'vel_max': 0.1, 'acc_max': 1e-4, 'jerk_max': 1e-6},
+        axes=['X'], forPositioning=True, forScanning=True)
+    props = info.managerProperties
+    assert 'vel_max' not in props and props['maxJerkUmPerUs3'] == 1e-6
+    assert axis_limits_volts(props) == axis_limits_volts(
+        {'maxVelocityUmPerUs': 0.1, 'maxAccelerationUmPerUs2': 1e-4, 'conversionFactor': 17.44})
+    assert axis_limits_volts(props) is not None

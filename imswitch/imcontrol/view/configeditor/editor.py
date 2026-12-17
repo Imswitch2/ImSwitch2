@@ -27,6 +27,7 @@ import sys
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path, PurePosixPath
 import glob
+from html import escape as _html_escape
 from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QFontDatabase, QPalette, QColor
 from imswitch.imcommon.model.errortext import describeError
@@ -55,6 +56,7 @@ _comparison_module = None
 _structured_module = None
 _slm_authoring_module = None
 _improcess_presets_module = None
+_shared_settings_module = None
 _setup_kind_metadata = ()
 _CURRENT_SETUP_FORMAT = 2
 try:
@@ -70,6 +72,7 @@ try:
     from imswitch.imcontrol.model.configeditor import structured as _structured_module
     from imswitch.imcontrol.model.configeditor import slm_authoring as _slm_authoring_module
     from imswitch.imcontrol.model.configeditor import improcess_presets as _improcess_presets_module
+    from imswitch.imcontrol.model.configeditor import shared_settings as _shared_settings_module
     from imswitch.imcontrol.model.plugins.setup_metadata import setup_kinds
     _setup_kind_metadata = setup_kinds()
     from imswitch.imcontrol.model.setup_migration import CURRENT_SETUP_FORMAT as _CURRENT_SETUP_FORMAT
@@ -929,7 +932,7 @@ def _offer_simulation(schema: dict, manager_name: str) -> None:
     except ImportError:
         return
     rule = ruleFor(manager_name)
-    if rule is None or not rule.simulation:
+    if rule is None or not (rule.simulation or rule.defaultSimulate != SIMULATE_VALUES[0]):
         # This manager does not read ``simulate``: offering it would promise
         # a simulation that is not there. A value a file holds is kept as is.
         schema["top"] = [f for f in schema.get("top", []) if f.get("key") != "simulate"]
@@ -1111,14 +1114,32 @@ def _confirm_improcess_preset_replace(parent, title: str) -> bool:
 def _confirm_format_upgrade_save(parent, file_name: str, backup_name: str,
                                   from_format: int, to_format: int) -> bool:
     """Ask before an upgraded file is written over its original; the default is Save."""
+    if from_format < to_format:
+        what = (f"{file_name} was written in setup format {from_format}. Saving writes it in "
+                f"format {to_format}")
+    else:
+        what = (f"{file_name} uses setting names an earlier build of format {to_format} still "
+                f"had. Saving writes the current names")
     answer = QMessageBox.question(
         parent, "Save in the new setup format",
-        f"{file_name} was written in setup format {from_format}. Saving writes it in "
-        f"format {to_format}; the original is kept as {backup_name}.\n\n"
+        f"{what}; the original is kept as {backup_name}.\n\n"
         f"ImSwitch2 0.4.0 and earlier cannot read format {to_format}. Save?",
         QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Save,
     )
     return answer == QMessageBox.Save
+
+
+def _confirm_upgrade_backup(parent, path: str, upgrade):
+    """For a write of ``path``: the backup to keep (None: no upgrade to
+    confirm here), or False when the person cancelled. Only a save over the
+    upgraded file itself asks; Save As elsewhere leaves the original alone."""
+    if not upgrade or _io_module is None or not LeftPanel._same_path(path, upgrade["path"]):
+        return None
+    backup = _io_module.format_backup_path(path, upgrade["from"], upgrade["original"])
+    if not _confirm_format_upgrade_save(parent, Path(path).name, backup.name,
+                                        upgrade["from"], _CURRENT_SETUP_FORMAT):
+        return False
+    return backup
 
 
 def _schema_fields(schema: dict) -> dict:
@@ -2811,6 +2832,9 @@ class PropertyEditor(QWidget):
     sig_enabled_changed = pyqtSignal(str, str, bool)  # requested enabled state
     sig_modified = pyqtSignal()               # any change to config settings (widgets, sections)
     sig_show_config = pyqtSignal()
+    # (category, name, section, key, device before the change): use the
+    # setting's value in the other setups that have the same device
+    sig_spread_setting = pyqtSignal(str, str, str, str, object)
 
     def __init__(self, parent=None, *, runtime_identity_provider=None):
         super().__init__(parent)
@@ -3263,6 +3287,8 @@ class PropertyEditor(QWidget):
                 row_label.setToolTip(f.get("tip", ""))
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
+                if section == "top" or section == "props" or section.startswith("nested:"):
+                    self._offer_spread_menu(row_label, fw, section, f["key"])
 
             if (grp == "Connection" and mgr == "HamamatsuManager"
                     and self._cat == "detectors" and self._runtime_identity_provider is not None):
@@ -3414,6 +3440,43 @@ class PropertyEditor(QWidget):
             self.sig_rename.emit(self._cat, self._name, new_name.strip())
             self._name = new_name.strip()
             self._name_lbl.setText(self._name)
+
+    def _offer_spread_menu(self, label: QWidget, field_widget: QWidget, section: str, key: str) -> None:
+        """Right-click on a field (its label, or the field itself) offers to
+        use its value in the other setups that have this device."""
+        def show(widget, pos, standard=None):
+            menu = standard if standard is not None else QMenu(widget)
+            if standard is not None:
+                menu.addSeparator()
+            action = menu.addAction("Use this value in other setups…")
+            action.setToolTip("Write this setting into every local setup that has the same device")
+            action.setEnabled(_shared_settings_module is not None and bool(self._cat))
+            chosen = menu.exec_(widget.mapToGlobal(pos))
+            if chosen is action:
+                self._request_spread(section, key)
+
+        for widget in [label, field_widget, *field_widget.findChildren((QLineEdit, QPlainTextEdit))]:
+            widget.setContextMenuPolicy(Qt.CustomContextMenu)
+            if isinstance(widget, QLineEdit):
+                widget.customContextMenuRequested.connect(
+                    lambda pos, w=widget: show(w, pos, w.createStandardContextMenu()))
+            elif isinstance(widget, QPlainTextEdit):
+                widget.customContextMenuRequested.connect(
+                    lambda pos, w=widget: show(w, pos, w.createStandardContextMenu()))
+            else:
+                widget.customContextMenuRequested.connect(lambda pos, w=widget: show(w, pos))
+
+    def _request_spread(self, section: str, key: str) -> None:
+        """Apply pending edits (the value to spread is the applied one), then
+        ask the window to offer it to the other setups."""
+        before = copy.deepcopy(self._device)
+        cat, name = self._cat, self._name
+        if any(getattr(fw, "is_touched", lambda: False)() for fw in self._field_widgets.values()):
+            if field_errors(self._field_widgets):
+                self._do_apply()  # shows what is wrong; nothing is applied
+                return
+            self._do_apply()
+        self.sig_spread_setting.emit(cat, name, section, key, before)
 
     def _do_apply(self):
         if not self._cat:
@@ -6289,6 +6352,82 @@ _HIDDEN_DIAGNOSTIC_CODES = frozenset({"manager.legacy-fallback"})
 # =============================================================================
 # MainWindow
 # =============================================================================
+class SpreadSettingDialog(QDialog):
+    """Which other setups get a setting: one row per matching device, with
+    how it matched, the value it has now and what writing it does."""
+
+    _MATCH_TEXT = {
+        "name": "same name",
+        "identity": "same serial / host / index",
+        "old value": "has the old value",
+    }
+
+    def __init__(self, parent, device_name: str, setting_label: str, value, candidates):
+        super().__init__(parent)
+        self.setWindowTitle("Use in other setups")
+        self._candidates = list(candidates)
+        lay = QVBoxLayout(self)
+        intro = QLabel(
+            f"Write <b>{setting_label} = {_html_escape(json.dumps(value, ensure_ascii=False))}</b> "
+            f"of {_html_escape(device_name)} into these setups. Only that device's entry changes; "
+            "the rest of each file stays as it is. Devices that only share the old value are "
+            "listed but not ticked.")
+        intro.setWordWrap(True)
+        intro.setTextFormat(Qt.RichText)
+        lay.addWidget(intro)
+        self._tree = QTreeWidget()
+        self._tree.setColumnCount(5)
+        self._tree.setHeaderLabels(["Setup", "Device", "Found by", "Now", "Note"])
+        self._tree.setRootIsDecorated(False)
+        for candidate in self._candidates:
+            current = ("(not set)" if candidate.current is _shared_settings_module.MISSING
+                       else json.dumps(candidate.current, ensure_ascii=False))
+            notes = []
+            if candidate.problem:
+                notes.append(f"not written: the file {candidate.problem}")
+            elif candidate.already_set:
+                notes.append("already this value")
+            elif candidate.upgrades_entry:
+                notes.append("its old setting names are written in setup format 2")
+            if not candidate.enabled:
+                notes.append("disabled device")
+            item = QTreeWidgetItem([candidate.relative, candidate.device,
+                                    self._MATCH_TEXT.get(candidate.match, candidate.match),
+                                    current, "; ".join(notes)])
+            writable = not candidate.problem and not candidate.already_set
+            flags = item.flags() | Qt.ItemIsUserCheckable
+            if not writable:
+                flags &= ~Qt.ItemIsEnabled
+            item.setFlags(flags)
+            item.setCheckState(0, Qt.Checked if candidate.suggested else Qt.Unchecked)
+            self._tree.addTopLevelItem(item)
+        for column in range(5):
+            self._tree.resizeColumnToContents(column)
+        self._tree.itemChanged.connect(self._update_button)
+        lay.addWidget(self._tree, 1)
+        self._buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self._buttons.accepted.connect(self.accept)
+        self._buttons.rejected.connect(self.reject)
+        lay.addWidget(self._buttons)
+        self.resize(820, 360)
+        self._update_button()
+
+    def chosen(self):
+        result = []
+        for index, candidate in enumerate(self._candidates):
+            item = self._tree.topLevelItem(index)
+            if (item.checkState(0) == Qt.Checked and not candidate.problem
+                    and not candidate.already_set):
+                result.append(candidate)
+        return result
+
+    def _update_button(self, *_args) -> None:
+        count = len(self.chosen())
+        ok = self._buttons.button(QDialogButtonBox.Ok)
+        ok.setText(f"Write to {count} setup(s)")
+        ok.setEnabled(count > 0)
+
+
 class MainWindow(QMainWindow):
     # Well-known location of imcontrol_options.json
     _OPTIONS_SEARCH_ROOTS = [
@@ -6620,6 +6759,7 @@ class MainWindow(QMainWindow):
         self._editor.sig_enabled_changed.connect(self._on_device_enabled_changed)
         self._editor.sig_modified.connect(self._on_extras_modified)
         self._editor.sig_show_config.connect(self._show_config_settings)
+        self._editor.sig_spread_setting.connect(self._on_spread_setting)
         editor_lay.addWidget(self._editor, 1)
         splitter.addWidget(editor_wrap)
         self._set_editor_source("primary")
@@ -6967,6 +7107,11 @@ class MainWindow(QMainWindow):
                 self._compare_pane.set_selected_path(self._compare_path)
             return
 
+        # The reference is shown in the current format too, so the two panes
+        # compare like with like; saving it asks as for the main file.
+        self._compare_upgrade = self._upgrade_for_pane(path, data)
+        if self._compare_upgrade:
+            data = self._compare_upgrade.pop("data")
         self._compare_data = data
         self._compare_path = path
         self._remember_runtime_document("compare")
@@ -6983,7 +7128,13 @@ class MainWindow(QMainWindow):
     def _save_compare_file(self) -> bool:
         if not self._compare_path:
             return False
+        upgrade = self.__dict__.get("_compare_upgrade")
+        backup = _confirm_upgrade_backup(self, self._compare_path, upgrade)
+        if backup is False:
+            return False
         try:
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._compare_data)
             else:
@@ -6992,6 +7143,7 @@ class MainWindow(QMainWindow):
                     del data_to_write["others"]
             _write_json_atomically(self._compare_path, data_to_write)
             self._compare_modified = False
+            self._compare_upgrade = None
             self._compare_pane.set_modified(False)
             self._note_saved(self._compare_path)
             self._status.setText(f"Saved compare config: {self._compare_path}")
@@ -7053,17 +7205,9 @@ class MainWindow(QMainWindow):
             else:
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
-            upgrade = None
-            if _io_module is not None and isinstance(self._data, dict):
-                upgraded, changes, from_format = _io_module.upgrade_for_editing(self._data)
-                # Nothing renamed: the file reads the same in both formats
-                # (0.4.0 ignores the added ``setupFormat``), so no question.
-                if from_format < _CURRENT_SETUP_FORMAT and changes:
-                    with open(path, "rb") as fh:
-                        original = fh.read()
-                    upgrade = {"path": path, "from": from_format, "changes": changes,
-                               "original": original}
-                    self._data = upgraded
+            upgrade = self._upgrade_for_pane(path, self._data)
+            if upgrade:
+                self._data = upgrade.pop("data")
             self._path = path
             self._set_format_upgrade(upgrade)
             self._remember_runtime_document("primary")
@@ -7343,12 +7487,9 @@ class MainWindow(QMainWindow):
         ):
             return
         upgrade = state.get("_format_upgrade")
-        backup = None
-        if upgrade and LeftPanel._same_path(path, upgrade["path"]) and _io_module is not None:
-            backup = _io_module.format_backup_path(path, upgrade["from"])
-            if not _confirm_format_upgrade_save(self, Path(path).name, backup.name,
-                                                upgrade["from"], _CURRENT_SETUP_FORMAT):
-                return
+        backup = _confirm_upgrade_backup(self, path, upgrade)
+        if backup is False:
+            return
         try:
             if backup is not None and not backup.exists():
                 backup.write_bytes(upgrade["original"])
@@ -7388,6 +7529,23 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Save Error", describeError(e, "Save Error"))
 
+    @staticmethod
+    def _upgrade_for_pane(path: str, data):
+        """``data`` read from ``path`` in the current format, as an upgrade
+        record (``data``, ``path``, ``from``, ``changes``, the file's
+        ``original`` bytes), or None when nothing changes. A file with
+        nothing to rename reads the same in both formats (0.4.0 ignores the
+        added ``setupFormat``), so it is left as it is and nothing is asked."""
+        if _io_module is None or not isinstance(data, dict):
+            return None
+        upgraded, changes, from_format = _io_module.upgrade_for_editing(data)
+        if from_format > _CURRENT_SETUP_FORMAT or not changes:
+            return None
+        with open(path, "rb") as fh:
+            original = fh.read()
+        return {"data": upgraded, "path": path, "from": from_format, "changes": changes,
+                "original": original}
+
     def _set_format_upgrade(self, upgrade) -> None:
         """Remember (or forget) that the open file was upgraded from an older format."""
         self._format_upgrade = upgrade
@@ -7396,7 +7554,8 @@ class MainWindow(QMainWindow):
             return
         if upgrade:
             n = len(upgrade["changes"])
-            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"]).name
+            backup = (_io_module.format_backup_path(upgrade["path"], upgrade["from"],
+                                                    upgrade["original"]).name
                       if _io_module is not None else "")
             what = f"{n} setting{'s' if n != 1 else ''} renamed or moved" if n else "nothing to rename"
             self._upgrade_lbl.setText(
@@ -7501,6 +7660,88 @@ class MainWindow(QMainWindow):
         self._validate_pane(pane)
         self._status.setText(f"Updated {name} in {self._pane_name(pane)}")
         self._pane_canvas(pane)._on_card_clicked(cat, name)
+
+    def _on_spread_setting(self, cat: str, name: str, section: str, key: str, before) -> None:
+        """Offer the value of one setting of the device ``name`` to every
+        other setup in the setup folder that has the same device."""
+        shared = _shared_settings_module
+        if shared is None:
+            return
+        pane = self._editor_pane if self._compare_mode else "primary"
+        data = self._pane_data(pane)
+        path = self._pane_path(pane)
+        setting = shared.SettingPath(section, key)
+        if cat == "microscopeStand":
+            device = data.get(cat) if isinstance(data.get(cat), dict) else None
+        else:
+            device, _enabled = _locate_device(data, cat, name)
+        value = shared.read_setting(device, setting)
+        if value is shared.MISSING:
+            QMessageBox.information(
+                self, "Use in other setups",
+                f"{name} does not set {setting.label()} in this setup (the form shows a default). "
+                "Set it here first.")
+            return
+        left = self.__dict__.get("_left")
+        folder = str(getattr(left, "_config_dir", "") or "") or (str(Path(path).parent) if path else "")
+        if not folder:
+            QMessageBox.information(self, "Use in other setups",
+                                    "Open a setup folder first: the other setups are looked for there.")
+            return
+        # The value before the change: as the file on disk has it (the edit
+        # may already be applied), else as the form had it.
+        old_value = shared.read_setting(before, setting)
+        if path and os.path.isfile(path) and _io_module is not None:
+            try:
+                saved = _io_module.upgrade_for_editing(_io_module.load_config_file(path))[0]
+            except (OSError, ValueError):
+                saved = None
+            if isinstance(saved, dict):
+                saved_device = (saved.get(cat) if cat == "microscopeStand"
+                                else _locate_device(saved, cat, name)[0])
+                saved_value = shared.read_setting(saved_device, setting)
+                if saved_value is not shared.MISSING and saved_value != value:
+                    old_value = saved_value
+        candidates = shared.find_candidates(
+            folder, cat, None if cat == "microscopeStand" else name, device, setting, value,
+            old_value=old_value, exclude=path or None)
+        if not candidates:
+            QMessageBox.information(
+                self, "Use in other setups",
+                f"No other setup in {folder} has {name} ({device.get('managerName')}).")
+            return
+        dialog = SpreadSettingDialog(self, name, setting.label(), value, candidates)
+        if dialog.exec_() != QDialog.Accepted:
+            return
+        # The other pane may show one of these files: write it only when it
+        # has no unsaved changes, and reload it afterwards.
+        other = "compare" if pane == "primary" else "primary"
+        other_path = self._pane_path(other) if (self._compare_mode or other == "primary") else ""
+        other_modified = self._compare_modified if other == "compare" else self._modified
+        written, failed = [], []
+        reload_other = False
+        for candidate in dialog.chosen():
+            is_other = bool(other_path) and LeftPanel._same_path(str(candidate.path), other_path)
+            if is_other and other_modified:
+                failed.append(f"{candidate.relative}: open with unsaved changes in the other pane")
+                continue
+            try:
+                shared.apply_setting(candidate, cat, setting, value)
+            except (OSError, ValueError) as error:
+                failed.append(f"{candidate.relative} ({candidate.device}): {error}")
+            else:
+                written.append(candidate)
+                reload_other = reload_other or is_other
+        if reload_other:
+            if other == "compare":
+                self._load_compare_file(other_path, force=True)
+            else:
+                self._load_file(other_path)
+        summary = f"{setting.label()} = {json.dumps(value, ensure_ascii=False)} written to {len(written)} setup(s)"
+        self._status.setText(summary)
+        if failed:
+            QMessageBox.warning(self, "Use in other setups",
+                                summary + ". Not written:\n" + "\n".join(failed))
 
     def _on_device_rename(
         self, cat: str, old_name: str, new_name: str, pane: str | None = None

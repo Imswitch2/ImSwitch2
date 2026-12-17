@@ -87,6 +87,17 @@ class PositionerManager(DeviceManagerStatusMixin, ABC):
         """
         return self._position.copy()
 
+    #: Travel range ``[minUm, maxUm]`` the manager enforces; set by managers
+    #: that have one (setup key ``rangeUm``).
+    _rangeUm = None
+
+    @property
+    def rangeUm(self):
+        """The travel range ``[minUm, maxUm]`` this positioner enforces, or
+        ``None`` when the manager has no range."""
+        rng = self._rangeUm
+        return None if rng is None else [rng[0], rng[1]]
+
     @property
     def defaultReferencePosition(self):
         """Default software position used by reference(), or None if unspecified."""

@@ -174,10 +174,13 @@ class HamamatsuManager(DetectorManager):
 
     - ``index`` -- the camera's index in the Hamamatsu camera list
       (list indexing starts at 0). Also used as a fallback if identity
-      selection fails. With ``simulate: "always"`` the value ``"mock"``
-      (exactly) gives the mock its full 2048 x 2048 sensor; any other value
-      sizes the mock sensor from the ``cameraSettings`` properties
-      (``image_width`` / ``image_height`` or the ``subarray_*`` extent).
+      selection fails. It is only an index: format 1 files that wrote
+      ``"mock"`` / ``"mock-512"`` here to simulate are upgraded on load (see
+      ``mockSensorSizePx``).
+    - ``mockSensorSizePx`` -- simulation only: ``[width, height]`` of the mock
+      camera's sensor in pixels. When absent the mock sensor is sized from
+      the ``cameraSettings`` properties (``image_width`` / ``image_height`` or
+      the ``subarray_*`` extent), else 2048 x 2048.
     - ``simulate`` (device setting, beside ``managerName``) -- default
       ``"onFailure"``: a camera that cannot be opened is replaced by a mock
       camera (reported as a fallback) until a reconnect finds it. ``"always"``
@@ -235,7 +238,8 @@ class HamamatsuManager(DetectorManager):
             detectorInfo.managerProperties['cameraSettings'].items()
         )
         self._mockSensorShape = self._configuredMockSensorShape(
-            self._startupCameraProperties
+            self._startupCameraProperties,
+            detectorInfo.managerProperties.get('mockSensorSizePx'),
         )
         self._detectorLifecycle = None
         self._advancedPropertyOverrides = {}
@@ -342,8 +346,19 @@ class HamamatsuManager(DetectorManager):
         return str(model)
 
     @staticmethod
-    def _configuredMockSensorShape(properties):
-        """Best available configured sensor size for hardware-free startup."""
+    def _configuredMockSensorShape(properties, explicitSize=None):
+        """Best available configured sensor size for hardware-free startup:
+        the explicit ``mockSensorSizePx`` ``[width, height]``, else derived
+        from the camera settings."""
+        if explicitSize is not None:
+            try:
+                width, height = (int(v) for v in explicitSize)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f'mockSensorSizePx must be [width, height] in pixels, not {explicitSize!r}'
+                ) from None
+            if width > 0 and height > 0:
+                return width, height
         def positive(name, fallback=None):
             try:
                 value = int(properties.get(name, fallback))
@@ -1401,13 +1416,7 @@ class HamamatsuManager(DetectorManager):
     def _getCameraObj(self, cameraId):
         if self._simulate == SIMULATE_ALWAYS:
             # Asked for (simulate "always"): no real camera to try, and nothing
-            # to warn about. The value "mock" itself is the full-size mock sensor.
-            if str(cameraId).lower() == 'mock':
-                from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
-                camera = MockHamamatsu()
-                self._setMockActive('Mock camera configured')
-                self.__logger.info(f'Initialized mock camera, model: {camera.camera_model}')
-                return camera
+            # to warn about.
             camera = self._makeMockCamera()
             self._setMockActive("Mock camera configured")
             self.__logger.info(f'Initialized camera, model: {self._cameraModel(camera)}')

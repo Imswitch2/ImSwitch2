@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "posRangeUm": {
+    "rangeUm": {
       "description": "Allowed position range in µm, ``[min, max]``.  ``setPosition``",
       "x-imswitch-kind": "array",
       "x-imswitch-source": [

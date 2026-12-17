@@ -26,11 +26,11 @@
         "code:optional(get)"
       ]
     },
-    "travelRangeUm": {
-      "description": "Full travel per axis in µm (``8000`` for DRV208 8 mm actuators).  Absolute coordinates run ``0..travelRangeUm`` and every move is clamped to that range.",
-      "x-imswitch-kind": "integer",
+    "rangeUm": {
+      "description": "Travel per axis in µm, ``[min, max]`` (``[0, 8000]`` for DRV208 8 mm actuators; a single number ``x`` means ``[0, x]``).  Absolute coordinates run ``0..max`` and every move is clamped to that range (the minimum is always 0: the firmware's position field is unsigned).  Format 1 called it ``travelRangeUm``.",
+      "x-imswitch-kind": "array",
       "x-imswitch-source": [
-        "code:default:integer",
+        "code:default:array",
         "code:optional(get)"
       ]
     }

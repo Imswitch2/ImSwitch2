@@ -373,8 +373,8 @@ def test_a_one_microsecond_pixel_scans_end_to_end_on_the_simulated_rig(qtbot):
     """The galvo mock rig at 1 MHz: a 1 µs dwell runs through the real
     designers, the simulated NI-DAQ and the mock APD, which bins one timer
     sample per pixel. The pixels are 0.02 µm: the electronics take any pixel
-    at 1 µs, the scanner does not (plan F4) -- at its vel_max of 0.1 µm/µs
-    and acc_max of 1e-4 µm/µs² the turnaround alone is v²/2a = 50 µm a side,
+    at 1 µs, the scanner does not (plan F4) -- at its maxVelocityUmPerUs of 0.1 µm/µs
+    and maxAccelerationUmPerUs2 of 1e-4 µm/µs² the turnaround alone is v²/2a = 50 µm a side,
     past the ±10 V range, which the designer refuses."""
     rig = _FastRig()
     try:

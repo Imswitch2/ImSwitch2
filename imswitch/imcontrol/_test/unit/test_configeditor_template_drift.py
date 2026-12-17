@@ -111,7 +111,9 @@ def test_the_overlay_is_mostly_presentation_now():
     """Most template fields carry no type at all; the ones that do refine."""
     typed = sum(1 for _c, _n, t in TEMPLATE_CASES for f in t.get("top", []) + t.get("props", []) if "type" in f)
     total = sum(len(t.get("top", [])) + len(t.get("props", [])) for _c, _n, t in TEMPLATE_CASES)
-    assert total >= 180
+    # 165 since setup format 2 moved the detector display keys to device-level
+    # fields: detector templates no longer list them as properties.
+    assert total >= 160
     assert typed <= total * 0.4, f"{typed} of {total} template fields still carry a type"
 
 

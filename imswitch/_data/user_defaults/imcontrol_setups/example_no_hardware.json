@@ -40,11 +40,11 @@
                 "cameraPixelSizeUm": 0.15,
                 "dllLocation": "dlls/64_lib",
                 "cameraSettings": {
-                    "exposure_us": 50000,
+                    "exposureUs": 50000,
                     "gain": 0,
-                    "operation_mode": "Software",
-                    "trigger_polarity": "Active High",
-                    "frame_rate": 30
+                    "operationMode": "Software",
+                    "triggerPolarity": "Active High",
+                    "frameRateHz": 30
                 }
             },
             "forAcquisition": true,
@@ -55,9 +55,6 @@
             "managerProperties": {
                 "ctrInputLine": "Dev1/ctr0",
                 "terminal": "PFI0",
-                "displayRotation": "0",
-                "displayFlipX": "False",
-                "displayFlipY": "False",
                 "mockSample": {
                     "axes": {
                         "Galvo X": 5.0,
@@ -68,7 +65,10 @@
             "analogChannel": null,
             "digitalLine": null,
             "forAcquisition": true,
-            "forFocusLock": false
+            "forFocusLock": false,
+            "displayRotation": 0,
+            "displayFlipX": false,
+            "displayFlipY": false
         }
     },
     "lasers": {
@@ -139,8 +139,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "X"
@@ -156,8 +156,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "Y"

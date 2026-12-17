@@ -666,10 +666,10 @@ class SmartPipelineController(ImConWidgetController):
             return None
 
     def _displayTransform(self, camera):
-        from imswitch.imcontrol.controller.display_transform import display_transform_from_properties
+        from imswitch.imcontrol.controller.display_transform import display_transform_of
 
         info = (getattr(self._setupInfo, 'detectors', None) or {}).get(camera)
-        return display_transform_from_properties(getattr(info, 'managerProperties', None))
+        return display_transform_of(info)
 
     def _roisAutosavePath(self, camera):
         return os.path.join(_roisFolderPath, f'{camera}_current')

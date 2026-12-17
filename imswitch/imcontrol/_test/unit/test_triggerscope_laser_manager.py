@@ -5,7 +5,7 @@ This is safety-critical: a bug can over-drive a laser. Tests cover:
 
 - setEnabled drives the correct digital channel
 - setValue drives the correct analog channel
-- minVolt/maxVolt from managerProperties are respected (implicit via TriggerScope)
+- minVolt/maxVolt are the board's DAC range (TriggerScopeManager reads them; the laser manager needs none)
 - Binary (digital-only) lasers ignore setValue
 - setScanModeActive turns laser off (scan owns emission)
 """
@@ -163,11 +163,15 @@ def test_analog_and_digital_channels_both_work():
 
 
 @pytest.mark.nohardware
-def test_manager_properties_min_max_volt_stored():
-    """The minVolt/maxVolt from managerProperties are stored (for reference)."""
-    mgr, ts = _make_manager(min_volt=1.0, max_volt=4.5)
-    assert mgr._minVolt == 1.0
-    assert mgr._maxVolt == 4.5
+def test_laser_manager_needs_no_manager_properties():
+    """minVolt/maxVolt are read by TriggerScopeManager, not by the laser
+    manager: a laser without them is built (it used to raise KeyError)."""
+    info = LaserInfo(managerName='TriggerScopeLaserManager', analogChannel=0,
+                     digitalLine=1, managerProperties={},
+                     valueRangeMin=0.0, valueRangeMax=5.0, wavelength=488)
+    mgr = TriggerScopeLaserManager(info, 'Laser488',
+                                   triggerScopeManager=FakeTriggerScopeManager())
+    assert mgr.setValue(1.0) is not False
 
 
 def test_voltage_outside_the_board_dac_range_is_reported_as_not_applied():

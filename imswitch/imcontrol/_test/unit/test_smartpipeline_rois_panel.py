@@ -14,6 +14,7 @@ from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.imcommon.model.smartpipeline import Live, Sink, SmartPipelineDocument
 from imswitch.imcommon.model.workflow.steps import Process, Workflow
 from imswitch.imcontrol.controller.display_transform import DisplayTransform, apply_display_transform
+from imswitch.imcontrol.model.SetupInfo import DetectorInfo
 from imswitch.imcontrol.model.smartpipeline.roi_set import polygon_mask
 from imswitch.imcontrol.model.smartpipeline.run import RUNNING
 from imswitch.imcontrol.view.widgets.SmartPipelineWidget import SmartPipelineWidget
@@ -66,7 +67,7 @@ def panel(qapp, registry, tmp_path, monkeypatch):
     (tmp_path / 'calibrations').mkdir()
     detectors = FakeDetectorsManager([FakeDetector(shape=(SHAPE[1], SHAPE[0]), binning=1, frameStart=(0, 0))])
     master = SimpleNamespace(detectorsManager=detectors, positionersManager={})
-    setupInfo = SimpleNamespace(detectors={'Camera': SimpleNamespace(managerProperties=TRANSFORM)})
+    setupInfo = SimpleNamespace(detectors={'Camera': DetectorInfo(managerName='MockDetector', forAcquisition=True, managerProperties=dict(TRANSFORM))})
     commChannel = _CommChannel()
     widget = SmartPipelineWidget(None)
     overlay = _Overlay()

@@ -60,9 +60,9 @@ def _composite_setup():
             'clockAccuracyPpm': 20.0}},
         'follow': {'managerName': 'StepProtocolScanEngine', 'triggerInput': 'lead/ttl3',
                    'managerProperties': {'port': 'simulated', 'simulatedBoard': {
-                       'gridNs': 10_000, 'dacs': {'0': [0, 10]}, 'ttlLines': 2,
+                       'timingGridNs': 10_000, 'dacs': {'0': [0, 10]}, 'digitalLineCount': 2,
                        'triggerIn': True, 'triggerLatencyTicks': 2, 'triggerMinTicks': 1,
-                       'clockPpm': 20.0}}}}
+                       'clockAccuracyPpm': 20.0}}}}
     setup['positioners']['Z']['analogChannel'] = 'follow/dac0'
     first, second = list(setup['lasers'])[:2]
     setup['lasers'][first]['digitalLine'] = 'lead/ttl0'

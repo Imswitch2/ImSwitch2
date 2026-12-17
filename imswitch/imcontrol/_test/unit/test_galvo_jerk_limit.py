@@ -2,8 +2,8 @@
 Unit tests for GalvoScanDesigner jerk limiting.
 
 Tests that:
-1. Without jerk_max configured: behavior is byte-identical to legacy (dt_fix = 1e-2)
-2. With jerk_max configured: peak jerk is bounded by the configured limit
+1. Without maxJerkUmPerUs3 configured: behavior is byte-identical to legacy (dt_fix = 1e-2)
+2. With maxJerkUmPerUs3 configured: peak jerk is bounded by the configured limit
 """
 import numpy as np
 import pytest
@@ -22,9 +22,9 @@ pytestmark = pytest.mark.skip(
 
 
 def test_galvo_jerk_limit_backward_compatible():
-    """Test that without jerk_max, behavior is identical to legacy dt_fix = 1e-2."""
+    """Test that without maxJerkUmPerUs3, behavior is identical to legacy dt_fix = 1e-2."""
     
-    # Setup without jerk_max (legacy behavior)
+    # Setup without maxJerkUmPerUs3 (legacy behavior)
     setupInfo_no_jerk = SetupInfo.from_json("""
     {
         "positioners": {
@@ -36,8 +36,8 @@ def test_galvo_jerk_limit_backward_compatible():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0
                 },
                 "axes": ["X"],
                 "forScanning": true,
@@ -51,8 +51,8 @@ def test_galvo_jerk_limit_backward_compatible():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0
                 },
                 "axes": ["Y"],
                 "forScanning": true,
@@ -102,9 +102,9 @@ def test_galvo_jerk_limit_backward_compatible():
 
 
 def test_galvo_jerk_limit_with_jerk_max():
-    """Test that with jerk_max configured, peak jerk is bounded."""
+    """Test that with maxJerkUmPerUs3 configured, peak jerk is bounded."""
     
-    # Setup WITH jerk_max configured
+    # Setup WITH maxJerkUmPerUs3 configured
     setupInfo_with_jerk = SetupInfo.from_json("""
     {
         "positioners": {
@@ -116,9 +116,9 @@ def test_galvo_jerk_limit_with_jerk_max():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0,
-                    "jerk_max": 1000000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0,
+                    "maxJerkUmPerUs3": 1000000.0
                 },
                 "axes": ["X"],
                 "forScanning": true,
@@ -132,9 +132,9 @@ def test_galvo_jerk_limit_with_jerk_max():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0,
-                    "jerk_max": 1000000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0,
+                    "maxJerkUmPerUs3": 1000000.0
                 },
                 "axes": ["Y"],
                 "forScanning": true,
@@ -187,12 +187,12 @@ def test_galvo_jerk_limit_with_jerk_max():
     jerk_X_phys = np.abs(jerk_X) * conversionFactor
     
     # Peak jerk should be significantly lower than with infinite jerk
-    # With dt_fix = 1e-2 (no jerk_max), jerk approaches infinity
-    # With jerk_max = 1e6, peak jerk should be bounded near that value
+    # With dt_fix = 1e-2 (no maxJerkUmPerUs3), jerk approaches infinity
+    # With maxJerkUmPerUs3 = 1e6, peak jerk should be bounded near that value
     # (allowing for numerical discretization and transient overshoot)
     peak_jerk = jerk_X_phys.max()
     
-    # The configured jerk_max is 1e6 µm/µs^3
+    # The configured maxJerkUmPerUs3 is 1e6 µm/µs^3
     # Allow for some numerical overshoot due to discrete sampling
     tolerance_factor = 5.0  # Allow 5x overshoot for numerical discretization
     assert peak_jerk < 1000000.0 * tolerance_factor, \
@@ -203,12 +203,12 @@ def test_galvo_jerk_limit_with_jerk_max():
 
 
 def test_galvo_jerk_limit_signals_differ():
-    """Test that signals with and without jerk_max are actually different."""
+    """Test that signals with and without maxJerkUmPerUs3 are actually different."""
     
-    # Get baseline signal (no jerk_max)
+    # Get baseline signal (no maxJerkUmPerUs3)
     baseline_X, baseline_Y = test_galvo_jerk_limit_backward_compatible()
     
-    # Setup WITH jerk_max
+    # Setup WITH maxJerkUmPerUs3
     setupInfo_with_jerk = SetupInfo.from_json("""
     {
         "positioners": {
@@ -220,9 +220,9 @@ def test_galvo_jerk_limit_signals_differ():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0,
-                    "jerk_max": 1000000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0,
+                    "maxJerkUmPerUs3": 1000000.0
                 },
                 "axes": ["X"],
                 "forScanning": true,
@@ -236,9 +236,9 @@ def test_galvo_jerk_limit_signals_differ():
                     "conversionFactor": 1.587,
                     "minVolt": -10,
                     "maxVolt": 10,
-                    "vel_max": 5000.0,
-                    "acc_max": 50000.0,
-                    "jerk_max": 1000000.0
+                    "maxVelocityUmPerUs": 5000.0,
+                    "maxAccelerationUmPerUs2": 50000.0,
+                    "maxJerkUmPerUs3": 1000000.0
                 },
                 "axes": ["Y"],
                 "forScanning": true,
@@ -280,7 +280,7 @@ def test_galvo_jerk_limit_signals_differ():
     # Check that signals differ by more than numerical noise
     diff = np.abs(baseline_X[:min_len] - sig_dict_jerk['X'][:min_len])
     assert diff.max() > 1e-6 or len(baseline_X) != len(sig_dict_jerk['X']), \
-        "Signals with and without jerk_max should differ"
+        "Signals with and without maxJerkUmPerUs3 should differ"
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

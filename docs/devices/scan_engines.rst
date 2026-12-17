@@ -291,7 +291,8 @@ interpreter.
   answers another protocol version, or does not answer, is unknown, and so
   is everything it would run.
 
-The **simulated board** (``"port": "simulated"``) is the board end of the
+The **simulated board** (``"simulate": "always"`` with a ``simulatedBoard``;
+format 1 wrote ``"port": "simulated"``) is the board end of the
 protocol in process: it runs uploaded programs on the step executor the
 simulated step board uses, independently of the interpreter, and answers as
 firmware must. It is the board the Expert panel and the conformance tests run against
@@ -305,6 +306,14 @@ is checked against the same programs.
             "managerName": "StepProtocolScanEngine",
             "managerProperties": {"port": "COM5", "baudrate": 115200,
                                   "replyTimeoutS": 0.5}
+        },
+        "simulatedBoard": {
+            "managerName": "StepProtocolScanEngine",
+            "simulate": "always",
+            "managerProperties": {
+                "simulatedBoard": {"timingGridNs": 10000, "dacs": {"0": [0, 10]},
+                                   "digitalLineCount": 4}
+            }
         }
     },
     "positioners": {"Z": {"analogChannel": "board/dac0", "...": "..."}},
@@ -322,8 +331,9 @@ is checked against the same programs.
      - Meaning
    * - ``port``
      - str
-     - required
-     - The board's serial port, or ``"simulated"`` for the simulated board.
+     - required unless ``simulate`` is ``"always"``
+     - The board's serial port.  With ``"simulate": "always"`` no port is
+       opened (and none is needed).
    * - ``baudrate``
      - int
      - required on a serial port
@@ -334,11 +344,17 @@ is checked against the same programs.
      - How long a command waits for the board's answer, in seconds.
    * - ``simulatedBoard``
      - dict
-     - required on ``"simulated"``
-     - What the simulated board declares: ``gridNs`` (required, its timing
-       grid in ns), ``dacs`` (``{index: [minV, maxV]}``), ``ttlLines``,
-       ``maxSteps``, ``triggerIn``, ``triggerLatencyTicks``,
-       ``triggerMinTicks``, ``clockPpm``, ``dacBits`` (``{index: bits}``), and
+     - required when ``simulate`` is ``"always"``
+     - What the simulated board declares (the spelling follows
+       ``SimulatedStepEngine`` where the meaning is the same; format 1 wrote
+       ``gridNs``, ``ttlLines``, ``clockPpm``): ``timingGridNs`` (required,
+       its timing grid in ns), ``dacs`` (``{index: [minV, maxV]}``),
+       ``digitalLineCount`` (number of TTL lines), ``maxSteps``,
+       ``triggerIn``, ``triggerLatencyTicks``, ``triggerMinTicks``,
+       ``clockAccuracyPpm``, ``dacBits`` (``{index: bits}``), ``aliveTicks``
+       (heartbeat interval in ticks), ``board`` and ``firmware`` (the names it
+       reports in ``*IDN?``, default ``"simulated"``), ``prologue`` (whether
+       it supports a loop prologue, default ``true``), and
        ``actualTriggerLatencyTicks`` for a trigger input whose latency it
        does not declare.
 

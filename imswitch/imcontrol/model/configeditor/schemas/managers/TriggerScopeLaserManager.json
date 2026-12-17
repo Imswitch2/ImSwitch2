@@ -6,22 +6,8 @@
       "x-imswitch-source": [
         "code:optional(in)"
       ]
-    },
-    "maxVolt": {
-      "x-imswitch-source": [
-        "code:required"
-      ]
-    },
-    "minVolt": {
-      "x-imswitch-source": [
-        "code:required"
-      ]
     }
   },
-  "required": [
-    "maxVolt",
-    "minVolt"
-  ],
   "title": "TriggerScopeLaserManager managerProperties",
   "type": "object",
   "x-imswitch-classes": [

@@ -469,7 +469,7 @@ def test_require_backend_names_the_device_and_the_remedy():
 
 @pytest.mark.parametrize("managerName, props", [
     ("AVManager", {"index": 7, "av": {}}),
-    ("PiCamManager", {"host": "192.0.2.1", "cameraPort": 1, "cameraSettings": {}}),
+    ("PiCamManager", {"host": "192.0.2.1", "port": 1, "cameraSettings": {}}),
 ])
 def test_camera_without_mock_opt_in_fails_with_a_device_named_error(managerName, props):
     if managerName == "AVManager":
@@ -572,7 +572,7 @@ def test_simulate_always_takes_the_mock_for_the_pi_camera_without_connecting(mon
         raise AssertionError('the real camera must not be opened')
 
     monkeypatch.setattr(PiCamManager, '_getPiCamObj', _fail)
-    info = SimpleNamespace(managerProperties={"host": "192.0.2.1", "cameraPort": 1,
+    info = SimpleNamespace(managerProperties={"host": "192.0.2.1", "port": 1,
                                               "cameraSettings": {}},
                            managerName="PiCamManager", forAcquisition=True, forFocusLock=False,
                            simulate="always")

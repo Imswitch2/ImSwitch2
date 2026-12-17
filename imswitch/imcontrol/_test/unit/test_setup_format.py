@@ -110,11 +110,27 @@ def test_a_format_1_file_becomes_format_2_and_the_input_is_left_alone():
     assert 'useMockOnFailure' in str(changes[0]) and 'onFailure' in str(changes[0])
 
 
-def test_a_format_2_or_newer_file_is_not_touched():
-    for fmt in (2, 3):
-        data = {'setupFormat': fmt, 'lasers': {'a': _entry('LantzLaserManager', useMockOnFailure=True)}}
-        upgraded, changes = sm.upgradeSetupData(data)
-        assert upgraded == data and changes == []
+def test_a_newer_format_file_is_not_touched():
+    data = {'setupFormat': 3, 'lasers': {'a': _entry('LantzLaserManager', useMockOnFailure=True)}}
+    upgraded, changes = sm.upgradeSetupData(data)
+    assert upgraded == data and changes == []
+
+
+def test_a_current_format_file_gets_what_was_added_since_and_keeps_its_format():
+    """A file saved by an earlier build of format 2 is upgraded too (every step is idempotent)."""
+    data = {'setupFormat': 2, 'lasers': {'a': _entry('LantzLaserManager', useMockOnFailure=True)}}
+    upgraded, changes = sm.upgradeSetupData(data)
+    assert upgraded['setupFormat'] == 2 and upgraded['lasers']['a']['simulate'] == 'onFailure'
+    assert changes
+    again, more = sm.upgradeSetupData(upgraded)
+    assert again == upgraded and more == []
+
+
+def test_every_shipped_setup_is_already_fully_upgraded():
+    for path in sorted(Path(setupfolder.shippedSetupFolder()).rglob('*.json')):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        assert data.get('setupFormat') == sm.CURRENT_SETUP_FORMAT, path
+        assert sm.upgradeSetupData(data) == (data, []), path
 
 
 def test_the_loader_upgrades_logs_and_leaves_the_file(tmp_path, caplog):
@@ -198,8 +214,54 @@ def test_the_format_page_lists_every_rename():
     for name, rule in sm.DEVICE_RULES.items():
         for old, new in rule.renames.items():
             assert f'``{old}`` → ``{new}``' in page, (name, old, new)
+        for key, renames in rule.nested.items():
+            for old, new in renames.items():
+                assert f'``{key}.{old}`` → ``{key}.{new}``' in page, (name, key, old)
+        for key in rule.drops:
+            assert f'``{key}`` removed' in page, (name, key)
+    for section, rule in sm.SECTION_RULES.items():
+        for old, new in rule.topRenames.items():
+            assert f'top-level ``{old}`` → ``{new}``' in page, (section, old)
 
 
 def test_the_editor_offers_exactly_the_simulate_values():
     from imswitch.imcontrol.model.configeditor import kinds
     assert kinds.FIELD_CHOICES['simulate'] == sm.SIMULATE_VALUES
+
+
+# --- found by the independent review (2026-12-17) -----------------------------
+
+@pytest.mark.parametrize('alias, name', [('hamamatsu.orca', 'HamamatsuManager'), ('builtin.av', 'AVManager'),
+                                         ('cobolt.laser', 'Cobolt0601LaserManager')])
+def test_a_registered_alias_gets_its_managers_rule(alias, name):
+    assert sm.ruleFor(alias) == sm.DEVICE_RULES[name]
+
+
+def test_a_code_built_entry_reads_like_the_same_entry_from_a_file():
+    from imswitch.imcontrol.model.SetupInfo import FlipMirrorInfo
+    props = {'invert': True, 'serial_number': '37'}
+    built = FlipMirrorInfo(managerName='ThorlabsMFFManager', managerProperties=dict(props))
+    fromFile, _ = sm.upgradeDeviceEntry({'managerName': 'ThorlabsMFFManager',
+                                         'managerProperties': dict(props)}, 'flipMirrors')
+    assert (built.invert, built.serial) == (fromFile['invert'], fromFile['serial']) == (True, '37')
+
+
+def test_the_microscope_stand_section_is_upgraded_in_a_file():
+    data = {'microscopeStand': {'managerName': 'LeicaDMIStandManager',
+                                'managerProperties': {'useMockOnFailure': True}}}
+    upgraded, changes = sm.upgradeSetupData(data)
+    assert upgraded['microscopeStand']['simulate'] == 'onFailure'
+    assert 'useMockOnFailure' not in upgraded['microscopeStand']['managerProperties']
+    assert changes
+
+
+def test_the_nested_display_block_gets_its_types_in_one_pass():
+    entry = {'managerName': 'APDManager',
+             'managerProperties': {'displayTransform': {'rotation': '90', 'flipX': 'false'}}}
+    once, _ = sm.upgradeDeviceEntry(entry, 'detectors')
+    assert once['displayRotation'] == 90 and once['displayFlipX'] is False
+    assert sm.upgradeDeviceEntry(once, 'detectors') == (once, [])
+
+
+def test_not_a_number_stays_text():
+    assert sm.asNumber('nan') == 'nan' and sm.asNumber('inf') == 'inf' and sm.asNumber('90') == 90

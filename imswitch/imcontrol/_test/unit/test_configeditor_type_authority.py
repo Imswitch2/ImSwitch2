@@ -227,12 +227,14 @@ class TestMaterialize:
         }
         # ``defaults`` is an object with declared members: a field per member.
         assert {f["key"] for f in form["nested"]["cameraSettings"]} == {
-            "exposure_us", "frame_rate", "gain", "operation_mode", "trigger_polarity"}
+            "exposureUs", "frameRateHz", "gain", "operationMode", "triggerPolarity"}
         assert props["serial"]["nullable"] is True
         assert props["serial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
             "analogChannel", "colormap", "digitalLine", "forAcquisition", "forFocusLock",
             "preparation", "ttlActiveLevel",
+            # The display orientation is a detector field, not a manager property.
+            "displayRotation", "displayFlipX", "displayFlipY",
             # Every device can be declared transient (device-reconnect-2.0 P-2).
             "transient", "connectOnStartup",
             # One simulation setting for every device (setup format 2).
@@ -450,7 +452,7 @@ class TestNothingAWidgetCannotHoldIsLost:
         assert _apply(property_editor)["managerProperties"]["frequencyMHz"] == 87.987654321
 
     def test_a_stale_select_string_stays_a_string_until_picked(self, property_editor):
-        device = {"managerName": "RS232Manager", "managerProperties": {"port": "COM3", "baudrate": "9600", "recv_termination": "\n"}}
+        device = {"managerName": "RS232Manager", "managerProperties": {"port": "COM3", "baudrate": "9600", "receiveTermination": "\n"}}
         assert_json_identical(_round_trip(property_editor, "rs232devices", "r", device), device)
         fw = property_editor._field_widgets[("props", "baudrate")]
         fw._w.setCurrentIndex(1)
@@ -565,33 +567,34 @@ def test_generated_schemas_are_what_the_editor_reads():
 
 # ── review of PR #35: a widget preference is not a constraint ────────────
 class TestNumericEditsAreKeptAsTyped:
-    """BSC203's travelRangeUm is integer-*kind* (its default is 8000) but the
-    manager accepts a fraction; the keystroke validator turned a typed
-    "8000.5" into 80005 and Apply saved it."""
+    """An integer-*kind* field (BSC203's travelRangeUm when this was found;
+    now PIStageManager's runtimeTimeoutMs, since format 2 made that range a
+    [min, max] list) is still saved as typed: the keystroke validator turned
+    a typed "8000.5" into 80005 and Apply saved it."""
 
-    DEVICE = {"managerName": "BSC203StageManager", "axes": ["X"],
-              "managerProperties": {"port": "COM9", "travelRangeUm": 8000}}
+    DEVICE = {"managerName": "PIStageManager", "axes": ["X"],
+              "managerProperties": {"runtimeTimeoutMs": 8000}}
 
     def test_a_fraction_typed_into_an_integer_kind_field_is_saved(self, property_editor):
-        form = editor._schema_for_manager("BSC203StageManager")
-        assert {f["key"]: f["type"] for f in form["props"]}["travelRangeUm"] == "int"
+        form = editor._schema_for_manager("PIStageManager")
+        assert {f["key"]: f["type"] for f in form["props"]}["runtimeTimeoutMs"] == "int"
         property_editor.load_device("positioners", "stage", copy.deepcopy(self.DEVICE))
-        _type(property_editor._field_widgets[("props", "travelRangeUm")], "8000.5")
+        _type(property_editor._field_widgets[("props", "runtimeTimeoutMs")], "8000.5")
         applied = _apply(property_editor)
-        assert applied["managerProperties"]["travelRangeUm"] == 8000.5
+        assert applied["managerProperties"]["runtimeTimeoutMs"] == 8000.5
         assert property_editor._val_lbl.text() == ""
 
     def test_text_that_is_not_a_number_is_saved_as_typed_and_named(self, property_editor):
         property_editor.load_device("positioners", "stage", copy.deepcopy(self.DEVICE))
-        _type(property_editor._field_widgets[("props", "travelRangeUm")], "8000,5")
+        _type(property_editor._field_widgets[("props", "runtimeTimeoutMs")], "8000,5")
         applied = _apply(property_editor)
-        assert applied["managerProperties"]["travelRangeUm"] == "8000,5"
+        assert applied["managerProperties"]["runtimeTimeoutMs"] == "8000,5"
         assert "'8000,5' is not a number" in property_editor._val_lbl.text()
 
     def test_an_untouched_string_under_a_numeric_key_is_not_reported(self, property_editor):
         """Not an edit: validation's to report, not Apply's."""
         device = copy.deepcopy(self.DEVICE)
-        device["managerProperties"]["travelRangeUm"] = "wide"
+        device["managerProperties"]["runtimeTimeoutMs"] = "wide"
         assert_json_identical(_round_trip(property_editor, "positioners", "stage", device), device)
         assert property_editor._val_lbl.text() == ""
 

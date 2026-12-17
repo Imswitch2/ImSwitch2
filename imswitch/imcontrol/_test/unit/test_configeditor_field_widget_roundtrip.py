@@ -86,13 +86,13 @@ def test_select_keeps_an_unknown_saved_value_selectable(qapp):
     assert fw.get_value() == 57600
 
 
-def _termination_field(key="recv_termination"):
+def _termination_field(key="receiveTermination"):
     """The RS232 template's own field, so the test follows the shipped options."""
     template = json.loads(RS232_TEMPLATE.read_text(encoding="utf-8"))
     return next(f for f in template["props"] if f["key"] == key)
 
 
-@pytest.mark.parametrize("key", ["recv_termination", "send_termination"])
+@pytest.mark.parametrize("key", ["receiveTermination", "sendTermination"])
 def test_choosing_a_termination_writes_the_real_line_ending(qapp, key):
     """Choosing \\r used to save backslash + r, and every device query timed out."""
     fw = editor.FieldWidget(_termination_field(key), None)

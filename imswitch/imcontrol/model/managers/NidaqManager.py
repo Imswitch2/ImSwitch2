@@ -3005,8 +3005,8 @@ class NidaqManager(SignalInterface):
         its off level (the lasers first), a laser's analog power to the level
         its waveform started at, and each scanner ramps from where it stopped
         back to its waveform's first sample -- where the scan started, and where a
-        finished scan ends -- no faster than its positioner's ``vel_max`` and
-        ``acc_max``. A scanner that declares no limits, or whose position the
+        finished scan ends -- no faster than its positioner's ``maxVelocityUmPerUs`` and
+        ``maxAccelerationUmPerUs2``. A scanner that declares no limits, or whose position the
         driver does not report, stays where it is, and the log says so. The
         run then ends stopped: ``sigScanStopped``, then ``sigScanDone``.
         Returns whether there was a run to stop.
@@ -3216,7 +3216,7 @@ class NidaqManager(SignalInterface):
             info = positioners.get(device)
             limits = axis_limits_volts(getattr(info, 'managerProperties', None))
             if limits is None:
-                stop['held'][device] = 'it declares no vel_max, acc_max and conversionFactor'
+                stop['held'][device] = 'it declares no maxVelocityUmPerUs, maxAccelerationUmPerUs2 and conversionFactor'
                 stop['left'][device] = here
                 continue
             ramp = rest_to_rest_ramp(here, first, limits[0], limits[1], SCAN_CLOCK_RATE_HZ)

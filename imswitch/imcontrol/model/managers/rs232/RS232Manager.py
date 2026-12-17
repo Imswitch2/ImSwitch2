@@ -6,7 +6,11 @@ from imswitch.imcontrol.model.devices.graph import (
     DeviceDescriptorSpec, DeviceRole,
 )
 from imswitch.imcontrol.model.devices.status import (
-    DeviceManagerStatusMixin, DeviceRuntimeMode,
+    DeviceManagerStatusMixin, DeviceRuntimeMode, _AbsentBackend,
+)
+from imswitch.imcontrol.model.interfaces.RS232Driver_mock import SERIAL_DEFAULTS
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, SIMULATE_ON_FAILURE, simulationOf,
 )
 
 
@@ -22,19 +26,22 @@ class RS232Manager(DeviceManagerStatusMixin):
     managers that retain this ``RS232Manager`` do not need to be rebuilt or
     rebound.
 
-    Manager properties:
+    Manager properties (all but ``port`` are optional; the default is in
+    brackets):
 
     - ``port``
-    - ``encoding``
-    - ``recv_termination``
-    - ``send_termination``
-    - ``baudrate``
-    - ``bytesize``
-    - ``parity``
-    - ``stopbits``
-    - ``rtscts``
-    - ``dsrdtr``
-    - ``xonxoff``
+    - ``baudrate`` (9600)
+    - ``parity`` (``"none"``)
+    - ``stopbits`` (1)
+    - ``encoding`` (``"ascii"``)
+    - ``sendTermination`` (``"\\n"``)
+    - ``receiveTermination`` (``"\\n"``)
+
+    ``simulate`` (on the device entry, not a property): ``"onFailure"`` (the
+    default for this manager) installs a mock port when the real one cannot
+    be opened; ``"always"`` uses the mock without opening the port; ``"off"``
+    leaves the port absent (reported not connected, every use refused with
+    :class:`DeviceNotConnectedError`) and reconnectable from Hardware status.
     """
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):
@@ -43,6 +50,7 @@ class RS232Manager(DeviceManagerStatusMixin):
         self._settings = rs232Info.managerProperties
         self._name = name
         self._port = rs232Info.managerProperties['port']
+        self._simulate = simulationOf(rs232Info, SIMULATE_ON_FAILURE)
         self._ioLock = threading.RLock()
         self._rs232port = self._openWithFallback(context="startup")
 
@@ -109,7 +117,8 @@ class RS232Manager(DeviceManagerStatusMixin):
         """Read from the RS232 device and return a decoded string."""
         return self._callBackend(
             'read', arg,
-            recv_args=(self._settings["recv_termination"], None),
+            recv_args=(self._settings.get(
+                "receiveTermination", SERIAL_DEFAULTS["receiveTermination"]), None),
         )
 
     def readWaiting(self):
@@ -127,7 +136,8 @@ class RS232Manager(DeviceManagerStatusMixin):
         termination setting can make it wait.
         """
         with self._ioLock:
-            if getattr(self._rs232port, 'readWaiting', None) is None:
+            if (not isinstance(self._rs232port, _AbsentBackend)
+                    and getattr(self._rs232port, 'readWaiting', None) is None):
                 return None
             return self._callBackend('readWaiting')
 
@@ -137,6 +147,8 @@ class RS232Manager(DeviceManagerStatusMixin):
         :param timeout_ms: timeout in milliseconds (pyvisa convention).
         """
         with self._ioLock:
+            if isinstance(self._rs232port, _AbsentBackend):
+                return
             resource = getattr(self._rs232port, '_resource', None)
             if resource is None:
                 return
@@ -207,6 +219,9 @@ class RS232Manager(DeviceManagerStatusMixin):
         return MockRS232Driver(self._port, self._settings)
 
     def _openWithFallback(self, *, context: str):
+        if self._simulate == SIMULATE_ALWAYS:
+            self._setMockActive(f'RS232 transport {self._port}: mock configured')
+            return self._makeMockPort()
         try:
             rs232port = self._openRealPort()
             action = 'opened' if context == 'startup' else 'reopened'
@@ -214,6 +229,15 @@ class RS232Manager(DeviceManagerStatusMixin):
             return rs232port
         except Exception as exc:
             action = 'initialize' if context == 'startup' else 'reconnect'
+            if self._simulate == SIMULATE_OFF:
+                self.__logger.warning(
+                    f'Failed to {action} RS232 port {self._port}: {exc}. '
+                    'Not connected (simulate is off)'
+                )
+                self._deviceRuntimeMode = DeviceRuntimeMode.REAL
+                self._setConnectionError(
+                    exc, summary=f'RS232 transport {self._port} not connected')
+                return _AbsentBackend(self, f'RS232 transport {self._port}')
             self.__logger.warning(
                 f'Failed to {action} RS232 port {self._port}: {exc}. '
                 'Initializing mock RS232 port'

@@ -8,14 +8,6 @@
         "code:optional(get)"
       ]
     },
-    "cameraPort": {
-      "description": "TCP port the bridge is listening on.",
-      "x-imswitch-kind": "integer",
-      "x-imswitch-source": [
-        "code:required",
-        "docs:integer"
-      ]
-    },
     "cameraSettings": {
       "description": "Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup.",
       "type": "object",
@@ -33,11 +25,19 @@
         "code:default:string",
         "code:optional(get)"
       ]
+    },
+    "port": {
+      "description": "TCP port the bridge is listening on.",
+      "x-imswitch-kind": "integer",
+      "x-imswitch-source": [
+        "code:required",
+        "docs:integer"
+      ]
     }
   },
   "required": [
-    "cameraPort",
-    "cameraSettings"
+    "cameraSettings",
+    "port"
   ],
   "title": "PiCamManager managerProperties",
   "type": "object",

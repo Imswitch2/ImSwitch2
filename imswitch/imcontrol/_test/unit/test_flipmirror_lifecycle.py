@@ -29,16 +29,16 @@ class _FakeMFFDevice:
 
 def _manager_without_vendor(name="Mirror"):
     info = SimpleNamespace(
-        serial_number="MFF001",
+        serial="MFF001",
         invert=False,
-        initial_state=None,
-        state_names=None,
+        initialState=None,
+        stateNames=None,
         managerProperties={},
     )
     manager = object.__new__(ThorlabsMFFManager)
     manager.name = name
     manager.deviceInfo = info
-    manager.serial_number = "MFF001"
+    manager.serial = "MFF001"
     manager.invert = False
     manager.initial_state = None
     manager.state_names = {0: "0", 1: "1"}

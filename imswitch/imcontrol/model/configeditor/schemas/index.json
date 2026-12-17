@@ -1,23 +1,28 @@
 {
   "coverage": {
     "alias_spellings": 1,
-    "constrained": 56,
-    "docs_agree": 185,
-    "docs_documented": 185,
-    "keys": 263,
+    "constrained": 54,
+    "docs_agree": 186,
+    "docs_documented": 186,
+    "keys": 256,
     "managers": 72,
-    "none_default_only": 65,
-    "none_only": 16,
-    "optional": 205,
-    "reads_any": 67,
+    "none_default_only": 63,
+    "none_only": 11,
+    "optional": 203,
+    "reads_any": 65,
     "refs": 15,
+<<<<<<< HEAD
     "required": 58,
     "typed_by_code": 116,
+=======
+    "required": 53,
+    "typed_by_code": 113,
+>>>>>>> origin/claude/project-thread-7kbrfe
     "typed_with_docs": 207,
     "typed_with_examples": 153,
     "uncertain": 0,
     "unresolved_reads": 0,
-    "with_keys": 67,
+    "with_keys": 65,
     "writes": 0
   },
   "dialect": "https://json-schema.org/draft/2020-12/schema",
@@ -25,7 +30,7 @@
   "kinds": {
     "detector": {
       "class": "DetectorInfo",
-      "fields": 12,
+      "fields": 15,
       "required": 1
     },
     "flip_mirror": {
@@ -60,7 +65,7 @@
     },
     "rs232": {
       "class": "RS232Info",
-      "fields": 2,
+      "fields": 3,
       "required": 2
     },
     "scan_engine": {
@@ -267,7 +272,7 @@
         "DetectorManager"
       ],
       "overridden": true,
-      "properties": 7,
+      "properties": 8,
       "required": 1
     },
     "HamamatsuSLMdviManager": {
@@ -315,7 +320,7 @@
       ],
       "overridden": false,
       "properties": 6,
-      "required": 3
+      "required": 1
     },
     "KinesisRotatorManager": {
       "category": "rotators",
@@ -599,7 +604,7 @@
       ],
       "overridden": false,
       "properties": 2,
-      "required": 2
+      "required": 1
     },
     "SQUIDManager": {
       "category": "rs232devices",
@@ -736,7 +741,7 @@
         "ThorlabsMFFManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 0,
       "required": 0
     },
     "ThorlabsMFFMockManager": {
@@ -745,7 +750,7 @@
         "MockThorlabsMFFManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 0,
       "required": 0
     },
     "ThorlabsPAX1000Manager": {
@@ -775,8 +780,8 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 3,
-      "required": 2
+      "properties": 1,
+      "required": 0
     },
     "TriggerScopePositionerManager": {
       "category": "positioners",

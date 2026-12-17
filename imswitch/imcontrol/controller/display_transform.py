@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -37,25 +37,17 @@ def _normalise_rotation(value: Any) -> int:
     return rotation
 
 
-def display_transform_from_properties(
-    manager_properties: Mapping[str, Any] | None,
-) -> DisplayTransform:
-    """Read the display-only detector orientation from managerProperties."""
-    if not manager_properties:
+def display_transform_of(detector_info: Any) -> DisplayTransform:
+    """The display-only orientation of a detector: the ``displayRotation``,
+    ``displayFlipX`` and ``displayFlipY`` fields of its ``DetectorInfo`` (setup
+    format 2; the upgrade has moved them out of ``managerProperties``).
+    ``None`` (no detector, or a field left out) means no rotation / no flip."""
+    if detector_info is None:
         return DisplayTransform()
-
-    nested = manager_properties.get("displayTransform")
-    if isinstance(nested, Mapping):
-        return DisplayTransform(
-            rotation=_normalise_rotation(nested.get("rotation", 0)),
-            flip_x=_as_bool(nested.get("flipX", nested.get("flip_x", False))),
-            flip_y=_as_bool(nested.get("flipY", nested.get("flip_y", False))),
-        )
-
     return DisplayTransform(
-        rotation=_normalise_rotation(manager_properties.get("displayRotation", 0)),
-        flip_x=_as_bool(manager_properties.get("displayFlipX", False)),
-        flip_y=_as_bool(manager_properties.get("displayFlipY", False)),
+        rotation=_normalise_rotation(getattr(detector_info, "displayRotation", None) or 0),
+        flip_x=_as_bool(getattr(detector_info, "displayFlipX", None) or False),
+        flip_y=_as_bool(getattr(detector_info, "displayFlipY", None) or False),
     )
 
 

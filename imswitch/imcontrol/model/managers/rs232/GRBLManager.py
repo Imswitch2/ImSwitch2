@@ -13,17 +13,8 @@ class GRBLManager(DeviceManagerStatusMixin):
 
     Manager properties:
 
-    - ``port``
-    - ``encoding``
-    - ``recv_termination``
-    - ``send_termination``
-    - ``baudrate``
-    - ``bytesize``
-    - ``parity``
-    - ``stopbits``
-    - ``rtscts``
-    - ``dsrdtr``
-    - ``xonxoff``
+    - ``port`` -- serial port of the board (required)
+    - ``homeOnInit`` -- home the board once at startup (default false)
     """
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):

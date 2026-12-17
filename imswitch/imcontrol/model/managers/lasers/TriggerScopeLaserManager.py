@@ -10,16 +10,15 @@ class TriggerScopeLaserManager(LaserManager):
 
     Manager properties:
 
-    - ``conversionFactor`` -- reserved for future use (not currently applied)
-    - ``minVolt`` -- minimum allowed DAC voltage
-    - ``maxVolt`` -- maximum allowed DAC voltage
+    This manager reads no ``managerProperties``. ``minVolt`` / ``maxVolt``
+    (optional, default -10 / 10 V) are read by ``TriggerScopeManager``, which
+    refuses a voltage outside them for this laser's DAC channel; they are not
+    the slider range (that is ``valueRangeMin`` / ``valueRangeMax``).
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
         self._triggerScopeManager = lowLevelManagers['triggerScopeManager']
-        self._minVolt = laserInfo.managerProperties['minVolt']
-        self._maxVolt = laserInfo.managerProperties['maxVolt']
         #: Without a digital line, emission has no switch (analog only).
         getDigitalLine = getattr(laserInfo, 'getDigitalLine', None)
         self._hasEmissionSwitch = not callable(getDigitalLine) or getDigitalLine() is not None

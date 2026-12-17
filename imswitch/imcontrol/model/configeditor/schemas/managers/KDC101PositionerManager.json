@@ -3,16 +3,12 @@
   "additionalProperties": true,
   "properties": {
     "accelerationCountsPerUnit": {
-      "description": "Encoder acceleration conversion factor.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
+      "description": "Encoder acceleration conversion factor.  Only the acceleration setters",
       "x-imswitch-kind": "number",
+      "x-imswitch-nullable": true,
       "x-imswitch-source": [
-        "code:float()",
-        "code:required"
+        "code:optional(get)",
+        "example:number"
       ]
     },
     "countsPerUnit": {
@@ -53,23 +49,17 @@
       ]
     },
     "velocityCountsPerUnit": {
-      "description": "Encoder velocity conversion factor.",
-      "type": [
-        "integer",
-        "number",
-        "string"
-      ],
+      "description": "Encoder velocity conversion factor.  Only the jog/move velocity",
       "x-imswitch-kind": "number",
+      "x-imswitch-nullable": true,
       "x-imswitch-source": [
-        "code:float()",
-        "code:required"
+        "code:optional(get)",
+        "example:number"
       ]
     }
   },
   "required": [
-    "accelerationCountsPerUnit",
-    "countsPerUnit",
-    "velocityCountsPerUnit"
+    "countsPerUnit"
   ],
   "title": "KDC101PositionerManager managerProperties",
   "type": "object",

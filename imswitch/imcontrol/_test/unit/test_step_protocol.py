@@ -538,7 +538,7 @@ def test_trigger_arrivals_are_only_a_simulated_boards():
         board = None
 
         def __init__(self):
-            self.inner = SimulatedTransport(simulated_board({'gridNs': GRID_NS, 'ttlLines': 3,
+            self.inner = SimulatedTransport(simulated_board({'timingGridNs': GRID_NS, 'digitalLineCount': 3,
                                                              'dacs': {0: [-10, 10],
                                                                       1: [-10, 10]}}))
 
@@ -631,8 +631,8 @@ def test_the_runner_says_what_a_board_lacks():
     ({'port': 'COM3'}, 'baudrate and replyTimeoutS are required on a serial port'),
     ({'port': 'COM3', 'baudrate': 115200}, 'replyTimeoutS is required on a serial port'),
     ({'simulate': 'always'}, 'simulatedBoard is required'),
-    ({'simulate': 'always', 'simulatedBoard': {}}, 'simulatedBoard.gridNs is required'),
-    ({'simulate': 'always', 'simulatedBoard': {'gridNs': 1000, 'triggerIn': True}},
+    ({'simulate': 'always', 'simulatedBoard': {}}, 'simulatedBoard.timingGridNs is required'),
+    ({'simulate': 'always', 'simulatedBoard': {'timingGridNs': 1000, 'triggerIn': True}},
      'needs its latency'),
 ])
 def test_what_the_engine_needs_is_required(props, message):
@@ -715,6 +715,20 @@ def test_simulate_always_runs_the_simulated_board_and_opens_no_port(monkeypatch)
 
     monkeypatch.setitem(sys.modules, 'serial', SimpleNamespace(Serial=Serial))
     engine = StepProtocolScanEngine(SimpleNamespace(simulate='always', managerProperties={
-        'simulatedBoard': {'gridNs': 1000, 'dacs': {'0': [0, 10]}, 'ttlLines': 2}}),
+        'simulatedBoard': {'timingGridNs': 1000, 'dacs': {'0': [0, 10]}, 'digitalLineCount': 2}}),
         name='Board')
     assert engine.board is not None
+
+
+def test_format_1_simulated_board_keys_are_renamed_by_the_upgrade():
+    from imswitch.imcontrol.model.SetupInfo import ScanEngineInfo
+    info = ScanEngineInfo(managerName='StepProtocolScanEngine', managerProperties={
+        'port': 'simulated',
+        'simulatedBoard': {'gridNs': 1000, 'ttlLines': 3, 'clockPpm': 20.0,
+                           'dacs': {'0': [0, 10]}}})
+    props = info.managerProperties
+    assert props['simulatedBoard'] == {'timingGridNs': 1000, 'digitalLineCount': 3,
+                                       'clockAccuracyPpm': 20.0, 'dacs': {'0': [0, 10]}}
+    board = simulated_board(props['simulatedBoard'])
+    assert board.caps.grid_ns == 1000 and board.caps.ttl_lines == 3
+    assert board.caps.clock_ppm == 20.0

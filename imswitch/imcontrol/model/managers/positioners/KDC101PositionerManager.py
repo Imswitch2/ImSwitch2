@@ -43,8 +43,11 @@ class KDC101PositionerManager(PositionerManager):
     Manager properties:
         - port (str, required): Serial port, e.g. "COM15".
         - countsPerUnit (float, required): Encoder counts per ImSwitch position unit.
-        - velocityCountsPerUnit (float, required): Encoder velocity conversion factor.
-        - accelerationCountsPerUnit (float, required): Encoder acceleration conversion factor.
+        - velocityCountsPerUnit (float, optional): Encoder velocity conversion
+          factor; only the ``set*Velocity*InUnits`` setters need it (they raise
+          ``ValueError`` without it).
+        - accelerationCountsPerUnit (float, optional): Encoder acceleration
+          conversion factor; only the ``set*Acceleration*InUnits`` setters need it.
         - positionUnit (str, default "um"): Unit label shown in the positioner UI.
         - homeOnInit (bool, default False): If true, home during construction
           (only when the stage is connected then; a reconnect never homes).
@@ -79,8 +82,10 @@ class KDC101PositionerManager(PositionerManager):
         self._port = properties.get('port', '') if self._simulate == SIMULATE_ALWAYS \
             else properties['port']
         self._posConvFac = float(properties['countsPerUnit'])
-        self._velConvFac = float(properties['velocityCountsPerUnit'])
-        self._accConvFac = float(properties['accelerationCountsPerUnit'])
+        velocity = properties.get('velocityCountsPerUnit')
+        acceleration = properties.get('accelerationCountsPerUnit')
+        self._velConvFac = None if velocity is None else float(velocity)
+        self._accConvFac = None if acceleration is None else float(acceleration)
 
         if self._posConvFac == 0:
             raise ValueError('countsPerUnit must be non-zero.')
@@ -192,17 +197,27 @@ class KDC101PositionerManager(PositionerManager):
     def _toPositionInUnits(self, encPosition: float) -> float:
         return encPosition / self._posConvFac
 
+    def _velocityFactor(self) -> float:
+        if self._velConvFac is None:
+            raise ValueError('velocityCountsPerUnit is not set for this positioner.')
+        return self._velConvFac
+
+    def _accelerationFactor(self) -> float:
+        if self._accConvFac is None:
+            raise ValueError('accelerationCountsPerUnit is not set for this positioner.')
+        return self._accConvFac
+
     def _toEncVelocity(self, unitsPerS: float) -> int:
-        return int(unitsPerS * self._velConvFac)
+        return int(unitsPerS * self._velocityFactor())
 
     def _toVelocityInUnits(self, encVelocity: float) -> float:
-        return encVelocity / self._velConvFac
+        return encVelocity / self._velocityFactor()
 
     def _toEncAcceleration(self, unitsPerSS: float) -> int:
-        return int(unitsPerSS * self._accConvFac)
+        return int(unitsPerSS * self._accelerationFactor())
 
     def _toAccelerationInUnits(self, encAcceleration: float) -> float:
-        return encAcceleration / self._accConvFac
+        return encAcceleration / self._accelerationFactor()
 
     def _getDeviceObj(self, port: str):
         """Open the vendor device; raises when it cannot be opened (the

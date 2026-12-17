@@ -4,9 +4,9 @@
     "managerName": "PiCamManager",
     "managerProperties": {
       "cameraPixelSizeUm": null,
-      "cameraPort": 1,
       "cameraSettings": {},
-      "host": "example"
+      "host": "example",
+      "port": 1
     }
   }
 }

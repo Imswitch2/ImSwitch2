@@ -58,6 +58,13 @@ manager in this category the consumed ``DetectorInfo`` fields are:
   colormap the detector's live layer starts with (``"red"``, ``"hot"``, …).
   ``null`` is ``grayclip`` whatever the detector is called.
 
+* ``displayRotation`` (``0``/``90``/``180``/``270``), ``displayFlipX``,
+  ``displayFlipY`` (default ``null``: no rotation, no flip) — the orientation of
+  the live image, read by the Image controller (and the controllers that map
+  display coordinates back to camera pixels). Top-level fields of the detector
+  entry, for every detector kind, not manager properties; display only.
+  Format 1 files kept them in ``managerProperties`` and are upgraded on load.
+
 At least one of ``forAcquisition`` / ``forFocusLock`` MUST be ``true``,
 otherwise the base class raises ``ValueError`` at construction time.
 
@@ -306,7 +313,7 @@ gets an **Advanced** tab with editable DCAM properties, described under
      - Meaning
    * - ``index``
      - int or str
-     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"simulate": "always"`` uses the mock even when an identity is supplied; a value starting with ``"mock"`` is still read (format 1) as ``"always"``, and exactly ``"mock"`` keeps the full-size 2048 x 2048 mock sensor while other ``"mock-..."`` values size it from the ``cameraSettings`` properties.
+     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"simulate": "always"`` uses the mock even when an identity is supplied; format 1 files that wrote ``"mock"`` / ``"mock-512"`` here are upgraded to ``"simulate": "always"`` and the index removed (exactly ``"mock"`` becomes ``"mockSensorSizePx": [2048, 2048]``, other ``"mock-..."`` values size the mock from ``cameraSettings``).
    * - ``cameraModel``
      - str
      - Optional exact DCAM model name, e.g. ``"C13440-20CU"``.
@@ -316,6 +323,9 @@ gets an **Advanced** tab with editable DCAM properties, described under
    * - ``cameraSettings``
      - dict
      - Dictionary of DCAM API property name → value pairs applied via ``setPropertyValue`` at startup.
+   * - ``mockSensorSizePx``
+     - [int, int]
+     - Simulation only: ``[width, height]`` of the mock camera's sensor in pixels. Absent: sized from ``cameraSettings`` (``image_width``/``image_height`` or the ``subarray_*`` extent), else 2048 x 2048.
    * - ``mockSample``
      - object or null
      - Simulation only (mock camera on a simulated NI-DAQ): the frames show the virtual sample under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Optional: the point-scan keys (``preset``, ``image``, ``zAxis``, ``bleachHalfLifeS``), ``excitation`` (readout lasers, with ``saturationPower``/``scatterBackground``), ``switching`` (ON/OFF lasers, RESOLFT), ``excitationFwhmUm``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts``, ``readNoiseCounts`` and ``electronsPerCount`` (photoelectrons per count), ``fatigueCycles`` and ``fatigueOnDose`` (RSFP fatigue per cycle and per ON e-fold); ``image`` (a shipped or user virtual sample, such as ``omp25``) and ``axialFwhmUm`` (the axial response for a sample in planes); see :doc:`../virtual-microscope`. With a camera ``modality`` (``widefield``, ``sim``, ``smlm``, ``lightsheet``) the frames instead show the sample as a camera images it, with the camera keys of the virtual microscope (``excitation``, ``peakCounts``, ``detectionBandNm``, ``fieldRotationDeg``, ``fieldOffsetUm``, ``events`` -- transient spots, as in the etSTED demo). Without it the mock frames are uniform noise.
@@ -601,7 +611,7 @@ Raspberry-Pi camera reached over a network socket (host/port).
             "managerName": "PiCamManager",
             "managerProperties": {
                 "host": "192.168.1.50",
-                "cameraPort": 8000,
+                "port": 8000,
                 "cameraSettings": {
                     "exposure": 10000,
                     "gain": 1
@@ -623,7 +633,7 @@ Raspberry-Pi camera reached over a network socket (host/port).
    * - ``host``
      - str
      - Hostname / IP address of the Pi-camera bridge server.
-   * - ``cameraPort``
+   * - ``port``
      - int
      - TCP port the bridge is listening on.
    * - ``cameraSettings``
@@ -965,11 +975,11 @@ plugin's class instead of this one, and a warning in the log says so; see
                 "serial": "12345",
                 "dllLocation": "dlls/64_lib",
                 "cameraSettings": {
-                    "exposure_us": 50000,
+                    "exposureUs": 50000,
                     "gain": 0,
-                    "operation_mode": "Software",
-                    "trigger_polarity": "Active High",
-                    "frame_rate": 30
+                    "operationMode": "Software",
+                    "triggerPolarity": "Active High",
+                    "frameRateHz": 30
                 }
             },
             "forAcquisition": true
@@ -1018,7 +1028,7 @@ with ``.get(...)`` against the literal default shown:
      - Type
      - Default
      - Meaning
-   * - ``exposure_us``
+   * - ``exposureUs``
      - int
      - ``50000``
      - Initial exposure time in microseconds.
@@ -1026,15 +1036,15 @@ with ``.get(...)`` against the literal default shown:
      - int
      - ``0``
      - Initial camera gain (dB).
-   * - ``operation_mode``
+   * - ``operationMode``
      - str
      - ``"Software"``
      - One of ``"Software"``, ``"Hardware"``, ``"Bulb"``.
-   * - ``trigger_polarity``
+   * - ``triggerPolarity``
      - str
      - ``"Active High"``
      - One of ``"Active High"``, ``"Active Low"``.
-   * - ``frame_rate``
+   * - ``frameRateHz``
      - int
      - ``30``
      - Initial frame rate in Hz when frame-rate control is enabled.

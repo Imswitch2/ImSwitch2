@@ -14,6 +14,11 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
+    - ``rangeUm`` -- travel ``[minUm, maxUm]`` in micrometres (a single number
+      ``x`` means ``[0, x]``). Moves outside it are refused, and at start-up the
+      stage moves once to the centre of the range, ``(min + max) // 2`` (the one
+      move this manager makes by itself). Without it there is neither a range
+      check nor the centring move.
 
     ``simulate`` (device setting): ``"off"`` (default) leaves a stage whose
     RS232 device is missing unbuilt; ``"onFailure"`` uses a simulated stage
@@ -64,10 +69,11 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
         # Try to retrieve range and move to center! The centring at start-up
         # is wanted (maintainer, 2026-12-13): the piezo then has travel in
         # both directions. It is the one move this manager makes by itself.
-        self._range = None
+        self._rangeUm = None
         try:
-            self._range = positionerInfo.managerProperties['rangeUm']
-            self.setPosition(self._range//2, None)
+            lo, hi = positionerInfo.managerProperties['rangeUm']
+            self._rangeUm = [lo, hi]
+            self.setPosition((lo + hi)//2, None)
             if not using_mock_fallback:
                 self._setConnected("Piezoconcept Z piezo responding")
         except KeyError as e:
@@ -92,17 +98,17 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
         ``rangeUm``; says so in the log. Nothing is sent for such a target
         and the stage stays where it is. Without ``rangeUm`` there is no
         range to check against."""
-        travel = self._range
+        travel = self._rangeUm
         if travel is None:
             return False
         try:
-            inside = 0 <= float(target) <= float(travel)
+            inside = float(travel[0]) <= float(target) <= float(travel[1])
         except (TypeError, ValueError):
             inside = False
         if not inside:
             self.__logger.error(
                 f'Position {target} µm is outside the travel of this piezo '
-                f'(0 to {travel} µm); not moved.')
+                f'({travel[0]} to {travel[1]} µm); not moved.')
         return not inside
 
     def move(self, value, _):

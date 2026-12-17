@@ -16,7 +16,7 @@
     "rs232devices": {
       "aaaotf": {
         "managerName": "RS232Manager",
-        "managerProperties": {"port": "ASRL4::INSTR", "encoding": "ascii", "recv_termination": "\n", "send_termination": "\r \n", "baudrate": 57600, "bytesize": 8, "parity": "none", "stopbits": 1, "rtscts": "false", "dsrdtr": "false", "xonxoff": "false", "write_timeout": 0.5}
+        "managerProperties": {"port": "ASRL4::INSTR", "encoding": "ascii", "receiveTermination": "\n", "sendTermination": "\r \n", "baudrate": 57600, "parity": "none", "stopbits": 1, "write_timeout": 0.5}
       }
     }
   }

@@ -7,7 +7,7 @@ from ..basecontrollers import (
     SetupModeStateItemSpec,
 )
 from ..display_transform import (
-    TransformedVolume, display_transform_from_properties,
+    TransformedVolume, display_transform_of,
     sum_axes_for_display,
 )
 from imswitch.imcontrol.model.scan_frame import (
@@ -529,10 +529,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 self.autoLevels([detectorName])
 
     def _getDisplayTransform(self, detectorName):
-        detector_info = self._setupInfo.detectors.get(detectorName)
-        if detector_info is None:
-            return display_transform_from_properties(None)
-        return display_transform_from_properties(detector_info.managerProperties)
+        return display_transform_of(self._setupInfo.detectors.get(detectorName))
 
     def adjustFrame(self, shape=None, instantResetView=False):
         """ Adjusts the viewbox to a new width and height. """

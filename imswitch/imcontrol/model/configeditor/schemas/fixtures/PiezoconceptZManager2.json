@@ -3,7 +3,7 @@
   "device": {
     "managerName": "PiezoconceptZManager2",
     "managerProperties": {
-      "rangeUm": 1.5,
+      "rangeUm": [],
       "rs232device": "example"
     }
   }
