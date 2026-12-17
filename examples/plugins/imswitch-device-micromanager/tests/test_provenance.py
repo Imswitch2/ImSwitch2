@@ -185,3 +185,43 @@ def test_cached_stage_positions_are_labelled_as_cached_not_presented_as_live(hos
     attrs = _provenance.provenance(host, "Camera", system_state=True)
     assert json.loads(attrs["MM system state"])["Z"]["Position"] != "12.0000"       # MMCore's cache keeps the old value
     assert "cached values, not the position now" in attrs["MM system state note"]
+
+
+def test_a_mapped_file_that_was_deleted_or_replaced_is_not_a_confirmation(tmp_path):
+    """/proc/self/maps names an unlinked or replaced file ``<path> (deleted)``: what runs is not what is on disk."""
+    lib = tmp_path / "libmmgr_dal_Foo.so.0"
+    lib.write_bytes(b"new bytes")
+    gone = _provenance.identify_adapter_file([tmp_path], "Foo", platform="linux", mapped=[f"{lib} (deleted)"])
+    assert gone["path"] == gone["sha256"] == _provenance.UNKNOWN
+    assert "deleted or replaced on disk after it was loaded" in gone["identified by"]
+    both = _provenance.identify_adapter_file([tmp_path], "Foo", platform="linux", mapped=[f"{lib} (deleted)", str(lib)])
+    assert both["sha256"] == hashlib.sha256(b"new bytes").hexdigest()          # a live mapping of the same file is fine
+
+
+def test_pre_init_properties_are_read_from_the_cache_without_asking_the_device(host):
+    class NoLiveReads:
+        """The real core, but a live ``getProperty`` is an error."""
+
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            if name == "getProperty":
+                raise AssertionError("a live property read")
+            return getattr(self._real, name)
+
+    real = host._core
+    host._core = NoLiveReads(real)
+    try:
+        attrs = _provenance.provenance(host, "LED")
+    finally:
+        host._core = real
+    assert json.loads(attrs["MM pre-init properties"]) == {"Number of positions": "10"}
+
+
+def test_the_maps_reader_keeps_the_deleted_marker(monkeypatch, tmp_path):
+    import io
+    text = ("7f00-7f01 r-xp 00000000 08:01 1 /x/libmmgr_dal_Foo.so.0 (deleted)\n"
+            "7f02-7f03 r-xp 00000000 08:01 2 /y/libmmgr_dal_Foo.so.0\n")
+    monkeypatch.setattr(_provenance, "open", lambda *a, **k: io.StringIO(text), raising=False)
+    assert _provenance.mapped_adapter_files("Foo") == ["/x/libmmgr_dal_Foo.so.0 (deleted)", "/y/libmmgr_dal_Foo.so.0"]

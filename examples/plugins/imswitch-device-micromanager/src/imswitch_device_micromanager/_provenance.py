@@ -89,6 +89,10 @@ def find_adapter_library(search_paths, library: str, platform: Optional[str] = N
     return None
 
 
+#: What ``/proc/self/maps`` appends to the name of a mapped file that was unlinked or replaced on disk.
+DELETED_SUFFIX = ' (deleted)'
+
+
 def mapped_adapter_files(library: str) -> Optional[List[str]]:
     """Real paths of the ``mmgr_dal_<library>`` files mapped into this process (Linux), else ``None``."""
     try:
@@ -102,8 +106,8 @@ def mapped_adapter_files(library: str) -> Optional[List[str]]:
         parts = line.split(None, 5)
         if len(parts) < 6 or not parts[5].startswith('/'):
             continue
-        path = parts[5].removesuffix(' (deleted)')
-        base = os.path.basename(path)
+        path = parts[5]                                     # a replaced file keeps its name plus ' (deleted)'
+        base = os.path.basename(path.removesuffix(DELETED_SUFFIX))
         if (base.startswith(f'lib{stem}') and base[len(f'lib{stem}'):len(f'lib{stem}') + 1] in ('', '.')) \
                 or (base.startswith(stem) and base[len(stem):len(stem) + 1] in ('', '.')):
             if path not in found:
@@ -148,7 +152,13 @@ def identify_adapter_file(search_paths: Sequence, library: str, *, platform: Opt
         real = os.path.realpath(found)
         if not mapped:
             return unknown(f'{found} is on the search path but no mmgr_dal_{library} file is mapped in this process')
-        if real not in {os.path.realpath(m) for m in mapped}:
+        live = [m for m in mapped if not m.endswith(DELETED_SUFFIX)]
+        if real not in {os.path.realpath(m) for m in live}:
+            gone = [m for m in mapped if m.endswith(DELETED_SUFFIX)
+                    and os.path.realpath(m.removesuffix(DELETED_SUFFIX)) == real]
+            if gone:
+                return unknown(f'the file MMCore loaded for {library} was deleted or replaced on disk after it was '
+                               f'loaded ({gone}); the file now at {found} is not what is running')
             return unknown(f'the file found on the search path ({found}) is not what is mapped: {mapped}')
         source += ', confirmed in /proc/self/maps'
         if len(mapped) > 1:
@@ -207,7 +217,8 @@ def device_provenance(host, label: str) -> Dict[str, str]:
         try:
             for name in core.getDevicePropertyNames(label):
                 if core.isPropertyPreInit(label, name):
-                    pre_init[str(name)] = str(core.getProperty(label, name))
+                    # from MMCore's cache (filled when the configuration was loaded): no device I/O
+                    pre_init[str(name)] = _text(lambda: core.getPropertyFromCache(label, name))
         except Exception:                                   # noqa: BLE001 - recorded as unknown below
             pre_init = {'error': UNKNOWN}
     recorded = (getattr(host, 'adapter_files', None) or {}).get(library) if library != UNKNOWN else None
