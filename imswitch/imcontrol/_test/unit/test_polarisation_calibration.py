@@ -363,6 +363,44 @@ def test_positioner_scale_corrects_a_wrong_conversion(monkeypatch, tmp_path):
     assert info['applied'] and info['saved']
 
 
+def test_an_applied_scale_reaches_the_scans_too(monkeypatch, tmp_path):
+    """Scans take the conversion from the setup, the hand moves from the
+    manager: applying a measured scale changes both, so they agree."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.model.managers.scan_engines.NidaqScanEngine import NidaqScanEngine
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    info = controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0,
+                                             apply=True)
+    assert info['applied'] and not info['saved']
+    scans = NidaqScanEngine(None, nidaqManager=None, setupInfo=setup)
+    assert scans._positionerProps('stageX')['conversionFactor'] == pytest.approx(
+        manager.conversionFactor)
+    assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)
+
+
+def test_measuring_without_apply_changes_neither(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0)
+    assert manager.conversionFactor == 8.0
+    assert setup.positioners['stageX'].managerProperties['conversionFactor'] == 8.0
+
+
 def _scale_controller(master):
     from types import SimpleNamespace
 
