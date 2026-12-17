@@ -98,6 +98,8 @@ class ReconstructionView(QtWidgets.QFrame):
     sigItemSelected = QtCore.Signal()
     sigSelectionChanged = QtCore.Signal()
     sigResultsRemoved = QtCore.Signal()
+    #: "Save result…" was picked for a list entry. Payload: the result.
+    sigSaveResultRequested = QtCore.Signal(object)
     sigAxisStepChanged = QtCore.Signal(tuple)
     sigUserDimsInteracted = QtCore.Signal()
     sigViewChanged = QtCore.Signal()
@@ -225,6 +227,10 @@ class ReconstructionView(QtWidgets.QFrame):
         self.reconList.itemSelectionChanged.connect(self.sigSelectionChanged)
         self.reconList.itemSelectionChanged.connect(self._updateApplyViewEnabled)
         self.reconList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        # Right-click an entry to save it: a table (localizations, measured
+        # points) has no image in the viewer to remind anyone of File > Save.
+        self.reconList.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.reconList.customContextMenuRequested.connect(self._reconListContextMenu)
         removeReconBtn = guitools.BetterPushButton('Remove current', icon=instrumentIcon('trash'))
         removeReconBtn.clicked.connect(self.removeRecon)
         removeAllReconBtn = guitools.BetterPushButton('Remove all', icon=instrumentIcon('trash'))
@@ -488,6 +494,25 @@ class ReconstructionView(QtWidgets.QFrame):
                 self.sigResultsRemoved.emit()
                 return True
         return False
+
+    def _reconListMenu(self, item):
+        """The context menu of a list entry; ``None`` off an entry."""
+        if item is None:
+            return None
+        result = item.data(1)
+        menu = QtWidgets.QMenu(self.reconList)
+        save = menu.addAction('Save result…')
+        save.setToolTip('Save this result in a format that fits its kind')
+        save.setEnabled(result is not None)
+        save.triggered.connect(
+            lambda _checked=False, obj=result: self.sigSaveResultRequested.emit(obj)
+        )
+        return menu
+
+    def _reconListContextMenu(self, pos) -> None:
+        menu = self._reconListMenu(self.reconList.itemAt(pos))
+        if menu is not None:
+            menu.exec_(self.reconList.viewport().mapToGlobal(pos))
 
     def getCurrentItemIndex(self):
         currentItem = self.reconList.currentItem()
