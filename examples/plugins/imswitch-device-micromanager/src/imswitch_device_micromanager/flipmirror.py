@@ -148,8 +148,9 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
             self._adopted = adopted
             self._ready = True
             self._setConnected(f'{adopted.model}: {self._label} connected')
-            self._read_initial_state()
-            self._apply_initial_state()
+            if self._close_shutter(adopted):
+                self._read_initial_state()
+                self._apply_initial_state()
 
     # ------------------------------------------------------------------ setup
     def _where(self) -> str:
@@ -345,6 +346,34 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
     def _record_failure(self, exc: BaseException) -> None:
         self._last_error = f'{type(exc).__name__}: {exc}'
 
+    def _close_shutter(self, adopted: _Adopted) -> bool:
+        """A Shutter lets light through: when it is adopted it is closed and that is read back.
+
+        What the shutter was doing before ImSwitch2 met it (a ``.cfg`` that opened it) is not trusted.
+        A State device is only observed, never moved here. ``False`` when the shutter does not read
+        back closed: the manager is then in ERROR and not ready, and ``initial_state`` is not applied.
+        """
+        if adopted.kind != KIND_SHUTTER:
+            return True
+        try:
+            self._command(0)
+            host, _label = self._use('read back')
+            with host.lock:
+                shown = self._read_slot(host.core)
+            if shown != 0:
+                raise RuntimeError(f"{self._label!r} was told to close but shows open")
+        except Exception as exc:                          # noqa: BLE001 - reported as the device's status
+            self._ready = False
+            self._record_failure(exc)
+            self.__logger.error('Flip mirror %s: not adopted, the shutter was not verified closed: %s',
+                                self._setupName, exc)
+            self._setConnectionError(
+                f'{self._label} did not read back closed when it was adopted ({exc}); it is not ready',
+                summary=f'{adopted.model}: {self._label} not verified closed')
+            return False
+        self._last_state = self._from_hw_state(0)
+        return True
+
     def _read_initial_state(self) -> None:
         """Remember the state the device is in at startup (the cache the controller reads)."""
         try:
@@ -425,7 +454,8 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         return f'{self._adopted.model}: {self._label} reconnected'
 
     def _reinitialise(self) -> List[str]:
-        """Adopt the (re)loaded device again (re-load an inline one), then read where it is. Nothing moves.
+        """Adopt the (re)loaded device again (re-load an inline one), then read where it is. A State device
+        is not moved; a Shutter is closed and verified, like a light (see :meth:`_close_shutter`).
 
         The number of positions may differ from before (a device that was absent at startup, or a
         reconfigured one): ``get_state_names`` answers for the new count and the controller's lifecycle
@@ -439,6 +469,8 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
                                       self._where(), self._label, adopted.count, previous.count)
             self._adopted = adopted
             self._ready = True
+            if not self._close_shutter(adopted):
+                return [self.get_last_error() or 'the shutter did not read back closed']
             self.get_state()
         except Exception as exc:                          # noqa: BLE001 - reported to the lifecycle
             return [f'{type(exc).__name__}: {exc}']

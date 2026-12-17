@@ -164,11 +164,38 @@ def test_state_names_keys_that_are_not_state_numbers_are_refused(hub, key):
         make_flip(hub, state_names={key: "a"})
 
 
-def test_creating_a_flip_mirror_does_not_move_it(hub):
+def test_adopting_a_shutter_flip_mirror_closes_it_and_reads_that_back(hub):
+    """A shutter lets light through: what the .cfg left open is closed when it is adopted."""
     core_of(hub).setShutterOpen(SHUTTER, True)
     mirror = make_flip(hub)
     try:
-        assert shutter_open(hub) and mirror.get_cached_state() == 1   # it reads where the device is
+        assert not shutter_open(hub) and mirror.get_cached_state() == 0 and mirror.is_connected()
+    finally:
+        mirror.finalize()
+
+
+def test_a_shutter_that_does_not_read_back_closed_is_an_error_and_not_ready(hub):
+    core = core_of(hub)
+    core.setShutterOpen(SHUTTER, True)
+    real = core.getShutterOpen
+    core.getShutterOpen = lambda label: True if label == SHUTTER else real(label)           # a stuck shutter
+    try:
+        mirror = make_flip(hub, initial_state=1)
+    finally:
+        core.getShutterOpen = real
+    try:
+        assert not mirror.is_connected() and mirror.connectionState is DeviceConnectionState.ERROR
+        assert "did not read back closed" in mirror.connectionStatusDetails
+        assert not shutter_open(hub)                           # and initial_state was not applied on top
+    finally:
+        mirror.finalize()
+
+
+def test_creating_a_two_state_device_flip_mirror_does_not_move_it(hub):
+    mirror = make_two_position(hub)
+    try:
+        before = core_of(hub).getState(FLIP)
+        assert core_of(hub).getState(FLIP) == before and mirror.get_cached_state() == before
     finally:
         mirror.finalize()
 
@@ -346,11 +373,11 @@ def test_initial_state_is_a_logical_state_so_invert_applies(hub):
         mirror.finalize()
 
 
-def test_no_initial_state_leaves_the_mirror_where_it_is(hub):
+def test_no_initial_state_leaves_the_mirror_closed_after_adoption(hub):
     core_of(hub).setShutterOpen(SHUTTER, True)
     mirror = make_flip(hub, initial_state=None)
     mirror.finalize()
-    assert shutter_open(hub)
+    assert not shutter_open(hub)
 
 
 @pytest.mark.parametrize("value", [-1, 1.5, "1", True])
