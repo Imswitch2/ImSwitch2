@@ -189,8 +189,9 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
                                   'Install device packages…',
                                   'What this setup can scan…', 'Hardware status…',
                                   'Calibrations…', 'Measure calibration…']
-    assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout']
-    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…']
+    assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout', 'Layouts']
+    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…',
+                                      'After recording…']
 
 
 def test_the_recordings_folder_entry_asks_the_controller(mainView):
@@ -219,7 +220,7 @@ def test_the_application_preferences_join_imcontrols_own(mainView):
         assert list(menus) == ['&File', '&Hardware', '&View', '&Shortcuts',
                                '&Preferences', '&Help']
         assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…',
-                                         'Memory limits…', 'Set active modules…',
-                                         'Open user files folder']
+                                         'Memory limits…', 'After recording…',
+                                         'Set active modules…', 'Open user files folder']
     finally:
         window.deleteLater()

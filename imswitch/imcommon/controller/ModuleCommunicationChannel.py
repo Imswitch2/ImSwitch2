@@ -29,6 +29,11 @@ class ModuleCommunicationChannel(SignalInterface):
     #: layer of that name (replaced when it exists).
     sigShowImage = Signal(str, object, object)  # (name, image, scale)
 
+    #: Open these files in ImProcess as File > Quick load data does (ImControl's
+    #: after-recording action "open in ImProcess" -> ImProcess): ``(paths)``,
+    #: a list of file or Zarr-directory paths on disk.
+    sigOpenInImProcess = Signal(object)
+
     @property
     def memoryRecordings(self):
         return self.__memoryRecordings
