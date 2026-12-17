@@ -467,6 +467,7 @@ class SmlmCometDriftProcessor(Processor):
 
     name = "COMET drift correction"
     id = "smlm-drift-comet"
+    tool_packages = ("comet-smlm",)
     category = "SMLM"
     kinds = ("localization",)
     output_kind = "localization"

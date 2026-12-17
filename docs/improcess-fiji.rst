@@ -448,7 +448,12 @@ Provenance
 
 An imported result records one step, **external import** with tool ``fiji``,
 holding the Fiji image id and title, the ImageJ and Java versions, the metadata
-notes and the Fiji history above. When the result's source is known (it was
+notes and the Fiji history above. It also holds the **environment** the host
+reports (the same manifest a *Fiji macro* step records, see *Reproducible
+Fiji steps* below) and the **digests** (sha256) of the pixels as they were
+sent and as they were fetched, both in Fiji's ``T, Z, C, Y, X`` layout; for an
+image that was itself sent, ``unchanged_in_fiji`` says whether the two are
+equal, which is proof that Fiji left its pixels alone (or did not). When the result's source is known (it was
 sent from ImProcess, or its lineage hint matches a result), that result is the
 step's input. The step is **not replayable**: what happened inside Fiji cannot
 be run again by a workflow.
@@ -463,6 +468,146 @@ on it. A message lists what was left out and what to bind. When the import was
 the last step the workflow ends with that save. Other problems (a plugin that
 is not installed, for example) still refuse the export. See *Results with an
 interactive step* in :doc:`improcess-workflows`.
+
+Reproducible Fiji steps
+=======================
+
+The menu above mirrors what *you* do in *your* Fiji, and can only be recorded
+after the fact. The **Fiji macro** step (``fiji-macro``, in the processor
+panel under *Scripting*, and in workflows) works the other way round:
+ImProcess holds an ImageJ1 macro, sends the selected image to a Fiji of its
+own, runs the macro there and fetches the image the macro leaves current. It
+is a processor like any other: parameters, *Cancel* between its stages, a
+provenance node, and a workflow replay.
+
+What is recorded
+----------------
+
+On the step's provenance node:
+
+* the **macro text** and its **argument string**, exactly as typed (line ends
+  normalised to ``\n``), so the node is replayable; the result's metadata
+  also carries ``macro_sha256``, one line that names the text;
+* the **software** (``environment``): the parent's ``pyimagej``, ``scyjava``
+  and ``jpype1`` versions, and, asked from the Fiji host itself once per
+  session, ``fiji.imagej`` and ``fiji.ij1`` (ImageJ2 and ImageJ1 versions),
+  ``fiji.java`` (vendor and version), ``fiji.host_packages`` (pyimagej,
+  scyjava, jpype1 and imglyb **in the interpreter that runs the host**, which
+  differs from ImSwitch's own when ``fijiPython`` is set), ``fiji.update_sites``
+  (name, URL, timestamp and whether active, read from the Fiji folder's
+  ``db.xml.gz``; empty when Fiji was never updated), ``fiji.ij_jar`` and
+  ``fiji.ij_jar_sha256`` (the ij.jar ImageJ1 was actually loaded from), and
+  ``fiji.dir``;
+* the **digests** (sha256) of the image in and the image out.
+
+On the result's metadata (``fiji_macro``): the macro's return value, the text
+it wrote to the log during the run (the last 4000 characters), whether the
+output was the input changed in place or a new image, the grid decision and
+its reason, and the notes on what calibration could not be carried.
+
+A workflow replay compares the recorded environment with the current one and
+warns with one line per difference, for example ``fiji.ij1: '1.54f' then,
+'1.54g' now``. Building a replay never starts Fiji, so the ImageJ, Java,
+ij.jar and update-site lines appear only while a headless host is already
+running (after a *Fiji macro* run in this session); otherwise only the bridge
+packages are compared, and the replayed result records the environment of the
+host it started, so the two nodes can be compared.
+
+Reproducing what you did in your Fiji
+-------------------------------------
+
+An image taken back with *Import from Fiji…* records what Fiji showed of its
+history: the menu commands, their options and which image each ran on. When
+that history is a complete, linear chain starting from the image ImProcess
+sent, **Plugins > Fiji > Reproduce selected import as a step** writes it as a
+macro, runs it as a *Fiji macro* step on the same input in ImProcess's own
+headless Fiji, and compares the result with the imported pixels:
+
+- **identical**: the step's result is added as ``<name> (reproduced)``, a
+  replayable step with the macro, the software and the digests recorded -- the
+  import, which could not be replayed, now has a reproducible twin;
+- **different**: the recorded commands do not explain the imported pixels
+  (something the recorder does not see took part: a selection, an ROI, a
+  setting, a random seed). The step's result is kept for comparison, the
+  message says how far apart they are, and the import stays as it was.
+
+A history that is partial, that branches, whose image did not start as one
+ImProcess sent, or whose input is no longer open is refused with the reason.
+
+What is guaranteed, and what is not
+-----------------------------------
+
+* The same macro text and arguments run again on a replay; the input and
+  output digests say whether the pixels that went in and came out are the
+  same.
+* The output's **calibration** comes back by the same rules as an import from
+  the menu (units normalised, an unknown time unit or a calibration origin
+  noted, never guessed).
+* The output sits on the **input's grid** only when every statement of the
+  macro is known to keep every pixel where it was -- the commands of the menu's
+  grid policy ``fiji-grid-v1``, plus ``setThreshold``, ``resetThreshold``,
+  ``setAutoThreshold``, ``setOption``, ``setBatchMode`` and ``print``, which
+  change no pixel (policy ``fiji-grid-v1+macro-v1``) -- *and* its shape, axes
+  and calibration equal the input's. Anything else (a variable, a loop, a
+  plugin call, a crop) gets a fresh grid, which cannot make an ROI measure the
+  wrong pixels.
+* Not guaranteed: that a macro is deterministic. One that uses ``random``,
+  the time, a file or a plugin with its own state gives what it gives; the
+  digests will show it. Plugins from update sites are recorded only as the
+  sites and their timestamps, not as the jars of each plugin.
+
+The headless host
+-----------------
+
+The step never touches *your* Fiji. ImProcess starts one **headless** Fiji
+host (no window) on the step's first run, from the same Fiji folder and
+``fijiPython`` as the menu (**Plugins → Fiji → Fiji location…**), reuses it
+for every later run, and stops it when ImProcess closes. Without a configured
+Fiji the panel and the step's input check say so and how to configure it.
+The first run therefore takes the Fiji start-up time (seconds); later runs
+do not. Every image a run sends or opens is closed again in that host, also
+when the run fails.
+
+A macro runs with ImageJ's batch mode on, with the sent image as its current
+image; ``getArgument()`` returns the *Arguments* string; the image current
+when the macro ends is the output. A macro error (an unknown command, a
+syntax error, an ``exit``) comes back as an error with ImageJ's message and
+the host stays ready. A macro still running after the *Time limit* (600 s by
+default) is stopped together with its host; the next run starts a new one.
+
+The role-model macro
+--------------------
+
+The panel's default (*Example* restores it) is deterministic and uses only
+commands of ImageJ1 itself (``ij.jar``), for a 16-bit ``(Y, X)`` image::
+
+    run("Median...", "radius=1");
+    setThreshold(100, 65535);
+    setOption("BlackBackground", true);
+    run("Convert to Mask", "background=Dark black");
+
+ImageJ's median of radius 1 is a 3 x 3 median with edge pixels repeated, so
+the result equals, on every pixel::
+
+    np.where(scipy.ndimage.median_filter(image, size=3, mode="nearest") >= 100, 255, 0).astype(np.uint8)
+
+That is checked against a stand-in for Fiji in the test suite, and against a
+real Fiji by ``scripts/diagnostics/fiji_macro_roundtrip.py --fiji <Fiji
+folder> [--python <fijiPython>]``, which prints the environment manifest and
+PASS or FAIL, and by the tests marked ``fiji`` in
+``imswitch/improcess/_test/test_fiji_macro_real.py``.
+
+Limits
+------
+
+* ImageJ1 macros only (no Groovy, Jython or ImageJ2 scripts), one input image,
+  one output image (other images the macro opens are closed and named in a
+  note).
+* The output must be 8-bit, 16-bit or 32-bit; RGB is refused, as by the menu.
+* The macro's own ``print`` output is captured from the headless ImageJ's
+  standard output; output a plugin writes elsewhere is not.
+* The step has not been run against a real Fiji by its authors: see the
+  check above.
 
 Known limitations
 =================

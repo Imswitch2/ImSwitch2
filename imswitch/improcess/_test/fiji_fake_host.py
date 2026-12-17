@@ -21,7 +21,16 @@ round trip can be tested without Fiji.
 * ``exit_after=S``: ``os._exit`` by itself S seconds after connecting, like a
   user closing Fiji's window;
 * ``slow_quit``: acknowledge ``Quit`` but keep running, so the session's kill
-  path is exercised.
+  path is exercised;
+* ``hang_on_macro``: receive a ``run_macro`` and never reply, like a macro
+  that loops forever;
+* ``ij1=V``: the ImageJ1 version the ``environment`` reply reports (default
+  :data:`FAKE_IJ1`), so a test can make the "software" change between runs.
+
+A host started with ``IMSWITCH_FIJI_MODE=headless`` (what a headless session
+sets) reports itself headless, as the real one does. ``run_macro`` interprets
+the whitelist of :mod:`fiji_fake_macro` in numpy; ``environment`` returns the
+fixed manifest :func:`fake_environment`.
 """
 
 from __future__ import annotations
@@ -35,13 +44,33 @@ from multiprocessing.connection import Client
 
 import numpy as np
 
+from imswitch.improcess._test.fiji_fake_macro import FakeMacroRun
 from imswitch.improcess.fiji.protocol import (
-    PROTOCOL_VERSION, CloseImage, Events, Fetch, FetchInfo, FijiImageDescription, ListImages,
-    Ping, PingInfo, Quit, Reply, RunCommand, Send, request_from_dict,
+    PROTOCOL_VERSION, CloseImage, Environment, Events, Fetch, FetchInfo, FijiImageDescription, ListImages,
+    MacroRun, Ping, PingInfo, Quit, Reply, RunCommand, RunMacro, Send, request_from_dict,
 )
 
 EXIT_AT_START_CODE = 3
 DIED_CODE = 7
+#: The ImageJ1 version the fake reports unless ``ij1=`` says otherwise.
+FAKE_IJ1 = "1.54f"
+FAKE_IJ_JAR_SHA256 = "sha256:" + "0" * 64
+
+
+def fake_environment(ij1: str = FAKE_IJ1, *, fiji_dir: str = "", headless: bool = False) -> dict:
+    """The manifest the fake's ``environment`` reply holds (fixed, apart from ``ij1``)."""
+    return {
+        "imagej": f"2.16.0/{ij1}",
+        "ij1": ij1,
+        "fiji_dir": fiji_dir,
+        "headless": headless,
+        "java": {"vendor": "Fake Corp.", "version": "21.0.7", "runtime": "21.0.7+6", "vm": "Fake VM"},
+        "host_python": "3.11.9",
+        "host_packages": {"pyimagej": "1.8.0", "scyjava": "1.12.0", "jpype1": "1.5.2", "imglyb": "2.1.0"},
+        "update_sites": [{"name": "ImageJ", "url": "https://update.imagej.net/",
+                          "timestamp": "20240923172003", "active": "true"}],
+        "ij_jar": {"name": f"ij-{ij1}.jar", "sha256": FAKE_IJ_JAR_SHA256},
+    }
 
 
 def scenarios(text: str) -> dict:
@@ -60,6 +89,7 @@ class FakeFiji:
         self.t0 = time.monotonic()
         self.next_id = -1
         self.current = None
+        self.headless = "headless" in flags or os.environ.get("IMSWITCH_FIJI_MODE") == "headless"
 
     def _event(self, kind, **fields):
         self.events.append({"time": round(time.monotonic() - self.t0, 3), "kind": kind, **fields})
@@ -94,7 +124,7 @@ class FakeFiji:
         if isinstance(request, Ping):
             return PingInfo(
                 protocol=PROTOCOL_VERSION + 1 if "wrong_protocol" in self.flags else PROTOCOL_VERSION,
-                imagej="fake", ij1="fake", java="21", headless="headless" in self.flags,
+                imagej="fake", ij1="fake", java="21", headless=self.headless,
                 pid=os.getpid(), max_heap_mb=int(os.environ.get("IMSWITCH_FIJI_MAX_HEAP_MB", "0")),
             ).to_dict()
         if isinstance(request, Send):
@@ -137,6 +167,23 @@ class FakeFiji:
             if request.clear:
                 self.events.clear()
             return {"events": out, "recorder": None}
+        if isinstance(request, RunMacro):
+            if not self.headless:
+                raise RuntimeError("run_macro runs on a headless Fiji host only; the GUI host belongs to the user")
+            img = self._image(request.image_id)
+            before = set(self.images)
+            run = FakeMacroRun(img["data"])
+            run.run(request.macro)             # raises MacroError on anything it does not model
+            img["data"] = run.data
+            self.current = request.image_id
+            self._event("command", command="macro", current_id=request.image_id, options=None)
+            return MacroRun(
+                output_id=self.current, new_ids=sorted(set(self.images) - before, reverse=True),
+                return_value=None, log="".join(line + "\n" for line in run.log),
+            ).to_dict()
+        if isinstance(request, Environment):
+            return fake_environment(self.flags.get("ij1") or FAKE_IJ1,
+                                    fiji_dir=os.environ.get("FIJI_DIR", ""), headless=self.headless)
         if isinstance(request, Quit):
             return None
         raise TypeError(f"unhandled request {request!r}")
@@ -162,6 +209,7 @@ def main() -> int:
         timer.start()
     die_at = int(flags["die_on_request"]) if "die_on_request" in flags else None
     hang_at = int(flags["hang_on_request"]) if "hang_on_request" in flags else None
+    hang_on_macro = "hang_on_macro" in flags
     received = 0
     while True:
         try:
@@ -171,7 +219,8 @@ def main() -> int:
         received += 1
         if die_at is not None and received == die_at:
             os._exit(DIED_CODE)
-        if hang_at is not None and received == hang_at:
+        if (hang_at is not None and received == hang_at) or (
+                hang_on_macro and isinstance(raw, dict) and raw.get("op") == RunMacro.op):
             while True:
                 time.sleep(1)
         try:

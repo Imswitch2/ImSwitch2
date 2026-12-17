@@ -26,7 +26,9 @@ Pure: no numpy, no Qt.
 #:   transform or a hardware action in a smart pipeline;
 #: - ``"value"`` — one number with an optional unit (``ValueResult``);
 #: - ``"event"`` — a yes/no with a payload (``EventResult``): whether something
-#:   was detected, and what.
+#:   was detected, and what;
+#: - ``"tracks"`` — objects followed through time (``TracksResult``): rows of
+#:   ``[track_id, t, (z), y, x]`` plus an optional division/merge graph.
 RESULT_KINDS = (
     "image",
     "labels",
@@ -38,6 +40,7 @@ RESULT_KINDS = (
     "points",
     "value",
     "event",
+    "tracks",
 )
 POINTS_KIND = "points"
 VALUE_KIND = "value"

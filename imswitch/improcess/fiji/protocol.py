@@ -29,8 +29,17 @@ import numpy as np
 
 
 #: Bump on any incompatible message change. The host reports its version in
-#: ``ping`` and the parent refuses a mismatch.
-PROTOCOL_VERSION = 1
+#: ``ping`` and the parent refuses a mismatch. 2: ``run_macro`` and
+#: ``environment`` were added, and a host can run headless.
+PROTOCOL_VERSION = 2
+
+#: How long the parent waits for the reply to each kind of request, in
+#: seconds; an op that is not listed waits as long as it takes (the GUI
+#: requests, which may sit behind a dialog the user is answering). A macro is
+#: user code that can loop or wait forever, so its reply is bounded; 600 s is
+#: far above what a filter macro on a large stack takes and still reports a
+#: hung one within ten minutes. A request can pass its own bound.
+REQUEST_TIMEOUTS_S = {"run_macro": 600.0}
 
 #: ImageJ1's 8/16/32-bit processors. Anything else would need a cast, which
 #: would change the numbers. convert.IMAGEJ_DTYPES is derived from this.
@@ -51,6 +60,19 @@ class HostError(FijiLinkError):
     def __init__(self, message: str, trace: str = ""):
         super().__init__(message)
         self.trace = trace
+
+
+class MacroError(HostError):
+    """An ImageJ macro the host ran failed (a syntax error, an unknown command, an abort).
+
+    The host raises it with ImageJ's own message; the parent turns the
+    reply back into this class (:func:`raise_for_reply`), so a caller can tell
+    a macro's own failure from a broken link.
+    """
+
+
+#: How the host's reply names a :class:`MacroError` (``"<class>: <message>"``).
+MACRO_ERROR_PREFIX = "MacroError: "
 
 
 class FijiNotFound(FijiLinkError):
@@ -245,6 +267,39 @@ class RunCommand:
 
 
 @dataclass(frozen=True)
+class RunMacro:
+    """Run an ImageJ1 macro on image ``image_id`` (headless host only).
+
+    The image is made the macro's current image; ``args`` is what the macro
+    reads with ``getArgument()``. The reply is :class:`MacroRun`. Unlike
+    :class:`RunCommand` this is user code, so it is bounded in time by the
+    parent (:data:`REQUEST_TIMEOUTS_S`) and its failure is a :class:`MacroError`.
+    """
+
+    image_id: int
+    macro: str
+    args: str = ""
+    op: ClassVar[str] = "run_macro"
+
+    def to_dict(self) -> dict:
+        return {"op": self.op, "image_id": self.image_id, "macro": self.macro, "args": self.args}
+
+
+@dataclass(frozen=True)
+class Environment:
+    """What the host runs: ImageJ, Java, its Python packages, update sites, ij.jar's sha256.
+
+    Cheap (no hashing beyond the one ij.jar), so the parent asks once per
+    session; the reply is a plain JSON dict, see :func:`environment_from_reply`.
+    """
+
+    op: ClassVar[str] = "environment"
+
+    def to_dict(self) -> dict:
+        return {"op": self.op}
+
+
+@dataclass(frozen=True)
 class Quit:
     op: ClassVar[str] = "quit"
 
@@ -273,6 +328,13 @@ def request_from_dict(d: dict):
         )
     if op == CloseImage.op:
         return CloseImage(image_id=_field(d, "image_id", int))
+    if op == RunMacro.op:
+        return RunMacro(
+            image_id=_field(d, "image_id", int), macro=_field(d, "macro", str),
+            args=_field(d, "args", str, optional=True, default=""),
+        )
+    if op == Environment.op:
+        return Environment()
     if op == Fetch.op:
         return Fetch(image_id=_field(d, "image_id", int), path=_field(d, "path", str))
     if op == Send.op:
@@ -374,6 +436,58 @@ class FetchInfo:
         )
 
 
+@dataclass(frozen=True)
+class MacroRun:
+    """The reply to :class:`RunMacro`.
+
+    ``output_id`` is the image that was current when the macro ended (the
+    input itself for an in-place macro), ``new_ids`` every image the macro
+    opened, ``return_value`` what the macro returned (``None`` for nothing),
+    ``log`` the text the macro wrote to ImageJ's log during the run.
+    """
+
+    output_id: int | None
+    new_ids: list
+    return_value: str | None
+    log: str
+
+    def to_dict(self) -> dict:
+        return {"output_id": self.output_id, "new_ids": list(self.new_ids),
+                "return_value": self.return_value, "log": self.log}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "MacroRun":
+        output_id = d.get("output_id") if isinstance(d, dict) else None
+        if output_id is not None:
+            output_id = _field(d, "output_id", int)
+        new_ids = _field(d, "new_ids", list)
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in new_ids):
+            raise ProtocolError("field 'new_ids' must be a list of integers")
+        value = d.get("return_value")
+        if value is not None and not isinstance(value, str):
+            raise ProtocolError("field 'return_value' must be a string or null")
+        return cls(output_id=output_id, new_ids=list(new_ids), return_value=value,
+                   log=_field(d, "log", str, optional=True, default=""))
+
+
+def environment_from_reply(value) -> dict:
+    """Validate the reply to :class:`Environment`: a JSON object with string keys."""
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+        raise ProtocolError("an environment reply must be an object with string keys")
+    return dict(value)
+
+
+def raise_for_reply(d: dict):
+    """:func:`reply_value`, but a failed macro raises :class:`MacroError` with ImageJ's message."""
+    try:
+        return reply_value(d)
+    except HostError as exc:
+        text = str(exc)
+        if text.startswith(MACRO_ERROR_PREFIX):
+            raise MacroError(text[len(MACRO_ERROR_PREFIX):], exc.trace) from None
+        raise
+
+
 def images_from_reply(value) -> list[FijiImageDescription]:
     """Decode the value of a ``list_images`` reply."""
     if not isinstance(value, list):
@@ -384,13 +498,17 @@ def images_from_reply(value) -> list[FijiImageDescription]:
         raise ProtocolError(f"malformed image description: {exc!r}") from exc
 
 
-def check_ping(info: PingInfo) -> None:
-    """Refuse a host that speaks another protocol or cannot enumerate images."""
+def check_ping(info: PingInfo, *, allow_headless: bool = False) -> None:
+    """Refuse a host that speaks another protocol or, for the GUI link, cannot enumerate images.
+
+    ``allow_headless`` is for the processors' own host (:mod:`steps`), which
+    sends its images itself and never needs to list what a user opened.
+    """
     if info.protocol != PROTOCOL_VERSION:
         raise ProtocolError(
             f"the Fiji host speaks protocol {info.protocol}, this ImSwitch speaks {PROTOCOL_VERSION}"
         )
-    if info.headless:
+    if info.headless and not allow_headless:
         # Verified in the prototype: WindowManager is empty when headless, so a
         # headless Fiji cannot list the images a user has open.
         raise ProtocolError("the Fiji host runs headless and cannot enumerate open images")
@@ -612,7 +730,8 @@ def _bridge_jars(bridge_jars: Sequence) -> tuple:
 
 __all__ = [
     "PROTOCOL_VERSION", "FijiLinkError", "ProtocolError", "HostError", "FijiNotFound",
-    "BridgeJarsMissing", "Ping", "Send", "ListImages", "Fetch", "Events", "CloseImage", "RunCommand", "Quit", "IMAGEJ_DTYPE_NAMES", "FijiImageDescription",
+    "BridgeJarsMissing", "Ping", "Send", "ListImages", "Fetch", "Events", "CloseImage", "RunCommand", "RunMacro", "Environment", "MacroRun",
+    "MacroError", "MACRO_ERROR_PREFIX", "REQUEST_TIMEOUTS_S", "environment_from_reply", "raise_for_reply", "Quit", "IMAGEJ_DTYPE_NAMES", "FijiImageDescription",
     "request_from_dict", "Reply", "reply_value", "PingInfo", "FetchInfo", "images_from_reply",
     "check_ping", "HostLaunchConfig", "resolve_launch_config", "FIJI_PLATFORM_FOLDERS", "MIN_JAVA_MAJOR",
     "java_major_version",
