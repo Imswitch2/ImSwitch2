@@ -191,6 +191,14 @@ class ProcessingResult(ABC):
         #: whole-frame run, so its absence means "the whole image" rather than
         #: "unknown".
         self.roi_provenance: dict[str, Any] = {}
+        #: Where this grid's pixels are in the sample
+        #: (:class:`~imswitch.imcommon.algorithms.transforms.recorded_placement.SamplePlacement`),
+        #: read from a recording or carried over from a result on the same
+        #: grid; ``None`` when nothing says. It belongs to the pixel grid,
+        #: so it travels exactly where ``coordinate_space_uid`` does.
+        self.sample_placement = None
+        #: Why there is no placement, when a recording was asked and could not say.
+        self.sample_placement_problem: str = ""
         self.lineage = tuple(lineage)
         self.identity_kind = identity_kind
         #: Receipts of every save of this result in this session, newest last.
@@ -241,6 +249,11 @@ class ProcessingResult(ABC):
         self.identity_kind = identity["identity_kind"]
         if identity["coordinate_space_uid"] is not None:
             self.coordinate_space_uid = identity["coordinate_space_uid"]
+        if identity.get("sample_placement") is not None:
+            labels = [str(label).upper() for label in (getattr(self, "axis_labels", None) or [])]
+            # A placement is of the last two axes, Y and X: an output that
+            # ends otherwise (RGB last, say) does not get it.
+            self.sample_placement = identity["sample_placement"] if labels[-2:] == ["Y", "X"] else None
         return self
 
     def mint_coordinate_space(self) -> None:
@@ -270,6 +283,8 @@ class ProcessingResult(ABC):
         return {
             "dataset_uid": self.dataset_uid,
             "coordinate_space_uid": self.coordinate_space_uid if same_grid else None,
+            # The placement belongs to the grid: kept with it, never guessed for a new one.
+            "sample_placement": getattr(self, "sample_placement", None) if same_grid else None,
             "lineage": (*self.lineage, self.result_uid),
             "identity_kind": self.identity_kind,
         }

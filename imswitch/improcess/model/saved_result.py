@@ -176,6 +176,9 @@ def load_saved_result(
             result.lineage = tuple(str(item) for item in lineage)
     except Exception:
         pass
+    from imswitch.improcess.model.result_placement import restore_saved_placement
+
+    restore_saved_placement(result, getattr(backing, "attrs", None) or {})
 
     result._session_saved_path = str(path)
     result._session_restored = True

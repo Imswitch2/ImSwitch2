@@ -316,4 +316,7 @@ class ViewOnlyReconstructor(StreamingReconstructor):
         # down (a reshape, then a deskew) still finds the geometry the file
         # recorded. In memory only; see ProcessingResult.attrs.
         result.attrs = source_attrs
+        from imswitch.improcess.model.result_placement import attach_recorded_placement
+
+        attach_recorded_placement(result, source_attrs, label=str(data_obj.name))
         return result
