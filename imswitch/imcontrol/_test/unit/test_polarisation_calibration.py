@@ -401,3 +401,51 @@ def test_window_measures_and_applies_a_positioner_scale(qtbot, monkeypatch, tmp_
     assert 'moves 1.2' in widget.scaleResultLabel.text(), widget.scaleResultLabel.text()
     widget.scaleApplyButton.click()
     assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)
+
+
+def test_states_become_named_positions_of_both_rotators(monkeypatch, tmp_path, demo_calibration):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.model.SetupInfo import RotatorInfo, SetupInfo
+
+    monkeypatch.setattr('imswitch.imcontrol.model.calibrations.store.default_store_root',
+                        lambda: tmp_path)
+    PolarisationCalibrationStore(tmp_path).add(demo_calibration)
+    cal = demo_calibration
+
+    class Rot:
+        def __init__(self):
+            self._rotatorInfo = RotatorInfo(managerName='X')
+            self.positionToleranceDeg = 0.1
+
+        def getNamedPositions(self):
+            return dict(self._rotatorInfo.namedPositions or {})
+
+        def namedPositionInfo(self, positions):
+            from dataclasses import replace
+            from imswitch.imcontrol.model.SetupInfo import validateRotatorPositions
+            validateRotatorPositions(dict(positions), 0.1)
+            return replace(self._rotatorInfo, namedPositions=dict(positions))
+    rotators = {c: Rot() for c in cal.controls}
+    saved = []
+    monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (SimpleNamespace(), None))
+    monkeypatch.setattr(configfiletools, 'saveSetupInfo',
+                        lambda options, staged, sections: saved.append(sections))
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(
+        _master=SimpleNamespace(rotatorsManager=rotators),
+        _setupInfo=SetupInfo(rotators={c: RotatorInfo(managerName='X') for c in cal.controls}))
+    # H, +45 and RCP need the same angle on one of the plates: refused, nothing saved
+    with pytest.raises(ValueError, match='cannot hold these states'):
+        controller.savePolarisationStates(cal.id, {'H': (0.0, 0.0), '+45': (45.0, 0.0),
+                                                   'RCP': (0.0, 45.0)})
+    assert not saved and all(not r.getNamedPositions() for r in rotators.values())
+    out = controller.savePolarisationStates(cal.id, {'a': (10.0, 5.0), 'b': (50.0, 20.0),
+                                                     'c': (-30.0, -15.0)})
+    assert set(out['positions']) == {'pol-a', 'pol-b', 'pol-c'}
+    assert saved and all(set(r.getNamedPositions()) == set(out['positions'])
+                         for r in rotators.values())
+    assert rotators[cal.controls[0]].getNamedPositions()['pol-a'].label == 'a'

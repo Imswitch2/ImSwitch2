@@ -357,3 +357,74 @@ class CalibrationRunController(ImConWidgetController):
         self._widget.setStatus('Applied for this session' + (' and saved in the setup file'
                                                              if done.get('saved') else '') + '.')
         return True
+
+    # ----------------------------------- polarisation states as named positions
+    #: The states saved when none are given.
+    DEFAULT_STATES = {'H': (0.0, 0.0), 'V': (90.0, 0.0), '+45': (45.0, 0.0),
+                      '-45': (-45.0, 0.0), 'RCP': (0.0, 45.0), 'LCP': (0.0, -45.0)}
+
+    @APIExport()
+    def savePolarisationStates(self, calibration_id: str,
+                               states: Optional[dict] = None,
+                               save_to_setup: bool = True) -> dict:
+        """ Save polarisation states as named positions of the two waveplate
+        rotators, so scans, setup modes and scripts select them by name
+        (``setRotatorNamedPosition(rotator, id)``) like any rotator position.
+
+        ``states`` maps a name to ``(azimuth_deg, ellipticity_deg)``; default
+        H, V, +45, -45, RCP, LCP. Each name becomes the position ``pol-<name>``
+        on both rotators (same label), replacing one saved before under that
+        name; other named positions are kept. All states are computed from the
+        calibration first, and nothing is saved if one is unreachable, or if a
+        rotator would get two states at the same angle (a rotator tells its
+        named positions apart by angle: give the state a different name only
+        if the angles differ; for two plates the plate that does not change
+        between, say, H and V cannot hold both). ``save_to_setup`` writes them
+        into the setup file; otherwise they last for this session. """
+        import re
+        from dataclasses import replace
+
+        from imswitch.imcontrol.model import configfiletools
+        from imswitch.imcontrol.model.calibrations.polarisation import (
+            PolarisationCalibrationStore)
+        from imswitch.imcontrol.model.SetupInfo import RotatorNamedPositionInfo
+
+        cal = PolarisationCalibrationStore().get(calibration_id)
+        states = dict(states or self.DEFAULT_STATES)
+        ids, angles = {}, {c: {} for c in cal.controls}
+        for name, (psi, chi) in states.items():
+            slug = re.sub(r'[^0-9A-Za-z+-]+', '_', str(name).strip()).strip('_')
+            if not slug:
+                raise ValueError(f'unusable state name {name!r}')
+            request = cal.angles_for(float(psi), float(chi))
+            ids[name] = f'pol-{slug}'
+            for control in cal.controls:
+                angles[control][name] = request.angles[control]
+        managers = dict(self._master.rotatorsManager)
+        candidates = {}
+        for control in cal.controls:
+            manager = managers[control]
+            positions = {k: v for k, v in manager.getNamedPositions().items()
+                         if k not in ids.values()}
+            for name in states:
+                positions[ids[name]] = RotatorNamedPositionInfo(
+                    label=str(name), angleDeg=float(angles[control][name]))
+            try:
+                candidates[control] = (manager, positions, manager.namedPositionInfo(positions))
+            except ValueError as exc:
+                raise ValueError(
+                    f'rotator {control!r} cannot hold these states: {exc}. Two states '
+                    f'that need the same angle on one rotator cannot both be named '
+                    f'positions of it.') from exc
+        if save_to_setup:
+            options = configfiletools.loadOptions()[0]
+            staged = replace(self._setupInfo, rotators={
+                **self._setupInfo.rotators, **{c: v[2] for c, v in candidates.items()}})
+            configfiletools.saveSetupInfo(
+                options, staged, sections=[('rotators', c, 'namedPositions') for c in candidates])
+            for control, (_, _, info) in candidates.items():
+                self._setupInfo.rotators[control] = info
+        for control, (manager, positions, info) in candidates.items():
+            manager._rotatorInfo = info
+        return {'positions': {ids[n]: {c: angles[c][n] for c in cal.controls} for n in states},
+                'rotators': list(cal.controls), 'saved_to_setup': bool(save_to_setup)}

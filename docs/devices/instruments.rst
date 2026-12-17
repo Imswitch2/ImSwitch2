@@ -186,6 +186,18 @@ A calibration is only valid for the wavelength it was measured at (saved
 with it when ``laser`` is given) and for the optical path in front of the
 polarimeter: recalibrate after changing either.
 
+**Polarisation states are named rotator positions.** After a calibration,
+``api.imcontrol.savePolarisationStates(id, {'pump': (30, 10), 'probe': (-45, 0)})``
+computes the angles of each state and saves them as the named position
+``pol-<name>`` (label = the name) on *both* waveplate rotators, in the setup
+file (``save_to_setup=False``: this session only). Scans, setup modes and
+scripts then select a state like any rotator position
+(``setRotatorNamedPosition``). A rotator tells its named positions apart by
+angle, so two states that need the same angle on one plate cannot both be
+saved (for two plates, H, +45° and circular typically share a plate angle):
+the call refuses and saves nothing; save such states under one rotator-group
+setup mode instead, or choose states with distinct angles.
+
 ``getPolarisationCalibrations()`` lists the saved ones; **Hardware →
 Calibrations…** lists them too, with the fit and the model. In ImProcess the
 *Polarisation map* also fits the same model to the run: a grey layer shows the

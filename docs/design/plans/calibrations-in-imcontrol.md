@@ -117,3 +117,16 @@ own pixel size is the ruler, so a shift estimate is enough. Not done:
 two-axis positioners (run once per axis; the direction in the image is
 reported), and positioners other than NI-DAQ get the measured factor but no
 apply (they have no `conversionFactor`); real-camera and real-stage checks.
+
+## Polarisation states in scans (Lenny, 2026-12-17)
+
+Decision: a polarisation state is a **named rotator position** (the existing
+`namedPositions` of the rotator entries), optionally part of a setup mode for
+the rotator group. Built: `savePolarisationStates` writes `pol-<name>` on
+both rotators from a calibration. Limit found: named positions of one rotator
+must differ in angle, and two plates give H, +45 and circular the same angle
+on one plate, so such sets are refused. Options if that bites: allow equal
+angles for positions that are not meant to be recognised from readback
+(changes the matching rule in `validateRotatorPositions`), or hold a
+state as a group position in a setup mode. Not built: capturing the rotator
+group into a setup mode (needs the mode capture to know rotators).

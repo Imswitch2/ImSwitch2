@@ -1311,6 +1311,25 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
+   .. method:: savePolarisationStates(calibration_id: 'str', states: 'Optional[dict]' = None, save_to_setup: 'bool' = True) -> 'dict'
+
+      Save polarisation states as named positions of the two waveplate
+      rotators, so scans, setup modes and scripts select them by name
+      (``setRotatorNamedPosition(rotator, id)``) like any rotator position.
+
+      ``states`` maps a name to ``(azimuth_deg, ellipticity_deg)``; default
+      H, V, +45, -45, RCP, LCP. Each name becomes the position ``pol-<name>``
+      on both rotators (same label), replacing one saved before under that
+      name; other named positions are kept. All states are computed from the
+      calibration first, and nothing is saved if one is unreachable, or if a
+      rotator would get two states at the same angle (a rotator tells its
+      named positions apart by angle: give the state a different name only
+      if the angles differ; for two plates the plate that does not change
+      between, say, H and V cannot hold both). ``save_to_setup`` writes them
+      into the setup file; otherwise they last for this session.
+
+      Needs *CalibrationRun* in ``availableWidgets``.
+
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
       Saves the set scanning parameters to the specified file. Raises
