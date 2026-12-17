@@ -32,11 +32,12 @@ from ..basecontrollers import ImConWidgetController
 class CalibrationRunController(ImConWidgetController):
 
     def __init__(self, *args, instrumentsController=None, calibrationsController=None,
-                 confirmDark: Optional[Callable[[], bool]] = None, **kwargs):
+                 setupModeController=None, confirmDark: Optional[Callable[[], bool]] = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.__logger = initLogger(self, tryInheritParent=True)
         self._instruments = instrumentsController
         self._calibrations = calibrationsController
+        self._setupModes = setupModeController
         self._confirmDark = confirmDark
         self._runner = None
         self._busy = False
@@ -357,3 +358,114 @@ class CalibrationRunController(ImConWidgetController):
         self._widget.setStatus('Applied for this session' + (' and saved in the setup file'
                                                              if done.get('saved') else '') + '.')
         return True
+
+    # ----------------------------------- polarisation states as named positions
+    #: The states saved when none are given.
+    DEFAULT_STATES = {'H': (0.0, 0.0), 'V': (90.0, 0.0), '+45': (45.0, 0.0),
+                      '-45': (-45.0, 0.0), 'RCP': (0.0, 45.0), 'LCP': (0.0, -45.0)}
+
+    @APIExport()
+    def savePolarisationStates(self, calibration_id: str,
+                               states: Optional[dict] = None,
+                               save_to_setup: bool = True) -> dict:
+        """ Save polarisation states as named positions of the two waveplate
+        rotators, so scans, setup modes and scripts select them by name
+        (``setRotatorNamedPosition(rotator, id)``) like any rotator position.
+
+        ``states`` maps a name to ``(azimuth_deg, ellipticity_deg)``; default
+        H, V, +45, -45, RCP, LCP. Each name becomes the position ``pol-<name>``
+        on both rotators (same label), replacing one saved before under that
+        name; other named positions are kept. The positions are commands only
+        (``matchByAngle=False``): a state needs both rotators, so one rotator's
+        angle does not identify it and states may share a plate angle. All
+        states are computed from the calibration first, and nothing is saved
+        if one is unreachable. ``save_to_setup`` writes them
+        into the setup file; otherwise they last for this session. """
+        from dataclasses import replace
+
+        from imswitch.imcontrol.model import configfiletools
+        from imswitch.imcontrol.model.calibrations.polarisation import (
+            PolarisationCalibrationStore)
+        from imswitch.imcontrol.model.SetupInfo import RotatorNamedPositionInfo
+
+        cal = PolarisationCalibrationStore().get(calibration_id)
+        states = dict(states or self.DEFAULT_STATES)
+        ids, angles = {}, {c: {} for c in cal.controls}
+        for name, (psi, chi) in states.items():
+            slug = self._slug(name)
+            if not slug:
+                raise ValueError(f'unusable state name {name!r}')
+            request = cal.angles_for(float(psi), float(chi))
+            ids[name] = f'pol-{slug}'
+            for control in cal.controls:
+                angles[control][name] = request.angles[control]
+        managers = dict(self._master.rotatorsManager)
+        candidates = {}
+        for control in cal.controls:
+            manager = managers[control]
+            positions = {k: v for k, v in manager.getNamedPositions().items()
+                         if k not in ids.values()}
+            for name in states:
+                positions[ids[name]] = RotatorNamedPositionInfo(
+                    label=str(name), angleDeg=float(angles[control][name]),
+                    matchByAngle=False)
+            try:
+                candidates[control] = (manager, positions, manager.namedPositionInfo(positions))
+            except ValueError as exc:
+                raise ValueError(
+                    f'rotator {control!r} cannot hold these states: {exc}. Two states '
+                    f'that need the same angle on one rotator cannot both be named '
+                    f'positions of it.') from exc
+        if save_to_setup:
+            options = configfiletools.loadOptions()[0]
+            staged = replace(self._setupInfo, rotators={
+                **self._setupInfo.rotators, **{c: v[2] for c, v in candidates.items()}})
+            configfiletools.saveSetupInfo(
+                options, staged, sections=[('rotators', c, 'namedPositions') for c in candidates])
+            for control, (_, _, info) in candidates.items():
+                self._setupInfo.rotators[control] = info
+        for control, (manager, positions, info) in candidates.items():
+            manager._rotatorInfo = info
+        return {'positions': {ids[n]: {c: angles[c][n] for c in cal.controls} for n in states},
+                'rotators': list(cal.controls), 'saved_to_setup': bool(save_to_setup)}
+
+    @APIExport()
+    def savePolarisationModes(self, calibration_id: str, states: Optional[dict] = None,
+                              group: str = 'Polarisation', save_to_setup: bool = True) -> dict:
+        """ Make each polarisation state a setup mode of its own, in a setup
+        mode group for the two waveplate rotators, so choosing a mode turns
+        both rotators to the state (shortcuts, scans and the setup modes panel
+        work as for any mode).
+
+        First saves the states as named rotator positions
+        (:meth:`savePolarisationStates`); each mode then *follows* its named
+        position, with the angle as fallback, so recalibrating (saving the
+        states again) moves the modes along. The group is created if missing
+        and takes only the two rotators' positions: a mode of this group
+        changes nothing else. Returns the mode names and the group id. """
+        if self._setupModes is None:
+            raise RuntimeError('this setup has no setup modes')
+        saved = self.savePolarisationStates(calibration_id, states, save_to_setup=save_to_setup)
+        rotators = saved['rotators']
+        wanted = dict(states or self.DEFAULT_STATES)
+        existing = {g['label'].strip().casefold(): g for g in self._setupModes.listSetupModeGroups()}
+        grp = existing.get(group.strip().casefold()) or self._setupModes.createSetupModeGroup(group)
+        items = [f'rotator/{r}/position' for r in rotators]
+        modes = []
+        for name in wanted:
+            positionId = next(k for k in saved['positions'] if k == f'pol-{self._slug(name)}')
+            state = {'rotators': {r: {'position_source': {
+                'kind': 'follow', 'reference': positionId,
+                'fallback': saved['positions'][positionId][r]}} for r in rotators}}
+            modeName = f'{group} {name}'
+            self._setupModes.saveSetupModeFromState(
+                modeName, {'Rotator': state}, includedComponents=['Rotator'],
+                groupId=grp['id'], selectedScopes={'Rotator': {'kind': 'items', 'items': items}},
+                description=f'Polarisation state {name} (calibration {calibration_id})')
+            modes.append(modeName)
+        return {'group': grp['id'], 'modes': modes, 'positions': saved['positions']}
+
+    @staticmethod
+    def _slug(name) -> str:
+        import re
+        return re.sub(r'[^0-9A-Za-z+-]+', '_', str(name).strip()).strip('_')

@@ -1314,6 +1314,40 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
+   .. method:: savePolarisationModes(calibration_id: 'str', states: 'Optional[dict]' = None, group: 'str' = 'Polarisation', save_to_setup: 'bool' = True) -> 'dict'
+
+      Make each polarisation state a setup mode of its own, in a setup
+      mode group for the two waveplate rotators, so choosing a mode turns
+      both rotators to the state (shortcuts, scans and the setup modes panel
+      work as for any mode).
+
+      First saves the states as named rotator positions
+      (:meth:`savePolarisationStates`); each mode then *follows* its named
+      position, with the angle as fallback, so recalibrating (saving the
+      states again) moves the modes along. The group is created if missing
+      and takes only the two rotators' positions: a mode of this group
+      changes nothing else. Returns the mode names and the group id.
+
+      Needs *CalibrationRun* in ``availableWidgets``.
+
+   .. method:: savePolarisationStates(calibration_id: 'str', states: 'Optional[dict]' = None, save_to_setup: 'bool' = True) -> 'dict'
+
+      Save polarisation states as named positions of the two waveplate
+      rotators, so scans, setup modes and scripts select them by name
+      (``setRotatorNamedPosition(rotator, id)``) like any rotator position.
+
+      ``states`` maps a name to ``(azimuth_deg, ellipticity_deg)``; default
+      H, V, +45, -45, RCP, LCP. Each name becomes the position ``pol-<name>``
+      on both rotators (same label), replacing one saved before under that
+      name; other named positions are kept. The positions are commands only
+      (``matchByAngle=False``): a state needs both rotators, so one rotator's
+      angle does not identify it and states may share a plate angle. All
+      states are computed from the calibration first, and nothing is saved
+      if one is unreachable. ``save_to_setup`` writes them
+      into the setup file; otherwise they last for this session.
+
+      Needs *CalibrationRun* in ``availableWidgets``.
+
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
       Saves the set scanning parameters to the specified file. Raises

@@ -235,6 +235,7 @@ class ImConMainController(MainController):
             resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
             instrumentsController=self.instrumentsController,
             calibrationsController=self.calibrationsController,
+            setupModeController=self.setupModeController,
         )
 
         # Generate API
