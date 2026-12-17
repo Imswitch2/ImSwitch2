@@ -279,19 +279,22 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
                 self._resolve_label()
                 core = self._host.core
                 self._resolved = self._resolve_enable(core)
+                self._check_startup_lines(core)
                 self._check_power(core)
-                self._check_startup_lines()
+                self._check_gate_is_not_power(core)
                 return f'{core.getDeviceLibrary(self._label)}/{core.getDeviceName(self._label)}'
         except BaseException:
             if self._inline_loaded and not loaded_before:
                 self._unload_inline()
             raise
 
-    def _check_startup_lines(self) -> None:
+    def _check_startup_lines(self, core) -> None:
         """Refuse a light whose emission or power property the ``.cfg`` set at load time, unless allowed.
 
         The hub already refuses a ``.cfg`` that touches a Shutter or State device; this covers a property
-        of any other device type that this light's ``enable`` or ``power`` block maps to emission.
+        of any other device type that this light's ``enable`` or ``power`` block maps to emission. The
+        ``.cfg`` may have switched the light on: it is switched off and read back first
+        (:meth:`_off_then_refuse`), so a refused light is never left emitting.
         """
         host = self._host
         if host.allow_startup_motion:
@@ -302,9 +305,39 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         hit = [line for line in host.startup_lines
                if any(line.device == label and (prop is None or line.prop == prop) for label, prop in mapped)]
         if hit:
-            raise ValueError(
+            self._off_then_refuse(core, (
                 f"{self._where()}: the .cfg sets what this light's enable/power maps to when MMCore loads it "
-                f"({'; '.join(str(line) for line in hit)}); remove those lines or set allowStartupMotion on the hub")
+                f"({'; '.join(str(line) for line in hit)}); remove those lines or set allowStartupMotion on the hub"))
+
+    def _check_gate_is_not_power(self, core) -> None:
+        """Refuse a light whose enable property and power property are one and the same property.
+
+        Writing the power would then write the gate: ``setValue`` while the manager reads off (the laser
+        controller restores saved powers at startup) would switch emission on behind it.
+        """
+        if self._enable.kind != KIND_PROPERTY or self._power is None:
+            return
+        if (self._power.label, self._power.property) == (self._label, self._enable.name):
+            self._off_then_refuse(core, (
+                f"{self._where()}: managerProperties.enable.name and managerProperties.power.property are the same "
+                f"property ({self._enable.name!r} of {self._label!r}); writing the power would switch emission on. "
+                f"Use a separate property for the emission switch (or a Shutter / State enable), or drop the power block"))
+
+    def _off_then_refuse(self, core, message: str):
+        """Switch the light off and read that back, THEN raise ``message`` as a setup error.
+
+        A light that is refused is not adopted, so nothing would switch it off later: whatever the
+        ``.cfg`` or the adapter left on is turned off here first, and the refusal says whether that
+        worked. Hub lock held.
+        """
+        try:
+            self._drive(core, False)
+            outcome = 'The light was switched off and read back off before this refusal.'
+        except Exception as exc:                          # noqa: BLE001 - the refusal carries the outcome
+            outcome = (f'WARNING: it could NOT be verified off ({type(exc).__name__}: {exc}); it may be emitting: '
+                       f'switch it off by hand.')
+            self.__logger.error('Light %s: refused, and not verified off: %s', self._setupName, exc)
+        raise ValueError(f'{message}. {outcome}')
 
     def _where(self) -> str:
         return f"laser {self._setupName!r}: Micro-Manager device {self._label!r}"
@@ -430,24 +463,28 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         text = core.getProperty(label, spec.name)
         return True if _same_value(text, resolved.on) else False if _same_value(text, resolved.off) else None
 
-    def _switch(self, enabled: bool) -> None:
-        """Switch emission and read it back; raises when the device does not show the new state."""
-        host, label = self._use('switch emission')
-        spec, resolved = self._enable, self._resolved
-        with host.lock:
-            core = host.core
-            target = resolved.on if enabled else resolved.off
-            if spec.kind == KIND_SHUTTER:
-                core.setShutterOpen(label, bool(enabled))
-            elif spec.kind == KIND_STATE:
-                core.setState(label, int(target))
-            else:
-                core.setProperty(label, spec.name, target)
-            shown = self._read_enabled(core)
+    def _drive(self, core, enabled: bool) -> None:
+        """Write the enable block's on/off and read it back; raises when the device does not show it.
+        Hub lock held; the enable block must be resolved."""
+        spec, resolved, label = self._enable, self._resolved, self._label
+        target = resolved.on if enabled else resolved.off
+        if spec.kind == KIND_SHUTTER:
+            core.setShutterOpen(label, bool(enabled))
+        elif spec.kind == KIND_STATE:
+            core.setState(label, int(target))
+        else:
+            core.setProperty(label, spec.name, target)
+        shown = self._read_enabled(core)
         if shown is not bool(enabled):
             raise RuntimeError(
                 f"{label!r} was told to switch {'on' if enabled else 'off'} but shows "
                 f"{'nothing definite' if shown is None else 'on' if shown else 'off'}")
+
+    def _switch(self, enabled: bool) -> None:
+        """Switch emission and read it back; raises when the device does not show the new state."""
+        host, _label = self._use('switch emission')
+        with host.lock:
+            self._drive(host.core, enabled)
 
     def _format_power(self, value: Union[int, float]) -> Tuple[float, str]:
         """``(value, text)`` of a power request: numeric, inside the setup range, printed with ``decimals``."""
@@ -466,6 +503,9 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         host, _ = self._use('set power')
         requested, text = self._format_power(value)
         power = self._power
+        if self._enable.kind == KIND_PROPERTY and (power.label, power.property) == (self._label, self._enable.name):
+            raise RuntimeError(                           # unreachable after adoption; a power write must never be the gate
+                f"laser {self._setupName!r}: the power property {power.property!r} is also the emission switch")
         with host.lock:
             core = host.core
             core.setProperty(power.label, power.property, text)
@@ -551,12 +591,13 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
     def _reinitialise(self) -> List[str]:
         """Adopt the (re)loaded device (re-load an inline one, check the enable block and the power
         property again), then switch emission off and verify that it reads back off (plan 4.7)."""
+        self._ready = False                               # ready only once the light reads back off
         try:
             self._model = self._adopt()
-            self._ready = True
             self._switch(False)
         except Exception as exc:                          # noqa: BLE001 - reported to the lifecycle
             return [f'{type(exc).__name__}: {exc}']
+        self._ready = True
         return []
 
     def finalize(self):

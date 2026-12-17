@@ -272,6 +272,12 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
             raise ValueError(
                 f"{self._where()}: initial_state {self.initial_state} is not a position of {label!r}, which "
                 f"has {count} positions (0 to {count - 1})")
+        if (adopted.kind == KIND_SHUTTER and self.initial_state is not None
+                and self._to_slot(self.initial_state) == 1 and not self._host.allow_startup_motion):
+            raise ValueError(
+                f"{self._where()}: initial_state {self.initial_state} would open the Shutter {label!r} when the "
+                f"setup starts (a shutter lets light through). Remove initial_state: a shutter is closed when it is "
+                f"adopted and opened from the panel; or set managerProperties.allowStartupMotion to true on the hub")
         beyond = sorted(state for state in self._configured_names if state >= count)
         if beyond:
             raise ValueError(
@@ -302,6 +308,10 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         if not 0 <= state < count:
             raise ValueError(f"{self._where()}: state must be a position 0 to {count - 1}, got {state}")
         return 1 - state if self.invert else state
+
+    def _to_slot(self, state: int) -> int:
+        """The hardware slot (0 closed / first position, 1 open / second) behind logical ``state``."""
+        return 1 - int(state) if self.invert else int(state)
 
     def _from_hw_state(self, slot: int) -> int:
         return 1 - int(slot) if self.invert else int(slot)

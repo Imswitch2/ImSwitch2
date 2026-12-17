@@ -707,3 +707,153 @@ def test_set_value_on_a_binary_light_is_a_no_op_not_an_error(hub, caplog):
         assert light.lastError is None
     finally:
         light.finalize()
+
+
+# ------------------------------------------------------------- reviewer findings: refuse, but off first
+def cfg_with(adapter_dir, tmp_path, startup_lines):
+    text = Path(adapter_dir, DEMO_CONFIG).read_text(encoding="utf-8")
+    kept = [line for line in text.splitlines() if not line.startswith("ConfigGroup,System,Startup,")]
+    cfg = tmp_path / "lit.cfg"
+    cfg.write_text("\n".join(kept + startup_lines) + "\n", encoding="utf-8")
+    return str(cfg)
+
+
+GAIN = {"kind": "property", "name": "Gain", "on": 2, "off": 1}
+
+
+def test_a_light_refused_for_a_startup_line_is_switched_off_first(adapter_dir, tmp_path):
+    """The .cfg turned the 'light' on at load (Camera Gain 2 = on). The refusal must leave it off."""
+    hub = make_hub(adapter_dir, allowStartupMotion=False,
+                   configFile=cfg_with(adapter_dir, tmp_path, ["ConfigGroup,System,Startup,Camera,Gain,2"]))
+    try:
+        assert hub.isConnected and core_of(hub).getProperty("Camera", "Gain") == "2"          # emitting
+        with pytest.raises(ValueError, match="the .cfg sets what this light's enable/power maps to.*"
+                                             "switched off and read back off before this refusal"):
+            make_light(hub, label="Camera", enable=GAIN)
+        assert core_of(hub).getProperty("Camera", "Gain") == "1"                              # off, verified
+    finally:
+        hub.finalize()
+
+
+def test_a_refused_light_that_cannot_be_verified_off_says_so(adapter_dir, tmp_path, monkeypatch):
+    hub = make_hub(adapter_dir, allowStartupMotion=False,
+                   configFile=cfg_with(adapter_dir, tmp_path, ["ConfigGroup,System,Startup,Camera,Gain,2"]))
+    try:
+        monkeypatch.setattr(MicroManagerLightManager, "_read_enabled", lambda self, core: True)   # stays on
+        with pytest.raises(ValueError, match="the .cfg sets what.*WARNING: it could NOT be verified off.*switch it off by hand"):
+            make_light(hub, label="Camera", enable=GAIN)
+    finally:
+        hub.finalize()
+
+
+def test_the_light_that_the_hub_refused_cfg_never_loads_is_not_left_on(adapter_dir, tmp_path):
+    """A Generic 'laser' switched on by a Startup line: the hub refuses the .cfg now, so nothing is left on."""
+    base = Path(adapter_dir, DEMO_CONFIG).read_text(encoding="utf-8").splitlines()
+    at = base.index("Parent,Camera,DHub")
+    lines = [line for line in base[:at] + ["Device,Laser,NotificationTester,NTSyncProperty"] + base[at:]
+             if not line.startswith("ConfigGroup,System,Startup,")]
+    cfg = tmp_path / "laser.cfg"
+    cfg.write_text("\n".join(lines + ["ConfigGroup,System,Startup,Laser,TestProperty,1"]) + "\n", encoding="utf-8")
+    hub = make_hub(adapter_dir, allowStartupMotion=False, configFile=str(cfg))
+    try:
+        assert not hub.isConnected and "Generic" in str(hub.connectionStatusDetails)
+    finally:
+        hub.finalize()
+
+
+def test_a_reinitialise_that_is_refused_leaves_the_light_not_ready(adapter_dir, tmp_path):
+    cfg = tmp_path / "re.cfg"
+    cfg.write_text(Path(cfg_with(adapter_dir, tmp_path, [])).read_text(encoding="utf-8"), encoding="utf-8")
+    hub = make_hub(adapter_dir, allowStartupMotion=False, configFile=str(cfg))
+    try:
+        light = make_light(hub, label="Camera", enable=GAIN)
+        assert light._ready
+        cfg.write_text(cfg.read_text(encoding="utf-8") + "ConfigGroup,System,Startup,Camera,Gain,2\n", encoding="utf-8")
+        assert hub.reconnectTransport() is True                     # camera lines are allowed by the hub
+        errors = light._onTransportReconnected(True)
+        assert errors and "the .cfg sets what this light's enable/power maps to" in errors[0]
+        assert light._ready is False                                 # not ready until it reads back off
+        assert core_of(hub).getProperty("Camera", "Gain") == "1"
+        light.finalize()
+    finally:
+        hub.finalize()
+
+
+def test_a_reinitialise_is_ready_only_after_the_off_check_succeeds(led, hub, monkeypatch):
+    assert hub.reconnectTransport() is True
+    monkeypatch.setattr(led, "_read_enabled", lambda core: True)
+    assert led._onTransportReconnected(True)
+    assert led._ready is False
+    monkeypatch.undo()
+    assert led._onTransportReconnected(True) == [] and led._ready is True
+
+
+# ------------------------------------------- the gate must not be the power property (reviewer's cex_same)
+SAME = {"kind": "property", "name": "Voltage", "on": 5, "off": 0}
+
+
+def test_enable_and_power_on_the_same_property_are_a_setup_error_naming_both(hub):
+    hub.host.load_device(DA, "DemoCamera", "D-DA")
+    core_of(hub).setProperty(DA, "Voltage", "5")                                   # emitting when met
+    with pytest.raises(ValueError, match=r"enable.name and managerProperties.power.property are the same property "
+                                         r"\('Voltage' of 'DA'\).*switched off and read back off"):
+        make_light(hub, label=DA, enable=SAME, power={"property": "Voltage", "units": "V", "decimals": 2},
+                   valueRangeMin=0.0, valueRangeMax=5.0)
+    assert float(core_of(hub).getProperty(DA, "Voltage")) == 0.0                    # never left emitting
+
+
+def test_a_different_property_of_the_same_device_is_fine(hub):
+    hub.host.load_device(DA, "DemoCamera", "D-DA")
+    light = make_light(hub, label=DA, enable=SAME,
+                       power={"label": "Camera", "property": "Gain", "units": "x", "decimals": 0},
+                       valueRangeMin=-5.0, valueRangeMax=8.0)
+    light.finalize()
+
+
+def test_a_saved_power_restored_at_startup_cannot_start_emission_through_this_manager(hub):
+    """LaserController.applyComponentState(STARTUP_RESTORE) writes a saved power with setValue on the manager.
+    With the gate separate from the power, that never switches the gate; with them the same it is refused at
+    adoption, so there is no manager to write through."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
+    from imswitch.imcontrol.controller.controllers.LaserController import LaserController
+    from imswitch.imcontrol.model import LaserPowerContext, LaserPowerMode
+
+    hub.host.load_device(DA, "DemoCamera", "D-DA")
+    light = make_light(hub, label=LED_SHUTTER, power=VOLTAGE, valueRangeMin=0.0, valueRangeMax=5.0)
+    try:
+        class Lasers(dict):
+            def __iter__(self):
+                return iter(self.items())
+        controller = LaserController.__new__(LaserController)
+        controller.__dict__.update(
+            _master=SimpleNamespace(lasersManager=Lasers({"Light": light})), _widget=Mock(), _logger=Mock(),
+            _commChannel=SimpleNamespace(sharedAttrs={}), _setupInfo=SimpleNamespace(laserPresets={}, lasers={}),
+            settingAttr=False, is_scanning=False, _powerMode=LaserPowerMode.SEPARATED,
+            _currentPowerContext=LaserPowerContext.LIVE, _livePowerValues={}, _scanPowerValues={},
+            _selectedPresetByContext={}, _scanLaserState={}, _resumableLiveEnabledSnapshot=None)
+        controller.__dict__["_refreshLaserRow"] = lambda *a, **k: None
+        controller.__dict__["_refreshPresetControls"] = lambda *a, **k: None
+        controller._requireLaserEditsAllowed = lambda: None
+        controller.applyComponentState(
+            {"lasers": {"Light": {"enabled": True, "value": 3.0, "isBinary": False}}, "laserOrder": ["Light"],
+             "currentPreset": None, "modulation": {}, "scanPowers": {}},
+            applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
+        assert float(core_of(hub).getProperty(DA, "Voltage")) == 3.0          # the power was restored ...
+        assert not shutter_open(hub)                                          # ... and the gate is still shut
+    finally:
+        light.finalize()
+
+
+def test_a_power_write_is_never_the_gate_even_if_adoption_were_bypassed(hub):
+    hub.host.load_device(DA, "DemoCamera", "D-DA")
+    light = make_powered(hub, label=LED_SHUTTER)
+    try:
+        light._enable = type(light._enable)("property", 5, 0, "Voltage")       # forced: the gate is the power property
+        light._label = DA
+        assert light.setValue(3.0) is False and "also the emission switch" in light.lastError
+        assert float(core_of(hub).getProperty(DA, "Voltage")) == 0.0
+    finally:
+        light.finalize()

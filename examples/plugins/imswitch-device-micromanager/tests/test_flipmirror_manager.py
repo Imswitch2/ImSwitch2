@@ -588,3 +588,51 @@ def test_a_failed_construction_leaves_an_inline_device_unloaded(hub):
     with pytest.raises(ValueError, match="managerProperties.states is for State devices"):
         make_flip(hub, label="Shutter2", adapter="DemoCamera", device="DShutter", states=[0, 1])
     assert "Shutter2" not in hub.host.call("getLoadedDevices")
+
+
+# ------------------------------------- a shutter flip mirror must not open at startup unless the hub allows it
+@pytest.fixture
+def strict_hub(adapter_dir, tmp_path):
+    """A hub that does not allow startup motion, on the demo .cfg without its Startup preset."""
+    from pathlib import Path
+    text = Path(adapter_dir, DEMO_CONFIG).read_text(encoding="utf-8")
+    cfg = tmp_path / "strict.cfg"
+    cfg.write_text("\n".join(line for line in text.splitlines()
+                             if not line.startswith("ConfigGroup,System,Startup,")) + "\n", encoding="utf-8")
+    h = make_hub(adapter_dir, configFile=str(cfg), allowStartupMotion=False)
+    assert h.isConnected
+    core_of(h).setShutterOpen(SHUTTER, False)
+    yield h
+    h.finalize()
+
+
+@pytest.mark.parametrize("initial_state, invert", [(1, False), (0, True)])
+def test_an_initial_state_that_opens_a_shutter_is_refused_without_allow_startup_motion(strict_hub, initial_state, invert):
+    with pytest.raises(ValueError, match=r"initial_state \d would open the Shutter 'White Light Shutter'.*Remove initial_state"):
+        make_flip(strict_hub, initial_state=initial_state, invert=invert)
+    assert not shutter_open(strict_hub)
+
+
+@pytest.mark.parametrize("initial_state, invert", [(0, False), (1, True), (None, False)])
+def test_an_initial_state_that_keeps_a_shutter_closed_is_fine_without_allow_startup_motion(strict_hub, initial_state, invert):
+    mirror = make_flip(strict_hub, initial_state=initial_state, invert=invert)
+    try:
+        assert not shutter_open(strict_hub) and mirror.is_connected()
+    finally:
+        mirror.finalize()
+
+
+def test_an_initial_state_that_opens_a_shutter_is_allowed_when_the_hub_says_so(hub):
+    mirror = make_flip(hub, initial_state=1)                  # the fixture hub has allowStartupMotion
+    try:
+        assert shutter_open(hub)
+    finally:
+        mirror.finalize()
+
+
+def test_a_state_device_initial_state_is_not_affected_by_the_shutter_rule(strict_hub):
+    mirror = make_two_position(strict_hub, initial_state=1)
+    try:
+        assert mirror.get_state() == 1
+    finally:
+        mirror.finalize()
