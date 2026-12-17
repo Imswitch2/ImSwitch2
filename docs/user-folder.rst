@@ -92,6 +92,11 @@ Settings and remembered state
        ``imcontrol_setup_mode_*.json`` files beside the folder.
    * - ``improcess_shortcuts.json``, ``improcess_roi_sets.json``
      - ImProcess keyboard shortcuts and large ROI sets.
+   * - ``viewer_actions.json``
+     - Right-click menu: hidden entries, their order and the direct
+       (no menu) gestures. See :doc:`viewer-actions`.
+   * - ``viewer_actions/*.py``
+     - Your own right-click menu entries, one Python file each.
    * - ``logs/``
      - ``imswitch.log`` and stall reports.
    * - ``.lock``

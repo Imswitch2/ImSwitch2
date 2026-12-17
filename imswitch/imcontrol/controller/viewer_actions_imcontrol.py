@@ -40,7 +40,7 @@ from qtpy import QtWidgets
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.viewer_actions import (
-    LINE, POINT, RECT, GestureContext, ViewerAction, ViewerActionRegistry,
+    LINE, POINT, RECT, GestureContext, ViewerAction, ViewerActionRegistry, worldToData,
 )
 from .display_transform import (
     DisplayTransform, display_rect_to_raw_rect, display_to_raw_point,
@@ -186,14 +186,13 @@ def cameraRoiFromDisplayRect(corners: Sequence[Tuple[float, float]],
     return int(frameStart[0]) + rawX, int(frameStart[1]) + rawY, rawW, rawH
 
 
-def lineMeasurement(points, layer) -> Dict[str, float]:
+def lineMeasurement(points, layer, viewer=None) -> Dict[str, float]:
     """Length of a line given in world coordinates: in pixels of ``layer``
     and in world units (micrometres for a live camera layer)."""
     (r0, c0), (r1, c1) = points[0], points[-1]
-    scale = tuple(float(v) for v in tuple(layer.scale)[-2:]) if layer is not None else (1.0, 1.0)
-    translate = tuple(float(v) for v in tuple(layer.translate)[-2:]) if layer is not None else (0.0, 0.0)
-    pr = ((r1 - translate[0]) - (r0 - translate[0])) / (scale[0] or 1.0)
-    pc = ((c1 - translate[1]) - (c0 - translate[1])) / (scale[1] or 1.0)
+    d0 = worldToData(layer, (r0, c0), viewer)
+    d1 = worldToData(layer, (r1, c1), viewer)
+    pr, pc = d1[0] - d0[0], d1[1] - d0[1]
     return {'pixels': math.hypot(pr, pc), 'world': math.hypot(r1 - r0, c1 - c0)}
 
 
@@ -554,7 +553,7 @@ class ImControlViewerActions:
                         edge_color='yellow', edge_width=2)
 
     def _measureDistance(self, context):
-        result = lineMeasurement(context.points, context.layer)
+        result = lineMeasurement(context.points, context.layer, context.viewer)
         text = f'Distance: {result["pixels"]:.1f} px'
         if self._image.detectorOfLayer(context.layer) is not None:
             text += f' = {result["world"]:.2f} um'

@@ -12,7 +12,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.viewer_actions import (
-    LINE, POINT, RECT, GestureContext, ViewerActionRegistry,
+    LINE, POINT, RECT, GestureContext, ViewerActionRegistry, worldToData,
 )
 
 #: Screen pixels the pointer may move and still count as a click.
@@ -28,12 +28,31 @@ def classify(movedPx: float, shift: bool) -> str:
     return LINE if shift else RECT
 
 
-def topImageLayer(viewer):
-    """The topmost visible 2D-displayable image layer, or None."""
-    for layer in reversed(list(viewer.layers)):
-        if getattr(layer, 'visible', False) and layer.__class__.__name__ == 'Image':
-            return layer
-    return None
+def _contains(layer, point, viewer) -> bool:
+    """Whether the world ``point`` (row, col) falls on ``layer``'s data."""
+    try:
+        row, col = worldToData(layer, point, viewer)
+        shape = tuple(getattr(layer, 'data').shape)
+    except Exception:
+        return True  # cannot tell: do not pass the layer over
+    if len(shape) < 2:
+        return True
+    rows, cols = shape[-2], shape[-1]
+    if getattr(layer, 'rgb', False) and len(shape) >= 3:
+        rows, cols = shape[-3], shape[-2]
+    return -0.5 <= row < rows - 0.5 and -0.5 <= col < cols - 0.5
+
+
+def topImageLayer(viewer, point=None):
+    """The topmost visible image layer under the world ``point`` (row, col);
+    without a point, or when the point is on none, the topmost visible one."""
+    images = [layer for layer in reversed(list(viewer.layers))
+              if getattr(layer, 'visible', False) and layer.__class__.__name__ == 'Image']
+    if point is not None:
+        for layer in images:
+            if _contains(layer, point, viewer):
+                return layer
+    return images[0] if images else None
 
 
 class ViewerGestureHandler(QtCore.QObject):
@@ -90,7 +109,7 @@ class ViewerGestureHandler(QtCore.QObject):
         gesture = classify(moved, shift)
         points = [start] if gesture == POINT else [start, end]
         context = GestureContext(
-            gesture=gesture, points=points, layer=topImageLayer(viewer), viewer=viewer,
+            gesture=gesture, points=points, layer=topImageLayer(viewer, start), viewer=viewer,
             extra=dict(self._contextExtra()) if self._contextExtra else {})
         QtCore.QTimer.singleShot(0, lambda: self._finish(context))
 

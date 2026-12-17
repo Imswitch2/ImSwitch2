@@ -71,13 +71,46 @@ class GestureContext:
 
     def toData(self, point: Tuple[float, float]) -> Tuple[float, float]:
         """A world point in the data pixels of ``layer`` (row, col), unrounded."""
-        layer = self.layer
-        if layer is None:
-            return (float(point[0]), float(point[1]))
-        scale = tuple(float(v) for v in tuple(layer.scale)[-2:])
-        translate = tuple(float(v) for v in tuple(layer.translate)[-2:])
-        return ((point[0] - translate[0]) / (scale[0] or 1.0),
-                (point[1] - translate[1]) / (scale[1] or 1.0))
+        return worldToData(self.layer, point, self.viewer)
+
+
+def _worldPosition(layer, point, viewer=None) -> List[float]:
+    """``point`` (the displayed row, col) as a full world position: the
+    viewer's current position in the other dimensions, else zeros."""
+    current = None
+    dims = getattr(viewer, 'dims', None) if viewer is not None else None
+    try:
+        current = [float(v) for v in tuple(getattr(dims, 'point', ()) or ())]
+    except Exception:
+        current = None
+    if not current or len(current) < 2:
+        current = [0.0] * max(2, int(getattr(layer, 'ndim', 2) or 2))
+    current[-2], current[-1] = float(point[0]), float(point[1])
+    return current
+
+
+def worldToData(layer, point, viewer=None) -> Tuple[float, float]:
+    """A world point in the data pixels of ``layer`` (row, col), unrounded.
+
+    Through the layer's whole world transform (scale, translate, rotate,
+    shear and affine, e.g. a registered or placed layer), via napari's
+    ``world_to_data``; scale and translate alone only for a stand-in layer
+    without it.
+    """
+    if layer is None:
+        return (float(point[0]), float(point[1]))
+    convert = getattr(layer, 'world_to_data', None)
+    if callable(convert):
+        try:
+            data = [float(v) for v in tuple(convert(_worldPosition(layer, point, viewer)))]
+            if len(data) >= 2:
+                return (data[-2], data[-1])
+        except Exception:
+            pass
+    scale = tuple(float(v) for v in tuple(layer.scale)[-2:])
+    translate = tuple(float(v) for v in tuple(layer.translate)[-2:])
+    return ((point[0] - translate[0]) / (scale[0] or 1.0),
+            (point[1] - translate[1]) / (scale[1] or 1.0))
 
 
 @dataclass
