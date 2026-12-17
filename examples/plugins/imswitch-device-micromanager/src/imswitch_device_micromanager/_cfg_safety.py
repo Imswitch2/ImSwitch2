@@ -17,7 +17,6 @@ libraries for a type.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -38,12 +37,15 @@ KNOWN_COMMANDS: Dict[str, Tuple[int, ...]] = {
 }
 
 #: Device types whose startup settings are allowed without ``allowStartupMotion``: an image
-#: processor only changes pixels; a camera only unless the property looks like an output.
+#: processor only changes pixels; a camera only for :data:`CAMERA_ALLOWED_PROPERTIES`.
 INERT_TYPES: Tuple[str, ...] = ('ImageProcessor', 'Camera')
 
-#: A camera property that may drive something besides the sensor (trigger and strobe outputs,
-#: sync, lights, lasers, shutters, fans, cooling, pumps).
-_CAMERA_OUTPUT = re.compile(r'trigger|output|strobe|sync|light|led|laser|shutter|fan|cool|pump', re.IGNORECASE)
+#: The only ``Camera`` properties whose startup setting is let through without ``allowStartupMotion``: they
+#: set what the sensor does with light, and cannot move anything or emit. Exact names (MMCore's are case
+#: sensitive). Everything else on a camera (trigger and strobe outputs, sync, shutter or light
+#: lines, a bare ``Mode``, vendor properties) is refused: camera outputs and triggers can drive light sources.
+CAMERA_ALLOWED_PROPERTIES: Tuple[str, ...] = (
+    'Exposure', 'Binning', 'PixelType', 'Gain', 'Offset', 'ReadoutMode', 'ReadoutTime', 'BitDepth')
 
 #: Why a type is refused, for the message. Anything not named here gets the generic reason.
 _WHY: Dict[str, str] = {
@@ -62,7 +64,7 @@ _WHY: Dict[str, str] = {
     'VolumetricPump': 'a pump would run',
 }
 _UNKNOWN_WHY = 'its type is unknown, so it is treated as one that moves'
-_GENERIC_WHY = 'only Core, ImageProcessor and (non-output) Camera settings are known to act on nothing'
+_GENERIC_WHY = 'only Core, ImageProcessor and a few Camera sensor settings are known to act on nothing'
 
 CORE_LABEL = 'Core'
 
@@ -266,17 +268,18 @@ def startup_lines(text: str) -> List[StartupLine]:
 def startup_refusal(type_name: Optional[str], prop: str) -> Optional[str]:
     """Why a startup setting of ``prop`` on a device of ``type_name`` is not allowed by default, or ``None``.
 
-    Deny by default: only an ``ImageProcessor`` and a ``Camera`` whose property does not look like
-    a trigger / output / light / cooling control are let through.
+    Deny by default: only an ``ImageProcessor`` and a ``Camera`` property of
+    :data:`CAMERA_ALLOWED_PROPERTIES` are let through.
     """
     if type_name is None:
         return _UNKNOWN_WHY
     if type_name == 'ImageProcessor':
         return None
     if type_name == 'Camera':
-        if _CAMERA_OUTPUT.search(prop):
-            return f'a Camera device, but {prop!r} looks like a trigger, output, light or cooling control'
-        return None
+        if prop in CAMERA_ALLOWED_PROPERTIES:
+            return None
+        return (f'a Camera device, but {prop!r} is not a plain sensor setting '
+                f'({", ".join(CAMERA_ALLOWED_PROPERTIES)}): camera outputs and triggers can drive light sources')
     return f'a {type_name} device: {_WHY.get(type_name, _GENERIC_WHY)}'
 
 

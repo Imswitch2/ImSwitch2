@@ -443,11 +443,29 @@ def test_generic_refusal_says_why(adapter_dir, tmp_path):
 
 
 @pytest.mark.parametrize("prop", ["Trigger", "Output Mode", "StrobeEnable", "SyncMode", "Light Source", "LED", "Laser",
-                                  "ShutterMode", "FanSpeed", "Cooling", "Pump"])
-def test_a_camera_property_that_looks_like_an_output_is_refused(prop):
+                                  "ShutterMode", "FanSpeed", "Cooling", "Pump",
+                                  "Mode", "TriggerPolarity", "DigitalOut1", "Line 1 Source", "binning", "ScanMode",
+                                  "TestProperty", "Aux"])           # names no deny-list would have guessed
+def test_a_camera_property_that_is_not_a_plain_sensor_setting_is_refused(prop):
     (line, reason), = _cfg_safety.risky_lines(
         _cfg_safety.startup_lines(f"ConfigGroup,System,Startup,Camera,{prop},1\n"), {"Camera": "Camera"})
-    assert "looks like a trigger, output, light or cooling control" in reason
+    assert "camera outputs and triggers can drive light sources" in reason
+
+
+@pytest.mark.parametrize("prop", list(_cfg_safety.CAMERA_ALLOWED_PROPERTIES))
+def test_the_allowed_camera_sensor_properties_are_let_through(prop):
+    lines = _cfg_safety.startup_lines(f"ConfigGroup,System,Startup,Camera,{prop},1\n")
+    assert _cfg_safety.risky_lines(lines, {"Camera": "Camera"}) == []
+
+
+def test_a_demo_camera_output_like_property_in_a_cfg_refuses_the_file_unless_allowed(adapter_dir, tmp_path):
+    """On the real demo core: DemoCamera has a 'TriggerDevice' property; a startup line for it is refused."""
+    text = cfg_without_startup(adapter_dir) + STARTUP + "Camera,TriggerDevice,Anything\n"
+    with pytest.raises(StartupMotionRefusedError, match="camera outputs and triggers can drive light sources"):
+        host_for(adapter_dir, tmp_path, text).connect()
+    host = host_for(adapter_dir, tmp_path, text, allow_startup_motion=True)
+    host.connect()
+    host.shutdown()
 
 
 def test_camera_sensor_settings_and_image_processors_are_let_through():
