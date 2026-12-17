@@ -288,6 +288,101 @@ and the failure message names the file.  Only a recording that fails before
 writing a single frame leaves no file.
 
 
+.. _after-recording:
+
+After recording
+---------------
+
+**Preferences → After recording…** lists what ImControl does, by itself, with
+the files a recording or a snapshot has just written.  Each action has an on
+box, a kind, and whether it applies to recordings, to snapshots or to both.
+They are kept in ``config/after_recording_actions.json`` on this computer
+(they describe the computer and its user, like the recordings folder) and
+apply to the next files written.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Action
+     - What it does
+   * - Copy to folder
+     - Copies each written file (a Zarr store as a whole) into the folder,
+       which may contain ``{date}`` (``YYYY-MM-DD``) and ``{setup}`` (the
+       setup file's name).  It runs in the background, one file at a time in
+       the order the files were written, never on the window's thread or the
+       recording's writer.  The copy is made under a scratch name in the
+       destination and gets its name only after it is verified: same files,
+       same sizes, same sha256, the original read again.  It **never
+       overwrites**: a file that already exists there is refused, with that
+       reason.  It never moves or deletes the original.  The result of every
+       copy is in the log and on the status line at the bottom of the
+       window; a failure stays there until the next message.
+   * - Open in ImProcess
+     - Opens the files in ImProcess as **File → Quick load data** does with
+       files you pick (the first becomes Current data).  When ImProcess is
+       not loaded this is said once and nothing is opened.
+   * - Run script
+     - Runs a script file with the inputs ``paths`` (the list of written
+       files) and ``kind`` (``"recording"`` or ``"snap"``), read in the
+       script with ``scriptInput('paths', [])`` and
+       ``scriptInput('kind', 'recording')``.
+
+.. warning::
+
+   A script can move hardware, so **a script action never starts while
+   anything acquires.**  It waits while a recording, a scan or a tiling run
+   is running, or another script is, and **during a lapse it never runs
+   between two timepoints**: the runs are queued, in the order their files
+   were written, and start only when the lapse has ended, one at a time.  The
+   status line says when runs are held.  A script that was held when ImSwitch2
+   closes is not run, and the log says so.  Acquisitions that hold no
+   acquisition ticket, such as an autofocus run from its panel, are not
+   known to this rule; do not let a script action move the stage if you
+   run those at the same time.
+
+An action that cannot work -- a script file that is gone, a destination that
+cannot be written, a kind from a newer file -- is not dropped: it stays in
+the list and the file, its row says why, and it is reported when it would
+have run.  A problem does not stop the other actions.
+
+When files are announced: after the writer has closed them, for a recording
+that ended successfully and for every snapshot that wrote a file (a tiling
+run's tiles are snapshots, so an action for snapshots runs per tile).  Not for an
+aborted or failed recording, nor for one that stopped early (the file is
+kept, marked ``stopped_early``, and can be copied by hand), and not for a
+recording kept only in memory, which writes no file.  A lapse into one file
+announces that file when it is complete: an HDF5 lapse when it is published,
+a Zarr lapse at its last timepoint (a Zarr lapse stopped early announces
+nothing).
+
+Closing ImSwitch2 waits up to 10 seconds for queued copies, then lists the
+files that were not copied in the log.
+
+
+.. _named-layouts:
+
+Named layouts
+-------------
+
+**View → Layouts** keeps the arrangement of the panels under a name, so that
+on a shared rig the person aligning and the person imaging each keep theirs.
+
+* **Save current layout as…** asks for a name (any text; a name that exists is
+  replaced after asking).
+* One entry per saved layout switches to it.
+* **Delete layout…** asks which one, and asks again before deleting.
+* **Default layout** puts the panels where the hardware setup puts them (as
+  **Reset panel layout**).
+
+Layouts are kept per hardware setup in ``config/gui_layouts.json``: panel names
+mean different things on different microscopes.  A layout is the same state
+that is saved when ImSwitch2 closes.  Switching to one that lacks a panel the
+setup has gained puts that panel where a fresh layout would; one that names a
+panel the setup no longer has is restored without it.  Layouts only move
+docks; they never touch hardware.  ImProcess has no named layouts yet.
+
+
 .. _session-notes:
 
 Session notes
