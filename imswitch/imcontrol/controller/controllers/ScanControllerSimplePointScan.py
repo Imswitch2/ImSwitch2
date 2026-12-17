@@ -165,6 +165,24 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             state['acquisition'] = self._defaultAcquisition()
         return state
 
+    def positionerScaleChanged(self, positioner):
+        """A calibration changed a positioner's µm per volt: the reach in µm
+        (the overview's size range, the region's clamp) was built from the old
+        factor. Rebuilt here; the plans stay in µm and are checked anew."""
+        designAnew = getattr(super(), 'positionerScaleChanged', None)
+        if callable(designAnew):
+            designAnew(positioner)
+        state = self.__dict__.get('_simpleState')
+        if state is None:
+            return
+        state['limits'] = ScanLimits.from_setup(self._setupInfo,
+                                                drivable=self._engineForScans().owns)
+        low, high = state['limits'].overview_size_range_um()
+        state['overviewFieldUm'] = min(max(float(state['overviewFieldUm']), low), high)
+        state['overview'] = self._planOverview()
+        self._pushToView()
+        self._scheduleEstimate()
+
     def _scanLimits(self) -> ScanLimits:
         # A method, not a property: generateAPI reads every attribute of a
         # controller, and this builds the panel's model on first use.

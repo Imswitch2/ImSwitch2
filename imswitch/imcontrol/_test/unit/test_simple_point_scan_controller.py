@@ -677,3 +677,18 @@ def test_stop_between_two_timepoints_ends_this_panels_timelapse(rig, monkeypatch
     workflow.publish_scan_series_activity(rig.scan, False)
     assert rig.widget.saveAcquireCheck.isEnabled()
     assert rig.widget.startButton.isEnabled()
+
+
+def test_an_applied_positioner_scale_changes_the_reach(rig):
+    """The Simple page's reach in µm comes from volts x conversionFactor; a
+    calibration's Apply changes the factor in the setup and tells the panel."""
+    name = rig.scan._simple()['limits'].overview_axes[0]
+    before = rig.scan._simple()['limits'].axis(name).range_um
+    props = rig.setup.positioners[name].managerProperties
+    key = 'conversionFactor' if 'conversionFactor' in props else None
+    assert key is not None
+    props[key] = float(props[key]) * 2.0
+    rig.scan.positionerScaleChanged(name)
+    after = rig.scan._simple()['limits'].axis(name).range_um
+    assert after[1] - after[0] == pytest.approx(2.0 * (before[1] - before[0]))
+    assert rig.scan.__dict__.get('_designCache') is None
