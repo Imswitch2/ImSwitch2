@@ -238,7 +238,10 @@ def apply_layer_preset(viewer, layer, preset: Preset3D) -> bool:
             norm = float(np.linalg.norm(direction))
             if norm > 0:
                 layer.plane.normal = tuple(float(c) for c in direction / norm)
-            extent = np.asarray(layer.extent.data, dtype=float)[:, list(viewer.dims.displayed)]
+            # The layer's axes are the viewer's last ``layer.ndim``.
+            offset = int(viewer.dims.ndim) - int(layer.ndim)
+            displayed = [int(a) - offset for a in viewer.dims.displayed if int(a) >= offset]
+            extent = np.asarray(layer.extent.data, dtype=float)[:, displayed]
             layer.plane.position = tuple(float(c) for c in extent.mean(axis=0))
         except (AttributeError, IndexError, TypeError, ValueError):
             pass          # the plane keeps napari's own placement

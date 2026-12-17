@@ -271,3 +271,15 @@ def test_a_new_plane_still_aims_the_camera():
     viewer.dims.axis_labels = ('y', 'z', 'x')        # Bottom
     rule.refresh()
     assert tuple(viewer.camera.angles) != (10.0, 20.0, 30.0)
+
+
+def test_the_slice_plane_of_a_layer_with_fewer_dims_than_the_viewer_is_placed_by_its_own_axes():
+    viewer = ViewerModel()
+    viewer.add_image(np.random.rand(3, 6, 20, 30), name='4d')
+    volume = viewer.add_image(np.random.rand(6, 20, 30), name='volume')
+    rule = Viewer3D(viewer)
+    rule.set_preset(Preset3D(slice_plane=True))
+    viewer.dims.ndisplay = 3
+    assert volume.depiction == 'plane'
+    # the middle of the volume's own z, y, x (not of the viewer's axes 1..3)
+    assert tuple(volume.plane.position) == pytest.approx((2.5, 9.5, 14.5), abs=1.0)
