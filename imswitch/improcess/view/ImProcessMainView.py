@@ -2445,12 +2445,6 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         except Exception:
             pass
 
-    def setLegacyMonalisaParameterWidget(self):
-        """Restore the legacy MoNaLISA parameter tree in the Parameters dock."""
-        if isinstance(getattr(self, "parTree", None), ReconParTree):
-            return
-        self.setParameterWidget(ReconParTree())
-
     def getReconstructionParams(self):
         params = dict(self.parTree.get_values()) if hasattr(self.parTree, "get_values") else {}
         box = getattr(self, "seriesBox", None)

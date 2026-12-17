@@ -932,8 +932,6 @@ Built-in plugins
 ID                      Type           Purpose
 ======================= ============== ====================================================
 monalisa                Reconstructor  MoNaLISA point-scanning SIM (the full method needs Windows + CUDA DLL)
-monalisa-legacy         Reconstructor  Internal adapter behind MoNaLISA's full method; not for direct use
-monalisa-lattice        Reconstructor  Experimental MoNaLISA reconstruction for any lattice, geometry read from the frames
 view-only               Reconstructor  Pass-through; raw frames wrapped as a result
 widefield-starss        Reconstructor  H/V WidefieldSTARSS anisotropy maps and region metrics
 snouty                  Reconstructor  SNOUTY / OPM / MS-RESOLFT lightsheet deskew
@@ -988,10 +986,9 @@ smlm-group              Processor      Link blinking repeats into photon-weighte
 table-to-localizations  Processor      Promote a points table to localizations with an explicit column mapping
 ======================= ============== ====================================================
 
-*Tools → Load reconstructor* also lists ``monalisa-legacy``, as *MoNaLISA
-(classic)*.  It has no parameter panel of its own: it is what ``monalisa``
-runs when its *Reconstruction method* is ``MoNaLISA``, so pick ``monalisa``
-instead.
+The former ``monalisa-lattice`` and ``monalisa-legacy`` reconstructors are
+retired: ``monalisa`` is the only MoNaLISA reconstructor, and a setup that still
+names the old ids loads without them.
 
 Processor categories and compatibility
 ======================================
@@ -4328,12 +4325,6 @@ The built-ins:
      - ``(Z|Frame|Plane, Y, X)``
      - yes; loops over T, C, …
    * - ``monalisa``
-     - ``(*, Y, X)``
-     - yes; loops over T, C, …
-   * - ``monalisa-lattice``
-     - ``(*, Y, X)``
-     - yes; loops over T, C, …
-   * - ``monalisa-legacy``
      - ``(*, Y, X)``
      - yes; loops over T, C, …
    * - ``beadrec``
