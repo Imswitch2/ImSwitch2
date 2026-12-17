@@ -909,6 +909,14 @@ class ImConMainController(MainController):
     def storageProfilesChanged(self):
         """The profiles file was saved: the Recording panel lists the new set."""
         recordingController = self.controllers.get('Recording')
+        # A renamed profile that was the chosen one stays the chosen one.
+        renames = getattr(self.__mainView.storageProfilesDialog, 'lastRenames', None) or {}
+        manager = getattr(self.__masterController, 'recordingManager', None)
+        chosen = getattr(manager, 'storageProfileName', None)
+        choose = getattr(recordingController, 'storageProfileChosen', None)
+        if chosen in renames and callable(choose):
+            choose(renames[chosen])
+            return
         refresh = getattr(recordingController, 'refreshStorageProfiles', None)
         if callable(refresh):
             refresh()

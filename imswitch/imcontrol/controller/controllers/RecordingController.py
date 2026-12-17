@@ -400,6 +400,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigStorageProfileChanged.connect(self.storageProfileChosen)
         self._widget.sigsaveFormatChanged.connect(self.refreshStorageProfiles)
         self._widget.sigRecSaveModeChanged.connect(self.refreshStorageProfiles)
+        # The snap format and snap mode have their own file format: the chosen
+        # profile must be checked for snaps too, not only for recordings.
+        self._widget.sigsaveSnapFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigSnapSaveModeChanged.connect(self.refreshStorageProfiles)
         self.refreshStorageProfiles()
 
         self._widget.sigSpecFramesPicked.connect(self.specFrames)
@@ -572,14 +576,38 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         choices = _profile_editor.profile_choices(saveFormat, ram=ram, current=current)
         self._widget.setStorageProfiles(choices, current)
         chosen = next((c for c in choices if c.name == current), None)
-        if chosen is not None and not chosen.enabled:
-            self._storageProfileWarning = chosen.tooltip
-            RecordingController._showRecordingStatus(self, chosen.tooltip, 'warning')
+        warning = chosen.tooltip if chosen is not None and not chosen.enabled else ''
+        if not warning:
+            warning = self._snapStorageProfileWarning(current)
+        if warning:
+            self._storageProfileWarning = warning
+            RecordingController._showRecordingStatus(self, warning, 'warning')
         elif self._storageProfileWarning:
             # Only clear what this method put there.
             if self._widget.getRecordingStatus()[0] == self._storageProfileWarning:
                 RecordingController._showRecordingStatus(self, '')
             self._storageProfileWarning = ''
+
+    def _snapStorageProfileWarning(self, current) -> str:
+        """Why the chosen profile cannot write a snap in the snap format, or ''.
+        A snap kept only in memory writes no file."""
+        try:
+            if SaveMode(self._widget.getSnapSaveMode()) == SaveMode.RAM:
+                return ''
+            snapFormat = SaveFormat(self._widget.getSaveSnapFormat())
+        except Exception:
+            return ''
+        choices = _profile_editor.profile_choices(snapFormat, current=current)
+        chosen = next((c for c in choices if c.name == current), None)
+        if chosen is None or chosen.enabled:
+            return ''
+        return f'Snaps ({snapFormat.name}): {chosen.tooltip}'
+
+    def _showSnapRefusal(self, error) -> None:
+        """A snap that was refused before it started (storage profile, metadata
+        template): said on the panel's status line, not lost in a Qt slot."""
+        self.__logger.warning(f'Snap refused: {error}')
+        RecordingController._showRecordingStatus(self, str(error), 'warning')
 
     def storageProfileChosen(self, name):
         """The operator picked ``name``: use it from the next recording or
@@ -632,11 +660,13 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
                  for detectorName in detectorNames}
         
-        images = self._master.recordingManager.snap(detectorNames,
-                                                    savename,
-                                                    SaveMode(self._widget.getSnapSaveMode()),
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    attrs)
+        try:
+            images = self._master.recordingManager.snap(
+                detectorNames, savename, SaveMode(self._widget.getSnapSaveMode()),
+                SaveFormat(self._widget.getSaveSnapFormat()), attrs)
+        except RuntimeError as error:
+            self._showSnapRefusal(error)
+            return [] if named else False
         if named:
             return [name for name in detectorNames if name in (images or {})]
         return True
@@ -672,11 +702,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         savename = os.path.join(folder, self.getFileName()) + '_snap_' + suffix
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()}
 
-        self._master.recordingManager.snapImagePrev(detectorName,
-                                                    savename,
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    image,
-                                                    attrs)
+        try:
+            self._master.recordingManager.snapImagePrev(
+                detectorName, savename, SaveFormat(self._widget.getSaveSnapFormat()),
+                image, attrs)
+        except RuntimeError as error:
+            self._showSnapRefusal(error)
 
     def _recordingAcquisitionOwner(self):
         workflow = getattr(

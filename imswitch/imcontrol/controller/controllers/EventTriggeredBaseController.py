@@ -591,6 +591,12 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         if not callable(saveImage):
             return   # nothing to save with: the display snap, as before
         saveFormat = self._snapSaveFormat()
+        from imswitch.imcontrol.model import SaveMode
+        resolve = getattr(manager, 'resolveStorageProfile', None)
+        if callable(resolve):
+            # Once, at arming: every triggered scan would otherwise be refused
+            # by the storage profile after the stage and lasers had run.
+            resolve(saveFormat, SaveMode.Disk)
         saver = EtSTEDEventSaver(
             self._logsDir,
             lambda detector, base, frame, attrs: saveImage(

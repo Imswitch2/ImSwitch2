@@ -134,6 +134,9 @@ class ProfileEditor:
         self.path = path
         user, self.load_problems = _sp.load_user_profiles(path)
         self._user: List[_sp.StorageProfile] = list(user)
+        # current name -> the name the profile has in the file, for those that
+        # came from the file (see :meth:`renames`).
+        self._file_names: Dict[str, str] = {p.name: p.name for p in user}
 
     # -- listing ---------------------------------------------------------
 
@@ -219,8 +222,15 @@ class ProfileEditor:
         for index, existing in enumerate(self._user):
             if existing.name == original_name:
                 self._user[index] = profile
+                if profile.name != original_name and original_name in self._file_names:
+                    self._file_names[profile.name] = self._file_names.pop(original_name)
                 return profile
         raise _sp.StorageProfileError(f'There is no user storage profile called {original_name!r}.')
+
+    def renames(self) -> Dict[str, str]:
+        """``{name in the file: name now}`` for profiles renamed since the
+        file was read, so a choice of the old name can follow the rename."""
+        return {old: new for new, old in self._file_names.items() if old != new}
 
     def format_notes(self, profile: _sp.StorageProfile) -> List[str]:
         """One line per file format this profile cannot be written as here
@@ -237,3 +247,4 @@ class ProfileEditor:
     def save(self) -> None:
         """Write the user profiles file. Raises StorageProfileError / OSError."""
         _sp.save_user_profiles(self.path, self._user)
+        self._file_names = {p.name: p.name for p in self._user}

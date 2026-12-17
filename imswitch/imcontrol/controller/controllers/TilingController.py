@@ -82,6 +82,10 @@ class _TiltStartDeclined(Exception):
     """The user answered No to starting outside the calibrated tilt area."""
 
 
+class _TileStorageRefused(RuntimeError):
+    """The tiles cannot be written with the computer's storage profile."""
+
+
 @dataclass(frozen=True)
 class TilingRunSettings:
     """Everything one tiling run reads from the Tiling widget, taken at once.
@@ -1043,6 +1047,10 @@ class TilingController(ImConWidgetController):
                 raise RuntimeError(
                     'Nothing would be kept: turn on "Build mosaic preview" or "Save tiles" '
                     '(or record a calibration only).')
+            if settings.save_tiles and not settings.tilt_calibration_only:
+                # Once, before the stage moves: a refusal per tile would move
+                # the whole grid and save nothing.
+                self._checkTilesWritable()
             self._resetRunState(settings)
 
             self._widget.setRunning(True)
@@ -1102,8 +1110,23 @@ class TilingController(ImConWidgetController):
             )
             if bool(getattr(self._widget, 'getApplyTiltCalibration', lambda: False)()):
                 self._showTiltCompensationError(str(e))
-            elif 'Nothing would be kept' in str(e):
+            elif 'Nothing would be kept' in str(e) or isinstance(e, _TileStorageRefused):
                 QtWidgets.QMessageBox.warning(self._widget, 'Tiling not started', str(e))
+
+    def _checkTilesWritable(self) -> None:
+        """Refuse the run, with the reason, when the tiles cannot be written
+        in the tiling format with the storage profile (a codec this format or
+        installation lacks, a metadata template that is not filled in)."""
+        from imswitch.imcontrol.model import SaveMode
+        resolve = getattr(getattr(self._master, 'recordingManager', None),
+                          'resolveStorageProfile', None)
+        if not callable(resolve):
+            return
+        try:
+            resolve(self._saveFormat, SaveMode.Disk)
+        except RuntimeError as error:
+            raise _TileStorageRefused(
+                f'Tiles cannot be saved, so nothing is started: {error}') from error
 
     def _confirmTiltOutsideArea(self, settings: TilingRunSettings) -> TilingRunSettings:
         """Ask before a run that leaves the calibrated tilt area (GUI thread).

@@ -237,8 +237,10 @@ def _controller(widget, monkeypatch, userfile, saved):
     controller = SimpleNamespace(
         _widget=widget, _master=SimpleNamespace(recordingManager=_Manager()),
         _storageProfileWarning="",
-        _RecordingController__logger=SimpleNamespace(error=lambda *a, **k: None))
-    for name in ("refreshStorageProfiles", "storageProfileChosen"):
+        _RecordingController__logger=SimpleNamespace(
+            error=lambda *a, **k: None, warning=lambda *a, **k: None))
+    for name in ("refreshStorageProfiles", "storageProfileChosen",
+                 "_snapStorageProfileWarning", "_showSnapRefusal"):
         setattr(controller, name, getattr(module.RecordingController, name).__get__(controller))
     controller._showRecordingStatus = lambda *a, **k: None
     return controller, module
@@ -274,3 +276,112 @@ def test_a_format_change_reevaluates_and_keeps_an_unavailable_choice(widget, mon
     assert shown[-1][1] == "warning" and "TIFF" in shown[-1][0]
     model = widget.storageProfileList.model()
     assert not model.item(widget.storageProfileList.findData("Fast (lz4)")).isEnabled()
+
+
+def test_a_snap_format_change_shows_that_the_profile_cannot_write_it(widget, monkeypatch, userfile):
+    """Recording as HDF5 is fine with Fast (lz4); a TIFF snap is not: the panel
+    says so as soon as the snap format changes, not when the snap is refused."""
+    saved = []
+    controller, module = _controller(widget, monkeypatch, userfile, saved)
+    shown = []
+    monkeypatch.setattr(module.RecordingController, "_showRecordingStatus",
+                        lambda self, text, level="info": shown.append((text, level)))
+    controller._master.recordingManager.storageProfileName = "Fast (lz4)"
+    widget.setSaveFormatByName("HDF5")
+    widget.setSaveSnapFormat("HDF5")
+    controller.refreshStorageProfiles()
+    assert not shown or shown[-1][0] == ""
+
+    widget.setSaveSnapFormat("TIFF")
+    controller.refreshStorageProfiles()
+    assert shown[-1][1] == "warning"
+    assert shown[-1][0].startswith("Snaps (TIFF)") and "LZ4" in shown[-1][0]
+
+
+def test_the_snap_format_and_snap_mode_signals_refresh_the_profile_check():
+    """RecordingController connects them (the check above is only useful if
+    changing the snap format reaches it)."""
+    import inspect
+    import importlib
+    module = importlib.import_module(
+        'imswitch.imcontrol.controller.controllers.RecordingController')
+    source = inspect.getsource(module.RecordingController.__init__)
+    assert "sigsaveSnapFormatChanged.connect(self.refreshStorageProfiles)" in source
+    assert "sigSnapSaveModeChanged.connect(self.refreshStorageProfiles)" in source
+
+
+def test_a_refused_snap_is_said_on_the_status_line_and_does_not_escape(widget, monkeypatch, userfile):
+    saved = []
+    controller, module = _controller(widget, monkeypatch, userfile, saved)
+    shown = []
+    controller._showRecordingStatus = lambda text, level="info": shown.append((text, level))
+    monkeypatch.setattr(module.RecordingController, "_showRecordingStatus",
+                        lambda self, text, level="info": shown.append((text, level)))
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("Choose another storage profile.")
+
+    controller._master.recordingManager.snapImagePrev = refuse
+    controller._master.recordingManager.snap = refuse
+    controller.updateRecAttrs = lambda **k: None
+    controller.getDetectorNamesToCapture = lambda: ["CAM"]
+    controller.getFileName = lambda: "f"
+    controller._commChannel = SimpleNamespace(
+        sharedAttrs=SimpleNamespace(getHDF5Attributes=lambda: {}))
+    widget.getRecFolder = lambda: os.getcwd()
+    for name in ("snap", "snapImagePrev"):
+        setattr(controller, name, getattr(module.RecordingController, name).__get__(controller))
+    assert controller.snap() is False
+    assert controller.snap(detectorNames=["CAM"]) == []
+    controller.snapImagePrev("CAM", __import__("numpy").zeros((2, 2)), "x")
+    assert shown == [("Choose another storage profile.", "warning")] * 3
+
+
+def test_the_storage_combo_cannot_be_changed_while_a_recording_runs(widget):
+    """setFieldsEnabled(False) is what a recording start does to the panel."""
+    widget.show()
+    assert widget.storageProfileList.isEnabled()
+    widget.setFieldsEnabled(False)
+    assert not widget.storageProfileList.isEnabled()
+    widget.setFieldsEnabled(True)
+    assert widget.storageProfileList.isEnabled()
+
+
+def test_a_renamed_profile_is_reported_so_the_choice_follows(userfile):
+    sp.save_user_profiles(userfile, [sp.StorageProfile("Mine", "gzip"),
+                                     sp.StorageProfile("Other", "lzf")])
+    editor = ed.ProfileEditor(userfile)
+    assert editor.renames() == {}
+    form = ed.profile_to_form(editor.get("Mine"))
+    editor.update("Mine", {**form, "name": "Mine v2"})
+    editor.update("Mine v2", {**ed.profile_to_form(editor.get("Mine v2")), "name": "Mine v3"})
+    assert editor.renames() == {"Mine": "Mine v3"}
+    editor.save()
+    assert editor.renames() == {}
+
+
+def test_a_chosen_profile_that_was_renamed_stays_chosen(monkeypatch):
+    import importlib
+    main = importlib.import_module('imswitch.imcontrol.controller.ImConMainController')
+    chosen = []
+    refreshed = []
+    manager = SimpleNamespace(storageProfileName="Mine")
+    me = SimpleNamespace(
+        _ImConMainController__mainView=SimpleNamespace(
+            storageProfilesDialog=SimpleNamespace(lastRenames={"Mine": "Mine v2"})),
+        _ImConMainController__masterController=SimpleNamespace(recordingManager=manager),
+        controllers={"Recording": SimpleNamespace(
+            storageProfileChosen=chosen.append,
+            refreshStorageProfiles=lambda: refreshed.append(1))})
+    main.ImConMainController.storageProfilesChanged(me)
+    assert chosen == ["Mine v2"] and refreshed == []
+    manager.storageProfileName = "Other"
+    main.ImConMainController.storageProfilesChanged(me)
+    assert chosen == ["Mine v2"] and refreshed == [1]
+
+
+def test_the_chunk_field_states_the_cap(qapp, userfile):
+    from imswitch.imcontrol.view.StorageProfilesDialog import StorageProfilesDialog
+    dialog = StorageProfilesDialog(path=userfile)
+    tip = dialog.chunkEdit.toolTip()
+    assert "1 GiB" in tip and "refused before it starts" in tip
