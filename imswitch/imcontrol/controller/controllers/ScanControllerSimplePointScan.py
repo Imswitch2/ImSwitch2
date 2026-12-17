@@ -96,6 +96,8 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         self._view.sigOverviewChannelChanged.connect(self._onOverviewChannelChanged)
         self._view.sigOverviewFieldChanged.connect(self.setOverviewField)
         self._view.sigRegionDrawn.connect(self._onRegionDrawn)
+        if hasattr(self._view, 'setPositionsProvider'):
+            self._view.setPositionsProvider(self._currentPositions)
         self._view.sigDrawRegionClicked.connect(self._onDrawClicked)
         self._view.sigRegionAccepted.connect(self._onRegionAccepted)
         self._view.sigReferenceDetectorChanged.connect(self.setReferenceDetector)

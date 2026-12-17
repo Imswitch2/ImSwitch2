@@ -445,6 +445,17 @@ def test_a_pipeline_plan_sizes_the_lateral_axes_and_keeps_the_z_stack(rig):
     assert plan.regions['X'].length_um <= reach[1] - reach[0] + 1e-9
 
 
+def test_a_z_stack_added_on_the_page_is_centred_at_focus(rig):
+    """A new axis starts where the positioner stands (focus), not at 0 µm,
+    which on a piezo set to focus elsewhere scanned the wrong planes or was
+    refused as outside the range."""
+    rig.master.positionersManager['Z'].setPosition(3.0, 'Z')
+    plan = rig.widget._planWithDims(('X', 'Y', 'Z'))
+    assert plan.regions['Z'].center_um == pytest.approx(3.0)
+    rig.widget.sigAcquisitionEdited.emit(plan)
+    assert rig.scan._simple()['acquisition'].regions['Z'].center_um == pytest.approx(3.0)
+
+
 def test_unscanned_positioners_stay_where_they_are(rig):
     rig.master.positionersManager['Z'].setPosition(3.0, 'Z')
     analog = rig.scan.currentPlan()

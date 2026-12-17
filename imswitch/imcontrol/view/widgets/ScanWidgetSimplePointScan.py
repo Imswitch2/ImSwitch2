@@ -963,12 +963,28 @@ class PointScanView(ScanCloakView):
         dims[index] = chosen
         self._emitPlan(self._planWithDims(tuple(dims)))
 
+    def setPositionsProvider(self, provider):
+        """``provider()`` -> {axis: µm}: where each scanner is now, so an
+        axis added to the scan (a Z-stack) is centred where it stands, at
+        focus, instead of at 0 µm."""
+        self._positionsProvider = provider
+
+    def _currentPosition(self, name) -> float:
+        provider = self.__dict__.get('_positionsProvider')
+        try:
+            value = float((provider() if provider is not None else {}).get(name, 0.0))
+        except Exception:
+            return 0.0
+        return value if value == value else 0.0
+
     def _planWithDims(self, dims):
         regions = dict(self._plan.regions)
         for name in dims:
             if name not in regions:
                 step = 0.5
-                regions[name] = AxisRegion(0.0, snap_length_um(5.0, step), step)
+                # around where the axis stands now (focus, for Z), not at 0 µm
+                regions[name] = AxisRegion(self._currentPosition(name),
+                                           snap_length_um(5.0, step), step)
         return dataclasses.replace(
             self._plan, dims=dims,
             regions={name: regions[name] for name in dims},
