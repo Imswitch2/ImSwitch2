@@ -141,8 +141,12 @@ class _SharedElliptecBus:
         self._managers_by_address: dict[int, WeakSet] = {}
 
         if self.simulated:
+            # A configured mock (simulate "always"): there is no port to open,
+            # and not opening one is not a failure to warn about.
             self._connection_error = "simulated Elliptec bus"
+            self.__logger.info(f"Elliptec bus {self.port} is a configured mock")
             return
+
         try:
             self._stage = _open_elliptec_stage(self.port, self.scale)
         except Exception as exc:
