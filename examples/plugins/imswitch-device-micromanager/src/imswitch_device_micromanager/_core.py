@@ -385,13 +385,20 @@ class MMCoreHost:
         self.config_path = str(config.resolve())
         self.config_sha256 = hashlib.sha256(data).hexdigest()
         text = data.decode('utf-8', errors='replace')
+        too_long = _cfg_safety.long_lines(data)
+        if too_long:
+            raise StartupMotionRefusedError(_cfg_safety.long_line_message(str(config), too_long, self.name))
         bad = _cfg_safety.unreadable_lines(text)
         if bad:
             raise StartupMotionRefusedError(_cfg_safety.unreadable_message(str(config), bad, self.name))
+        confusing = _cfg_safety.structure_problems(text)
+        if confusing:
+            raise StartupMotionRefusedError(_cfg_safety.structure_message(str(config), confusing, self.name))
         lines = _cfg_safety.startup_lines(text)
         self.startup_lines = tuple(lines)
         if lines and not self.allow_startup_motion:
-            risky = _cfg_safety.risky_lines(lines, _cfg_safety.device_types(text, core))
+            declared = _cfg_safety.declaration_types({line.declared for line in lines if line.declared}, core)
+            risky = _cfg_safety.risky_lines(lines, _cfg_safety.device_types(text, core), declared)
             if risky:
                 raise StartupMotionRefusedError(_cfg_safety.refusal_message(str(config), risky, self.name))
         elif lines:

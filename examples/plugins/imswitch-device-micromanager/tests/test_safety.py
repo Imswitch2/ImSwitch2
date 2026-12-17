@@ -520,3 +520,79 @@ def test_a_relative_xy_move_is_sent_as_the_absolute_target_and_the_other_axis_is
     finally:
         hub.host._core = recording._real
         stage.finalize()
+
+
+# ---------------------------------------------------- N1: the declaration in force, and MMCore's line limit
+CFG_HEAD = "Device,Z,DemoCamera,DStage\nDevice,Cam,DemoCamera,DCam\nProperty,Core,Initialize,1\n"
+
+
+def test_mmcore_stops_reading_at_the_measured_line_limit(adapter_dir, tmp_path):
+    """Ground truth for ``MMCORE_LINE_LIMIT`` on the real core: 4099 bytes are read, 4100 stop the reading."""
+    from pymmcore_plus import CMMCorePlus
+
+    def z_after(line):
+        core = CMMCorePlus(adapter_paths=[adapter_dir])
+        core.loadSystemConfiguration(write(tmp_path, "limit.cfg", CFG_HEAD + line + "\nProperty,Z,Position,3\n"))
+        try:
+            return core.getPosition(Z)
+        finally:
+            core.unloadAllDevices()
+
+    assert z_after("#" + "x" * 4098) == 3.0                    # 4099 bytes: read on
+    assert z_after("#" + "x" * 4099) == 0.0                    # 4100 bytes: MMCore stops, silently
+    assert _cfg_safety.MMCORE_LINE_LIMIT == 4100
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_a_line_at_mmcores_limit_refuses_the_file_and_names_the_line(adapter_dir, tmp_path, allow):
+    """Reviewer's counterexample A: the line after the long one is never run by MMCore, but was typed by the checker."""
+    text = CFG_HEAD + "Property,Z,Position,100\nConfigGroup," + "x" * 4100 + "\nDevice,Z,DemoCamera,DCam\n"
+    host = host_for(adapter_dir, tmp_path, text, allow_startup_motion=allow)
+    with pytest.raises(StartupMotionRefusedError, match=r"line 5 has 4112 bytes") as err:
+        host.connect()
+    assert "stops reading" in str(err.value) and not host.is_connected
+    # a CRLF file is cut one byte earlier in text terms
+    crlf = (CFG_HEAD + "#" + "x" * 4098 + "\nProperty,Z,Position,3\n").replace("\n", "\r\n")
+    with pytest.raises(StartupMotionRefusedError, match="line 4 has 4100 bytes"):
+        host_for(adapter_dir, tmp_path, crlf).connect()
+
+
+def test_a_line_just_below_the_limit_is_loaded(adapter_dir, tmp_path):
+    host = host_for(adapter_dir, tmp_path, CFG_HEAD + "#" + "x" * 4098 + "\nProperty,Z,Position,3\n", allow_startup_motion=True)
+    host.connect()
+    try:
+        assert host.core.getPosition(Z) == 3.0
+    finally:
+        host.shutdown()
+
+
+@pytest.mark.parametrize("extra, why", [
+    ("Device,Z,DemoCamera,DCam\n", r"'Z' is already declared on line 1"),
+    ("Property,Z,Position,100\nProperty,Core,Initialize,0\nDevice,Z,DemoCamera,DCam\nDevice,Cam,DemoCamera,DCam\n"
+     "Property,Core,Initialize,1\n", r"Initialize,0 after Initialize,1"),
+    ("Property,Core,Initialize,0\n", r"unloads the devices"),
+    ("Device,z,DemoCamera,DCam\n", r"'z' is already declared on line 1"),
+])
+@pytest.mark.parametrize("allow", [False, True])
+def test_a_label_declared_twice_or_an_unload_after_initialising_refuses_the_file(adapter_dir, tmp_path, extra, why, allow):
+    """Reviewer's counterexample B: MMCore acts on the declaration in force; the checker read the last one."""
+    host = host_for(adapter_dir, tmp_path, CFG_HEAD + extra, allow_startup_motion=allow)
+    with pytest.raises(StartupMotionRefusedError, match=why):
+        host.connect()
+    assert not host.is_connected
+
+
+def test_initialize_zero_before_the_first_initialize_is_still_a_plain_file(adapter_dir, tmp_path):
+    host = host_for(adapter_dir, tmp_path, "Property,Core,Initialize,0\n" + CFG_HEAD)
+    host.connect()
+    host.shutdown()
+
+
+def test_a_startup_line_is_typed_by_the_declaration_in_force_at_that_line():
+    text = ("Device,Z,DemoCamera,DStage\nProperty,Core,Initialize,1\nProperty,Z,Position,1\n"
+            "Property,Core,Initialize,0\nDevice,Z,DemoCamera,DCam\nProperty,Core,Initialize,1\nProperty,Z,Binning,2\n")
+    first, second = _cfg_safety.startup_lines(text)
+    assert first.declared == ("DemoCamera", "DStage") and second.declared == ("DemoCamera", "DCam")
+    declared = {("DemoCamera", "DStage"): "Stage", ("DemoCamera", "DCam"): "Camera"}
+    types = {"Z": "Camera"}                                         # what a last-line reader would say for both
+    assert [line.number for line, _ in _cfg_safety.risky_lines([first, second], types, declared)] == [3]
