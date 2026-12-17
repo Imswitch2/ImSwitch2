@@ -325,7 +325,10 @@ class Viewer3D:
         #: gets it once, so what the user then sets on it by hand is theirs.
         self._applied = weakref.WeakSet()
         viewer.dims.events.ndisplay.connect(self._onNdisplay)
-        viewer.layers.events.inserted.connect(self._onLayerInserted)
+        try:
+            viewer.layers.events.inserted.connect(self._onLayerInserted)
+        except AttributeError:      # a stub layer list without events
+            pass
 
     @property
     def in3d(self) -> bool:
