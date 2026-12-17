@@ -17,8 +17,31 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     DetectorParameter,
     DetectorNumberParameter,
     DetectorListParameter,
+    CAMERA_PIXEL_SIZE_PARAM,
+    CAMERA_PIXEL_SIZE_SOURCE_PARAM,
+    PIXEL_SIZE_SOURCE_DEFAULT,
+    PIXEL_SIZE_SOURCE_SETUP,
+    QUEUED_FRAME_OVERHEAD_BYTES,
+    ChunkKind,
+    RawFrameUnavailableError,
+    configuredCameraPixelSize,
+    _queueBudgetBytes as queueBudgetBytes,
 )
-from imswitch.imcontrol.model.managers.lasers.LaserManager import LaserManager
+from imswitch.imcontrol.model.managers.lasers.LaserManager import LaserManager, RawDriveError
+from imswitch.imcontrol.model.devices.status import (
+    DeviceConnectionState,
+    DeviceFailureKind,
+    DeviceManagerStatusMixin,
+    DeviceNotConnectedError,
+    DeviceRuntimeMode,
+    backend_attribute,
+)
+from imswitch.imcontrol.model.devices.graph import (
+    DeviceDescriptorSpec,
+    DeviceRelationKind,
+    DeviceRole,
+    rs232BackedPrimarySpec,
+)
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorManager
 
@@ -36,4 +59,27 @@ __all__ = [
     "LaserManager",
     "PositionerManager",
     "RotatorManager",
+    # detector helpers (frame queues, camera pixel size)
+    "CAMERA_PIXEL_SIZE_PARAM",
+    "CAMERA_PIXEL_SIZE_SOURCE_PARAM",
+    "PIXEL_SIZE_SOURCE_DEFAULT",
+    "PIXEL_SIZE_SOURCE_SETUP",
+    "QUEUED_FRAME_OVERHEAD_BYTES",
+    "ChunkKind",
+    "RawFrameUnavailableError",
+    "configuredCameraPixelSize",
+    "queueBudgetBytes",
+    # laser
+    "RawDriveError",
+    # device status and the device graph
+    "DeviceConnectionState",
+    "DeviceFailureKind",
+    "DeviceManagerStatusMixin",
+    "DeviceNotConnectedError",
+    "DeviceRuntimeMode",
+    "backend_attribute",
+    "DeviceDescriptorSpec",
+    "DeviceRelationKind",
+    "DeviceRole",
+    "rs232BackedPrimarySpec",
 ]

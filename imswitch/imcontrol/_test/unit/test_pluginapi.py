@@ -54,5 +54,28 @@ def test_public_api_all_list():
         "LaserManager",
         "PositionerManager",
         "RotatorManager",
+        # added for the Micro-Manager bridge: re-exports only
+        "CAMERA_PIXEL_SIZE_PARAM",
+        "CAMERA_PIXEL_SIZE_SOURCE_PARAM",
+        "PIXEL_SIZE_SOURCE_DEFAULT",
+        "PIXEL_SIZE_SOURCE_SETUP",
+        "QUEUED_FRAME_OVERHEAD_BYTES",
+        "ChunkKind",
+        "RawFrameUnavailableError",
+        "configuredCameraPixelSize",
+        "queueBudgetBytes",
+        "RawDriveError",
+        "DeviceConnectionState",
+        "DeviceFailureKind",
+        "DeviceManagerStatusMixin",
+        "DeviceNotConnectedError",
+        "DeviceRuntimeMode",
+        "backend_attribute",
+        "DeviceDescriptorSpec",
+        "DeviceRelationKind",
+        "DeviceRole",
+        "rs232BackedPrimarySpec",
     }
     assert set(pluginapi.__all__) == expected
+    for name in pluginapi.__all__:
+        assert getattr(pluginapi, name) is not None, name
