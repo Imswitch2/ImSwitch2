@@ -66,6 +66,16 @@ class MethodsReport:
     citations: list[Citation] = field(default_factory=list)
     reproducible: bool = True
     gaps: list[str] = field(default_factory=list)
+    #: Packages two steps recorded at different versions: ``{name: [versions]}``.
+    conflicts: dict[str, list[str]] = field(default_factory=dict)
+
+    def _note_software(self, name: str, version: str) -> None:
+        known = self.software.get(name)
+        if known is not None and known != version:
+            seen = self.conflicts.setdefault(name, [known])
+            if version not in seen:
+                seen.append(version)
+        self.software[name] = version
 
     @property
     def methods(self) -> str:
@@ -75,12 +85,19 @@ class MethodsReport:
         """``pip`` requirements pinned to the recorded versions (comments for what pip cannot pin)."""
         lines = ["# Requirements recorded with the result (pip install -r this file)."]
         for name, version in sorted(self.software.items()):
-            if name.lower() in ("python",):
+            pip_name = _IMSWITCH_DISTRIBUTION if name == "ImSwitch" else name
+            if name in self.conflicts:
+                lines.append(f"# {pip_name}: the steps used different versions ({', '.join(self.conflicts[name])})")
+            elif name.lower() in ("python",):
                 lines.append(f"# Python {version}")
             elif name.startswith("fiji.") or name.lower() in ("imagej", "java", "platform"):
                 lines.append(f"# {name}: {version} (outside pip)")
-            elif version and version != "not installed":
-                lines.append(f"{name}=={version}")
+            elif not version or version == "not installed":
+                continue
+            elif "+" in version or ".dev" in version:
+                lines.append(f"# {pip_name}=={version} (a development build: not on the package index)")
+            else:
+                lines.append(f"{pip_name}=={version}")
         return "\n".join(lines) + "\n"
 
     def text(self) -> str:
@@ -88,6 +105,9 @@ class MethodsReport:
         parts += [f"  {name} {version}" for name, version in sorted(self.software.items())]
         if self.citations:
             parts += ["", "Cite"] + [f"  {citation.line()}" for citation in self.citations]
+        if self.conflicts:
+            parts += ["", "Different versions in one result"] + [
+                f"  {name}: {', '.join(versions)}" for name, versions in sorted(self.conflicts.items())]
         if self.gaps:
             parts += ["", "Not reproducible from the record"] + [f"  {gap}" for gap in self.gaps]
         return "\n".join(parts) + "\n"
@@ -95,25 +115,30 @@ class MethodsReport:
     def to_dict(self) -> dict:
         return {"methods": self.methods, "sentences": list(self.sentences), "software": dict(self.software),
                 "citations": [{"key": c.key, "text": c.text, "doi": c.doi} for c in self.citations],
-                "reproducible": self.reproducible, "gaps": list(self.gaps)}
+                "reproducible": self.reproducible, "gaps": list(self.gaps),
+                "conflicts": {k: list(v) for k, v in self.conflicts.items()}}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2)
 
 
 def _order(nodes: Mapping[str, dict], node_id: str) -> list[str]:
-    """``node_id`` and its ancestors, every node after its inputs."""
-    ordered, seen = [], set()
-
-    def visit(current: str) -> None:
-        if current in seen or current not in nodes:
-            return
-        seen.add(current)
-        for ref in nodes[current].get("inputs") or []:
-            visit(str(ref.get("node")))
-        ordered.append(current)
-
-    visit(node_id)
+    """``node_id`` and its ancestors, every node after its inputs (iterative:
+    a long chain must not meet Python's recursion limit)."""
+    ordered, done = [], set()
+    stack = [(node_id, False)]
+    while stack:
+        current, expanded = stack.pop()
+        if current in done or current not in nodes:
+            continue
+        if expanded:
+            done.add(current)
+            ordered.append(current)
+            continue
+        stack.append((current, True))
+        for ref in reversed(nodes[current].get("inputs") or []):
+            if str(ref.get("node")) not in done:
+                stack.append((str(ref.get("node")), False))
     return ordered
 
 
@@ -190,20 +215,20 @@ def methods_report(graph: Mapping[str, Any], node_id: str, *,
             keys.extend(citations_for(str(node.get("plugin_id") or "")))
         environment = node.get("environment") or {}
         for package, package_version in (environment.get("packages") or {}).items():
-            report.software[str(package)] = str(package_version or "not installed")
+            report._note_software(str(package), str(package_version or "not installed"))
         if environment.get("python"):
-            report.software["Python"] = str(environment["python"])
+            report._note_software("Python", str(environment["python"]))
         extra = dict(environment.get("extra") or {})
         for key, value in extra.items():
             key = str(key)
             if key.startswith("fiji.") and value and not isinstance(value, (dict, list)):
-                report.software[key] = str(value)
+                report._note_software(key, str(value))
                 keys.append("fiji")
             elif key.startswith(("python.import.", "napari_plugin.dep.")) and value:
                 # What a Python step's code or a plugin function imports: pinnable.
-                report.software[key.split(".", 2)[2]] = str(value)
+                report._note_software(key.split(".", 2)[2], str(value))
         if extra.get("napari_plugin.distribution") and extra.get("napari_plugin.version"):
-            report.software[str(extra["napari_plugin.distribution"])] = str(extra["napari_plugin.version"])
+            report._note_software(str(extra["napari_plugin.distribution"]), str(extra["napari_plugin.version"]))
     seen = set()
     for key in keys:
         if key in CITATIONS and key not in seen:

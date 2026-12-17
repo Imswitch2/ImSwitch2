@@ -97,3 +97,26 @@ def test_the_dialog_shows_the_report_and_the_rerun_check(registry, tmp_path, qtb
     qtbot.waitUntil(lambda: "identical" in dialog.checkLabel.text(), timeout=60000)
     saved = dialog.saveReport(str(tmp_path / "report.json"))
     assert json.loads(open(saved).read())["reproducible"] is True
+
+
+def test_imswitch_is_pinned_by_its_distribution_name_and_dev_builds_are_not_pinned():
+    graph = {"imswitch_version": "0.4.1", "nodes": {"n": {"op": "process", "plugin_id": "filter", "label": "F"}}}
+    assert "imswitch2==0.4.1" in methods_report(graph, "n").requirements()
+    graph["imswitch_version"] = "0.4.1.dev3+g1234"
+    assert "# imswitch2==0.4.1.dev3+g1234 (a development build" in methods_report(graph, "n").requirements()
+
+
+def test_two_versions_of_one_package_are_reported_not_hidden():
+    def step(version, inputs=()):
+        return {"op": "process", "plugin_id": "python", "label": "P", "inputs": list(inputs),
+                "environment": {"packages": {"numpy": version}}}
+    graph = {"nodes": {"a": step("1.26.4"), "b": step("2.2.6", [{"node": "a", "port": "out"}])}}
+    report = methods_report(graph, "b")
+    assert report.conflicts == {"numpy": ["1.26.4", "2.2.6"]}
+    assert "numpy==" not in report.requirements() and "different versions" in report.requirements()
+
+
+def test_a_long_chain_does_not_meet_the_recursion_limit():
+    nodes = {f"n{i}": {"op": "process", "plugin_id": "filter", "label": "F",
+                       "inputs": [{"node": f"n{i - 1}", "port": "out"}] if i else []} for i in range(3000)}
+    assert len(methods_report({"nodes": nodes}, "n2999").sentences) == 3000
