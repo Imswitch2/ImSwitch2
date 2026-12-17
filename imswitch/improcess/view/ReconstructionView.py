@@ -172,6 +172,20 @@ class ReconstructionView(QtWidgets.QFrame):
         # Button group for choosing view
         self.chooseViewGroup = QtWidgets.QButtonGroup()
         self.chooseViewBox = QtWidgets.QGroupBox('Choose view')
+        # What the modes mean in 3D. In 2D a mode is the data transposed so
+        # that the plane it names is the last two axes (Standard (z, y, x),
+        # Bottom (y, z, x), Left (x, z, y)). Drawn transposed in 3D that is a
+        # mirrored or rotated volume, so 3D always draws z, y, x and the mode
+        # only aims the camera along the axis the 2D plane is normal to
+        # (napari_camera.plane_view): Standard looks along z, Bottom along y
+        # (the z-x plane up front), Left along x (the z-y plane up front).
+        # Rotate freely afterwards; the camera is aimed again only when the
+        # mode changes.
+        self.chooseViewBox.setToolTip(
+            'In 3D the volume is always drawn as z, y, x. The view only sets '
+            'the direction the camera looks from: Standard along z, Bottom '
+            'along y, Left along x.'
+        )
         self.viewLayout = QtWidgets.QVBoxLayout()
 
         self.standardView = QtWidgets.QRadioButton('Standard view')
@@ -683,8 +697,13 @@ class ReconstructionView(QtWidgets.QFrame):
             self._logger.debug('Could not restore napari dimension positions: %s', exc)
 
     def getDimensionOrder(self):
-        """Return napari's raw axis order for the result currently on screen."""
-        return tuple(self.napariViewer.dims.order)
+        """Return napari's raw axis order for the result currently on screen.
+
+        In 3D that is the order the 2D view has (saved when 3D was entered):
+        3D shows the spatial z, y, x whatever the 2D order is, and must not be
+        remembered as the user's "roll dimensions" choice.
+        """
+        return self.viewer3d.order_for_2d()
 
     def setDimensionOrder(self, order=None):
         """Restore a raw napari axis order, or natural order when unavailable.
@@ -701,6 +720,12 @@ class ReconstructionView(QtWidgets.QFrame):
             requested = natural
         if len(requested) != ndim or sorted(requested) != list(range(ndim)):
             requested = natural
+        if self.viewer3d.in3d:
+            # 2D only: 3D draws the spatial z, y, x. The order is kept for the
+            # way back to 2D, and 3D re-derives its own from the labels.
+            self.viewer3d.set_order_2d(requested)
+            self.viewer3d.refresh()
+            return
         if tuple(dims.order) != requested:
             dims.order = requested
 
@@ -931,6 +956,8 @@ class ReconstructionView(QtWidgets.QFrame):
             self.napariViewer.dims.axis_labels = tuple(axisLabels)
         except Exception as exc:
             self._logger.warning("setImage: could not set axis_labels %s: %s", axisLabels, exc)
+        # In 3D: the spatial z, y, x on screen, whatever order the data is in.
+        self.viewer3d.refresh()
 
         try:
             self.imgLayer.metadata["axis_labels"] = list(axisLabels)
@@ -1041,6 +1068,8 @@ class ReconstructionView(QtWidgets.QFrame):
         except Exception as exc:
             self._logger.warning("setDisplayLayers: could not set axis_labels %s: %s",
                                  first.axis_labels, exc)
+        # In 3D: the spatial z, y, x on screen, whatever order the data is in.
+        self.viewer3d.refresh()
 
         try:
             self._setScaleBarUnit(
