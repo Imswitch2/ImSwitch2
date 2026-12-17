@@ -847,13 +847,17 @@ def _lapse_index_template(path: str):
     """Derive how to build sibling per-file-lapse paths from one file name.
 
     Matches the scan index in names like ``..._scan__00__CAM.zarr`` (legacy)
-    or ``..._scan0.zarr`` (ImSwitch2). Returns ``(folder, prefix, width,
+    or ``..._scan0.zarr`` (ImSwitch2), else ``..._time0_...`` (ImControl's
+    one file per timepoint). Returns ``(folder, prefix, width,
     suffix, index)`` so ``prefix + str(i).zfill(width) + suffix`` reconstructs
     timepoint ``i``'s file, or ``None`` if the name carries no scan index.
     """
     folder = os.path.dirname(path)
     name = os.path.basename(path)
     match = re.search(r"(?i)scan[_]*(\d+)", name)
+    if match is None:
+        # ImControl's one-file-per-timepoint recordings: ``<name>_rec_time0_<det>.zarr``
+        match = re.search(r"_time(\d+)", name)
     if match is None:
         return None
     start, end = match.span(1)

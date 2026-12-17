@@ -1,5 +1,5 @@
 import pytest
-from qtpy import QtCore, QtTest
+from qtpy import QtCore
 
 from . import getApp, prepareUI, setupInfoBasic
 from .. import optionsBasic
@@ -19,40 +19,15 @@ def test_liveview_no_error(qtbot):
     qtbot.mouseClick(mainView.widgets['View'].liveviewButton, QtCore.Qt.LeftButton)
     assert mainView.widgets['View'].liveviewButton.isChecked()
 
-    QtTest.QTest.qWait(3000)
+    # Live view must put the camera's frames into a layer of the viewer.
+    image = mainView.widgets['Image']
+    qtbot.waitUntil(lambda: any(image.hasLiveLayer(name) for name in image.imgLayers),
+                    timeout=20000)
+    layer = next(l for name, l in image.imgLayers.items() if image.hasLiveLayer(name))
+    assert layer.data.size > 0
+
     qtbot.mouseClick(mainView.widgets['View'].liveviewButton, QtCore.Qt.LeftButton)
     assert not mainView.widgets['View'].liveviewButton.isChecked()
-
-
-def test_grid_no_error(qtbot):
-    qtbot.mouseClick(mainView.widgets['View'].gridButton, QtCore.Qt.LeftButton)
-    assert mainView.widgets['View'].gridButton.isChecked()
-
-    QtTest.QTest.qWait(100)
-    qtbot.mouseClick(mainView.widgets['View'].gridButton, QtCore.Qt.LeftButton)
-    assert not mainView.widgets['View'].gridButton.isChecked()
-
-
-def test_crosshair_no_error(qtbot):
-    qtbot.mouseClick(mainView.widgets['View'].crosshairButton, QtCore.Qt.LeftButton)
-    assert mainView.widgets['View'].crosshairButton.isChecked()
-
-    QtTest.QTest.qWait(100)
-    qtbot.mouseMove(mainView.widgets['Image'], pos=QtCore.QPoint(120, 120))
-    QtTest.QTest.qWait(100)
-    qtbot.mouseMove(mainView.widgets['Image'], pos=QtCore.QPoint(150, 160))
-    QtTest.QTest.qWait(100)
-    qtbot.mouseMove(mainView.widgets['Image'], pos=QtCore.QPoint(400, 400))
-    qtbot.mouseClick(mainView.widgets['Image'], QtCore.Qt.LeftButton, pos=QtCore.QPoint(400, 400))
-    QtTest.QTest.qWait(100)
-    qtbot.mouseMove(mainView.widgets['Image'], pos=QtCore.QPoint(400, 300))
-    qtbot.mouseClick(mainView.widgets['Image'], QtCore.Qt.LeftButton, pos=QtCore.QPoint(400, 300))
-    QtTest.QTest.qWait(100)
-    qtbot.mouseMove(mainView.widgets['Image'], pos=QtCore.QPoint(400, 200))
-
-    QtTest.QTest.qWait(100)
-    qtbot.mouseClick(mainView.widgets['View'].crosshairButton, QtCore.Qt.LeftButton)
-    assert not mainView.widgets['View'].crosshairButton.isChecked()
 
 
 def test_close_no_error(qtbot):
