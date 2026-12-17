@@ -161,6 +161,18 @@ def test_an_interval_someone_set_is_written_whatever_the_source_said(tmp_path, e
     assert _stated_increment(path) == 2.0
 
 
+@pytest.mark.parametrize("ext", _EXTS)
+def test_a_stated_unknown_interval_with_the_default_scale_stays_unknown(tmp_path, ext):
+    attrs = dict(_SCAN_SOURCE_ATTRS, time_interval_known=False)
+    assert _stated_increment(_save(tmp_path, ext, attrs=attrs)) is None
+
+
+@pytest.mark.parametrize("ext", _EXTS)
+def test_a_real_interval_of_a_processed_result_beats_the_sources_unknown_marker(tmp_path, ext):
+    attrs = dict(_SCAN_SOURCE_ATTRS, time_interval_known=False)
+    assert _stated_increment(_save(tmp_path, ext, t_scale=2.0, attrs=attrs)) == 2.0
+
+
 def test_a_series_with_plane_times_keeps_its_interval(tmp_path):
     from imswitch.improcess.model.result_io import save_image_result
 
