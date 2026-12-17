@@ -808,7 +808,11 @@ class FieldWidget(QWidget):
         elif isinstance(w, QComboBox):
             w.activated.connect(touch)
             if w.isEditable():
-                w.lineEdit().textEdited.connect(touch)
+                # Hold the line edit: Qt made it, and PyQt breaks a connection
+                # to a function when the Python wrapper of such an object is
+                # collected, which silently dropped typed names.
+                self._line_edit = w.lineEdit()
+                self._line_edit.textEdited.connect(touch)
         elif isinstance(w, QListWidget):
             w.itemChanged.connect(touch)
         elif isinstance(w, _ChoiceList):
