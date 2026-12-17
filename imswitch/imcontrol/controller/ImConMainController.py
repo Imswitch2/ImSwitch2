@@ -962,14 +962,22 @@ class ImConMainController(MainController):
                 message = ''
                 continue
             break
+        kept = []
         try:
-            named_layouts.saveLayout(setup, name, view.getLayoutState())
+            named_layouts.saveLayout(setup, name, view.getLayoutState(),
+                                     onKeptUnreadable=kept.append)
         except (OSError, ValueError, TypeError) as e:
             self.__logger.error(f'Could not save the layout {name!r}: {e}', exc_info=True)
             view.showStatusLine(f'Could not save the layout “{name}”: {e}', error=True)
             return
         self.__logger.info(f'Layout {name!r} saved for {setup}')
         self.refreshLayoutsMenu()
+        if kept:
+            self.__logger.warning(f'The layouts file could not be read; kept as {kept[0]}')
+            view.showStatusLine(
+                f'Layout “{name}” saved. The old layouts file could not be read and was kept '
+                f'as {kept[0]}; the layouts in it are not in the menu.', error=True)
+            return
         view.showStatusLine(f'Layout “{name}” saved.')
 
     def switchLayout(self, name):

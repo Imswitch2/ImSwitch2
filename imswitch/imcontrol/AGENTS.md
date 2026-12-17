@@ -29,7 +29,7 @@ Paths below are relative to this package.
 | `model/managers/mockscan/` | software NI-DAQ scan simulation (`nidaq.simulation: true`) |
 | `model/scan_cloak.py` | `SCAN_CLOAKS`, `resolve_scan_info`: backend vs simpler frontend |
 | `model/managers/RecordingManager.py` | recording worker, writer thread, storers (Zarr/HDF5/TIFF) |
-| `model/recording_actions.py`, `model/recording_copy.py`, `model/recording_action_runner.py`, `controller/controllers/AfterRecordingController.py` | after-recording actions (Preferences > After recording…), Qt-free: the action list in the user config folder (after_recording_actions.json), verified copy worker, runner (scripts held while anything acquires), and the API-only controller that follows `RecordingManager.sigFilesWritten`; dialog `view/AfterRecordingDialog.py` |
+| `model/recording_actions.py`, `model/recording_copy.py`, `model/recording_action_runner.py`, `controller/controllers/AfterRecordingController.py` | after-recording actions (Preferences > After recording…), Qt-free: the action list in the user config folder (after_recording_actions.json), verified copy worker, runner (scripts, copies and opening held while anything acquires, merged per action), and the API-only controller that follows `RecordingManager.sigFilesWritten`; dialog `view/AfterRecordingDialog.py` |
 | `model/named_layouts.py` | View > Layouts: named dock layouts per setup (gui_layouts.json in the user config folder); menu and prompts in `view/ImConMainView.py`, methods in `controller/ImConMainController.py` |
 | `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/` |
 | `view/configeditor/editor.py` | the Config Studio (standalone-capable PyQt5 script) |

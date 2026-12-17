@@ -6,6 +6,7 @@ controller as the Recordings folder dialog's tests do. Layouts are passive:
 nothing here builds a hardware manager.
 """
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -73,13 +74,30 @@ def test_names_that_cannot_be_used_are_refused_with_a_reason(name, reason):
     assert nl.listLayouts('a.json') == []
 
 
-def test_an_unreadable_file_has_no_layouts_and_a_save_replaces_it(userFolder):
+def test_an_unreadable_file_has_no_layouts_and_a_save_keeps_it_aside_and_says_so(userFolder):
     userFolder.mkdir()
     (userFolder / nl.LAYOUTS_FILENAME).write_text('{ broken')
     assert nl.listLayouts('a.json') == [] and nl.loadLayout('a.json', 'x') is None
     assert nl.deleteLayout('a.json', 'x') is False
-    nl.saveLayout('a.json', 'x', STATE)
+    kept = []
+    nl.saveLayout('a.json', 'x', STATE, onKeptUnreadable=kept.append)
     assert nl.listLayouts('a.json') == ['x']
+    assert len(kept) == 1 and os.path.basename(kept[0]).startswith(nl.LAYOUTS_FILENAME + '.bad-')
+    assert open(kept[0]).read() == '{ broken'  # nothing of the user's file was lost
+    nl.saveLayout('a.json', 'y', STATE, onKeptUnreadable=kept.append)  # readable now: nothing kept again
+    assert len(kept) == 1
+
+
+def test_the_controller_tells_the_user_where_the_unreadable_layouts_file_went(qapp, userFolder):
+    view = _view(WIDGETS)
+    lines = []
+    view.showStatusLine = lambda text, error=False: lines.append((text, error))
+    view.askLayoutName = lambda message='': 'Mine'
+    userFolder.mkdir()
+    (userFolder / nl.LAYOUTS_FILENAME).write_text('{ broken')
+    _controller(view).saveLayoutAs()
+    assert lines and lines[-1][1] and '.bad-' in lines[-1][0] and 'kept' in lines[-1][0]
+    assert nl.listLayouts('x.json') == ['Mine']
 
 
 def test_a_state_that_is_not_json_is_refused_not_half_written(userFolder):
@@ -111,7 +129,8 @@ def _controller(view, setup='x.json'):
     stub._ImConMainController__mainView = view
     stub._ImConMainController__options = SimpleNamespace(setupFileName=setup)
     stub._ImConMainController__logger = SimpleNamespace(
-        error=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
+        error=lambda *_a, **_k: None, info=lambda *_a, **_k: None,
+        warning=lambda *_a, **_k: None)
     cls = module.ImConMainController
     for name in ('refreshLayoutsMenu', 'saveLayoutAs', 'switchLayout', 'deleteLayout'):
         setattr(stub, name, getattr(cls, name).__get__(stub))

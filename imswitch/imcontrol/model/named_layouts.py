@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 
 from imswitch.imcommon.model import dirtools
 
@@ -92,18 +93,37 @@ def loadLayout(setup: Optional[str], name: str, path: Optional[str] = None) -> O
     return state if isinstance(state, dict) else None
 
 
-def saveLayout(setup: Optional[str], name: str, state: dict, path: Optional[str] = None) -> str:
+def keepUnreadable(path: str) -> str:
+    """Rename the file at ``path`` to ``<name>.bad-<timestamp>`` (never over an
+    existing file) and return that path. Raises OSError when it cannot."""
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    kept, n = f'{path}.bad-{stamp}', 1
+    while os.path.lexists(kept):
+        n += 1
+        kept = f'{path}.bad-{stamp}-{n}'
+    os.rename(path, kept)
+    return kept
+
+
+def saveLayout(setup: Optional[str], name: str, state: dict, path: Optional[str] = None,
+               onKeptUnreadable: Optional[Callable[[str], None]] = None) -> str:
     """Store ``state`` under ``name`` (replacing a layout of that name);
     returns the stored name. Raises ValueError for a name that cannot be used
     and OSError when the file cannot be written. The other setups' layouts and
-    any key this version does not know are kept."""
+    any key this version does not know are kept. A layouts file that cannot be
+    read is not overwritten: it is kept as ``<name>.bad-<timestamp>`` first and
+    ``onKeptUnreadable(path of the kept copy)`` is called, so that the user
+    can be told (when it cannot be kept either, OSError, and nothing is written)."""
     name = checkedName(name)
     path = path or layoutsFilePath()
     key = setupKey(setup)
     try:
         content = _read(path)
     except (OSError, ValueError):
-        content = {}  # unreadable: replaced rather than merged into
+        kept = keepUnreadable(path)  # unreadable: a new file is started, the old one is kept
+        content = {}
+        if onKeptUnreadable is not None:
+            onKeptUnreadable(kept)
     setups = content.setdefault('setups', {})
     entry = setups.setdefault(key, {})
     entry.setdefault('layouts', {})[name] = json.loads(json.dumps(state))  # JSON-safe, or it raises

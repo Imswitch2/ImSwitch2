@@ -411,7 +411,15 @@ characters, in the destination (power loss, the process killed).  Each copy to
 a destination first removes the scratch folders of that exact name that nothing
 has written to for an hour, and says which on the status line.  A destination
 that goes away during a copy (an unmounted share) is reported with the path of
-the unfinished scratch folder.
+the unfinished scratch folder.  A finished copy gets its name by a hard link
+and then drops the scratch name (a Zarr store by claiming its folder name
+first), so a name taken in the last moment is never replaced; where hard
+links are not supported, as on some network shares, a rename is used after
+checking again that the name is free.  **On Windows** the scratch folder adds
+17 characters (``.imswitch-copy-`` and 8 more) to the path of every file
+inside a copied Zarr store: a deep store that fits the 260 character
+``MAX_PATH`` limit as written can fail to copy into a long destination path;
+use a short destination folder or enable long paths.
 
 
 .. _named-layouts:
@@ -434,7 +442,12 @@ mean different things on different microscopes.  A layout is the same state
 that is saved when ImSwitch2 closes.  Switching to one that lacks a panel the
 setup has gained puts that panel where a fresh layout would; one that names a
 panel the setup no longer has is restored without it.  Layouts only move
-docks; they never touch hardware.  ImProcess has no named layouts yet.
+docks; they never touch hardware.  ImProcess has no named layouts yet.  When
+``gui_layouts.json`` cannot be read (damaged by hand, a disk error), saving a
+layout does not overwrite it: the file is renamed to
+``gui_layouts.json.bad-<date-time>`` next to it, a new file is started, and
+the status line says where the old one went (its layouts are not in the menu;
+repair the copy and rename it back to get them again).
 
 
 .. _session-notes:

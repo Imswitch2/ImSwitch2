@@ -68,13 +68,16 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             'computer and applied at once.\n'
             '• Copy: each file (a Zarr store as a whole) goes to the folder, which may '
             'contain {date} and {setup}. The copy is verified by size and sha256, '
-            'never overwrites and never touches the original; it runs in the background.\n'
+            'never overwrites and never touches the original; it runs in the background, '
+            'and waits while anything acquires unless “Also while acquiring” is ticked.\n'
             '• Run script: the script gets the inputs “paths” and “kind” '
             '(“recording” or “snap”). A script can move hardware, so it only starts '
-            'when no recording, lapse, tiling run or scan is running, never between the '
-            'timepoints of a lapse; held runs start afterwards, in order.\n'
-            '• An aborted or failed recording, and a recording kept only in memory, run '
-            'no action.')
+            'when nothing acquires (recording, lapse, tiling run, scan, timelapse), never '
+            'between the timepoints of a lapse; held runs start afterwards, once with all '
+            'their paths.\n'
+            '• A recording that stopped early is copied; scripts and “open in ImProcess” '
+            'skip it unless “Also for recordings stopped early” is ticked. An aborted or '
+            'failed recording, and a recording kept only in memory, run no action.')
         intro.setWordWrap(True)
 
         self.table = QtWidgets.QTableWidget(0, len(_COLUMNS), self)
