@@ -281,11 +281,50 @@ def import_layer(
     if layer_type == "tracks":
         return _import_tracks(snapshot, source_result, label=label, plugin_name=plugin_name,
                               widget_name=widget_name, tool=tool, details=details, transform=transform)
-    unit, scales = normalized_units(snapshot, source_result)
-
     if layer_type == "shapes":
         rois = _rois_from_shapes(snapshot)
         return ImportedLayer(result=None, rois=tuple(rois), grid="n/a", reason="ROIs are not results")
+
+    made = result_from_snapshot(snapshot, source_result, preserves_grid=preserves_grid, name=label)
+    result, grid, reason = made.result, made.grid, made.reason
+    if layer_type == "points":
+        details["data_digest"] = array_digest(result.coordinates)
+    else:
+        details["data_digest"] = array_digest(result.data)
+    if grid == "inherit":
+        result.adopt_identity_from(source_result, same_grid=True)
+    elif grid == "fresh" and source_result is not None:
+        result.adopt_identity_from(source_result, same_grid=False)
+    record_import(
+        result, plugin_name=plugin_name, widget_name=widget_name,
+        layer_name=snapshot.name, layer_type=layer_type, grid=grid,
+        source_result=source_result, tool=tool, details=details,
+    )
+    return ImportedLayer(result=result, grid=grid, reason=reason)
+
+
+def result_from_snapshot(
+    snapshot: LayerSnapshot,
+    source_result,
+    *,
+    preserves_grid: bool = False,
+    name: str | None = None,
+) -> ImportedLayer:
+    """An Image, Labels or Points snapshot as a typed result, with the grid decision.
+
+    The conversion :func:`import_layer` and a plugin function run as a step
+    (:mod:`.napari_functions`) share: units and scales normalised, a Points
+    layer's translation folded into its coordinates, axis labels taken from the
+    layer, else from the source, else defaulted. It records nothing and gives
+    the result no identity: the caller does that (an import records an
+    *import* node, a step has the processor's own). ``grid`` is ``"inherit"``
+    only when ``preserves_grid`` and the layer sits on the source's grid
+    (:func:`grid_decision`), ``"fresh"`` otherwise, ``"n/a"`` for points.
+    """
+    layer_type = str(snapshot.layer_type).lower()
+    label = name or snapshot.name
+    transform = layer_transform(snapshot)
+    unit, scales = normalized_units(snapshot, source_result)
 
     if layer_type == "points":
         coords = np.asarray(snapshot.data, dtype=float)
@@ -301,13 +340,9 @@ def import_layer(
             metadata={"layer_name": snapshot.name, "layer_type": "points", "transform_baked": baked,
                       **({"layer_transform": transform} if transform else {})},
         )
-        details["data_digest"] = array_digest(coords)
-        record_import(
-            result, plugin_name=plugin_name, widget_name=widget_name,
-            layer_name=snapshot.name, layer_type="points", grid="n/a",
-            source_result=source_result, tool=tool, details=details,
-        )
         return ImportedLayer(result=result, grid="n/a", reason="points carry no pixel grid")
+    if layer_type not in ("image", "labels"):
+        raise NotImportable(f"a {snapshot.layer_type} layer has no result form here")
 
     grid, reason = grid_decision(snapshot, source_result, preserves_grid=preserves_grid)
     source_unit = str(getattr(source_result, "scale_unit", "") or "")
@@ -329,17 +364,6 @@ def import_layer(
         result = LabelsResult(label, np.asarray(snapshot.data), **common)
     else:
         result = ArrayProcessingResult(label, np.asarray(snapshot.data), **common)
-
-    details["data_digest"] = array_digest(result.data)
-    if grid == "inherit":
-        result.adopt_identity_from(source_result, same_grid=True)
-    elif source_result is not None:
-        result.adopt_identity_from(source_result, same_grid=False)
-    record_import(
-        result, plugin_name=plugin_name, widget_name=widget_name,
-        layer_name=snapshot.name, layer_type=layer_type, grid=grid,
-        source_result=source_result, tool=tool, details=details,
-    )
     return ImportedLayer(result=result, grid=grid, reason=reason)
 
 
@@ -489,6 +513,7 @@ __all__ = [
     "normalized_units",
     "transform_problems",
     "import_layer",
+    "result_from_snapshot",
     "snapshot_layer",
 ]
 
