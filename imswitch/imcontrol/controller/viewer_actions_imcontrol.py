@@ -708,7 +708,12 @@ class ImControlViewerActions:
             raise ActionRefused('the panel did not switch to Acquisition')
         self._logger.info('Right-click acquire: starting the acquisition of the drawn rectangle')
         controller.runScan()
-        self._notify('Acquiring the rectangle (see the Scan panel)')
+        # runScan may refuse (a laser not ready, a bad plan): it then says why in
+        # the panel's own message line, which this must not overwrite.
+        if controller._isBusy():
+            self._notify('Acquiring the rectangle (see the Scan panel)')
+        else:
+            self._logger.info('Right-click acquire: the scan did not start (see the Scan panel)')
 
     # Reference detector
     def _referenceChoice(self, context):

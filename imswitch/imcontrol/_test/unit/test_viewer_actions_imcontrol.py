@@ -323,7 +323,7 @@ def _scanRig(busy=False, mode='overview', reference='Camera'):
             regions={'X': AxisRegion(0.0, 10.0, 0.1), 'Y': AxisRegion(0.0, 5.0, 0.1)},
             dwell_s=2e-5, channels=(('405',),)),
     }
-    calls = SimpleNamespace(drawn=[], edited=[], started=[], reference=[])
+    calls = SimpleNamespace(drawn=[], edited=[], started=[], reference=[], accept=True, running=False)
 
     def regionDrawn(vertices):
         calls.drawn.append(vertices)
@@ -344,11 +344,15 @@ def _scanRig(busy=False, mode='overview', reference='Camera'):
         calls.edited.append(plan)
         state['acquisition'] = plan
 
+    def runScan():
+        calls.started.append(state['mode'])
+        calls.running = calls.accept            # a refusal leaves the panel idle
+
     scan = SimpleNamespace(
         _simple=lambda: state, _shownReference=lambda: shown, _regionExtents=regionExtents,
-        _onRegionDrawn=regionDrawn, _onAcquisitionEdited=edited, _isBusy=lambda: busy,
+        _onRegionDrawn=regionDrawn, _onAcquisitionEdited=edited, _isBusy=lambda: busy or calls.running,
         scanPage=lambda: 'simple', cloakOwnsBackend=lambda: True,
-        runScan=lambda: calls.started.append(state['mode']),
+        runScan=runScan,
         _pointDetectorNames=lambda: ['Camera', 'Other'],
         setReferenceDetector=lambda name: calls.reference.append(name),
         _pixelRange=lambda channels: (0.5, 0.05))
@@ -439,6 +443,19 @@ def test_acquire_sets_the_region_and_starts_the_acquisition_when_idle():
     rig.registry.run(rig.registry._actions['scan.acquireRect'], context)
     assert _extents(rig, rig.calls.drawn[0]) == {'X': (-14.75, 5.25), 'Y': (-14.75, -4.75)}
     assert rig.calls.started == ['acquisition']        # in Acquisition, after the region
+
+
+def test_acquire_says_acquiring_only_when_a_run_started():
+    rig = _scanRig(mode='overview')
+    context = ctx(rig, RECT, (10.0, 10.0), (20.0, 30.0))
+    rig.registry.run(rig.registry._actions['scan.acquireRect'], context)
+    assert rig.messages[-1] == 'Acquiring the rectangle (see the Scan panel)'
+    refused = _scanRig(mode='overview')
+    refused.calls.accept = False                         # runScan refused: the panel says why
+    refused.registry.run(refused.registry._actions['scan.acquireRect'],
+                         ctx(refused, RECT, (10.0, 10.0), (20.0, 30.0)))
+    assert refused.calls.started == ['acquisition']      # it was asked ...
+    assert not any('Acquiring' in m for m in refused.messages)   # ... but nothing claims it runs
 
 
 def test_acquire_is_greyed_while_a_scan_runs_and_starts_nothing():
