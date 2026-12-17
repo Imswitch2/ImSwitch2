@@ -56,6 +56,9 @@ class NapariStormDisplay:
         #: The 3D canvas a 3D cloud takes and gives back (napari_camera.ThreeDLoan);
         #: shared with the viewer's other 3D results when the owner passes it.
         self._loan = loan if loan is not None else ThreeDLoan(viewer)
+        #: True while this display itself took the canvas through the loan: it
+        #: gives back only that, not a take a 3D display-layer result made.
+        self._tookLoan = False
         self._logger = logger if logger is not None else initLogger(self)
         self._renderer = None
         self._core = None
@@ -197,10 +200,7 @@ class NapariStormDisplay:
     def hide(self) -> None:
         """Hide whatever is currently drawn, without closing it, and give back
         the 3D canvas it took."""
-        try:
-            self._loan.give_back()
-        except Exception as exc:  # noqa: BLE001
-            self._logger.debug("Could not restore the 2D canvas: %s", exc)
+        self._give_back_own_loan()
         if self._visible is None:
             return
         self._set_visible(self._visible, False)
@@ -236,10 +236,7 @@ class NapariStormDisplay:
             self._set_visible(key, False)
         if self._visible == key:
             self._visible = None
-            try:
-                self._loan.give_back()
-            except Exception as exc:  # noqa: BLE001
-                self._logger.debug("Could not restore the 2D canvas: %s", exc)
+            self._give_back_own_loan()
 
     def retain_only(self, results) -> None:
         """Close datasets whose result is no longer loaded.
@@ -587,15 +584,29 @@ class NapariStormDisplay:
         """3D data takes napari's 3D canvas; a 2D cloud gives it back.
 
         Only a canvas this display switched is given back (and not one the
-        user switched afterwards): a viewer the user turned to 3D stays 3D.
+        user switched afterwards, or one another 3D result holds): a viewer
+        the user turned to 3D stays 3D.
         """
         try:
             if getattr(result, "dims", "2D") == "3D":
+                already = self._loan.active
                 self._loan.take()
+                if self._loan.active and not already:
+                    self._tookLoan = True
             else:
-                self._loan.give_back()
+                self._give_back_own_loan()
         except Exception as exc:  # noqa: BLE001
             self._logger.debug("Could not switch the canvas: %s", exc)
+
+    def _give_back_own_loan(self) -> None:
+        """Give the canvas back if this display took it, and only then."""
+        if not self._tookLoan:
+            return
+        self._tookLoan = False
+        try:
+            self._loan.give_back()
+        except Exception as exc:  # noqa: BLE001
+            self._logger.debug("Could not restore the 2D canvas: %s", exc)
 
     def _set_visible(self, key: int, visible: bool) -> None:
         entry = self._datasets.get(key)

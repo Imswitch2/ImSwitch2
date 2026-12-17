@@ -111,3 +111,26 @@ def test_the_gallery_leaves_in_3d_and_comes_back_in_2d():
 
     viewer.dims.ndisplay = 2
     assert GALLERY_LAYER_NAME in names()
+
+
+# -- storm must not give back a canvas it did not take -------------------------
+
+def test_a_redraw_of_a_3d_display_layer_result_with_storm_on_keeps_the_rotation(storm):
+    """The Poincare sphere took the canvas; each redraw asks storm to hide (it
+    is not a localization result). That must not go 3D -> 2D -> 3D."""
+    storm.rule.loan.take()                         # the display-layer result's take
+    storm.viewer.camera.angles = (10.0, 20.0, 30.0)
+    for _ in range(3):
+        storm.display.hide()                       # _showWithNapariStorm, non-localization
+        storm.display._apply_ndisplay(_Result('2D'))
+    assert storm.viewer.dims.ndisplay == 3
+    assert tuple(storm.viewer.camera.angles) == (10.0, 20.0, 30.0)
+    storm.rule.loan.give_back()                    # the result's own way back still works
+    assert storm.viewer.dims.ndisplay == 2
+
+
+def test_storm_gives_back_only_its_own_take_even_when_a_3d_cloud_follows_another_take(storm):
+    storm.rule.loan.take()
+    storm.display._apply_ndisplay(_Result('3D'))   # already 3D: not storm's take
+    storm.display.hide()
+    assert storm.viewer.dims.ndisplay == 3
