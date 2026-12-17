@@ -532,6 +532,20 @@ class ImageWidget(QtWidgets.QWidget):
         self._applyLiveSourceRegistration(str(detectorName))
         self._updateTransformRegistrationOverlay()
 
+    def liveSourceRegistration(self, detectorName):
+        """The pixel matrix registered for ``detectorName``'s live layer, or
+        None (a copy: changing it changes nothing)."""
+        entry = self._liveSourceRegistrations.get(str(detectorName))
+        return None if entry is None else entry[0].copy()
+
+    def liveLayerScale(self, detectorName):
+        """The (y, x) pixel scale of ``detectorName``'s live layer, or None
+        when it has no layer in the viewer."""
+        layer = self.imgLayers.get(str(detectorName))
+        if layer is None or layer not in self.napariViewer.layers:
+            return None
+        return tuple(float(v) for v in tuple(layer.scale)[-2:])
+
     def clearLiveSourceRegistration(self, detectorName):
         detectorName = str(detectorName)
         self._liveSourceRegistrations.pop(detectorName, None)

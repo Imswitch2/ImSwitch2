@@ -1329,7 +1329,19 @@ class ROIManagerWidget(QtWidgets.QWidget):
         source = self._set.frame(getattr(roi, "frame_uid", "") or "")
         if source is None:
             return UNVERIFIED
-        return compatibility(source, frame, positions=getattr(roi, "position", ()))
+        return compatibility(source, frame, positions=getattr(roi, "position", ()),
+                             transforms=self._placementTransforms())
+
+    def _placementTransforms(self):
+        """How the grids of the available results relate through their recorded
+        placements (detectors of one setup); ``None`` when none is placed."""
+        from imswitch.improcess.model.result_placement import PlacementTransforms
+
+        try:
+            transforms = PlacementTransforms(result for _name, result in self._resultPairs())
+        except Exception:  # noqa: BLE001 - a broken result must not break the ROI list
+            return None
+        return transforms
 
     def preflight_entries(self, results=None):
         """`(result_name, roi_name, verdict)` for every ROI × result pair.
@@ -1340,6 +1352,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
         """
         target = self._current_frame()
         entries = []
+        transforms = self._placementTransforms()
         for name, result in self._resultPairs(results):
             frame = frame_from_result(result)
             for roi in self._model.rois:
@@ -1350,7 +1363,8 @@ class ROIManagerWidget(QtWidgets.QWidget):
                     entries.append((name, roi.name, "incompatible"))
                     continue
                 entries.append(
-                    (name, roi.name, compatibility(source, frame, positions=roi.position))
+                    (name, roi.name, compatibility(source, frame, positions=roi.position,
+                                                   transforms=transforms))
                 )
         return entries
 
@@ -2449,6 +2463,8 @@ class ROIManagerWidget(QtWidgets.QWidget):
             self.summaryLabel.setText("No image layer selected.")
             return
 
+        transforms = self._placementTransforms()
+
         def rescale(rois):
             out = []
             for roi in rois:
@@ -2460,7 +2476,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
                     )
                 if source.frame_uid == target.frame_uid:
                     continue
-                out.append(rescale_to_frame(roi, source, target))
+                out.append(rescale_to_frame(roi, source, target, transforms=transforms))
             if not out:
                 raise ROIOperationError("already in this frame.")
             return out

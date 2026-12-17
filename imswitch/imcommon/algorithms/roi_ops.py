@@ -350,8 +350,13 @@ def frame_mapping(source, target, *, transforms=None) -> np.ndarray:
     that decision explicitly: the ROI is rewritten into the target's
     coordinates once, visibly, and from then on it simply belongs there.
 
-    Composed as ``inv(target.affine) @ edge @ source.affine`` — through world
-    coordinates, which is the only place two pixel grids are comparable.
+    On one pixel grid the mapping goes through world coordinates,
+    ``inv(target.affine) @ source.affine`` (two views of the same pixels with
+    different calibrations). Between two grids it is the registration itself:
+    a :class:`~imswitch.imcommon.algorithms.spatial_frame.TransformEdge` maps
+    *source pixels to target pixels* (its contract), so it is used as is --
+    composing it with the frames' scale affines as well would apply the
+    calibration twice.
     """
     if tuple(source.plane_axes) != tuple(target.plane_axes):
         raise ROIOperationError(
@@ -359,7 +364,6 @@ def frame_mapping(source, target, *, transforms=None) -> np.ndarray:
             "are different planes; there is no mapping between them"
         )
 
-    edge_affine = np.eye(3)
     if source.coordinate_space_uid != target.coordinate_space_uid:
         edge = None
         if transforms is not None:
@@ -371,7 +375,7 @@ def frame_mapping(source, target, *, transforms=None) -> np.ndarray:
                 "these are unrelated pixel grids and no registration between "
                 "them is known"
             )
-        edge_affine = np.asarray(edge.affine, dtype=float).reshape(3, 3)
+        return np.asarray(edge.affine, dtype=float).reshape(3, 3)
 
     source_affine = np.asarray(source.affine, dtype=float).reshape(3, 3)
     target_affine = np.asarray(target.affine, dtype=float).reshape(3, 3)
@@ -381,7 +385,7 @@ def frame_mapping(source, target, *, transforms=None) -> np.ndarray:
         raise ROIOperationError(
             "the target frame's transform cannot be inverted"
         ) from exc
-    return inverse @ edge_affine @ source_affine
+    return inverse @ source_affine
 
 
 def _apply(matrix: np.ndarray, points: np.ndarray) -> np.ndarray:
