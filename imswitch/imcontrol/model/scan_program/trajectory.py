@@ -82,6 +82,9 @@ class Pattern:
     source: str = 'built-in'
     active: Optional[Callable[[Mapping, np.ndarray, float], np.ndarray]] = None
     extent: Optional[Callable[[Mapping], Tuple[Tuple[float, ...], Tuple[int, ...]]]] = None
+    #: False for a path that is planned, not typed into a form: it gets no
+    #: "Make…" preset (the regions pattern is planned from a mask).
+    made_by_form: bool = True
 
 
 def _pair(params, name):
@@ -166,6 +169,13 @@ PATTERNS: Dict[str, Pattern] = {
     'script': Pattern('script', 'Python: path(t, duration)', 2, (
         ('code', 'Code', 'code'),), _script),
 }
+
+
+# The regions pattern (regions.py): a planned path over a mask's regions,
+# measured on its lines only and gridded on the whole field.
+from .regions import regions_pattern as _regions_pattern  # noqa: E402
+
+PATTERNS[_regions_pattern().id] = _regions_pattern()
 
 
 def path_positions(trajectory, times_s: np.ndarray) -> np.ndarray:
