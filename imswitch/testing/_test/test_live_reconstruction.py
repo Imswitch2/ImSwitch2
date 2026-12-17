@@ -149,7 +149,7 @@ def test_the_live_result_exists_and_grows_while_the_recording_is_still_running(r
 
 
 def test_the_finished_live_result_is_the_recorded_stack(r):
-    assert r['liveFilled'] == TIMEPOINTS
+    assert r['liveFilled'] == TIMEPOINTS, (r['recordingEnded'], r['samples'][-6:])
     assert r['liveShape'] == [TIMEPOINTS, 1, 800, 800]
     entry = r['liveEntry']
     assert entry['type'] == 'ViewOnlyResult' and entry['kind'] == 'image'
