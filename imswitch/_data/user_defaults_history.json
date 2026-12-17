@@ -76,6 +76,12 @@
   "imcontrol_scans/etsted_demo_sted_closeup.json": [
    "dba915c182803c0af52db4a11e750ac5a70323b2c9d40cc8cf8707530f7359d8"
   ],
+  "imcontrol_scans/mock_camera_scan_1um.json": [
+   "bdf0e03a1ea3110944b92ec35edd81e3ca3c3a026d0f78f69789e82ade45f6a1"
+  ],
+  "imcontrol_scans/mock_stage_scan_1um.json": [
+   "985f26d31da9e8a33e8117aff4d266d4c476711ec324233c48fb013321d6810b"
+  ],
   "imcontrol_scans/monalisa_demo_confocal.json": [
    "2452ae95f41e22b7b9791e9b9f084b77b63eed334a55f6d780e28ca0128898cf",
    "2b95e1daa3cbcbf09934e82f2243264b3f397cb59be41aae0fffd837f3826618"
@@ -228,7 +234,9 @@
   "imcontrol_setups/mock/monalisa/hamamatsu_mock_scan_setup.json": [
    "2756addd3b645262606a63d52cdc3d0bea9c6c26bf12b809b48d99540d86ab99",
    "7a3e6d25876dc58c84709807627f6f98e73318d5a016723844a23d66a641dfee",
-   "a195d52e370c5b6f9aa7f963ac8b2507f42b0c7cdc88cf5b031f81653e056d2c"
+   "7e3c3e69f23cbb1e9950de6786c583043fe9b5a77279f05ef6175c971be44c76",
+   "a195d52e370c5b6f9aa7f963ac8b2507f42b0c7cdc88cf5b031f81653e056d2c",
+   "ccdbc1c5bd2699d60818549acc2512fdef8c7b352a950536321130a0b7428979"
   ],
   "imcontrol_setups/mock/monalisa/mock_scan_monalisa_live.json": [
    "1b6365a2a9296eed5d1fe20e9dd29a67b5a5dea1e447e4f2c9610ef3d6832516",
@@ -236,13 +244,17 @@
    "52c66f26cf60795a470f152bbaa19429794bdb50052c2cae05ae5fe88c94593c",
    "5e2f4e8fe88dbb06d0c4114f20ff64b28f7a7d21d4ea91c0378c1541b9e219a7",
    "6a7cea0e399966edc325631530b301dfde706b4fa71f78c8907b7c6d1a1135d6",
+   "84c3884eae3f6d94f926ef2f4deefca9f82cf9c1f90fb3420ac30f6e6cc3c3ef",
+   "9d7ffb34cc495df6083b2284745f8f81106fb9b9be9920ea54172583b1ddf391",
    "df6936b941e71512dc6dc58651b14bebc619afdd5d3118803f72cf8b6a8635b4",
    "fd54508e5df694480ddbd3ff6c1da66fe1f3aa638730d99f849862b873e2c177"
   ],
   "imcontrol_setups/mock/monalisa/mock_scan_setup.json": [
    "159c7ba0df99d579f9a6486491438169cca171cea0680916ff2c3ff23dc410ec",
    "533400cd22f41f275f9e7e3fb2c25aefdb4bbedd52156760aeca8e200e7e6b20",
+   "673e4e6caca309aed34d8f180577f0325c5207b07fe57c54f2525a5c3fd593bf",
    "89d279b13fe6cde4beaf0f547194e111bfc9b97aadaa57553197f9256e9a7241",
+   "9adffe4f913088b56b8209966dbc02998928a6a3393d0c0887271fc2cd97698f",
    "e6ff9852f3fb6305c37866b5bc5404fc7bf03b55aafb38bd8ad16086f1d2fdbd"
   ],
   "imcontrol_setups/mock/monalisa/simple_monalisa_mock_scan_setup.json": [
@@ -267,7 +279,9 @@
   ],
   "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
    "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b",
-   "ac4119826230d11170b4264b78d8d83d8699b71bd8b91bd8af264c552b890467"
+   "8b74609b406577b6a0b96872b76d2d66e7b502ad74d499fdf86b78dc4b21475d",
+   "ac4119826230d11170b4264b78d8d83d8699b71bd8b91bd8af264c552b890467",
+   "e352011078cd6ab602455170ba2aa80602310ac7d19db61ba25cbc0a36307c87"
   ],
   "imcontrol_setups/mock/point_scanning/galvo_apd_mock_scan_setup.json": [
    "6d986cc5ad0da3a80be3ce1156f7b592679e26094dba0e93a169e2c428926b52",
@@ -279,7 +293,9 @@
   ],
   "imcontrol_setups/mock/point_scanning/mixed_hamamatsu_apd_mock_scan_setup.json": [
    "3235a0283753226b7a1bd159ac30c18e033ed5d61791f0d13c0997db01d9804d",
+   "376562f915577422e43b934d444d74eb258bc0d27c5a64bf9f43b600e2ecad8e",
    "6d89817110c58bcb4a80039cd2711f102ea600716500d21ee26baa58bd1f3a70",
+   "85b643e7cfa1abc26f0b5f7ce83550ba379f61b1ed159271ea88705ebcf97f2d",
    "e188a32a0445d6e483b8ef51aef46a0920902e33c71f3d24d44951821499736e"
   ],
   "imcontrol_setups/mock/point_scanning/simple_mock_setup.json": [
@@ -288,6 +304,7 @@
    "6ea74b31940cbf1dce8cf4e0f66a46982241a46bd89ec888afda394d25bc95bf"
   ],
   "imcontrol_setups/mock/point_scanning/sted_mock_setup.json": [
+   "1beb84e414b426f7f0f5ddcb722ce87bea5c97d0698e12a25d509d897c8008d0",
    "276c78c755488a8ca0c41936e382cf1ebd5cdc3db8a256e86c1d7819e6fe6f36",
    "40f050a8021209974afc7e653b1dadd1e3d02a80b07dc402e5458a59ae004254",
    "450a141133b194c18834be60e67bf14b7fae640f8930a6b22103864e9463c6c1",
@@ -298,14 +315,19 @@
   ],
   "imcontrol_setups/mock/point_scanning/sted_slm_mock_setup.json": [
    "4fee68c9456c9898617079c0149181374d010799f9684b798b8e3de0953fd01a",
+   "5fd52ba7c64bd8277dfc81e273e7158cefca0845ee05e09280831c2a6ec58842",
    "b17f9cba501b3017a7dcbde446aa1f4bc5137040d4ad335a5aa53dbaaef75b1f"
   ],
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
    "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
+   "7486aa71e7d8457a95c0e92d18bb396d3bc34faf02ec62f88c7ba58300f0a45b",
    "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0",
+   "a9446c98e2a20ecc299e5de5165e5e129f08b092dc705a3f8d2171116e28b510",
    "d26f47766d62cf28b5a7a35bda1a8f6342dcd8f45ac59595a780d7d85da41e7a"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
+   "1a6a493cf52c637c3784c6c000918111333f7f40c5b3b037c271d6e9dcf3d3eb",
+   "42fc9f345409cc7157356c4cad8f9df8f958e52ebca95f8e3901676d89d27280",
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330",
    "e4e69cb9166f15112f690e4c323a8e19755baccff23d2db06834fcd4cd6508d9"
   ],
@@ -327,10 +349,15 @@
    "0fa55175ee5ef8fc3ae931fd7ff0324d9d79f3327aacf392207e85dcd147be7a",
    "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
    "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a",
-   "9f5b7df3b8563f853aad1c32dcb92de24d75a8e5083b20598e7bde434bbdc87e"
+   "948f253c755ae410c14f96a82f6a4a79f4676b7b5ad146187e9d85b6fdaac8fb",
+   "9ebbdb021ca8196a4a550435e2c8ffcc294d4cb4f7f93ffe51b70bb43a0b81ad",
+   "9f5b7df3b8563f853aad1c32dcb92de24d75a8e5083b20598e7bde434bbdc87e",
+   "d45e263d7cd257a46ad2bfc90f4e7b1fd522ee72dc28061c3683a7c3bad75c5c"
   ],
   "imcontrol_setups/mock/widefield/widefield_mock_setup.json": [
    "316dd71c1836d9caceb6638cbe51ce0ace02d9eb444da86023669fc0d5a283b2",
+   "5043dadacd9df3c76062d5b55bbdd906069a230fbd1664c6bc0286417ca57057",
+   "58fe1e819fe84e709fec4760abc831d861ea013836e9bca2d663610df0b4caf3",
    "eb16aa55eebd0139c4e46d6a49d69819d191f69dfe1c80a152cd1313f6acae8f"
   ],
   "imcontrol_setups/mock_scan_monalisa_live.json": [

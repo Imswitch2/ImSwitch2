@@ -77,7 +77,9 @@
     "camera": "Camera",
     "defaultTileStepUm": 15.0,
     "defaultTilesX": 3,
-    "defaultTilesY": 3
+    "defaultTilesY": 3,
+        "flipTileAxisX": true,
+        "flipTileAxisY": true
   },
   "autofocus": {
     "camera": "Camera",

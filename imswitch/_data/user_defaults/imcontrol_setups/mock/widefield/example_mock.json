@@ -27,13 +27,16 @@
         "Mock XY Stage": {
             "analogChannel": null,
             "digitalLine": null,
-            "managerName": "MHXYStageManager",
-            "simulate": "onFailure",
+            "managerName": "KinesisStageManager",
+            "simulate": "always",
             "managerProperties": {
-                "rs232device": ""
+                "serial": "MLS203",
+                "homeOnInit": false
             },
             "axes": ["X", "Y"],
-            "forPositioning": true
+            "forPositioning": true,
+            "forScanning": false,
+            "resetOnClose": false
         }
     },
     "rs232devices": {},

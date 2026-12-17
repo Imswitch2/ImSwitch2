@@ -185,10 +185,14 @@ front.  The others fall into three kinds:
 
 Added as they are
    Console, Line Profile, Viewer Tools, Alignment Tool, Axial Alignment Tool,
-   Rotational Alignment Tool, uLenses Tool, FFT Tool, FLIM Lifetime Histogram,
-   File Watcher and Setup Modes.  Viewer Tools and the alignment and uLenses
+   Rotational Alignment Tool, uLenses Tool, FFT Tool, Transform Calibration,
+   Live Reconstruction, Bead Rec, File Watcher, Timelapse, Smart Pipeline,
+   Script Runner and Setup Modes.  Viewer Tools and the alignment and uLenses
    tools draw on the image, so they need the Image Display panel.  Viewer
    Tools drives a Line Profile panel only if that panel was there first.
+   Live Reconstruction, Bead Rec and Smart Pipeline use a detector only
+   while they run: adding them leaves the camera as it is, and a Live
+   Reconstruction switched on during a scan starts at the next one.
 
 Added once configured
    Tiling and Autofocus read a section of the setup file (``tiling``,

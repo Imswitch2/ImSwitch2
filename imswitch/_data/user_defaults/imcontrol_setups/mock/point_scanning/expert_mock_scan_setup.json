@@ -49,6 +49,7 @@
             "simulate": "always",
             "managerProperties": {
                 "index": "mock",
+                "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "trigger_source": 2,
                     "subarray_hpos": 0,

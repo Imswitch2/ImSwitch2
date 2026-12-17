@@ -47,13 +47,15 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
-   .. method:: autoFocus(rangez: float = 100.0, resolutionz: float = 10.0) -> None
+   .. method:: autoFocus(rangez: float = 10.0, resolutionz: float = 0.5) -> None
 
-      Start an autofocus scan asynchronously.
+      Start an autofocus search and return at once.
 
-      Scans +-rangez/2 around the current Z in steps of resolutionz,
-      fits a parabola to the gradient-variance focus metric, and moves
-      to the estimated peak.
+      Moves Z through ``rangez`` (half below and half above where it is now)
+      in steps of ``resolutionz``, both in the unit of the Z positioner
+      (µm), takes a frame at each, and ends on the sharpest position
+      (gradient variance, refined between the frames around the peak). The
+      panel's defaults are the defaults here: 10 and 0.5.
 
       Needs *Autofocus* in ``availableWidgets``.
 
@@ -1503,8 +1505,8 @@ api.imcontrol
 
    .. method:: setPositionerStepSize(positionerName: str, stepSize: float) -> None
 
-      Sets the step size of the specified positioner to the specified
-      number of micrometers.
+      Sets the step size of every axis of the specified positioner to
+      the specified number of micrometers.
 
       Needs *Positioner* in ``availableWidgets``.
 

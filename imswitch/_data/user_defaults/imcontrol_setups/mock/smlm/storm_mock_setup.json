@@ -98,7 +98,8 @@
     "Laser",
     "Positioner",
     "ViewerTools",
-    "LineProfile"
+    "LineProfile",
+    "LiveRecon"
   ],
   "widgetLayout": {
     "right": [],

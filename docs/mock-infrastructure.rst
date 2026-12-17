@@ -577,7 +577,8 @@ Ready-to-use hardware-free setup files, all under
   Timelapse and Setup Modes beside the core ones. The tile step (15 µm) is
   smaller than the 24 µm field, so a 3 x 3 tiling covers the cell.
 * ``example_mock.json`` — minimal mock camera (``AVManager``) + mock XY
-  stage, general-purpose GUI smoke setup.
+  stage (``KinesisStageManager``, ``MOCK_MLS203``), general-purpose GUI
+  smoke setup.
 * ``example_no_hardware.json`` — the baseline profile for
   :doc:`no-hardware-validation`; no lasers, simulated NI-DAQ, all physical
   I/O channels ``null``.

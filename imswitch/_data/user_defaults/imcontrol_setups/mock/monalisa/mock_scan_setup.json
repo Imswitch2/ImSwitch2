@@ -52,6 +52,7 @@
     },
     "scan": {
         "scanWidgetType": "Base",
+        "defaultScan": "mock_stage_scan_1um.json",
         "scanDesigner": "BetaScanDesigner",
         "scanDesignerParams": {
             "return_time": 0.01,

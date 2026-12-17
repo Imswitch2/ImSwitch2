@@ -78,7 +78,7 @@ def test_camera_live_view_runs_beside_the_apd_without_errors(rig, qtbot, caplog)
     assert frames and frames[-1].ndim == 2 and frames[-1].size > 1
     assert isinstance(detectors['APD'].getLatestFrame(is_save=False), np.ndarray)
     problems = [r for r in caplog.records if r.levelno >= logging.WARNING
-                and r.name.startswith('imswitch') and 'shadowing' not in r.getMessage()]
+                and r.name.startswith('imswitch')]
     assert problems == []
 
 
