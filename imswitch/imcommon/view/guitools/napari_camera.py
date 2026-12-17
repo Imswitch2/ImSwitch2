@@ -166,6 +166,52 @@ def is_3d(viewer) -> bool:
         return False
 
 
+class ThreeDLoan:
+    """3D taken on a result's behalf, given back when the result goes.
+
+    A result that is 3D geometry (the Poincare sphere, a localization cloud)
+    switches the viewer to 3D. Without this the viewer stayed in 3D for every
+    result after it, where an image is drawn as one slab. :meth:`take` switches
+    only if the viewer is in 2D (a viewer the user turned to 3D is theirs),
+    :meth:`give_back` switches back only what :meth:`take` switched, and not
+    when the user changed the display mode in between.
+    """
+
+    def __init__(self, viewer):
+        self.viewer = viewer
+        self.active = False
+        self._ours = False
+        events = getattr(getattr(viewer, 'dims', None), 'events', None)
+        ndisplay = getattr(events, 'ndisplay', None)
+        if ndisplay is not None:
+            ndisplay.connect(self._onNdisplay)
+
+    def _onNdisplay(self, event=None) -> None:
+        if not self._ours:                     # the user's switch, not ours
+            self.active = False
+
+    def take(self) -> None:
+        if is_3d(self.viewer):
+            return
+        self._ours = True
+        try:
+            self.viewer.dims.ndisplay = 3
+            self.active = True
+        finally:
+            self._ours = False
+
+    def give_back(self) -> None:
+        if not self.active:
+            return
+        self.active = False
+        if is_3d(self.viewer):
+            self._ours = True
+            try:
+                self.viewer.dims.ndisplay = 2
+            finally:
+                self._ours = False
+
+
 class Viewer3D:
     """The 3D behaviour of one viewer: the camera rule above, applied when the
     viewer's ``ndisplay`` changes and by :meth:`reset_view`.
@@ -180,6 +226,8 @@ class Viewer3D:
         self._order2d = None
         #: The labels of the plane the camera was last aimed at.
         self._planeKey = None
+        #: Results that need the 3D canvas take it here (see ThreeDLoan).
+        self.loan = ThreeDLoan(viewer)
         viewer.dims.events.ndisplay.connect(self._onNdisplay)
 
     @property

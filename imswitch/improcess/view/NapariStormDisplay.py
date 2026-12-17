@@ -30,6 +30,7 @@ from typing import Any
 import numpy as np
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.view.guitools.napari_camera import ThreeDLoan
 from imswitch.improcess.model.localization_schema import napari_storm_table_kwargs
 
 #: Gaussian width used when a table carries no usable uncertainty at all, in
@@ -50,8 +51,11 @@ class _Dataset:
 class NapariStormDisplay:
     """Owns the napari-storm renderer and the result -> dataset id map."""
 
-    def __init__(self, viewer, logger=None):
+    def __init__(self, viewer, logger=None, loan=None):
         self._viewer = viewer
+        #: The 3D canvas a 3D cloud takes and gives back (napari_camera.ThreeDLoan);
+        #: shared with the viewer's other 3D results when the owner passes it.
+        self._loan = loan if loan is not None else ThreeDLoan(viewer)
         self._logger = logger if logger is not None else initLogger(self)
         self._renderer = None
         self._core = None
@@ -191,7 +195,12 @@ class NapariStormDisplay:
         return True
 
     def hide(self) -> None:
-        """Hide whatever is currently drawn, without closing it."""
+        """Hide whatever is currently drawn, without closing it, and give back
+        the 3D canvas it took."""
+        try:
+            self._loan.give_back()
+        except Exception as exc:  # noqa: BLE001
+            self._logger.debug("Could not restore the 2D canvas: %s", exc)
         if self._visible is None:
             return
         self._set_visible(self._visible, False)
@@ -227,6 +236,10 @@ class NapariStormDisplay:
             self._set_visible(key, False)
         if self._visible == key:
             self._visible = None
+            try:
+                self._loan.give_back()
+            except Exception as exc:  # noqa: BLE001
+                self._logger.debug("Could not restore the 2D canvas: %s", exc)
 
     def retain_only(self, results) -> None:
         """Close datasets whose result is no longer loaded.
@@ -571,18 +584,18 @@ class NapariStormDisplay:
             self._logger.debug("Could not frame %r: %s", entry.name, exc)
 
     def _apply_ndisplay(self, result) -> None:
-        """3D data needs napari's 3D canvas; 2D is left alone.
+        """3D data takes napari's 3D canvas; a 2D cloud gives it back.
 
-        Only ever raised, never lowered: dropping back to 2D would fight a
-        user who turned it on, and an image result restores its own view.
+        Only a canvas this display switched is given back (and not one the
+        user switched afterwards): a viewer the user turned to 3D stays 3D.
         """
-        if getattr(result, "dims", "2D") != "3D":
-            return
         try:
-            if self._viewer.dims.ndisplay != 3:
-                self._viewer.dims.ndisplay = 3
+            if getattr(result, "dims", "2D") == "3D":
+                self._loan.take()
+            else:
+                self._loan.give_back()
         except Exception as exc:  # noqa: BLE001
-            self._logger.debug("Could not switch to the 3D canvas: %s", exc)
+            self._logger.debug("Could not switch the canvas: %s", exc)
 
     def _set_visible(self, key: int, visible: bool) -> None:
         entry = self._datasets.get(key)

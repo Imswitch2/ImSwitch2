@@ -161,7 +161,8 @@ class ReconstructionView(QtWidgets.QFrame):
         # config asks for it; the adapter then gates itself again on the
         # optional package actually being installed.
         self.napariStormDisplay = (
-            NapariStormDisplay(self.napariViewer) if useNapariStormViewer else None
+            NapariStormDisplay(self.napariViewer, loan=self.viewer3d.loan)
+            if useNapariStormViewer else None
         )
         # Tracks which managed/protected layer is the selected result's canonical
         # output (may be a labels/points layer, not imgLayer) so the toolbar and
@@ -985,7 +986,13 @@ class ReconstructionView(QtWidgets.QFrame):
 
     def setDisplayLayers(self, layerSpecs, identity=None):
         _pauseGallery(self)
-        self._clearDisplayLayers()
+        # A 3D result replaced by another 3D result keeps the canvas (and the
+        # user's rotation): the canvas is given back only for one that is not.
+        incoming3d = any(
+            (getattr(spec, "metadata", None) or {}).get("ndisplay") == 3
+            for spec in list(layerSpecs or [])
+        )
+        self._clearDisplayLayers(keep3d=incoming3d)
         specs = []
         for spec in list(layerSpecs or []):
             data = spec.data
@@ -1056,9 +1063,10 @@ class ReconstructionView(QtWidgets.QFrame):
         # gets the 2D canvas back only if this view switched it.
         wants3d = any((spec.metadata or {}).get("ndisplay") == 3 for spec in specs)
         try:
-            if wants3d and self.napariViewer.dims.ndisplay != 3:
-                self.napariViewer.dims.ndisplay = 3
-                self._switchedTo3d = True
+            if wants3d:
+                self.viewer3d.loan.take()
+            else:
+                self.viewer3d.loan.give_back()
         except Exception as exc:
             self._logger.debug("setDisplayLayers: could not set ndisplay: %s", exc)
 
@@ -1266,20 +1274,19 @@ class ReconstructionView(QtWidgets.QFrame):
             return
         self.sigImageLevelsChanged.emit(metadata, tuple(float(v) for v in levels))
 
-    def _clearDisplayLayers(self):
+    def _clearDisplayLayers(self, keep3d=False):
         for layer in list(getattr(self, "_displayLayers", [])):
             try:
                 self.napariViewer.layers.remove(layer)
             except Exception:
                 pass
         self._displayLayers = []
-        # Leaving a 3D result: give the 2D canvas back if this view took it.
-        if self.__dict__.get("_switchedTo3d", False):
-            try:
-                self.napariViewer.dims.ndisplay = 2
-            except Exception as exc:
-                self._logger.debug("could not restore 2D display: %s", exc)
-            self._switchedTo3d = False
+        # Leaving a 3D result: give the 2D canvas back if a result took it.
+        try:
+            if not keep3d:
+                self.viewer3d.loan.give_back()
+        except Exception as exc:
+            self._logger.debug("could not restore 2D display: %s", exc)
 
     def clearImage(self):
         _pauseGallery(self)
