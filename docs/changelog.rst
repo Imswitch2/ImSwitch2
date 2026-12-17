@@ -21,6 +21,7 @@ v0.4.1 (Unreleased)
 
 **Fixes**
 
+- **Auto levels work for images whose values are all negative.** The Auto button of the ImControl viewer set the levels to ``(0, max + 2)``, an empty or inverted range when every value was below zero (and the napari contrast dialog's Auto did the same). The lower level now follows the data down below zero; non-negative images are unchanged.
 - **Focus lock calibration over a range the focus axis cannot reach is no longer accepted.** A sweep far beyond a piezo's travel (``-1e9`` to ``1e9`` µm) was refused move by move, the readback stayed at the end stop, and the slope fitted to it became the lock's calibration without a word. Calibration now fails with *the focus axis moved only X µm of the requested Y µm* when less than half of the range was reached, and puts the axis back where it started.
 - **A phase delay beyond one second is refused instead of exhausting memory.** A stray zero in the phase-delay field (``1e9`` µs) delayed the digital lines by 10^8 samples and the process was killed for lack of memory on Start; the Galvo designer's length check now refuses it with the limit (1 s) and the usual range (the galvo lag, tens to hundreds of µs).
 - **Retyping the dwell or phase-delay field of the Advanced scan panel no longer logs a traceback per keystroke.** Selecting the field and typing passes through an empty text or ``-``; every keystroke rebuilt the scan from ``float('')`` and raised ``ValueError`` (an error dialog in the application). The panel keeps the last number until the field holds a new one.
