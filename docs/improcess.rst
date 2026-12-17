@@ -3028,6 +3028,45 @@ starts, and a headless ``apply`` without the package fails with the same
 message; nothing else notices.  If you use COMET in published work, cite
 its preprint.
 
+Cell tracking with ultrack
+--------------------------
+
+**Track cells (ultrack)** (``track-ultrack``) links a labels result over time
+(axes ``T, Y, X`` or ``T, Z, Y, X``) into tracks with `ultrack
+<https://github.com/royerlab/ultrack>`_, the napari plugin, run by ImSwitch
+itself instead of through the plugin's dock widget. It returns two results:
+the **tracks** (a ``TracksResult``) and the **segments**, relabelled by track
+id on the input's grid. ultrack is optional, needs Python 3.11 or newer and a
+pip installation (``pip install 'imswitch2[ultrack]'``); without it the panel
+says so.
+
+It is the model for running another package reproducibly, so what the step
+records is part of its contract:
+
+- the parameters of the panel, and on the tracks (``ultrack_config``) the
+  **complete** ultrack configuration of the run, every default included, in
+  ultrack's own section names. Before ultrack runs, the configuration it
+  actually holds is compared with the intended one and the run is refused on
+  any difference: ultrack ignores an unknown setting without a word.
+  Settings the panel does not show are given in a workflow or script as
+  ``overrides`` (``{"tracking": {"power": 3}}``); a misspelt one is refused.
+- the **solver**, always named (*Solver*, CBC by default). Left empty,
+  ultrack picks Gurobi when it is installed and CBC when not, so the same
+  parameters would give different tracks on two computers. The solver runs
+  on one thread with a time limit (*Time limit*, 600 s by default).
+- the **software** -- ultrack, mip (CBC), gurobipy and Python versions -- and
+  the **digests** of the labels in and the tracks and segments out, on the
+  provenance node; a workflow replay warns when the software changed.
+- a **fresh database** for every run, in a temporary folder deleted
+  afterwards, so an earlier run's state never reaches a result.
+
+ultrack runs in a child process: *Cancel* stops it at once (its solver
+cannot be interrupted otherwise) and keeps nothing. ultrack's per-stage times
+and the end of its log are on the tracks (``ultrack_stages_s``,
+``ultrack_log_tail``). A script that calls the step directly must guard its
+top level with ``if __name__ == "__main__":``, as any Python program that
+starts a child process this way.
+
 Localization precision versus PSF width
 ---------------------------------------
 

@@ -150,6 +150,13 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
         pytest.importorskip("torch", reason="denoise needs PyTorch")
     if pid == "smlm-drift-comet":
         pytest.importorskip("comet", reason="COMET drift needs the optional comet-smlm package")
+    if pid == "track-ultrack":
+        pytest.importorskip("ultrack", reason="tracking needs the optional ultrack package")
+        from imswitch.improcess.model.labels_result import LabelsResult
+        labels = np.zeros((3, 32, 32), np.int32)
+        for t in range(3):
+            labels[t, 5 + 2 * t:15 + 2 * t, 5:15] = 1
+        return [LabelsResult("cells", labels, axis_labels=["T", "Y", "X"])], params
     if pid in ("smlm-drift", "smlm-drift-comet"):
         from imswitch.improcess.model import LocalizationResult
 

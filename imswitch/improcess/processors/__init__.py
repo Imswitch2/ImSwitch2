@@ -42,6 +42,7 @@ from .threshold import ThresholdProcessor
 from .transform import TransformProcessor
 from .smlm_drift import SmlmDriftProcessor
 from .smlm_drift_comet import SmlmCometDriftProcessor
+from .track_ultrack import UltrackTrackingProcessor
 from .smlm_filter import SmlmFilterProcessor
 from .smlm_group import SmlmGroupProcessor
 from .smlm_render import SmlmRenderProcessor
@@ -88,6 +89,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'transform': TransformProcessor,
     'smlm-drift': SmlmDriftProcessor,
     'smlm-drift-comet': SmlmCometDriftProcessor,
+    'track-ultrack': UltrackTrackingProcessor,
     'smlm-filter': SmlmFilterProcessor,
     'smlm-group': SmlmGroupProcessor,
     'smlm-render': SmlmRenderProcessor,

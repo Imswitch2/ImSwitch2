@@ -416,6 +416,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "table-to-localizations",
     "threshold",
     "tile-spots",
+    "track-ultrack",
     "transform",
 ]
 
