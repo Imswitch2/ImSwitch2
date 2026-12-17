@@ -45,7 +45,6 @@ v0.4.1 (Unreleased)
 - **Tests that use it:** every shipped mock setup is started, its stages moved, lasers switched, camera snapped and recorded and scan run, and what it declares compared with what the program built (``test_every_shipped_setup.py``, discovered from disk); and acquire-then-process stories on the widefield, MoNaLISA, STED, STORM and FLIM demos (a timelapse, a tiling, drift workflows, a live reconstruction while recording, autofocus, setup modes, an in-memory hand-over). A new CI job (``apps``) runs them with the window tests of ``imcontrol/_test/ui``, which no lane ran before; the UI smoke test and ``tools/recording_replay`` join existing lanes.
 - **Tighter tests.** The free-running mock camera test runs on its own clock, the timed message box and recording tests wait for what they expect instead of a fixed time, the processor runner tests no longer fail on a loaded machine, and the UI tests that asserted nothing now assert that every panel of the setup was built.
 
-
 v0.4.0 (2026-12-14)
 ===================
 
