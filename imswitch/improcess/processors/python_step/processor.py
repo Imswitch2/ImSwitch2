@@ -75,10 +75,14 @@ class PythonStepProcessor(Processor):
         """The distributions the code imports, with their versions
         (``python.import.<distribution>``), so a replay on another installation
         says which one changed. Read from the code, nothing is imported."""
-        from imswitch.improcess.processors.python_step.imports import imported_distributions
+        from imswitch.improcess.processors.python_step.imports import ambiguous_modules, imported_distributions
 
         code = str((params or {}).get("code") or "")
-        return {f"python.import.{name}": version for name, version in imported_distributions(code).items()}
+        env = {f"python.import.{name}": version for name, version in imported_distributions(code).items()}
+        # A module several distributions share, none called like it: every one is pinned above; say why.
+        env.update({f"python.module.{module}": "provided by " + ", ".join(names) + " (not told apart)"
+                    for module, names in ambiguous_modules(code).items()})
+        return env
 
     @classmethod
     def default_params(cls) -> dict:

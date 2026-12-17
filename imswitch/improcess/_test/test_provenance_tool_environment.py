@@ -138,3 +138,36 @@ def test_drift_is_checked_against_the_nodes_own_parameters(monkeypatch):
     assert prov.environment_drift_of(node, _PerRun()) == []
     other = dict(node, params=dict(node["params"], which="c"))
     assert any("function" in line for line in prov.environment_drift_of(other, _PerRun()))
+
+
+def test_an_input_that_is_not_in_memory_is_not_read_to_be_digested(tmp_path, monkeypatch):
+    h5py = __import__("pytest").importorskip("h5py")
+
+    path = tmp_path / "stack.h5"
+    with h5py.File(str(path), "w") as handle:
+        handle.create_dataset("data", data=np.arange(16, dtype=np.float32).reshape(4, 4))
+    memmap = np.lib.format.open_memmap(str(tmp_path / "m.npy"), mode="w+", dtype=np.float32, shape=(4, 4))
+    memmap[:] = 1
+    real = tool_environment.array_digest
+    hashed = []
+    monkeypatch.setattr(tool_environment, "array_digest", lambda value: (hashed.append(type(value).__name__), real(value))[1])
+    with h5py.File(str(path), "r") as handle:
+        for lazy in (handle["data"], memmap):
+            hashed.clear()
+            out = _run(_External(), ArrayProcessingResult(name="src", data=lazy, axis_labels=["Y", "X"]))
+            node = prov.output_node(out)
+            assert node["digests"]["inputs"] == [prov.NOT_DIGESTED_LAZY]
+            assert node["digests"]["outputs"] == {"out": real(out.data)}        # outputs: always
+            assert hashed == ["ndarray"]                                        # the input was never read for it
+
+
+def test_an_input_in_memory_is_digested_as_before_and_a_table_payload_too():
+    source = _source()
+    assert prov.content_digest(source, only_in_memory=True) == tool_environment.array_digest(source.data)
+    assert prov.content_digest(source) == prov.content_digest(source, only_in_memory=True)
+
+    class _Table:
+        def digest_payload(self):
+            return np.array([[1.0, 2.0]])
+
+    assert prov.content_digest(_Table(), only_in_memory=True) == tool_environment.array_digest(np.array([[1.0, 2.0]]))

@@ -338,7 +338,7 @@ the new default). The environment adds, next to napari, npe2 and magicgui:
   plugin requires (the scikit-image behind a skimage filter, for one), because
   the plugin's version alone does not fix what its function computes.
 
-The digests of every input and output are recorded as for any tool step. A
+The digests of every output, and of every input that is in memory, are recorded as for any tool step (an input read from a file or a lazy array is noted as ``not digested (lazy)``, not read in full). A
 replay warns, one line per thing, when the plugin or one of those packages is
 another version.
 

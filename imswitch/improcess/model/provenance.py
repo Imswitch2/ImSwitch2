@@ -507,9 +507,18 @@ def environment_drift_of(node: dict, plugin) -> list[str]:
     return environment_drift(recorded.get("environment"), tool_environment_of(plugin, recorded.get("params")))
 
 
-def content_digest(result) -> str | None:
+#: Recorded in place of the digest of an input that is not in memory.
+NOT_DIGESTED_LAZY = "not digested (lazy)"
+
+
+def content_digest(result, *, only_in_memory: bool = False) -> str | None:
     """sha256 of what a result holds: its ``digest_payload()`` if it has one
-    (a table's rows), else its ``data``; None when there is no array."""
+    (a table's rows), else its ``data``; None when there is no array.
+
+    A lazily loaded array (dask, HDF5, zarr, a memory map) is read in full to
+    be hashed. ``only_in_memory`` hashes only what is already an in-memory
+    array and returns :data:`NOT_DIGESTED_LAZY` for anything else, so
+    recording a step never reads a stack from disk that the step did not."""
     from imswitch.imcommon.model.tool_environment import array_digest
 
     payload = getattr(result, "digest_payload", None)
@@ -517,7 +526,12 @@ def content_digest(result) -> str | None:
         value = payload() if callable(payload) else getattr(result, "data", None)
     except Exception:  # noqa: BLE001
         return None
-    return None if value is None else array_digest(value)
+    if value is None:
+        return None
+    if only_in_memory and not callable(payload) and not (
+            isinstance(value, np.ndarray) and not isinstance(value, np.memmap)):
+        return NOT_DIGESTED_LAZY
+    return array_digest(value)
 
 
 def new_graph(nodes: dict, node_id: str, port: str = DEFAULT_PORT) -> dict:
@@ -647,8 +661,11 @@ def record_process(
     if "environment" in node:
         # Work done by other software: what went in and what came out, so
         # two runs (a result and its replay) can be compared by their data.
+        # Outputs were just made, in memory: always digested (``verify`` compares
+        # them). An input is digested only when it is already in memory; one
+        # backed by a file or a lazy array is not read in full for this.
         node["digests"] = {
-            "inputs": [content_digest(item) for item in consumed],
+            "inputs": [content_digest(item, only_in_memory=True) for item in consumed],
             "outputs": {port: content_digest(result) for result, port in zip(results, port_names)},
         }
     if restriction is not None:
@@ -2055,6 +2072,7 @@ __all__ = [
     "SOURCE_PORT",
     "decode_strict",
     "derive_history",
+    "NOT_DIGESTED_LAZY",
     "attrs_digest",
     "describe_source",
     "encode_params",
