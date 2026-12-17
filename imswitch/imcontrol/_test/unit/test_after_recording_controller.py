@@ -315,6 +315,46 @@ def test_the_persistent_status_label_shows_until_cleared(qapp):
     window.close()
 
 
+def test_S5_an_acquisition_that_starts_while_the_hook_runs_is_an_error_line_once(qtbot, rig, monkeypatch):
+    """The hook script is not refused anything, but the operator is told that Stop ends both."""
+    from imswitch.imcontrol.model.devices.acquisition_gate import AcquisitionGate, set_acquisition_gate
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HOOK_WATCH_MS', 20)
+    previous = set_acquisition_gate(AcquisitionGate())
+    try:
+        script = _scriptRig(rig, rig.tmp)
+        coordinator = StopCoordinator()
+        rig.controller._commChannel = SimpleNamespace(stopCoordinator=coordinator)
+        rig.manager.snap([NAME], str(rig.tmp / 'a'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+        _wait(qtbot, lambda: rig.runs)
+        requestId = rig.runs[0][2]
+        qtbot.wait(150)
+        assert not [t for t, error in rig.lines if error], 'nothing else runs: no warning'
+        other = coordinator.register('Timelapse', requestNow=lambda: True)  # another participant registers
+        expected = (f'An acquisition started while the after-recording script {script.name} runs; '
+                    f'it may move hardware. Stop ends both.')
+        _wait(qtbot, lambda: (expected, True) in rig.lines)
+        rig.recordingPanel.recording = True  # and a recording starts: said once per run, not again
+        qtbot.wait(200)
+        assert rig.lines.count((expected, True)) == 1
+        other.end()
+        rig.channel.sigScriptRunFinished.emit(_result(requestId))
+        assert rig.persistent[-1] is None
+    finally:
+        set_acquisition_gate(previous)
+
+
+def test_S5_a_recording_that_starts_while_the_hook_runs_is_told_too(qtbot, rig, monkeypatch):
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HOOK_WATCH_MS', 20)
+    _scriptRig(rig, rig.tmp)
+    rig.manager.snap([NAME], str(rig.tmp / 'a'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.runs)
+    rig.recordingPanel.recording = True
+    _wait(qtbot, lambda: any('An acquisition started while the after-recording script' in t and e
+                             for t, e in rig.lines))
+
+
 def test_N1_the_copy_outcome_feeds_the_next_job_on_the_gui_thread(qtbot, rig, monkeypatch):
     """A batch released together reaches the worker one file at a time; the next is handed over from
     the GUI thread (through the controller's signal), and only if nothing acquires."""

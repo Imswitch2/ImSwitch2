@@ -11,6 +11,9 @@ from ..basecontrollers import ImConWidgetController
 #: How often held scripts ask whether the instrument is idle yet.
 HELD_POLL_MS = 1000
 
+#: While a hook script runs, how often the controller looks for an acquisition that started meanwhile.
+HOOK_WATCH_MS = 1000
+
 #: How long closing ImSwitch waits for queued copies before reporting them.
 CLOSE_WAIT_S = 10.0
 
@@ -36,10 +39,12 @@ class AfterRecordingController(ImConWidgetController):
         self._statusLine = None
         self._persistentLine = None
         self._controllers = {}
+        self._hookName = ''
         self._hookParticipant = None  # our hook script's entry in the common Stop (S5)
         self._otherScripts = set()  # ids of script runs somebody else started
         self._closeDeadline = None
         self._closed = False
+        self._hookConcurrentReported = False
         self.sigReport.connect(self._deliver)
         self._sigCall.connect(lambda function: function())
         self.runner = ActionRunner(
@@ -50,6 +55,9 @@ class AfterRecordingController(ImConWidgetController):
         self._heldPoll = Timer()
         self._heldPoll.setInterval(HELD_POLL_MS)
         self._heldPoll.timeout.connect(self._releaseScripts)
+        self._hookWatch = Timer()
+        self._hookWatch.setInterval(HOOK_WATCH_MS)
+        self._hookWatch.timeout.connect(self._watchHook)
         self._master.recordingManager.sigFilesWritten.connect(self._onFilesWritten)
         if self._moduleCommChannel is not None:
             self._moduleCommChannel.sigScriptRunStarted.connect(self._onScriptStarted)
@@ -143,13 +151,31 @@ class AfterRecordingController(ImConWidgetController):
                 'After-recording script',
                 requestNow=lambda: self._stopHook(requestId),
                 alive=lambda: self.runner._scriptRequest == requestId)
-        self._showRunning(f'After-recording script running: {os.path.basename(path)}')
+        self._hookName = os.path.basename(path)
+        self._hookConcurrentReported = False
+        self._showRunning(f'After-recording script running: {self._hookName}')
+        self._hookWatch.start()
+
+    def _watchHook(self):
+        """While the hook script runs: another activity that takes part in the
+        common Stop, or a recording, that starts now may move hardware beside the
+        script. Said once per run, as an error line; nothing is refused (the
+        script may be the one that records)."""
+        if self._hookConcurrentReported or not self._hookName:
+            return
+        if self._busyReason():
+            self._hookConcurrentReported = True
+            self.sigReport.emit(
+                'error', f'An acquisition started while the after-recording script '
+                         f'{self._hookName} runs; it may move hardware. Stop ends both.')
 
     def _stopHook(self, requestId):
         self._moduleCommChannel.sigStopScriptRun.emit(requestId)
         return True
 
     def _endHook(self):
+        self._hookWatch.stop()
+        self._hookName = ''
         participant, self._hookParticipant = self._hookParticipant, None
         if participant is not None:
             participant.end()
