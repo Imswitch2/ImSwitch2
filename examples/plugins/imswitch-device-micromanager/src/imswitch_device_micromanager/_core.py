@@ -405,14 +405,25 @@ class MMCoreHost:
             self._logger.warning(
                 'allowStartupMotion is set: loading %s will apply %d startup line(s) to devices: %s',
                 config, len(lines), '; '.join(str(line) for line in lines[:6]))
-        folder = tempfile.mkdtemp(prefix='imswitch-mm-cfg-')              # mode 0700
+        folder = ascii_scratch_dir(config.resolve().parent)               # mode 0700, ASCII path
         try:
             checked = Path(folder, 'checked.cfg')
             checked.write_bytes(data)
             core.loadSystemConfiguration(str(checked))
+            self._restore_reported_config_path(core, config)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         self._logger.info("Loaded Micro-Manager configuration %s (sha256 %s)", config, self.config_sha256)
+
+    @staticmethod
+    def _restore_reported_config_path(core, config: Path) -> None:
+        """Make ``core.systemConfigurationFile()`` name the lab's file, not the private copy that was loaded.
+
+        pymmcore-plus keeps the path it was given in ``_last_sys_config`` (there is no public setter in
+        0.19); a core without that attribute keeps whatever it reports.
+        """
+        if hasattr(core, '_last_sys_config'):
+            core._last_sys_config = str(config.resolve())
 
     def _record_adapter_files(self, core) -> None:
         """Identify and hash, once, the adapter file of every loaded library not recorded yet.
@@ -1338,6 +1349,42 @@ class MMCoreHost:
                     f"were not read; the oldest frames are dropped")
         queue.append(record)
         stream.queue_bytes += cost
+
+
+def ascii_scratch_dir(beside: Path, *, make_temp=None, pid: Optional[int] = None) -> str:
+    """A private (0700) directory whose absolute path is ASCII, for the copy of the ``.cfg`` MMCore loads.
+
+    MMCore takes a narrow ``char*`` path, which on Windows and macOS is not the same bytes as a path with
+    other characters in it (a user name with an umlaut, for example). Tries ``tempfile.mkdtemp``; when
+    its path is not ASCII, ``.imswitch-cfg-check-<pid>-*`` next to the ``.cfg`` (``beside``); when that
+    is not ASCII either, or cannot be made, refuses with the reason. The caller removes the directory.
+    """
+    import shutil
+    import tempfile
+
+    make_temp = make_temp or tempfile.mkdtemp
+    pid = os.getpid() if pid is None else pid
+    reasons: List[str] = []
+    try:
+        folder = str(Path(make_temp(prefix='imswitch-mm-cfg-')).absolute())
+        if folder.isascii():
+            return folder
+        reasons.append(f'the temporary folder {folder!r} is not ASCII')
+        shutil.rmtree(folder, ignore_errors=True)
+    except OSError as exc:
+        reasons.append(f'no temporary folder could be made ({exc})')
+    beside = Path(beside).absolute()
+    if not str(beside).isascii():
+        reasons.append(f'the folder of the .cfg {str(beside)!r} is not ASCII')
+    else:
+        try:
+            return str(Path(tempfile.mkdtemp(prefix=f'.imswitch-cfg-check-{pid}-', dir=beside)).absolute())
+        except OSError as exc:
+            reasons.append(f'no folder could be made next to the .cfg ({exc})')
+    raise MMCoreHostError(
+        'MMCore reads the configuration path as narrow characters, so ImSwitch2 needs an ASCII folder to hand it '
+        'the checked copy, and found none: ' + '; '.join(reasons) + '. Set TMPDIR (TEMP on Windows) to an ASCII '
+        'folder, or keep the .cfg in an ASCII folder.')
 
 
 def queue_budget_bytes() -> int:

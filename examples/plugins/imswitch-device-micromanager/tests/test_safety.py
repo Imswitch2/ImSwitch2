@@ -474,6 +474,19 @@ def test_camera_sensor_settings_and_image_processors_are_let_through():
     assert _cfg_safety.risky_lines(lines, {"Camera": "Camera", "Proc": "ImageProcessor"}) == []
 
 
+def spy_on_loaded_path(monkeypatch):
+    """The path MMCore was given for each load (read just before the reported path is put back to the lab file)."""
+    loaded = []
+    real = MMCoreHost._restore_reported_config_path
+
+    def spy(core, config):
+        loaded.append(core.systemConfigurationFile())
+        return real(core, config)
+
+    monkeypatch.setattr(MMCoreHost, "_restore_reported_config_path", staticmethod(spy))
+    return loaded
+
+
 def test_the_checked_bytes_are_the_loaded_bytes(adapter_dir, tmp_path, monkeypatch):
     """MMCore is handed a private copy of the bytes that were hashed and checked, never the original path."""
     cfg = write(tmp_path, "orig.cfg", cfg_without_startup(adapter_dir))
@@ -488,11 +501,12 @@ def test_the_checked_bytes_are_the_loaded_bytes(adapter_dir, tmp_path, monkeypat
         return real(folder, *args, **kwargs)
 
     monkeypatch.setattr(shutil, "rmtree", spy)
+    loaded = spy_on_loaded_path(monkeypatch)
     host.connect()
     try:
         assert seen["path"] != cfg and seen["sha"] == host.config_sha256 == sha256_of(Path(cfg).read_bytes())
         assert not Path(seen["path"]).exists()                              # the private copy is removed again
-        assert host.core.systemConfigurationFile() == seen["path"]          # and it is what MMCore loaded
+        assert loaded == [seen["path"]]                                     # and it is what MMCore loaded
         assert host.config_path == str(Path(cfg).resolve())
     finally:
         host.shutdown()
@@ -614,3 +628,70 @@ def test_a_startup_line_is_typed_by_the_declaration_in_force_at_that_line():
     declared = {("DemoCamera", "DStage"): "Stage", ("DemoCamera", "DCam"): "Camera"}
     types = {"Z": "Camera"}                                         # what a last-line reader would say for both
     assert [line.number for line, _ in _cfg_safety.risky_lines([first, second], types, declared)] == [3]
+
+
+# ------------------------------------------- SF-c: the copy MMCore loads lives in a folder with an ASCII path
+def test_the_scratch_folder_is_the_temp_folder_when_its_path_is_ascii(tmp_path):
+    from imswitch_device_micromanager._core import ascii_scratch_dir
+    folder = ascii_scratch_dir(tmp_path)
+    try:
+        assert folder.isascii() and Path(folder).is_dir() and Path(folder).name.startswith("imswitch-mm-cfg-")
+        assert (Path(folder).stat().st_mode & 0o777) == 0o700
+    finally:
+        Path(folder).rmdir()
+
+
+def test_a_non_ascii_temp_folder_falls_back_to_a_private_folder_next_to_the_cfg(tmp_path):
+    import tempfile
+    from imswitch_device_micromanager._core import ascii_scratch_dir
+    umlaut = tmp_path / "Jürgen"
+    umlaut.mkdir()
+    made = []
+
+    def make_temp(prefix):
+        made.append(tempfile.mkdtemp(prefix=prefix, dir=umlaut))
+        return made[-1]
+
+    folder = ascii_scratch_dir(tmp_path, make_temp=make_temp, pid=4242)
+    try:
+        assert folder.isascii() and Path(folder).parent == tmp_path
+        assert Path(folder).name.startswith(".imswitch-cfg-check-4242") and (Path(folder).stat().st_mode & 0o777) == 0o700
+        assert not Path(made[0]).exists()                          # the non-ASCII one was removed again
+    finally:
+        Path(folder).rmdir()
+
+
+def test_with_no_ascii_folder_available_the_load_is_refused_with_the_reason(tmp_path):
+    import tempfile
+    from imswitch_device_micromanager._core import MMCoreHostError, ascii_scratch_dir
+    umlaut = tmp_path / "Jürgen"
+    umlaut.mkdir()
+    with pytest.raises(MMCoreHostError, match=r"not ASCII.*the folder of the \.cfg .* is not ASCII.*Set TMPDIR"):
+        ascii_scratch_dir(umlaut, make_temp=lambda prefix: tempfile.mkdtemp(prefix=prefix, dir=umlaut))
+
+
+def test_the_load_hands_mmcore_an_ascii_path_and_cleans_up(adapter_dir, tmp_path, monkeypatch):
+    import tempfile
+    umlaut = tmp_path / "Jürgen"
+    umlaut.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(umlaut))           # what a user name with an umlaut does to TMPDIR
+    cfg = write(tmp_path, "ascii.cfg", cfg_without_startup(adapter_dir))
+    host = MMCoreHost("asc", config_file=cfg, adapter_paths=(adapter_dir,))
+    loaded = spy_on_loaded_path(monkeypatch)
+    host.connect()
+    try:
+        assert len(loaded) == 1 and loaded[0].isascii() and ".imswitch-cfg-check-" in loaded[0]
+        assert not Path(loaded[0]).parent.exists() and list(tmp_path.glob(".imswitch-cfg-check-*")) == []
+        assert list(umlaut.iterdir()) == []
+    finally:
+        host.shutdown()
+
+
+def test_the_core_reports_the_lab_cfg_not_the_private_copy(adapter_dir, tmp_path):
+    cfg = write(tmp_path, "lab.cfg", cfg_without_startup(adapter_dir))
+    host = MMCoreHost("rep", config_file=cfg, adapter_paths=(adapter_dir,))
+    host.connect()
+    try:
+        assert host.core.systemConfigurationFile() == str(Path(cfg).resolve()) == host.config_path
+    finally:
+        host.shutdown()
