@@ -192,8 +192,9 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
                                   'Calibrations…', 'Measure calibration…']
     assert menus['&Transforms'] == ['Detector placement…', 'Overlay detectors on the reference',
                                     'Transform calibration panel']
-    assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout']
-    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…']
+    assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout', 'Layouts']
+    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…',
+                                      'After recording…']
 
 
 def test_the_transforms_menu_tells_when_the_setup_has_no_calibration_panel(mainView):
@@ -239,7 +240,7 @@ def test_the_application_preferences_join_imcontrols_own(mainView):
         assert list(menus) == ['&File', '&Hardware', '&Transforms', '&View', '&Shortcuts',
                                '&Preferences', '&Help']
         assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…',
-                                         'Memory limits…', 'Set active modules…',
-                                         'Open user files folder']
+                                         'Memory limits…', 'After recording…',
+                                         'Set active modules…', 'Open user files folder']
     finally:
         window.deleteLater()

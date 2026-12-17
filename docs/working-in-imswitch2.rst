@@ -124,14 +124,17 @@ ImControl adds its own menus, each holding one kind of thing:
   *Hardware status…* and *Calibrations…* (laser power calibrations,
   :ref:`calibrations-window`).
 * **View** — *Add panel…*, which adds a panel to the running session
-  (:ref:`adding-panels`), *Log*, and *Reset panel layout*, which puts every
+  (:ref:`adding-panels`), *Log*, *Reset panel layout*, which puts every
   panel back where the hardware setup places it, at the sizes its contents
-  ask for.
+  ask for, and *Layouts*, which saves the arrangement under a name and
+  switches between saved ones (:ref:`named-layouts`).
 * **Shortcuts** — *Configure Shortcuts…* and the current bindings.
 * **Preferences** — settings of this computer, stored in
   ``imcontrol_options.json`` and applied as soon as they are saved:
   *Recordings folder…*, where recordings and snapshots go by default (see
-  :doc:`gui`), and *Memory limits…* (:ref:`improcess-memory-limits`).  The
+  :doc:`gui`), *Memory limits…* (:ref:`improcess-memory-limits`) and
+  *After recording…*, what is done with the files a recording or snapshot
+  wrote (:ref:`after-recording`).  The
   window's own *Preferences* entries follow them.
 
 ImProcess has its own File, Image, Operations, Tools, Plugins, Shortcuts

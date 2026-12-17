@@ -101,3 +101,23 @@ def test_non_scan_modes_are_left_to_the_worker(recMode):
     RecordingController.recordingCycleEnded(ctrl)
 
     assert ctrl._commChannel.sigRecordingEnded.emit_calls == 0
+
+
+# -- S3: a stopped single-file Zarr lapse is announced for Disk and for DiskAndRAM --------------------
+
+
+@pytest.mark.parametrize("saveMode", ["Disk", "DiskAndRAM", "RAM"])
+def test_a_stopped_single_file_zarr_lapse_is_announced_for_disk_and_disk_and_ram(saveMode):
+    from imswitch.imcontrol.model import SaveFormat, SaveMode
+    mode = getattr(SaveMode, saveMode)
+    announced = []
+    ctrl = _controller(RecMode.CameraLapse)
+    ctrl.lapseCurrent = 0
+    ctrl.lapseTotal = 3
+    ctrl.stopRequested = True
+    ctrl.recordingArgs = {"singleLapseFile": True, "saveFormat": SaveFormat.ZARR, "saveMode": mode}
+    ctrl._recordingManagerGeneration = 7
+    ctrl._master = types.SimpleNamespace(recordingManager=types.SimpleNamespace(
+        announceStoppedLapseFile=lambda generation=None: announced.append(generation)))
+    RecordingController.recordingCycleEnded(ctrl)
+    assert announced == ([7] if saveMode != "RAM" else [])
