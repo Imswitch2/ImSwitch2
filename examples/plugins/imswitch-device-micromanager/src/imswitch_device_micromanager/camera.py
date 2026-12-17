@@ -134,6 +134,7 @@ class MicroManagerCameraManager(MicroManagerDeviceMixin, DetectorManager):
     BRIDGE_DEVICE_NOUN = 'camera'
     BRIDGE_DEVICE_TYPES = ('Camera',)
     BRIDGE_TYPE_NOUN = 'camera'
+    BRIDGE_RECORDS_SYSTEM_STATE = True        # reaches every recording as Detector:<name>:MM system state
 
     def __init__(self, detectorInfo, name, **lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)

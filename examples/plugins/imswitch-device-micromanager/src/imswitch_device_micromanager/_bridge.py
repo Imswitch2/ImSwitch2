@@ -305,6 +305,27 @@ class MicroManagerDeviceMixin:
                     f"{timeout_s:.1f} s (MMCore device timeout, core.setTimeoutMs)")
             self._idle_poll.wait(BUSY_POLL_S)
 
+    # ------------------------------------------------------------- provenance
+    #: Whether :meth:`provenance` includes the hub's ``getSystemState`` snapshot (the camera's does:
+    #: its attributes reach every recording; see ``_provenance``).
+    BRIDGE_RECORDS_SYSTEM_STATE = False
+
+    def provenance(self):
+        """What this device and the stack under it are, as text attributes (see ``_provenance``).
+
+        Never raises and never writes to the device.
+        """
+        from ._provenance import provenance
+
+        return provenance(self._host, self._label, system_state=self.BRIDGE_RECORDS_SYSTEM_STATE)
+
+    @property
+    def recordingAttributes(self):
+        """The provenance, as the manager's recording attributes. ImSwitch2 publishes a detector's as
+        ``Detector:<name>:<key>`` in every recording; it reads no such attributes from lasers,
+        positioners or flip mirrors yet, so on those this is for scripts and for the day it does."""
+        return self.provenance()
+
     def getDeviceDescriptorSpec(self):
         """Graph descriptor: a primary device that depends on its hub through ``rs232device``."""
         return rs232BackedPrimarySpec(

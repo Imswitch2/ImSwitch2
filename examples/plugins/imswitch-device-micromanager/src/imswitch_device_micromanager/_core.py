@@ -245,6 +245,8 @@ class MMCoreHost:
         self.config_path: Optional[str] = None
         self.config_sha256: Optional[str] = None
         self.startup_lines: Tuple[Any, ...] = ()
+        #: ``(json, utc time)`` of the last ``getSystemState`` snapshot (see ``_provenance.system_state_json``).
+        self.last_system_state: Optional[Tuple[str, str]] = None
 
     # ------------------------------------------------------------- basic access
     @property
@@ -345,6 +347,7 @@ class MMCoreHost:
 
         self.config_path = self.config_sha256 = None
         self.startup_lines = ()
+        self.last_system_state = None
         if self.config_file:
             config = Path(str(self.config_file)).expanduser()
             if not config.exists() and not config.is_absolute() and getattr(core, '_mm_path', None):
