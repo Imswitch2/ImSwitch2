@@ -68,6 +68,13 @@ These are tracked openly rather than quietly:
 
 No code copied — but these shaped how Imswitch2 works, and deserve credit.
 
+- **[Micro-Manager](https://micro-manager.org/) and
+  [pymmcore-plus](https://github.com/pymmcore-plus/pymmcore-plus)** — the
+  Micro-Manager device bridge (`examples/plugins/imswitch-device-micromanager`)
+  drives devices through MMCore (LGPL-2.1) via pymmcore-plus, and reads
+  Micro-Manager `.cfg` files the way MMCore does; MMCore is used as a
+  library, not copied. See tier 3.
+
 - **[Fiji / ImageJ](https://fiji.sc/)** — the reference for scientific image
   processing UX. ImProcess deliberately mirrors its vocabulary and muscle
   memory: the Image / Image operations menu split, and operations like Image
@@ -131,6 +138,9 @@ original methods — this matters more to the authors than a mention here.
   [doi:10.1038/s41467-018-05799-w](https://doi.org/10.1038/s41467-018-05799-w)
 - **Fiji** — Schindelin et al., *Nature Methods* 9, 676–682 (2012).
   [doi:10.1038/nmeth.2019](https://doi.org/10.1038/nmeth.2019)
+- **Micro-Manager** — the Micro-Manager device bridge — Edelstein et al.,
+  *Journal of Biological Methods* (2014).
+  [doi:10.14440/jbm.2014.36](https://doi.org/10.14440/jbm.2014.36)
 - **scikit-image** — van der Walt et al., *PeerJ* 2:e453 (2014).
   [doi:10.7717/peerj.453](https://doi.org/10.7717/peerj.453)
 - **napari** — napari contributors.
