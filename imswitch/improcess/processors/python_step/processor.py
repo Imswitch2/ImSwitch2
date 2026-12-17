@@ -71,6 +71,15 @@ class PythonStepProcessor(Processor):
     accepts_roi = False
     params_version = 1
 
+    def tool_environment(self, params=None) -> dict:
+        """The distributions the code imports, with their versions
+        (``python.import.<distribution>``), so a replay on another installation
+        says which one changed. Read from the code, nothing is imported."""
+        from imswitch.improcess.processors.python_step.imports import imported_distributions
+
+        code = str((params or {}).get("code") or "")
+        return {f"python.import.{name}": version for name, version in imported_distributions(code).items()}
+
     @classmethod
     def default_params(cls) -> dict:
         return {"code": DEFAULT_CODE, "ports": DEFAULT_PORTS}

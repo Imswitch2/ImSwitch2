@@ -193,10 +193,17 @@ def methods_report(graph: Mapping[str, Any], node_id: str, *,
             report.software[str(package)] = str(package_version or "not installed")
         if environment.get("python"):
             report.software["Python"] = str(environment["python"])
-        for key, value in (environment.get("extra") or {}).items():
-            if str(key).startswith("fiji.") and value and not isinstance(value, (dict, list)):
-                report.software[str(key)] = str(value)
+        extra = dict(environment.get("extra") or {})
+        for key, value in extra.items():
+            key = str(key)
+            if key.startswith("fiji.") and value and not isinstance(value, (dict, list)):
+                report.software[key] = str(value)
                 keys.append("fiji")
+            elif key.startswith(("python.import.", "napari_plugin.dep.")) and value:
+                # What a Python step's code or a plugin function imports: pinnable.
+                report.software[key.split(".", 2)[2]] = str(value)
+        if extra.get("napari_plugin.distribution") and extra.get("napari_plugin.version"):
+            report.software[str(extra["napari_plugin.distribution"])] = str(extra["napari_plugin.version"])
     seen = set()
     for key in keys:
         if key in CITATIONS and key not in seen:

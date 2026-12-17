@@ -861,7 +861,10 @@ The ``python`` processor runs a few lines of Python as a step, for a
 transformation no processor covers.  Its two parameters are the ``code`` and
 the ``ports`` it produces (comma-separated, ``out`` by default); a later step
 refers to a port like any other (``split.a``), and ``validate`` checks the
-reference against ``ports`` before anything runs::
+reference against ``ports`` before anything runs. The step's provenance names
+every package the code imports with its installed version
+(``python.import.<distribution>``, read from the code, nothing imported), so a
+replay on another installation says when one changed, and *report* pins them::
 
     - step: process
       id: split
