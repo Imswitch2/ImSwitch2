@@ -1024,7 +1024,7 @@ api.imcontrol
       writes it into the setup file. Returns the numbers and the file with
       the measurement.
 
-      Needs *CalibrationRun* in ``availableWidgets``.
+      Always available.
 
    .. method:: measureRotatorGrid(axes: 'Sequence[Sequence]', instruments: 'Sequence[str]', samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, traversal: 'str' = 'snake', folder: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, return_to_start: 'bool' = True, plane_label: 'str' = '', notes: 'str' = '', laser: 'Optional[str]' = None, progress: 'Optional[Callable]' = None) -> 'RunReport'
 
@@ -1328,7 +1328,7 @@ api.imcontrol
       and takes only the two rotators' positions: a mode of this group
       changes nothing else. Returns the mode names and the group id.
 
-      Needs *CalibrationRun* in ``availableWidgets``.
+      Always available.
 
    .. method:: savePolarisationStates(calibration_id: 'str', states: 'Optional[dict]' = None, save_to_setup: 'bool' = True) -> 'dict'
 
@@ -1346,7 +1346,7 @@ api.imcontrol
       if one is unreachable. ``save_to_setup`` writes them
       into the setup file; otherwise they last for this session.
 
-      Needs *CalibrationRun* in ``availableWidgets``.
+      Always available.
 
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
