@@ -68,12 +68,11 @@ def test_a_recording_stored_as_one_frame_of_a_z_stack_shows_a_z_slider_and_no_t_
     """HDF5 and Zarr keep the recorder's one-frame axis: ``(1, Nz, Y, X)`` labelled T, Z, Y, X."""
     data = np.random.default_rng(3).integers(0, 1000, (1, 5, 20, 20)).astype(np.uint16)
     window = _window(qtbot, _result(data, "TZYX"))
-    window.show()
 
     assert window.sliderLabels() == ["Z"]
     time_slider, time_spin = window._sliders[0]
-    assert not time_slider.isVisible() and not time_spin.isVisible()
-    assert window._sliders[1][0].isVisible()
+    assert not time_slider.isVisibleTo(window) and not time_spin.isVisibleTo(window)
+    assert window._sliders[1][0].isVisibleTo(window)
     # The axis is still there for everything that addresses axes by number.
     assert window.axis_labels == ["T", "Z", "Y", "X"]
     assert window.current_index() == (0, 0, None, None)
