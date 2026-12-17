@@ -505,6 +505,20 @@ alternate directions, smooth turnarounds within the limits, no flyback
 about half the time of the flyback raster at short dwells; the Advanced
 panel's raster is unchanged.
 
+**Rescanning only what changed.** ``AdaptiveRescan`` in
+``scan_program/adaptive.py`` drives a loop of regions scans from a script or
+pipeline: each frame it merges the new partial image into the last full one
+and picks the next frame's pixels -- those whose last change was at least
+``threshold`` standard deviations of the counting noise, those unmeasured for
+``max_age`` frames, and a seeded random fraction ``revisit`` of the rest in
+``block_px`` blocks, each grown by ``margin_px`` and with gaps up to
+``close_px`` filled. ``choose`` keeps that mask only if its planned path is
+quicker than the whole field's: scattered pixels cost a move each and can be
+slower than a raster. In simulation (a 40 x 40 field, a disc drifting a
+pixel per frame, the mock galvos), frames after the first scanned 2--11 % of
+the field and took 6--35 ms against 76 ms for the whole field; every
+``max_age`` frames all pixels fall due together and the frame is whole.
+
 .. _trajectory-lag:
 
 **A scanner that trails its command.** A galvo follows its command a little
