@@ -265,10 +265,14 @@ class ReconstructorManagerController(ImProcessWidgetController):
                 if self._accepts_current_source(candidate)
             ]
             if not compatible:
-                self._logger.warning(
-                    f"No reconstructor accepts source kind "
-                    f"{getattr(data_obj, 'sourceKind', 'image')!r}"
-                )
+                kind = getattr(data_obj, 'sourceKind', 'image')
+                self._logger.warning(f"No reconstructor accepts source kind {kind!r}")
+                # A log line is not somewhere the user looks: say it on the status bar.
+                what = 'a tiling run' if kind == 'tiling-manifest' else f'a {kind} source'
+                self._commChannel.sigStatusMessage.emit(
+                    f'{getattr(data_obj, "name", "This source")} is {what}, which none of '
+                    f'the loaded reconstructors can open. Load a reconstructor that takes it '
+                    f'(for a tiling run, Tiling mosaic) or open an image file instead.')
                 self._main._activeReconstructor = None
                 self._publishReconstructorChoices()
                 return

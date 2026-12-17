@@ -98,6 +98,10 @@ class MockHamamatsu:
         #: takes every frame of the internal clock once, read or not: the
         #: frames up to this number are taken.
         self._mock_taken = 0
+        #: Set when the acquisition starts: the free-running frame kept from
+        #: the acquisition before is not this one's (see
+        #: _mock_free_running_frame).
+        self._mock_restarted = False
         # Optional frame source (a MockLatticeFrames, set by the manager for a
         # ``mockSample``); None keeps the random frames.
         self.mock_frame_source = None
@@ -246,8 +250,15 @@ class MockHamamatsu:
         same frame until the next is due."""
         due = self._mock_frame_number() - self._mock_taken
         last = self._mock_last_frame
-        if due <= 0 and last is not None and np.shape(last) == tuple(shape):
+        # The frame kept is this acquisition's. One kept from the acquisition
+        # before -- a snap, a recording or a live view that ended -- shows the
+        # sample as it was then: a snap taken with the live view off returned
+        # the frame of the snap before it, whatever the lasers and the stage
+        # had done since.
+        if (due <= 0 and last is not None and np.shape(last) == tuple(shape)
+                and not self._mock_restarted):
             return last
+        self._mock_restarted = False
         if due > 1:
             skip = getattr(source, 'skip', None)
             if callable(skip):
@@ -638,6 +649,7 @@ class MockHamamatsu:
         self.mock_acquisiton_running = True
         self.mock_start_time = time.time_ns()
         self._mock_taken = 0
+        self._mock_restarted = True
 
     # stopAcquisition
     #

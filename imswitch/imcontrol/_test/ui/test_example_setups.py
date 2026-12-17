@@ -1,3 +1,5 @@
+import importlib.util
+
 import pytest
 from qtpy import QtTest
 
@@ -27,8 +29,15 @@ def qapp(request):
     yield app
 
 
-def test_setup_starts_no_error(qtbot):
+def test_setup_starts_no_error(qtbot, request):
     QtTest.QTest.qWait(1000)
+    # Every panel the setup asks for was built; nothing was silently dropped.
+    setup = setups[request.node.callspec.params['qapp']]
+    declared = set(setup.availableWidgets)
+    if importlib.util.find_spec('slmcore') is None:
+        declared.discard('SLMs')  # the optional SLMCore package; the slm CI lane has it
+    assert declared <= set(mainView.widgets), (
+        f"panels declared by the setup but not built: {declared - set(mainView.widgets)}")
 
 
 def test_setup_close_no_error(qtbot):
