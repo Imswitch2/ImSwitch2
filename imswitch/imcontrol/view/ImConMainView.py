@@ -19,6 +19,7 @@ from imswitch.imcontrol.model.SetupInfo import retiredScanWidgetTypeError
 from .PickSetupDialog import PickSetupDialog
 from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
+from .AfterRecordingDialog import AfterRecordingDialog
 from .RecordingFolderDialog import RecordingFolderDialog
 from .StorageProfilesDialog import StorageProfilesDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
@@ -179,6 +180,12 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenMemoryLimits = QtCore.Signal()
     sigOpenRecordingFolder = QtCore.Signal()
     sigOpenStorageProfiles = QtCore.Signal()
+    sigOpenAfterRecording = QtCore.Signal()
+    #: View > Layouts: save the panel arrangement under a name / switch to a
+    #: saved one (its name) / delete one.
+    sigSaveLayoutAs = QtCore.Signal()
+    sigSwitchLayout = QtCore.Signal(str)
+    sigDeleteLayout = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
     sigOpenAddPanel = QtCore.Signal()
     # Emitted on show/hide (i.e. module tab switches in the multi-module
@@ -202,6 +209,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.memoryLimitsDialog = MemoryLimitsDialog(self)
         self.recordingFolderDialog = RecordingFolderDialog(self)
         self.storageProfilesDialog = StorageProfilesDialog(self)
+        self.afterRecordingDialog = AfterRecordingDialog(self)
         self.scanCapabilitiesDialog = ScanCapabilitiesDialog(self)
         self.replaySettingsDialog = ReplaySettingsDialog(self)
         self.setupFolderDialog = SetupFolderDialog(
@@ -324,6 +332,18 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.resetLayoutAction.triggered.connect(self.resetDockLayout)
         view.addAction(self.resetLayoutAction)
 
+        # Named layouts: the arrangement of the panels, kept under a name per
+        # setup (model/named_layouts.py). The saved names are put in by
+        # setNamedLayouts once the controller has read them.
+        self.layoutsMenu = view.addMenu('Layouts')
+        self.layoutsMenu.setToolTipsVisible(True)
+        self.layoutsMenu.setToolTip(
+            'Save the way the panels are arranged under a name, and switch between'
+            ' saved arrangements. Kept per hardware setup on this computer; never'
+            ' touches hardware.'
+        )
+        self.setNamedLayouts([])
+
         # Imported by class, not through the lazy ``widgets`` namespace: once
         # anything imports the HardwareStatusWidget *module* directly, the
         # package attribute of that name is the module, not the class.
@@ -396,6 +416,14 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.memoryLimitsAction.triggered.connect(self.sigOpenMemoryLimits)
         preferences.addAction(self.memoryLimitsAction)
+
+        self.afterRecordingAction = QtWidgets.QAction('After recording…', self)
+        self.afterRecordingAction.setToolTip(
+            'What to do with the files a recording or snapshot has written: copy'
+            ' them (verified), open them in ImProcess, run a script. Applied when saved.'
+        )
+        self.afterRecordingAction.triggered.connect(self.sigOpenAfterRecording)
+        preferences.addAction(self.afterRecordingAction)
 
         # Window
         self.setWindowTitle('ImSwitch')
@@ -593,6 +621,51 @@ class ImConMainView(QtWidgets.QMainWindow):
         if dock is not None:
             dock.show() if visible else dock.hide()
 
+    def setNamedLayouts(self, names):
+        """Rebuild View > Layouts: save, the saved names, delete, default."""
+        menu = self.layoutsMenu
+        menu.clear()
+        saveAction = menu.addAction('Save current layout as…')
+        saveAction.setToolTip('Keep the present panel arrangement under a name.')
+        saveAction.triggered.connect(lambda _checked=False: self.sigSaveLayoutAs.emit())
+        menu.addSeparator()
+        for name in names:
+            action = menu.addAction(name)  # the name is data, not a mnemonic
+            action.setText(name.replace('&', '&&'))
+            action.setToolTip(f'Arrange the panels as saved in “{name}”.')
+            action.triggered.connect(
+                lambda _checked=False, layoutName=name: self.sigSwitchLayout.emit(layoutName))
+        if names:
+            menu.addSeparator()
+        deleteAction = menu.addAction('Delete layout…')
+        deleteAction.setEnabled(bool(names))
+        deleteAction.triggered.connect(lambda _checked=False: self.sigDeleteLayout.emit())
+        defaultAction = menu.addAction('Default layout')
+        defaultAction.setToolTip('Where this hardware setup puts the panels (as Reset panel layout).')
+        defaultAction.triggered.connect(lambda _checked=False: self.resetDockLayout())
+
+    def askLayoutName(self, message=''):
+        """Ask for the name to save the layout under; None when cancelled."""
+        text, ok = QtWidgets.QInputDialog.getText(
+            self, 'Save current layout',
+            (message + '\n\n' if message else '') + 'Name of the layout:')
+        return text if ok else None
+
+    def askToReplaceLayout(self, name):
+        answer = QtWidgets.QMessageBox.question(
+            self, 'Save current layout', f'A layout named “{name}” exists. Replace it?')
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def askLayoutToDelete(self, names):
+        """Ask which saved layout to delete and to confirm; None when cancelled."""
+        name, ok = QtWidgets.QInputDialog.getItem(
+            self, 'Delete layout', 'Layout to delete:', list(names), 0, False)
+        if not ok:
+            return None
+        answer = QtWidgets.QMessageBox.question(
+            self, 'Delete layout', f'Delete the layout “{name}”? This cannot be undone.')
+        return name if answer == QtWidgets.QMessageBox.Yes else None
+
     def resetDockLayout(self):
         """ Put the panels back where this hardware setup puts them.
 
@@ -754,6 +827,49 @@ class ImConMainView(QtWidgets.QMainWindow):
         if key != self._hardwareNoticeDismissedKey:
             bar.show()
 
+    def showStatusLine(self, text, error=False):
+        """Say what a background job did (a verified copy, a refused action).
+
+        Uses the status bar, which stays hidden while there is nothing to say:
+        a success shows for a few seconds, an error stays until the next
+        message or until it is dismissed. A hardware notice that is showing
+        keeps the bar; it is hidden again only when nothing else is shown.
+        """
+        bar = self.statusBar()
+        if not self.__dict__.get('_statusLineWired'):
+            self._statusLineWired = True
+            bar.messageChanged.connect(self._hideStatusBarIfIdle)
+        bar.showMessage(('\u26a0 ' if error else '') + str(text), 0 if error else 8000)
+        bar.show()
+
+    def showPersistentStatus(self, text):
+        """Keep ``text`` on the status bar until it is called again with None
+        or an empty text (a hook script that is running). Separate from the
+        messages of :meth:`showStatusLine`, which it does not replace."""
+        label = self.__dict__.get('_persistentStatusLabel')
+        bar = self.statusBar()
+        if label is None:
+            label = self._persistentStatusLabel = QtWidgets.QLabel()
+            label.setStyleSheet('padding: 0 8px; font-weight: bold;')
+            bar.addPermanentWidget(label)
+            if not self.__dict__.get('_statusLineWired'):
+                self._statusLineWired = True
+                bar.messageChanged.connect(self._hideStatusBarIfIdle)
+        label.setText(str(text or ''))
+        label.setVisible(bool(text))
+        if text:
+            bar.show()
+        else:
+            self._hideStatusBarIfIdle(bar.currentMessage())
+
+    def _hideStatusBarIfIdle(self, message):
+        label = self.__dict__.get('_persistentStatusLabel')
+        if label is not None and label.isVisible():
+            return
+        key = self.__dict__.get('_hardwareNoticeKey')
+        if not message and (key is None or key == self.__dict__.get('_hardwareNoticeDismissedKey')):
+            self.statusBar().hide()
+
     def setStartupMessages(self, rows):
         """Show the start-up messages (``(level, title, text, detail)``,
         errors first) on the Image viewer's welcome background and in the
@@ -825,6 +941,11 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.storageProfilesDialog.show()
         self.storageProfilesDialog.raise_()
         self.storageProfilesDialog.activateWindow()
+    def showAfterRecordingDialog(self):
+        """Raise the after-recording actions editor."""
+        self.afterRecordingDialog.show()
+        self.afterRecordingDialog.raise_()
+        self.afterRecordingDialog.activateWindow()
 
     def showSetupFolderDialog(self):
         """Raise the setup-folder editor."""

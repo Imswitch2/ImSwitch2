@@ -159,6 +159,7 @@ def _make_controller_stub():
     ctl._needsSourceFamilyChoice = FileIOController._needsSourceFamilyChoice
     ctl._requestSourceFamily = FileIOController._requestSourceFamily.__get__(ctl)
     ctl.quickLoadData = FileIOController.quickLoadData.__get__(ctl)
+    ctl.quickLoadPaths = FileIOController.quickLoadPaths.__get__(ctl)
     ctl.quickLoadVirtualData = FileIOController.quickLoadVirtualData.__get__(ctl)
     return ctl
 
