@@ -114,12 +114,14 @@ def _container_loaders() -> dict:
     from imswitch.improcess.model.points_table_result import (
         POINTS_TABLE_LAYOUT, PointsTableResult,
     )
+    from imswitch.improcess.model.tracks_result import TRACKS_LAYOUT, TracksResult
     from imswitch.improcess.model.value_result import ROW_LAYOUT, _RowResult
 
     return {
         MEASUREMENT_LAYOUT: MeasurementResult.read_container,
         POINTS_TABLE_LAYOUT: PointsTableResult.read_container,
         ROW_LAYOUT: _RowResult.read_container,
+        TRACKS_LAYOUT: TracksResult.read_container,
     }
 
 

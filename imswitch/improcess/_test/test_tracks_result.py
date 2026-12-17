@@ -262,7 +262,7 @@ def _with_provenance(result):
     return result
 
 
-@pytest.mark.parametrize("fmt,suffix", [("hdf5", ".h5"), ("csv", ".csv")])
+@pytest.mark.parametrize("fmt,suffix", [("hdf5", ".h5"), ("zarr", ".zarr"), ("csv", ".csv")])
 def test_save_and_load_round_trip_with_provenance(fmt, suffix, tmp_path):
     original = _with_provenance(_tracks())
     receipt = original.save(tmp_path / f"trk{suffix}", fmt)
@@ -305,3 +305,15 @@ def test_other_formats_are_refused_and_a_csv_without_its_sidecar_is_an_error(tmp
     (tmp_path / "x.tracks.json").unlink()
     with pytest.raises(ValueError, match="sidecar|tracks.json"):
         TracksResult.load(receipt.primary)
+
+
+@pytest.mark.parametrize("fmt,suffix", [("hdf5", ".h5"), ("zarr", ".zarr")])
+def test_a_saved_tracks_file_reopens_as_tracks_in_the_app(fmt, suffix, tmp_path):
+    from imswitch.improcess.model.saved_result import load_saved_result
+
+    original = _with_provenance(_tracks())
+    receipt = original.save(tmp_path / f"trk{suffix}", fmt)
+    loaded = load_saved_result(receipt.primary)
+    assert type(loaded) is TracksResult
+    np.testing.assert_array_equal(loaded.tracks, original.tracks)
+    assert loaded.graph == original.graph and loaded.result_uid == original.result_uid

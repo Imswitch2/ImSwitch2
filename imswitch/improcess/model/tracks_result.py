@@ -27,12 +27,15 @@ from imswitch.improcess.model.result import ProcessingResult, ViewMode
 #: Name of the sidecar that carries what a CSV has no column for.
 CSV_SIDECAR_SUFFIX = ".tracks.json"
 
+#: Layout name in the result marker of an HDF5 file or Zarr store.
+TRACKS_LAYOUT = "tracks"
+
 
 class TracksResult(ProcessingResult):
     """``(N, 2 + D)`` rows ``[track_id, t, (z), y, x]``, a graph and per-row properties."""
 
     kind = "tracks"
-    supported_formats = ("csv", "hdf5")
+    supported_formats = ("csv", "hdf5", "zarr")
 
     def __init__(
         self,
@@ -185,7 +188,8 @@ class TracksResult(ProcessingResult):
         return SavePlan(path, fmt)
 
     def write_files(self, plan, document) -> None:
-        from imswitch.improcess.model.save_protocol import embed_hdf5_path, write_companion_json
+        from imswitch.improcess.model.container_io import embed_document, open_container
+        from imswitch.improcess.model.save_protocol import write_companion_json
 
         if plan.fmt == "csv":
             self._save_csv(plan.primary)
@@ -193,11 +197,12 @@ class TracksResult(ProcessingResult):
             _csv_sidecar_path(plan.primary).write_text(
                 json.dumps(self._description(), ensure_ascii=False), encoding="utf-8"
             )
-        elif plan.fmt == "hdf5":
-            self._save_hdf5(plan.primary)
-            embed_hdf5_path(plan.primary, document)
+        elif plan.fmt in ("hdf5", "zarr"):
+            with open_container(plan.primary, plan.fmt, "w") as container:
+                self.write_container(container)
+                embed_document(container, document)
         else:
-            raise ValueError(f"tracks support CSV or HDF5, got {plan.fmt!r}")
+            raise ValueError(f"tracks support CSV, HDF5 or Zarr, got {plan.fmt!r}")
 
     def _description(self) -> dict[str, Any]:
         """Everything that is not a row: JSON, for the CSV sidecar and HDF5 attributes."""
@@ -226,20 +231,30 @@ class TracksResult(ProcessingResult):
             for record in self.table_records():
                 writer.writerow({k: (repr(v) if isinstance(v, float) else v) for k, v in record.items()})
 
-    def _save_hdf5(self, path: Path) -> None:
-        import h5py
+    def write_container(self, container) -> None:
+        """The tracks in an open HDF5 file or Zarr store, the same in both:
+        ``tracks`` as ``(N, 2 + D)``, one array per property under
+        ``properties``, and everything that is not a row (graph, axes, scale,
+        time step, metadata) as JSON text attributes."""
+        from imswitch.improcess.model.container_io import array_names_for, write_marker
 
-        with h5py.File(str(path), "w") as handle:
-            handle.create_dataset("tracks", data=self.tracks)
-            group = handle.create_group("properties")
-            for key, column in self.properties.items():
-                array = np.asarray(column)
-                if array.dtype.kind in "OUS":
-                    group.create_dataset(key, data=array.astype(str).astype(object), dtype=h5py.string_dtype())
-                else:
-                    group.create_dataset(key, data=array)
-            for key, value in self._description().items():
-                handle.attrs[key] = json.dumps(value, ensure_ascii=False)
+        write_marker(container, self, TRACKS_LAYOUT)
+        container.write("tracks", self.tracks)
+        group = container.group("properties")
+        keys = list(self.properties)
+        names = array_names_for([str(key) for key in keys])
+        group.set_attr("columns", [str(key) for key in keys])
+        group.set_attr("arrays", names)
+        for key, name in zip(keys, names):
+            group.write(name, np.asarray(self.properties[key]))
+        for key, value in self._description().items():
+            container.set_attr(key, json.dumps(value, ensure_ascii=False))
+
+    @classmethod
+    def read_container(cls, container, *, name: str = "") -> "TracksResult":
+        """The tracks :meth:`write_container` wrote."""
+        tracks, properties, description = _read_container(container)
+        return cls._from_parts(name, tracks, properties, description)
 
     # -- loading ---------------------------------------------------------------
 
@@ -250,16 +265,30 @@ class TracksResult(ProcessingResult):
         from imswitch.improcess.model.provenance_io import read_provenance
 
         path = Path(path)
-        if path.suffix.lower() in (".h5", ".hdf5", ".hdf"):
-            tracks, properties, description = _read_hdf5(path)
-        elif path.suffix.lower() == ".csv":
+        suffix = path.suffix.lower()
+        if suffix in (".h5", ".hdf5", ".hdf", ".zarr"):
+            from imswitch.improcess.model.container_io import open_container
+
+            with open_container(path, "zarr" if suffix == ".zarr" else "hdf5", "r") as container:
+                tracks, properties, description = _read_container(container)
+        elif suffix == ".csv":
             tracks, properties, description = _read_csv(path)
         else:
-            raise ValueError(f"cannot read tracks from {path.name}: use an HDF5 or CSV file")
+            raise ValueError(f"cannot read tracks from {path.name}: use an HDF5, Zarr or CSV file")
         document = read_provenance(path)
+        result = cls._from_parts(path.stem, tracks, properties, description)
+        if document.graph is not None:
+            set_graph(result, document.graph)
+        uid = (document.artifact or {}).get("result_uid")
+        if uid:
+            result.result_uid = str(uid)
+        return result
+
+    @classmethod
+    def _from_parts(cls, default_name, tracks, properties, description) -> "TracksResult":
         metadata = dict(description.get("metadata") or {})
         result = cls(
-            description.get("name") or path.stem,
+            description.get("name") or default_name,
             tracks,
             graph={int(k): v for k, v in (description.get("graph") or {}).items()},
             properties=properties,
@@ -270,11 +299,6 @@ class TracksResult(ProcessingResult):
             time_unit=description.get("time_unit") or "frame",
             metadata=metadata,
         )
-        if document.graph is not None:
-            set_graph(result, document.graph)
-        uid = (document.artifact or {}).get("result_uid")
-        if uid:
-            result.result_uid = str(uid)
         return result
 
 
@@ -326,24 +350,25 @@ def _csv_sidecar_path(primary: Path) -> Path:
     return primary.with_name(strip_format_suffix(primary.name) + CSV_SIDECAR_SUFFIX)
 
 
-def _read_hdf5(path: Path):
-    import h5py
-
-    with h5py.File(str(path), "r") as handle:
-        tracks = np.asarray(handle["tracks"][()])
-        properties = {}
-        for key, dataset in handle["properties"].items():
-            if h5py.check_string_dtype(dataset.dtype) is not None:
-                properties[key] = np.asarray([v.decode("utf-8") if isinstance(v, bytes) else str(v)
-                                              for v in dataset.asstr()[()]], dtype=object)
-            else:
-                properties[key] = np.asarray(dataset[()])
-        description = {}
-        for key in handle.attrs.keys():
-            if key in ("provenance", "processing_history"):
-                continue
-            raw = handle.attrs[key]
-            description[key] = json.loads(raw.decode() if isinstance(raw, bytes) else str(raw))
+def _read_container(container):
+    tracks = np.asarray(container.read("tracks"))
+    properties = {}
+    if "properties" in container:
+        group = container["properties"]
+        names = group.array_names()
+        keys = [str(key) for key in group.json_attr("columns", names)]
+        arrays = [str(key) for key in group.json_attr("arrays", keys)]
+        properties = {key: group.read(array) for key, array in zip(keys, arrays)}
+        for key, column in properties.items():
+            if column.dtype.kind == "U":
+                properties[key] = column.astype(object)
+    description = {}
+    for key in container.attr_names():
+        if key in ("provenance", "processing_history") or key.startswith("imswitch_") or key in (
+                "result_uid", "dataset_uid", "coordinate_space_uid", "lineage", "kind"):
+            continue
+        value = container.json_attr(key)
+        description[key] = value
     return tracks, properties, description
 
 
