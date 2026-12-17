@@ -90,8 +90,12 @@ class CalibrationRunController(ImConWidgetController):
             manager = dict(getattr(self._master, 'lasersManager', None) or {}).get(name)
         except Exception:  # noqa: BLE001
             manager = None
-        if manager is not None:
-            self._widget.setLaserDrive(float(manager.valueRangeMin), float(manager.valueRangeMax),
+        low = getattr(manager, 'valueRangeMin', None)
+        high = getattr(manager, 'valueRangeMax', None)
+        # A laser without a value range (an on/off source, a Micro-Manager
+        # shutter) leaves the drive fields as they are: the user types them.
+        if low is not None and high is not None:
+            self._widget.setLaserDrive(float(low), float(high),
                                        str(getattr(manager, 'rawValueUnits', '') or ''))
 
     # ------------------------------------------------------------- background

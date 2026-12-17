@@ -268,6 +268,27 @@ def test_window_measures_a_laser_power_calibration_and_stores_it(qtbot, monkeypa
     assert stored[0].record.device.name == '775'
 
 
+def test_window_opens_with_a_laser_that_has_no_value_range(qtbot):
+    """A Micro-Manager (or on/off) laser has no valueRangeMin/Max: the window
+    still opens and leaves the drive fields for the user."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.view.widgets.CalibrationRunWidget import CalibrationRunWidget
+
+    widget = CalibrationRunWidget(None)
+    qtbot.addWidget(widget)
+    widget.driveMinSpin.setValue(1.0)
+    widget.driveMaxSpin.setValue(2.0)
+    widget.laserCombo.addItem('LED')
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(_widget=widget, _master=SimpleNamespace(lasersManager={
+        'LED': SimpleNamespace(valueRangeMin=None, valueRangeMax=None, rawValueUnits='')}))
+    controller._showLaserDrive()
+    assert (widget.driveMinSpin.value(), widget.driveMaxSpin.value()) == (1.0, 2.0)
+
+
 def test_calibrations_window_lists_and_describes_polarisation_files(qtbot, demo_calibration,
                                                                     tmp_path):
     from types import SimpleNamespace
