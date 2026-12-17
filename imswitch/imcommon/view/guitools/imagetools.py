@@ -49,14 +49,18 @@ def bestLevels(arr):
 
 
 def minmaxLevels(arr):
-    """``(0, max + 2)`` over the finite values: a NaN (a trajectory bin no
-    window reached) must not make the contrast limits NaN."""
-    minlevel = 0
+    """``(min(0, data min), max + 2)`` over the finite values.
+
+    A NaN (a trajectory bin no window reached) must not make the contrast
+    limits NaN. The lower level stays 0 for non-negative data, but follows the
+    data down when it has negative values: with all values negative the old
+    ``(0, max + 2)`` was an empty or inverted range.
+    """
     arr = np.asarray(arr)
     finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
-    # A Python number: adding 2 to a uint16 255 scalar wraps around on NumPy 2.
+    # Python numbers: adding 2 to a uint16 255 scalar wraps around on NumPy 2.
     maxlevel = (finite.max().item() if finite.size else 0) + 2
-
+    minlevel = min(0, finite.min().item()) if finite.size else 0
     return minlevel, maxlevel
 
 
