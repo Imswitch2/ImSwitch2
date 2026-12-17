@@ -110,8 +110,9 @@ COLORBAR_LABEL_GAP_PT = 3.0
 #: reserve room for the colour bar's numbers.
 AVERAGE_GLYPH_EM = 0.6
 COLORBAR_STEPS = 256
-#: Arrowhead size, in pt: the larger of a minimum and a multiple of the
-#: arrow's line width; its half-width is a fraction of its length.
+#: Automatic arrowhead size, in pt (an arrow whose head length or width is 0):
+#: the larger of a minimum and a multiple of the arrow's line width; its
+#: half-width is a fraction of its length.
 ARROW_HEAD_MIN_LENGTH_PT = 4.0
 ARROW_HEAD_LENGTH_PER_LINE_WIDTH = 4.0
 ARROW_HEAD_HALF_WIDTH_FRACTION = 0.4
@@ -652,25 +653,50 @@ def _vector_overlay_svg(shape: VectorShape, mapper: _Mapper) -> str:
             f'stroke-linecap="round" stroke-linejoin="round"/>')
 
 
-def arrow_geometry(tail, head, line_width_pt: float, *, units_per_pt: float = 1.0):
+def arrow_head_size(line_width_pt: float, head_length_pt: float = 0.0,
+                    head_width_pt: float = 0.0) -> tuple[float, float]:
+    """``(length, width)`` of an arrowhead in pt.
+
+    A length or width of 0 is automatic: the length follows the line width
+    (never below :data:`ARROW_HEAD_MIN_LENGTH_PT`), the width follows the
+    length. A value above 0 is taken as it is, however small.
+    """
+    length = float(head_length_pt or 0.0)
+    if not length > 0:
+        length = max(ARROW_HEAD_MIN_LENGTH_PT,
+                     ARROW_HEAD_LENGTH_PER_LINE_WIDTH * float(line_width_pt))
+    width = float(head_width_pt or 0.0)
+    if not width > 0:
+        width = 2.0 * ARROW_HEAD_HALF_WIDTH_FRACTION * length
+    return length, width
+
+
+def arrow_geometry(tail, head, line_width_pt: float, *, units_per_pt: float = 1.0,
+                   head_length_pt: float = 0.0, head_width_pt: float = 0.0):
     """Shaft end and triangle in the input coordinates (figure points by default).
 
     The shaft stops where the head begins, so a thick line never pokes
     through the tip. Returns ``(shaft_end, triangle)``; ``triangle`` is three
-    ``(x, y)`` points with the tip first.
+    ``(x, y)`` points with the tip first. The head's size is
+    :func:`arrow_head_size`; a head longer than the arrow is scaled down to
+    the arrow's length, keeping its proportions.
     """
     tail = np.asarray(tail, dtype=float)
     head = np.asarray(head, dtype=float)
     direction = head - tail
     length = float(np.linalg.norm(direction))
-    head_length = max(ARROW_HEAD_MIN_LENGTH_PT, ARROW_HEAD_LENGTH_PER_LINE_WIDTH * line_width_pt)
     if length <= 0:
         return tuple(head), [tuple(head)] * 3
-    head_length = min(head_length * units_per_pt, length)
+    head_length, head_width = arrow_head_size(line_width_pt, head_length_pt, head_width_pt)
+    head_length *= units_per_pt
+    head_width *= units_per_pt
+    if head_length >= length:
+        head_width *= length / head_length
+        head_length = length
     unit = direction / length
     normal = np.array([-unit[1], unit[0]])
     base = tail if head_length == length else head - unit * head_length
-    half = head_length * ARROW_HEAD_HALF_WIDTH_FRACTION
+    half = head_width / 2.0
     triangle = [tuple(head), tuple(base + normal * half), tuple(base - normal * half)]
     return tuple(base), triangle
 
@@ -700,7 +726,9 @@ def _annotation_svg(item: Annotation, mapper: _Mapper, spec: FigureSpec) -> list
                        f'fill="none" stroke-linecap="round" stroke-linejoin="round"/>')
     elif kind == ARROW:
         tail, head = mapper.points(item.points[:2])
-        shaft_end, triangle = arrow_geometry(tail, head, lw)
+        shaft_end, triangle = arrow_geometry(
+            tail, head, lw, head_length_pt=style.head_length_pt,
+            head_width_pt=style.head_width_pt)
         out.append(f'<line x1="{_f(tail[0])}" y1="{_f(tail[1])}" x2="{_f(shaft_end[0])}" '
                    f'y2="{_f(shaft_end[1])}" {_stroke(color, lw)} stroke-linecap="butt"/>')
         out.append(f'<polygon points="{_points_attr(triangle)}" fill="{escape(color)}" stroke="none"/>')
@@ -1175,6 +1203,7 @@ __all__ = [
     "ScaleBarSpec",
     "VectorShape",
     "arrow_geometry",
+    "arrow_head_size",
     "colormap_from_name",
     "composite_rgba",
     "compute_layout",
