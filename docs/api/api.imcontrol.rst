@@ -1508,6 +1508,7 @@ api.imcontrol
       Sets the step size of every axis of the specified positioner to
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
       the specified number of micrometers. Raises ValueError for a step that
       is not a positive, finite number.
 =======
@@ -1516,6 +1517,9 @@ api.imcontrol
 =======
       the specified number of micrometers.
 >>>>>>> origin/claude/project-thread-tlnau2
+=======
+      the specified number of micrometers.
+>>>>>>> origin/claude/project-thread-vq2zq5
 
       Needs *Positioner* in ``availableWidgets``.
 
