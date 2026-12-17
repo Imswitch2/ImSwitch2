@@ -341,7 +341,8 @@ def device_types(text: str, core) -> Dict[str, Optional[str]]:
 def refusal_message(config: str, risky: Sequence[Tuple[StartupLine, str]], hub_name: str) -> str:
     """The text of the refusal: which file, which lines, why, and the way out."""
     shown = '; '.join(f'{line} ({reason})' for line, reason in risky[:6])
-    more = f' and {len(risky) - 6} more' if len(risky) > 6 else ''
+    more = (f' and {len(risky) - 6} more ({len(risky)} lines in all; the full list is in the ImSwitch2 log of '
+            f'the Micro-Manager core {hub_name!r}, at ERROR level)') if len(risky) > 6 else ''
     return (
         f'Micro-Manager configuration {config} refused: it acts on hardware when MMCore loads it, at every '
         f'start and reconnect, before ImSwitch2 can bound or check anything: {shown}{more}. '

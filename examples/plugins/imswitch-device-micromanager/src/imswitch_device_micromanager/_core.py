@@ -400,11 +400,14 @@ class MMCoreHost:
             declared = _cfg_safety.declaration_types({line.declared for line in lines if line.declared}, core)
             risky = _cfg_safety.risky_lines(lines, _cfg_safety.device_types(text, core), declared)
             if risky:
+                self._logger.error(                       # the refusal shows only the first few; this is the whole list
+                    'Micro-Manager configuration %s refused; all %d risky startup line(s): %s',
+                    config, len(risky), '; '.join(f'{line} ({reason})' for line, reason in risky))
                 raise StartupMotionRefusedError(_cfg_safety.refusal_message(str(config), risky, self.name))
         elif lines:
             self._logger.warning(
                 'allowStartupMotion is set: loading %s will apply %d startup line(s) to devices: %s',
-                config, len(lines), '; '.join(str(line) for line in lines[:6]))
+                config, len(lines), '; '.join(str(line) for line in lines))
         folder = ascii_scratch_dir(config.resolve().parent)               # mode 0700, ASCII path
         try:
             checked = Path(folder, 'checked.cfg')
@@ -1366,19 +1369,23 @@ def ascii_scratch_dir(beside: Path, *, make_temp=None, pid: Optional[int] = None
     pid = os.getpid() if pid is None else pid
     reasons: List[str] = []
     try:
-        folder = str(Path(make_temp(prefix='imswitch-mm-cfg-')).absolute())
+        folder = str(Path(make_temp(prefix='imswitch-mm-cfg-')).resolve())    # what pymmcore-plus hands MMCore
         if folder.isascii():
             return folder
         reasons.append(f'the temporary folder {folder!r} is not ASCII')
         shutil.rmtree(folder, ignore_errors=True)
     except OSError as exc:
         reasons.append(f'no temporary folder could be made ({exc})')
-    beside = Path(beside).absolute()
+    beside = Path(beside).resolve()
     if not str(beside).isascii():
         reasons.append(f'the folder of the .cfg {str(beside)!r} is not ASCII')
     else:
         try:
-            return str(Path(tempfile.mkdtemp(prefix=f'.imswitch-cfg-check-{pid}-', dir=beside)).absolute())
+            made = Path(tempfile.mkdtemp(prefix=f'.imswitch-cfg-check-{pid}-', dir=beside)).resolve()
+            if str(made).isascii():
+                return str(made)
+            shutil.rmtree(made, ignore_errors=True)
+            reasons.append(f'the folder made next to the .cfg resolves to {str(made)!r}, which is not ASCII')
         except OSError as exc:
             reasons.append(f'no folder could be made next to the .cfg ({exc})')
     raise MMCoreHostError(

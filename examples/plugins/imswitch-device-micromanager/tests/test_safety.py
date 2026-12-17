@@ -695,3 +695,83 @@ def test_the_core_reports_the_lab_cfg_not_the_private_copy(adapter_dir, tmp_path
         assert host.core.systemConfigurationFile() == str(Path(cfg).resolve()) == host.config_path
     finally:
         host.shutdown()
+
+
+# ------------------------------- third review, SF3: the ASCII check looks at the path pymmcore-plus passes on (resolved)
+def _symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks cannot be made here")
+
+
+def test_an_ascii_temp_folder_that_resolves_to_a_non_ascii_path_is_not_used(tmp_path):
+    import tempfile
+    from imswitch_device_micromanager._core import ascii_scratch_dir
+    umlaut = tmp_path / "Jürgen"
+    umlaut.mkdir()
+    link = tmp_path / "tmp-link"
+    _symlink_or_skip(link, umlaut)
+    folder = ascii_scratch_dir(tmp_path, make_temp=lambda prefix: tempfile.mkdtemp(prefix=prefix, dir=link), pid=7)
+    try:
+        assert folder.isascii() and Path(folder).parent == tmp_path and Path(folder).name.startswith(".imswitch-cfg-check-7")
+        assert list(umlaut.iterdir()) == []                         # the temp folder behind the link was removed again
+    finally:
+        Path(folder).rmdir()
+
+
+def test_a_cfg_folder_that_resolves_to_a_non_ascii_path_is_refused(tmp_path):
+    import tempfile
+    from imswitch_device_micromanager._core import MMCoreHostError, ascii_scratch_dir
+    umlaut = tmp_path / "Jürgen"
+    umlaut.mkdir()
+    link = tmp_path / "cfg-link"
+    _symlink_or_skip(link, umlaut)
+    with pytest.raises(MMCoreHostError, match=r"the folder of the \.cfg '.*Jürgen' is not ASCII.*Set TMPDIR"):
+        ascii_scratch_dir(link, make_temp=lambda prefix: tempfile.mkdtemp(prefix=prefix, dir=umlaut))
+    assert list(umlaut.iterdir()) == []
+
+
+# ------------------------------- third review, SF4: every startup line is logged, the refusal says where
+class _ListLogger:
+    def __init__(self):
+        self.records = []
+
+    def _log(self, level, msg, *args):
+        self.records.append((level, msg % args if args else msg))
+
+    def debug(self, msg, *args, **kw): self._log("debug", msg, *args)
+    def info(self, msg, *args, **kw): self._log("info", msg, *args)
+    def warning(self, msg, *args, **kw): self._log("warning", msg, *args)
+    def error(self, msg, *args, **kw): self._log("error", msg, *args)
+    def exception(self, msg, *args, **kw): self._log("error", msg, *args)
+
+
+def _cfg_with_many_startup_lines(adapter_dir, tmp_path, extra=9):
+    text = demo_text(adapter_dir).rstrip("\n") + "\n"
+    text += "".join(f"{STARTUP}LED Shutter,State Device,LED\n" for _ in range(extra))
+    return write(tmp_path, "many.cfg", text)
+
+
+def test_allow_startup_motion_logs_every_startup_line_not_the_first_six(adapter_dir, tmp_path):
+    logger = _ListLogger()
+    host = MMCoreHost("many", config_file=_cfg_with_many_startup_lines(adapter_dir, tmp_path),
+                      adapter_paths=(adapter_dir,), allow_startup_motion=True, logger=logger)
+    host.connect()
+    try:
+        warning, = [text for level, text in logger.records if level == "warning" and "allowStartupMotion" in text]
+        assert f"{len(host.startup_lines)} startup line(s)" in warning and len(host.startup_lines) == 14
+        assert all(str(line) in warning for line in host.startup_lines)
+        assert warning.count("LED Shutter") >= 10                    # the nine extra lines and the demo's own
+    finally:
+        host.shutdown()
+
+
+def test_the_startup_refusal_says_how_many_lines_there_are_and_logs_all_of_them(adapter_dir, tmp_path):
+    logger = _ListLogger()
+    host = MMCoreHost("many", config_file=_cfg_with_many_startup_lines(adapter_dir, tmp_path),
+                      adapter_paths=(adapter_dir,), logger=logger)
+    with pytest.raises(StartupMotionRefusedError, match=r"and \d+ more \(\d+ lines in all; the full list is in the ImSwitch2 log"):
+        host.connect()
+    full, = [text for level, text in logger.records if level == "error" and "all " in text and "risky startup line" in text]
+    assert full.count("State Device") >= 10
