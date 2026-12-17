@@ -17,6 +17,9 @@ measurements later rather than failing now:
   the same grid.
 * **Points never become localizations here.** A Points layer is a table;
   emitter semantics need columns nobody has checked for.
+* **A Tracks layer becomes a** :class:`TracksResult`: rows, graph, properties
+  and scale (time first), with the layer's translation folded into the rows
+  like a Points layer's.
 """
 
 from __future__ import annotations
@@ -29,9 +32,11 @@ import numpy as np
 from imswitch.improcess.model.array_result import ArrayProcessingResult
 from imswitch.improcess.model.labels_result import LabelsResult
 from imswitch.improcess.model.points_table_result import PointsTableResult
+from imswitch.improcess.model.tracks_result import TracksResult
+from imswitch.imcommon.model.tool_environment import array_digest
 from imswitch.improcess.model.provenance import record_import
 
-IMPORTABLE_LAYER_TYPES = ("image", "labels", "points", "shapes")
+IMPORTABLE_LAYER_TYPES = ("image", "labels", "points", "shapes", "tracks")
 
 #: Absolute tolerance for "this transform is the identity".
 _ATOL = 1e-9
@@ -58,6 +63,8 @@ class LayerSnapshot:
     properties: dict = field(default_factory=dict)
     shape_types: tuple[str, ...] = ()
     units: tuple[str, ...] | None = None
+    #: A Tracks layer's ``{track_id: [parent_track_id, ...]}``; empty for other layers.
+    graph: dict = field(default_factory=dict)
 
 
 def snapshot_layer(layer) -> LayerSnapshot:
@@ -72,6 +79,7 @@ def snapshot_layer(layer) -> LayerSnapshot:
         properties = {str(k): np.asarray(v) for k, v in props.items()}
     shape_types = tuple(str(s) for s in (getattr(layer, "shape_type", None) or ())) if layer_type == "shapes" else ()
     units = getattr(layer, "units", None)
+    graph = getattr(layer, "graph", None) if layer_type == "tracks" else None
     return LayerSnapshot(
         name=str(getattr(layer, "name", "") or layer_type),
         layer_type=layer_type,
@@ -86,6 +94,7 @@ def snapshot_layer(layer) -> LayerSnapshot:
         properties=properties,
         shape_types=shape_types,
         units=tuple(str(u) for u in units) if units else None,
+        graph=dict(graph) if isinstance(graph, dict) else {},
     )
 
 
@@ -224,6 +233,28 @@ class ImportedLayer:
     reason: str = ""
 
 
+def layer_transform(snapshot: LayerSnapshot) -> dict:
+    """The layer's placement beyond its scale: a non-zero ``translate`` and
+    any non-identity ``rotate``/``shear``/``affine``, as plain lists; empty
+    when the layer is placed by its scale alone. An image or labels result
+    keeps none of it (so it is written down); points and tracks fold a
+    translate into their coordinates and say so with ``transform_baked``."""
+    out: dict[str, Any] = {}
+    translate = [float(v) for v in (snapshot.translate or ())]
+    if any(abs(v) > 0 for v in translate):
+        out["translate"] = translate
+    for key in ("rotate", "shear", "affine"):
+        value = getattr(snapshot, key, None)
+        if value is None:
+            continue
+        array = np.asarray(value, dtype=float)
+        identity = (np.zeros_like(array) if key == "shear"
+                    else np.eye(*array.shape) if array.ndim == 2 and array.shape[0] == array.shape[1] else None)
+        if identity is None or not np.allclose(array, identity):
+            out[key] = array.tolist()
+    return out
+
+
 def import_layer(
     snapshot: LayerSnapshot,
     source_result,
@@ -240,11 +271,60 @@ def import_layer(
     if layer_type not in IMPORTABLE_LAYER_TYPES:
         raise NotImportable(f"a {snapshot.layer_type} layer cannot be imported as a result")
     label = name or snapshot.name
-    unit, scales = normalized_units(snapshot, source_result)
-
+    transform = layer_transform(snapshot)
+    details = dict(details or {})
+    if transform:
+        # How the layer was placed, written down whatever the result does with
+        # it (images and labels keep a scale only; points and tracks fold the
+        # translate in, see transform_baked).
+        details["layer_transform"] = transform
+    if layer_type == "tracks":
+        return _import_tracks(snapshot, source_result, label=label, plugin_name=plugin_name,
+                              widget_name=widget_name, tool=tool, details=details, transform=transform)
     if layer_type == "shapes":
         rois = _rois_from_shapes(snapshot)
         return ImportedLayer(result=None, rois=tuple(rois), grid="n/a", reason="ROIs are not results")
+
+    made = result_from_snapshot(snapshot, source_result, preserves_grid=preserves_grid, name=label)
+    result, grid, reason = made.result, made.grid, made.reason
+    if layer_type == "points":
+        details["data_digest"] = array_digest(result.coordinates)
+    else:
+        details["data_digest"] = array_digest(result.data)
+    if grid == "inherit":
+        result.adopt_identity_from(source_result, same_grid=True)
+    elif grid == "fresh" and source_result is not None:
+        result.adopt_identity_from(source_result, same_grid=False)
+    record_import(
+        result, plugin_name=plugin_name, widget_name=widget_name,
+        layer_name=snapshot.name, layer_type=layer_type, grid=grid,
+        source_result=source_result, tool=tool, details=details,
+    )
+    return ImportedLayer(result=result, grid=grid, reason=reason)
+
+
+def result_from_snapshot(
+    snapshot: LayerSnapshot,
+    source_result,
+    *,
+    preserves_grid: bool = False,
+    name: str | None = None,
+) -> ImportedLayer:
+    """An Image, Labels or Points snapshot as a typed result, with the grid decision.
+
+    The conversion :func:`import_layer` and a plugin function run as a step
+    (:mod:`.napari_functions`) share: units and scales normalised, a Points
+    layer's translation folded into its coordinates, axis labels taken from the
+    layer, else from the source, else defaulted. It records nothing and gives
+    the result no identity: the caller does that (an import records an
+    *import* node, a step has the processor's own). ``grid`` is ``"inherit"``
+    only when ``preserves_grid`` and the layer sits on the source's grid
+    (:func:`grid_decision`), ``"fresh"`` otherwise, ``"n/a"`` for points.
+    """
+    layer_type = str(snapshot.layer_type).lower()
+    label = name or snapshot.name
+    transform = layer_transform(snapshot)
+    unit, scales = normalized_units(snapshot, source_result)
 
     if layer_type == "points":
         coords = np.asarray(snapshot.data, dtype=float)
@@ -257,14 +337,12 @@ def import_layer(
             properties=snapshot.properties,
             coordinate_scale=list(scales),
             scale_unit=unit,
-            metadata={"layer_name": snapshot.name, "layer_type": "points", "transform_baked": baked},
-        )
-        record_import(
-            result, plugin_name=plugin_name, widget_name=widget_name,
-            layer_name=snapshot.name, layer_type="points", grid="n/a",
-            source_result=source_result, tool=tool, details=details,
+            metadata={"layer_name": snapshot.name, "layer_type": "points", "transform_baked": baked,
+                      **({"layer_transform": transform} if transform else {})},
         )
         return ImportedLayer(result=result, grid="n/a", reason="points carry no pixel grid")
+    if layer_type not in ("image", "labels"):
+        raise NotImportable(f"a {snapshot.layer_type} layer has no result form here")
 
     grid, reason = grid_decision(snapshot, source_result, preserves_grid=preserves_grid)
     source_unit = str(getattr(source_result, "scale_unit", "") or "")
@@ -279,23 +357,93 @@ def import_layer(
         "axis_labels": axis_labels,
         "axis_scales": list(scales),
         "scale_unit": unit,
-        "metadata": {"layer_name": snapshot.name, "layer_type": layer_type, "grid": grid},
+        "metadata": {"layer_name": snapshot.name, "layer_type": layer_type, "grid": grid,
+                     **({"layer_transform": transform} if transform else {})},
     }
     if layer_type == "labels":
         result = LabelsResult(label, np.asarray(snapshot.data), **common)
     else:
         result = ArrayProcessingResult(label, np.asarray(snapshot.data), **common)
+    return ImportedLayer(result=result, grid=grid, reason=reason)
 
-    if grid == "inherit":
-        result.adopt_identity_from(source_result, same_grid=True)
-    elif source_result is not None:
-        result.adopt_identity_from(source_result, same_grid=False)
+
+#: Time units napari may put on a layer's first axis -> the short names a result keeps.
+_TIME_UNIT_NAMES = {
+    "s": "s", "sec": "s", "second": "s", "seconds": "s",
+    "ms": "ms", "millisecond": "ms", "milliseconds": "ms",
+    "min": "min", "minute": "min", "minutes": "min",
+    "h": "h", "hr": "h", "hour": "h", "hours": "h",
+}
+
+
+def _import_tracks(snapshot, source_result, *, label, plugin_name, widget_name, tool, details, transform):
+    """A napari Tracks layer as a :class:`TracksResult` (``[track_id, t, (z), y, x]``).
+
+    Axis 0 of the layer is time: its scale is the time step and its unit a time
+    unit, so the spatial scales and units are normalised on their own. The
+    layer's translation is folded into the rows (``translate / scale``, in data
+    units); a rotation, shear or affine cannot be a per-axis scale and is refused.
+    """
+    from dataclasses import replace
+
+    rows = np.asarray(snapshot.data, dtype=float)
+    if rows.ndim != 2 or rows.shape[1] not in (4, 5):
+        raise NotImportable(f"tracks data must be (N, 4) or (N, 5) [track_id, t, (z), y, x], got {rows.shape}")
+    spatial = rows.shape[1] - 2
+    scale = np.asarray(snapshot.scale, dtype=float)
+    translate = np.asarray(snapshot.translate, dtype=float)
+    if len(scale) != spatial + 1 or len(translate) != spatial + 1:
+        raise NotImportable(
+            f"tracks are {spatial} spatial axes plus time but the layer transform is {len(scale)}-D"
+        )
+    unfoldable = [p for p in transform_problems(snapshot) if "translated" not in p]
+    if unfoldable:
+        raise NotImportable(
+            f"the tracks layer {'; '.join(unfoldable)}; that transform cannot be represented as a "
+            "per-axis scale -- bake it into the coordinates in napari before importing"
+        )
+    if np.any(scale == 0):
+        raise NotImportable("the tracks layer has a zero scale on some axis")
+    baked = {"translate": translate.tolist(), "scale": scale.tolist()}
+    if np.any(np.abs(translate) > _ATOL):
+        rows = rows.copy()
+        rows[:, 1:] += translate / scale
+
+    units = tuple(snapshot.units or ())
+    spatial_snapshot = replace(snapshot, scale=tuple(scale[1:]), units=tuple(units[1:]) if units else None)
+    unit, spatial_scale = normalized_units(spatial_snapshot, source_result)
+    time_unit = _TIME_UNIT_NAMES.get(units[0].strip().lower()) if units else None
+    time_unit = time_unit or str(snapshot.metadata.get("time_unit") or "frame")
+    time_step = float(scale[0])
+    if time_unit == "frame" and time_step == 1.0:
+        time_step = None                       # one frame per frame is "unknown", not a measurement
+    axis_names = list(snapshot.metadata.get("axis_labels") or [])
+    if len(axis_names) != spatial + 1:
+        axis_names = None
+    properties = {k: v for k, v in snapshot.properties.items()
+                  if k != "track_id" and np.ndim(v) == 1 and len(v) == len(rows)}
+    graph = snapshot.graph or snapshot.metadata.get("graph") or {}
+    try:
+        result = TracksResult(
+            label, rows,
+            graph={int(k): [int(p) for p in v] for k, v in graph.items()},
+            properties=properties,
+            axis_names=axis_names,
+            coordinate_scale=list(spatial_scale), scale_unit=unit,
+            time_step=time_step, time_unit=time_unit,
+            metadata={"layer_name": snapshot.name, "layer_type": "tracks", "transform_baked": baked,
+                      **({"layer_transform": transform} if transform else {})},
+        )
+    except ValueError as exc:
+        raise NotImportable(f"the tracks layer is not a valid set of tracks: {exc}") from exc
+    details = dict(details)
+    details["data_digest"] = array_digest(result.digest_payload())
     record_import(
         result, plugin_name=plugin_name, widget_name=widget_name,
-        layer_name=snapshot.name, layer_type=layer_type, grid=grid,
+        layer_name=snapshot.name, layer_type="tracks", grid="n/a",
         source_result=source_result, tool=tool, details=details,
     )
-    return ImportedLayer(result=result, grid=grid, reason=reason)
+    return ImportedLayer(result=result, grid="n/a", reason="tracks carry no pixel grid")
 
 
 def _bake_points_transform(snapshot: LayerSnapshot, coords: np.ndarray) -> tuple[np.ndarray, dict]:
@@ -365,6 +513,7 @@ __all__ = [
     "normalized_units",
     "transform_problems",
     "import_layer",
+    "result_from_snapshot",
     "snapshot_layer",
 ]
 

@@ -674,7 +674,7 @@ class ImageWindow(QtWidgets.QWidget):
             self.setDisplayLayers(specs)
             self._layer_orders = orders
             return
-        if result_kind(result) in ("curve", "table", "localization", "points", "value", "event"):
+        if result_kind(result) in ("curve", "table", "localization", "points", "value", "event", "tracks"):
             self._clearLayers()
             self._notes.append(f"{result_kind(result)} results have no image to show in a window")
             self._rebuildSliders()

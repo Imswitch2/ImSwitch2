@@ -74,6 +74,11 @@ class DeviceInfo:
 class RotatorNamedPositionInfo:
     label: str
     angleDeg: float
+    matchByAngle: bool = True
+    """Whether the rotator's reading identifies this position. ``False`` for a
+    position that is only a command (a polarisation state, which another
+    rotator's angle completes): it may share its angle with others and is never
+    reported as the current position."""
 
     def __post_init__(self):
         if not isinstance(self.label, str) or not self.label.strip():
@@ -110,6 +115,8 @@ def validateRotatorPositions(positions, tolerance):
         if label in labels:
             raise ValueError('Named position labels must be unique')
         labels.add(label)
+        if not position.matchByAngle:
+            continue
         if any(abs(position.angleDeg - angle) <= 2 * tolerance for angle in angles):
             raise ValueError('Named position tolerance ranges overlap')
         angles.append(position.angleDeg)

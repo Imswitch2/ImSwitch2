@@ -23,6 +23,7 @@ TOOL_CATEGORIES: tuple[str, ...] = (
     "Restoration",              # deconvolution, denoising
     "Registration",             # drift correction, multicolor alignment
     "Segmentation",             # thresholds, labels
+    "Tracking",                 # objects followed over time
     "Measurement",              # colocalization, region properties
     "Resolution and PSF",       # FRC, bead PSF measurements
     "Spots and points",         # spot finding and counting, picking points

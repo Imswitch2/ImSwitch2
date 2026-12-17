@@ -37,6 +37,7 @@ KIND_COLOURS = {
     "points": "#ff9f5a",
     "value": "#9ad0f5",
     "event": "#f28cb1",
+    "tracks": "#e0b84f",
     "any": "#d9dee4",
     "unknown": "#6c7c8c",
 }
@@ -52,6 +53,7 @@ KIND_WORDS = {
     "points": "points",
     "value": "value",
     "event": "event",
+    "tracks": "tracks",
     "any": "decided when run",
     "unknown": "not declared",
 }

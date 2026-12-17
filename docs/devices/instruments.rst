@@ -150,6 +150,94 @@ A half-wave plate turned by θ turns the polarisation by 4θ on the Poincaré
 sphere, a quarter-wave plate by about 2θ: give the HWP the finer step.
 
 
+Polarisation calibration: ask for a state, the waveplates turn there
+=====================================================================
+
+A polarisation *map* (above) lists the best angle pair for a few fixed
+targets. A polarisation **calibration** answers for any state. It is made
+from the same kind of run: ``measurePolarisationCalibration`` (or
+**Hardware → Measure calibration… → Polarisation**) steps two rotators over
+0-180° and reads a polarimeter at every pair, fits a two-waveplate model
+(retardances, the waveplates' zero positions, the input polarisation), and
+saves the measured states and the fit in ``ImSwitchConfig/calibrations`` as a
+``*.polcal.json`` file, next to the laser power calibrations. The first
+rotator is the one first in the beam; if the fit matches better the other
+way round, the calibration records that.
+
+.. code-block:: python
+
+    info = api.imcontrol.measurePolarisationCalibration(
+        ['qwp', 'hwp'], 'pax1', angle_step_deg=10, laser='488',
+        allow_unverified_timing=True)          # until the PAX is verified
+    print(info['fit_rms_deg'])                 # how well the model fits, degrees
+    api.imcontrol.setPolarisation(info['id'], azimuth_deg=30, ellipticity_deg=10,
+                                  polarimeter='pax1')    # turns the rotators, reads back
+
+Azimuth ψ is the orientation (0° horizontal, ±90° vertical), ellipticity χ
+0° linear, +45° right and −45° left circular (the convention of the
+polarisation map; check it against a known waveplate on your rig). The
+request is refused, and nothing moves, if the calibration predicts missing
+the state by more than ``tolerance_deg`` (5° default) -- two waveplates and
+a fixed input cannot make every state when the input is not linear or the
+plates are not quarter- and half-wave. With ``polarimeter`` the result
+carries the state read after the move and its distance from the request.
+
+A calibration is only valid for the wavelength it was measured at (saved
+with it when ``laser`` is given) and for the optical path in front of the
+polarimeter: recalibrate after changing either.
+
+**Polarisation states are named rotator positions.** After a calibration,
+``api.imcontrol.savePolarisationStates(id, {'pump': (30, 10), 'probe': (-45, 0)})``
+computes the angles of each state and saves them as the named position
+``pol-<name>`` (label = the name) on *both* waveplate rotators, in the setup
+file (``save_to_setup=False``: this session only). Scans, setup modes and
+scripts then select a state like any rotator position
+(``setRotatorNamedPosition``). A rotator tells its named positions apart by
+angle, so these positions are *commands only* (``matchByAngle`` false): they
+may share a plate angle -- H, +45° and circular typically do on one plate --
+and are never reported as the rotator's current position, since one plate's
+angle does not identify a state.
+
+**Polarisation states as setup modes.**
+``api.imcontrol.savePolarisationModes(id, states)`` saves the states as named
+positions and then makes each one a setup mode ("Polarisation H", ...) in a
+setup-mode group "Polarisation" that holds only the two rotators' positions.
+Each mode *follows* its named position (the angle is the fallback), so saving
+the states again after a recalibration moves the modes along. Choose them in
+the setup modes panel, with a shortcut, or from a script, like any mode.
+
+``getPolarisationCalibrations()`` lists the saved ones; **Hardware →
+Calibrations…** lists them too, with the fit and the model. In ImProcess the
+*Polarisation map* also fits the same model to the run: a grey layer shows the
+states the two plates can reach, and the target table gets, per target, the
+angles the model says make it and how far off that is.
+
+
+Positioner scale: micrometres per volt, measured with a camera
+==============================================================
+
+**Hardware → Measure calibration… → Positioner scale** (or
+``api.imcontrol.measurePositionerScale(positioner, detector)``) checks how far
+a positioner really moves for a commanded distance. It steps the positioner by
+±1 and ±2 times a step (default 5 % of the field of view), takes an image
+after each step, measures how far the image moved by phase correlation (to a
+fraction of a pixel) and converts that with the camera's pixel size. The
+slope of *moved against commanded* is the factor by which the configured
+conversion is off; for NI-DAQ positioners the corrected ``conversionFactor``
+(µm per volt) is the old one times that factor. The result also gives the
+direction the positioner moves in the image and how linear it is, and is
+saved in ``ImSwitchConfig/calibrations/positioner_scale``. *Use for this
+session* sets the new conversion at once (the stage stays where it is; its
+reported position is re-expressed); *Use and save in setup file* also writes
+``managerProperties.conversionFactor`` of that positioner into the setup file.
+
+It needs the camera's live view on a sample with structure. It is refused for
+a scanning detector (a point detector whose image is made by moving this very
+positioner): its pixel size comes from the scale being measured. The
+positioner returns to where it was, also after an error, and steps its range
+does not allow are left out.
+
+
 Laser power LUT
 ===============
 
