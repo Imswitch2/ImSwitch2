@@ -711,9 +711,63 @@ selection.
 The Profile tool can draw line and rectangle ROIs, plot the sampled profile,
 and optionally overlay fitted curves.  Available profile fits are no fit,
 single Gaussian, two independent Gaussians with center-distance reporting,
-and a single exponential decay/rise model.  Fit metrics are included when the
+a single exponential decay/rise model, a cubic spline and a custom formula
+(see :ref:`Profile fits <profile-fits>`).  Fit metrics are included when the
 profile is pushed to the results table or saved with *Save summary…*; *Save
 data…* writes the plotted curves themselves as CSV.
+
+.. _profile-fits:
+
+**Profile fits.**  *Custom formula* fits what you type after ``y =``, for
+example ``a*sin(b*x+c)``.  ``x`` is the position along the profile, in the
+units of the plot's horizontal axis; every other name is a fit parameter, so
+this formula has ``a``, ``b`` and ``c``.  Press Enter to fit; the field's list
+holds examples (line, parabola, sine, exponential, Gaussian, Lorentzian,
+edge).  A formula is arithmetic only:
+
+* numbers, ``+ - * / %``, ``**`` for powers (``x**2``, not ``x^2``) and
+  parentheses;
+* ``pi``.  ``e`` is an ordinary parameter name; write ``exp(1)`` for Euler's
+  number;
+* ``sin cos tan``, ``arcsin arccos arctan`` (also ``asin acos atan``),
+  ``sinh cosh tanh``, ``exp``, ``log`` (also ``ln``), ``log10``, ``log2``,
+  ``sqrt``, ``abs``, ``sign``, ``sinc``, ``erf``, ``minimum``, ``maximum``.
+
+Anything else (attributes, indexing, comparisons, other functions) is refused
+with a message under the plot, so a formula can compute a curve and nothing
+more.  Start values are optional.  Parameters the formula is linear in
+(amplitudes, offsets, slopes) are solved for exactly; for the others the fit
+scores up to a few thousand values built from the profile itself (its length,
+the positions of its peaks, the width of the highest, its strongest period),
+runs from the best few and keeps the best result.  That finds the usual
+models, two Gaussians typed by hand included (56 of 60 simulated profiles);
+with three Gaussians it is about one in two.  If it lands on the wrong
+solution, give *start values* as
+``name=number`` separated by commas (``b=0.3``, or all of them); parameters
+with a start value start there, and when every parameter has one that is the
+only start.  A curve that matches the samples only by oscillating between
+them (on whole-pixel positions ``sin(b*x)`` fits equally well with ``b``
+raised by 2π per pixel) is not accepted.  Reported are each parameter
+(``fit_a`` ...), its standard error (``fit_a_err``), ``fit_r2`` and the
+formula (``fit_model``).  Equivalent solutions are not normalised: a sine may
+come back with a negative amplitude and a shifted phase.  A live profile is
+refitted from where the previous fit ended.
+
+The formulas fitted last are remembered between sessions (ten of them, in
+``config/profile_fit_formulas.json`` of the user folder, shared by ImProcess
+and imcontrol): the panel opens with the last one, and the list offers the
+others above the examples, each with the start values it was used with.
+
+*Cubic spline* is not a model.  It draws a smooth curve through the samples
+and measures on it: the position and value of the highest point at
+sub-sample precision, and the full width at half maximum (height taken from
+the curve's minimum; not reported when the curve does not fall to half height
+on both sides of the peak within the profile).  *Smoothing* is off by default:
+the curve passes through every sample.  Above 0 the spline may miss the
+samples by that multiple of the profile's noise, estimated from its
+sample-to-sample jitter; 1 removes about the noise.  On a peak only a few
+samples wide the estimate takes the peak itself for noise, so check the curve
+against the data before trusting a smoothed width.
 
 *Layer* says which image is profiled, and the plot title names it.  *Active*
 is the layer selected in napari's layer list, kept while you draw (drawing
@@ -1924,19 +1978,28 @@ Annotating
 *Tools → Visualization → Annotations* opens the panel for the selected
 result. Its toolbar holds the tools: **Select** (move, resize and select with
 napari's own tools), **Text** (adds a label in the middle of the view;
-type its text in the *Text* box below the list), **Arrow** (drag from the
+type its text in the *Text* box below the list; dragging a corner of a
+selected text changes its font size), **Arrow** (drag from the
 tail to the tip), **Line**, **Rectangle**, **Ellipse**, **Freehand** (hold
 the mouse button and drag) and **Scale bar** (places a bar of a round length
 at the bottom right of the view; type another length in the box below the
 list, or drag its end), then **Undo** and **Redo**.
 
 The style bar sets the colour, line width and font size (both in points of
-the exported figure), the thickness of scale bars (*Bar*, also in points: it
+the exported figure, to a hundredth of a point), the size of arrowheads
+(*Head*: length from tip to base, then width across the base, in points), the
+thickness of scale bars (*Bar*, also in points: it
 changes the selected scale bar and is the thickness of the next one), fill and
 fill opacity, and whether new items are shown
 on **all planes** of a stack (the default, so nothing disappears when a
 slider moves) or on **this plane** only. A change applies to the next item
-and to the items selected in the list.
+and to the items selected in the list. Selecting one item shows its style in
+the bar, which is then also the style of the next item drawn.
+
+An arrowhead box that says **Auto** (type 0 to get back to it) leaves that
+size to ImSwitch: the length is four times the line width and at least 4 pt,
+the width 0.8 times the length. Any size you set is used as it is, however
+small; the arrows in the box start from the automatic size.
 
 The list shows every item, the one drawn on top first, with its colour and
 the planes it is shown on (*All planes* or e.g. *Z=3*). Tick or untick an item
@@ -1982,12 +2045,18 @@ colours are computed from the annotation model. The on-screen view is an
 editing aid and approximates some of it, because napari's Shapes layer cannot
 draw it exactly:
 
-- line widths, scale-bar thickness and font sizes are shown as if the image were printed 85 mm
-  wide, so they look thinner or thicker than in a figure of another size;
+- line widths, arrowheads, scale-bar thickness and font sizes are shown as if
+  the image were printed 85 mm wide, so they look thinner or thicker than in
+  a figure of another size; they grow and shrink with the zoom, as the image
+  does;
+- a line is never drawn thinner than one screen pixel, so a hairline stays
+  visible when zoomed out and looks heavier there than it will print;
 - napari draws all text of a layer at one size (the largest text
-  annotation's), centred on a faint box that is what you drag;
+  annotation's) and in its own font. A text has no frame: you drag it by the
+  area around its letters, which napari outlines only while the text is
+  selected or under the mouse with the Select tool;
 - arrowheads and scale-bar labels are drawn on the locked *Annotation
-  details* layer and scale with the zoom;
+  details* layer;
 - napari's own scale bar and the placed or exported scale bars are separate.
 
 .. _improcess-sorter:
