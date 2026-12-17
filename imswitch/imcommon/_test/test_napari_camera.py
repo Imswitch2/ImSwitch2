@@ -227,3 +227,47 @@ def test_2d_layers_and_rgb_are_left_alone_in_3d():
     viewer.dims.ndisplay = 3
     assert flat.rendering == 'mip' and rgb.rendering == 'mip'
     assert rule.in3d
+
+
+# -- the camera is aimed again only when the plane changes ---------------------
+
+def _labelled(labels, shape=(6, 20, 30)):
+    viewer = ViewerModel()
+    viewer.add_image(np.random.rand(*shape))
+    viewer.dims.axis_labels = labels
+    return viewer
+
+
+def test_y_and_Y_and_units_in_the_label_are_the_same_plane():
+    viewer = _labelled(('z', 'y', 'x'))
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    viewer.camera.angles = (10.0, 20.0, 30.0)
+    viewer.dims.axis_labels = ('Z', 'Y', 'X')
+    rule.refresh()
+    viewer.dims.axis_labels = ('z (px)', 'y [um]', 'x')
+    rule.refresh()
+    assert tuple(viewer.camera.angles) == (10.0, 20.0, 30.0)
+
+
+def test_a_result_without_spatial_labels_does_not_forget_the_plane():
+    viewer = _labelled(('z', 'y', 'x'))
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    viewer.camera.angles = (10.0, 20.0, 30.0)
+    viewer.dims.axis_labels = ('-3', '-2', '-1')     # an unlabelled result passes through
+    rule.refresh()
+    assert tuple(viewer.camera.angles) == (10.0, 20.0, 30.0)
+    viewer.dims.axis_labels = ('z', 'y', 'x')        # and the same plane is back
+    rule.refresh()
+    assert tuple(viewer.camera.angles) == (10.0, 20.0, 30.0)
+
+
+def test_a_new_plane_still_aims_the_camera():
+    viewer = _labelled(('z', 'y', 'x'))
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    viewer.camera.angles = (10.0, 20.0, 30.0)
+    viewer.dims.axis_labels = ('y', 'z', 'x')        # Bottom
+    rule.refresh()
+    assert tuple(viewer.camera.angles) != (10.0, 20.0, 30.0)

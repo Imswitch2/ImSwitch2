@@ -447,11 +447,14 @@ class Viewer3D:
         order = spatial_display_order(labels, dims.ndim)
         if tuple(dims.order) != order:
             dims.order = order
-        key = tuple(labels[-2:]) if spatial_axes(labels) else None
-        # An unlabelled viewer is not aimed: the camera stays looking down z.
-        if key != self._planeKey:
-            self._planeKey = key
-            if key is not None:
+        # The plane is the spatial axis names of the last two labels ('Y' and
+        # 'y (px)' are the same plane). A result with no spatial labels does
+        # not aim and does not forget the plane: the next labelled result of
+        # the same plane keeps the user's rotation.
+        if spatial_axes(labels):
+            key = tuple(spatial_axis_name(label) for label in labels[-2:])
+            if key != self._planeKey:
+                self._planeKey = key
                 point_camera(self.viewer, labels)
         self.apply_to_new_layers()
 
