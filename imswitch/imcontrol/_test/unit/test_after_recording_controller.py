@@ -20,6 +20,12 @@ from . import detectorInfosBasic
 NAME = next(iter(detectorInfosBasic))
 
 
+@pytest.fixture(scope='module')
+def qapp():
+    from qtpy import QtWidgets
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
     config = tmp_path / 'config'
@@ -30,8 +36,9 @@ def rig(tmp_path, monkeypatch):
         None, None, SimpleNamespace(recordingManager=manager), widget=None, factory=None,
         moduleCommChannel=None, setupName='bench.json')
     lines = []
-    controller.setStatusLine(lambda text, error: lines.append((text, error)))
-    return SimpleNamespace(manager=manager, controller=controller, lines=lines,
+    persistent = []
+    controller.setStatusLine(lambda text, error: lines.append((text, error)), persistent.append)
+    return SimpleNamespace(manager=manager, controller=controller, lines=lines, persistent=persistent,
                            tmp=tmp_path, nas=tmp_path / 'nas')
 
 
@@ -260,3 +267,50 @@ def test_the_discard_button_drops_held_runs_and_says_so(qtbot, rig, monkeypatch)
     rig.recordingPanel.lapseCurrent = -1
     qtbot.wait(200)
     assert rig.runs == []
+
+
+def test_a_running_hook_script_is_a_common_stop_activity_with_a_persistent_status_line(qtbot, rig, monkeypatch):
+    """S5: Stop ends it, it is listed, and the status line says it runs until it ends. The
+    acquisition gate is deliberately not used (a script that records or scans must be able to)."""
+    from imswitch.imcontrol.model.devices.acquisition_gate import AcquisitionGate, set_acquisition_gate
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    previous = set_acquisition_gate(AcquisitionGate())
+    try:
+        script = _scriptRig(rig, rig.tmp)
+        coordinator = StopCoordinator()
+        rig.controller._commChannel = SimpleNamespace(stopCoordinator=coordinator)
+        stops = []
+        rig.channel.sigStopScriptRun.connect(stops.append)
+        rig.manager.snap([NAME], str(rig.tmp / 'a'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+        _wait(qtbot, lambda: rig.runs)
+        requestId = rig.runs[0][2]
+        assert [p.name for p in coordinator.participants()] == ['After-recording script']
+        assert rig.persistent[-1] == f'After-recording script running: {script.name}'
+        # our own entry is not an acquisition: it does not hold the next script, the run in flight does
+        assert rig.controller._busyReason() is None
+        coordinator.request_stop(now=True)
+        assert stops == [requestId]
+        rig.channel.sigScriptRunFinished.emit(_result(requestId, 'cancelled'))
+        assert coordinator.participants() == () and rig.persistent[-1] is None
+    finally:
+        set_acquisition_gate(previous)
+
+
+def test_the_persistent_status_label_shows_until_cleared(qapp):
+    from qtpy import QtWidgets
+    from imswitch.imcontrol.view.ImConMainView import ImConMainView
+
+    class Probe(QtWidgets.QMainWindow):
+        showPersistentStatus = ImConMainView.showPersistentStatus
+        _hideStatusBarIfIdle = ImConMainView._hideStatusBarIfIdle
+
+    window = Probe()
+    window.show()
+    window.showPersistentStatus('After-recording script running: hook.py')
+    assert window._persistentStatusLabel.isVisible() and window.statusBar().isVisible()
+    window.statusBar().showMessage('Copied x', 1)
+    window.statusBar().clearMessage()
+    assert window._persistentStatusLabel.isVisible()
+    window.showPersistentStatus(None)
+    assert not window._persistentStatusLabel.isVisible()
+    window.close()

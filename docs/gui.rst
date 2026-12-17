@@ -346,6 +346,14 @@ timelapse and Autofocus, and a script somebody else runs.  An acquisition of
 a plugin is covered only if it uses the acquisition gate or the common Stop;
 if one does not, do not let a script action move the stage while it runs.
 
+While a script action runs it takes part in the common Stop as
+"After-recording script" (a Stop ends it) and the bottom of the window says
+"After-recording script running: <name>" until it has ended.  Nothing stops
+you from starting a recording, a scan or a tiling run meanwhile: a script may
+itself record or scan, so the acquisition gate is not used to refuse them.
+**Starting an acquisition while a script action runs is your decision**; the
+script may be moving the stage.
+
 An action that cannot work -- a script file that is gone, a destination that
 cannot be written, a kind from a newer file -- is not dropped: it stays in
 the list and the file, its row says why, and it is reported when it would

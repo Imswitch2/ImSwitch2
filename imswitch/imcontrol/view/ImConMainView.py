@@ -821,7 +821,30 @@ class ImConMainView(QtWidgets.QMainWindow):
         bar.showMessage(('\u26a0 ' if error else '') + str(text), 0 if error else 8000)
         bar.show()
 
+    def showPersistentStatus(self, text):
+        """Keep ``text`` on the status bar until it is called again with None
+        or an empty text (a hook script that is running). Separate from the
+        messages of :meth:`showStatusLine`, which it does not replace."""
+        label = self.__dict__.get('_persistentStatusLabel')
+        bar = self.statusBar()
+        if label is None:
+            label = self._persistentStatusLabel = QtWidgets.QLabel()
+            label.setStyleSheet('padding: 0 8px; font-weight: bold;')
+            bar.addPermanentWidget(label)
+            if not self.__dict__.get('_statusLineWired'):
+                self._statusLineWired = True
+                bar.messageChanged.connect(self._hideStatusBarIfIdle)
+        label.setText(str(text or ''))
+        label.setVisible(bool(text))
+        if text:
+            bar.show()
+        else:
+            self._hideStatusBarIfIdle(bar.currentMessage())
+
     def _hideStatusBarIfIdle(self, message):
+        label = self.__dict__.get('_persistentStatusLabel')
+        if label is not None and label.isVisible():
+            return
         key = self.__dict__.get('_hardwareNoticeKey')
         if not message and (key is None or key == self.__dict__.get('_hardwareNoticeDismissedKey')):
             self.statusBar().hide()

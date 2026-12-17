@@ -217,7 +217,8 @@ class ImConMainController(MainController):
             resolve_controller('AfterRecordingController'), widget=None,
             setupName=getattr(options, 'setupFileName', None),
         )
-        self.afterRecordingController.setStatusLine(self.__mainView.showStatusLine)
+        self.afterRecordingController.setStatusLine(
+            self.__mainView.showStatusLine, self.__mainView.showPersistentStatus)
         self.afterRecordingController.setControllers(self.controllers)
         self.refreshLayoutsMenu()
 

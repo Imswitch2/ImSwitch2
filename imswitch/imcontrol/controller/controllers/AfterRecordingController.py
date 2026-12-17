@@ -1,3 +1,4 @@
+import os
 import time
 
 from imswitch.imcommon.framework import Signal, Timer
@@ -31,6 +32,7 @@ class AfterRecordingController(ImConWidgetController):
     def __init__(self, *args, setupName=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._statusLine = None
+        self._persistentLine = None
         self._controllers = {}
         self._hookParticipant = None  # our hook script's entry in the common Stop (S5)
         self._otherScripts = set()  # ids of script runs somebody else started
@@ -50,9 +52,12 @@ class AfterRecordingController(ImConWidgetController):
             self._moduleCommChannel.sigScriptRunStarted.connect(self._onScriptStarted)
             self._moduleCommChannel.sigScriptRunFinished.connect(self._onScriptFinished)
 
-    def setStatusLine(self, show):
-        """``show(text, error)`` puts a message on the main window's status line."""
+    def setStatusLine(self, show, showPersistent=None):
+        """``show(text, error)`` puts a message on the main window's status line;
+        ``showPersistent(text or None)`` keeps one line there until it is
+        cleared (a running hook script)."""
         self._statusLine = show
+        self._persistentLine = showPersistent
 
     def setControllers(self, controllers):
         """The panel controllers (read only): which of them is recording or
@@ -114,7 +119,46 @@ class AfterRecordingController(ImConWidgetController):
         return count
 
     def _runScript(self, path, inputs, requestId):
-        self._moduleCommChannel.sigRunScriptFile.emit(path, inputs, requestId)
+        self._beginHook(path, requestId)
+        try:
+            self._moduleCommChannel.sigRunScriptFile.emit(path, inputs, requestId)
+        except Exception:
+            self._endHook()
+            raise
+
+    # A hook script is an activity like any other while it runs: it takes part
+    # in the common Stop (so Stop ends it and it is listed), and the status
+    # line says so until it ends. The acquisition gate is NOT used: a ticket
+    # would not refuse a new recording, and maintenance would refuse the
+    # recordings and scans the script itself starts.
+
+    def _beginHook(self, path, requestId):
+        self._endHook()
+        coordinator = stop_coordinator_of(self._commChannel)
+        if coordinator is not None:
+            self._hookParticipant = coordinator.register(
+                'After-recording script',
+                requestNow=lambda: self._stopHook(requestId),
+                alive=lambda: self.runner._scriptRequest == requestId)
+        self._showRunning(f'After-recording script running: {os.path.basename(path)}')
+
+    def _stopHook(self, requestId):
+        self._moduleCommChannel.sigStopScriptRun.emit(requestId)
+        return True
+
+    def _endHook(self):
+        participant, self._hookParticipant = self._hookParticipant, None
+        if participant is not None:
+            participant.end()
+        self._showRunning(None)
+
+    def _showRunning(self, text):
+        if self._persistentLine is None:
+            return
+        try:
+            self._persistentLine(text)
+        except Exception:
+            self._logger.error('Could not show the running hook script', exc_info=True)
 
     def _onScriptStarted(self, result):
         if result.request_id != self.runner._scriptRequest:
@@ -122,6 +166,8 @@ class AfterRecordingController(ImConWidgetController):
 
     def _onScriptFinished(self, result):
         self._otherScripts.discard(result.id)
+        if result.request_id is not None and result.request_id == self.runner._scriptRequest:
+            self._endHook()
         ok = getattr(getattr(result, 'status', None), 'value', '') == 'succeeded'
         self.runner.scriptFinished(result.request_id, ok, result.error or '')
         self._syncPoll()
