@@ -987,8 +987,9 @@ table-to-localizations  Processor      Promote a points table to localizations w
 ======================= ============== ====================================================
 
 The former ``monalisa-lattice`` and ``monalisa-legacy`` reconstructors are
-retired: ``monalisa`` is the only MoNaLISA reconstructor, and a setup that still
-names the old ids loads without them.
+retired: ``monalisa`` is the only MoNaLISA reconstructor. A setup that still
+names the old ids loads without them (a warning is logged), and Config Studio
+shows a warning, not an error, for them.
 
 Processor categories and compatibility
 ======================================
