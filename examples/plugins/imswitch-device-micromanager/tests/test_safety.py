@@ -9,6 +9,7 @@ Nothing here touches hardware: MMCore loads the demo adapters' simulated devices
    finite; a refusal leaves the stage where it was.
 3. A light is switched off when it is adopted, and only reported ready when it reads back off.
 """
+import hashlib
 import math
 from pathlib import Path
 
@@ -41,6 +42,10 @@ def write(tmp_path, name, text) -> str:
     return str(path)
 
 
+def sha256_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def make_hub(adapter_dir, config, **properties):
     properties = {"adapterPaths": [adapter_dir], "configFile": config, **properties}
     return MicroManagerCoreManager(RS232Info(managerName="micromanager.core", managerProperties=properties), "MMCore")
@@ -57,7 +62,11 @@ def test_the_reader_finds_the_startup_lines_of_the_demo_cfg(adapter_dir):
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("Config,System,Startup,Z,Position,5\n", [("Z", "Position")]),                      # the older spelling
+    ("ConfigGroup,System,Startup,Z,Position,5,\n", [("Z", "Position")]),                # trailing comma: MMCore drops it
+    ("ConfigGroup,System,,Startup,Z,Position,5\n", [("Z", "Position")]),                # empty field: MMCore drops it
+    ("ConfigGroup,System,Startup,Z,Position,5\r,x\n", [("Z", "Position")]),            # cut at CR
+    ("ConfigGroup,System,Startup,Z,Position,5\0,x\n", [("Z", "Position")]),            # cut at NUL
+    ("Property,Core,Initialize,1,\nProperty,Z,Position,5,\n", [("Z", "Position")]),   # still seen as Initialize
     ("ConfigGroup,system,STARTUP,Z,Position,5\n", [("Z", "Position")]),                 # case is not a way round
     ("ConfigGroup,System,Startup,Z,Position\n", [("Z", "Position")]),                   # empty value
     ("ConfigGroup,Channel,FITC,Z,Position,5\n", []),                                    # another preset
@@ -157,24 +166,25 @@ def test_the_same_check_runs_on_a_reconnect(adapter_dir, tmp_path):
         hub.finalize()
 
 
-def test_a_file_that_changes_between_the_check_and_the_load_is_not_loaded(adapter_dir, tmp_path, monkeypatch):
+def test_a_file_that_changes_after_the_check_is_not_what_gets_loaded(adapter_dir, tmp_path, monkeypatch):
+    """MMCore loads the checked bytes (a private copy), so a swap after the read changes nothing."""
     cfg = Path(write(tmp_path, "race.cfg", cfg_without_startup(adapter_dir)))
     host = MMCoreHost("race", config_file=str(cfg), adapter_paths=(adapter_dir,))
-    reads = {"n": 0}
     real = Path.read_bytes
 
     def swapped(self):
         data = real(self)
-        if self == cfg:
-            reads["n"] += 1
-            if reads["n"] == 1:                                    # after the checked read, the file changes
-                self.write_text(self.read_text(encoding="utf-8") + STARTUP + "Z,Position,50\n", encoding="utf-8")
+        if self == cfg:                                            # after the checked read, the file changes
+            self.write_text(self.read_text(encoding="utf-8") + STARTUP + "Z,Position,50\n", encoding="utf-8")
         return data
 
     monkeypatch.setattr(Path, "read_bytes", swapped)
-    with pytest.raises(StartupMotionRefusedError, match="changed while it was being checked"):
-        host.connect()
-    assert not host.is_connected
+    host.connect()
+    try:
+        assert host.core.getPosition(Z) == 0.0                     # the swapped-in line was never applied
+        assert host.config_sha256 == sha256_of(real(cfg)[:len(cfg_without_startup(adapter_dir))])
+    finally:
+        host.shutdown()
 
 
 def test_the_host_default_refuses(adapter_dir):
@@ -314,3 +324,164 @@ def test_a_stage_standing_outside_its_range_can_be_moved_back_in(hub):
         assert core.getPosition(Z) == 50.0
     finally:
         stage.finalize()
+
+
+# ------------------------------------------- the reader reads the way MMCore reads (reviewer's counterexamples)
+def host_for(adapter_dir, tmp_path, text, **kw):
+    return MMCoreHost("cx", config_file=write(tmp_path, "cx.cfg", text), adapter_paths=(adapter_dir,), **kw)
+
+
+MOVES_Z = [
+    "ConfigGroup,System,,Startup,Z,Position,100\n",                 # empty field
+    "ConfigGroup,System,Startup,Z,Position,100,\n",                 # trailing comma
+    "ConfigGroup,System,Startup,Z,Position,100\0,x\n",             # NUL ends the line
+    "ConfigGroup,System,Startup,Z,Position,100\r,x\n",             # CR ends the line
+    ",ConfigGroup,System,Startup,Z,Position,100\n",                 # leading comma
+    "Property,Core,Initialize,1,\nProperty,Z,Position,100,\n",     # post-init, trailing commas
+]
+
+
+@pytest.mark.parametrize("extra", MOVES_Z)
+def test_startup_lines_hidden_by_mmcore_tolerance_are_refused_and_nothing_moves(adapter_dir, tmp_path, extra):
+    text = cfg_without_startup(adapter_dir)
+    if extra.startswith("Property,Core"):
+        text = text.replace("Property,Core,Initialize,1\n", "")
+    host = host_for(adapter_dir, tmp_path, text + extra)
+    with pytest.raises(StartupMotionRefusedError, match="'Z' is a Stage device"):
+        host.connect()
+    assert not host.is_connected
+
+
+@pytest.mark.parametrize("extra", MOVES_Z[:4])
+def test_the_same_lines_really_move_the_stage_when_allowed(adapter_dir, tmp_path, extra):
+    """Ground truth for the table above: MMCore applies each of these, so refusing them is right."""
+    host = host_for(adapter_dir, tmp_path, cfg_without_startup(adapter_dir) + extra, allow_startup_motion=True)
+    host.connect()
+    try:
+        assert host.core.getPosition(Z) == 100.0
+    finally:
+        host.shutdown()
+
+
+@pytest.mark.parametrize("line, why", [
+    ("Frobnicate,Z,1\n", "'Frobnicate' is not a command"),
+    (" ConfigGroup,System,Startup,Z,Position,100\n", "' ConfigGroup' is not a command"),   # MMCore ignores it silently
+    ("configgroup,System,Startup,Z,Position,100\n", "'configgroup' is not a command"),
+    ("\ufeffProperty,Core,Initialize,0\n", "is not a command"),
+    ("Equipment,Z,x\n", "'Equipment' is not a command"),
+    ("ImageSynchro,Z,x\n", "'ImageSynchro' is not a command"),
+    ("Device,Q,DemoCamera\n", "Device takes 4 fields, this line has 3"),
+    ("Property,Z,Position,1,extra\n", "Property takes 3 or 4 fields, this line has 5"),
+    ("ConfigGroup,G,P,Z\n", "ConfigGroup takes 2 or 5 or 6 fields"),
+    ("Delay,Z\n", "Delay takes 3 fields"),
+])
+def test_a_line_that_is_not_a_known_command_with_a_fitting_count_refuses_the_file(adapter_dir, tmp_path, line, why):
+    host = host_for(adapter_dir, tmp_path, cfg_without_startup(adapter_dir) + line)
+    with pytest.raises(StartupMotionRefusedError, match="cannot be sure") as err:
+        host.connect()
+    assert why in str(err.value) and f"line {len(cfg_without_startup(adapter_dir).splitlines()) + 1}" in str(err.value)
+    assert not host.is_connected
+
+
+def test_unknown_lines_are_refused_even_with_allow_startup_motion(adapter_dir, tmp_path):
+    host = host_for(adapter_dir, tmp_path, cfg_without_startup(adapter_dir) + "Frobnicate\n", allow_startup_motion=True)
+    with pytest.raises(StartupMotionRefusedError, match="cannot be sure"):
+        host.connect()
+
+
+def test_every_known_command_count_is_what_mmcore_accepts(adapter_dir, tmp_path):
+    """The table is read off MMCore 12.5.1: each accepted shape loads, a different count does not."""
+    from imswitch_device_micromanager._cfg_safety import KNOWN_COMMANDS
+    head = ("Property,Core,Initialize,0\nDevice,Z,DemoCamera,DStage\nDevice,Cam,DemoCamera,DCam\n"
+            "Device,W,DemoCamera,DWheel\nProperty,Core,Initialize,1\n"
+            "ConfigGroup,PixelSize_um,R,Z,Position,1\nConfigPixelSize,R,Z,Position,1\n")
+    args = {"Device": "Q,DemoCamera,DHub", "Label": "W,0,Lab", "Property": "Z,Position,5", "Delay": "Z,5",
+            "FocusDirection": "Z,1", "ConfigGroup": "G,P,Z,Position,5", "Config": "G,Z,Position,5",
+            "ConfigPixelSize": "R2,Z,Position,5", "PixelSize_um": "R,0.5", "PixelSizeAffine": "R,1,0,0,0,1,0",
+            "PixelSizeAngle_dxdz": "R,0.1", "PixelSizeAngle_dydz": "R,0.1", "PixelSizeOptimalZ_Um": "R,0.1",
+            "Parent": "Z,Cam"}
+    assert set(args) == set(KNOWN_COMMANDS)
+    from pymmcore_plus import CMMCorePlus
+    for command, counts in KNOWN_COMMANDS.items():
+        shape = f"{command},{args[command]}"
+        assert len(shape.split(",")) in counts, command
+        for extra in (",x", ""):                                            # one field too many is rejected
+            core = CMMCorePlus(mm_path=adapter_dir, adapter_paths=[adapter_dir])
+            body = head + shape + extra + "\n"
+            if command == "Device":                                             # devices are declared before Initialize,1
+                body = head.replace("Property,Core,Initialize,1\n", shape + extra + "\nProperty,Core,Initialize,1\n")
+            path = write(tmp_path, "t.cfg", body)
+            if extra:
+                with pytest.raises(Exception, match="Invalid configuration file line"):
+                    core.loadSystemConfiguration(path)
+            else:
+                core.loadSystemConfiguration(path)
+            core.unloadAllDevices()
+
+
+@pytest.mark.parametrize("device_lines, startup, kind", [
+    (["Device,Pump,DemoCamera,DPressurePump", "Parent,Pump,DHub"], "Pump,Imposed Pressure,50", "PressurePump"),
+    (["Device,NT,NotificationTester,NTSyncProperty"], "NT,TestProperty,7", "Generic"),
+    (["Device,Laser,NotificationTester,NTSyncProperty"], "Laser,TestProperty,1", "Generic"),
+])
+def test_startup_settings_on_devices_that_are_not_known_inert_are_refused_by_default(adapter_dir, tmp_path, device_lines, startup, kind):
+    base = cfg_without_startup(adapter_dir).splitlines()
+    at = base.index("Parent,Camera,DHub")
+    text = "\n".join(base[:at] + device_lines + base[at:]) + "\n"
+    for body in (STARTUP + startup, "Property," + startup):
+        host = host_for(adapter_dir, tmp_path, text + body + "\n")
+        with pytest.raises(StartupMotionRefusedError, match=f"is a {kind} device"):
+            host.connect()
+
+
+def test_generic_refusal_says_why(adapter_dir, tmp_path):
+    base = cfg_without_startup(adapter_dir).splitlines()
+    at = base.index("Parent,Camera,DHub")
+    text = "\n".join(base[:at] + ["Device,NT,NotificationTester,NTSyncProperty"] + base[at:]) + "\n" + STARTUP + "NT,TestProperty,7\n"
+    with pytest.raises(StartupMotionRefusedError, match="laser and controller adapters are often Generic"):
+        host_for(adapter_dir, tmp_path, text).connect()
+
+
+@pytest.mark.parametrize("prop", ["Trigger", "Output Mode", "StrobeEnable", "SyncMode", "Light Source", "LED", "Laser",
+                                  "ShutterMode", "FanSpeed", "Cooling", "Pump"])
+def test_a_camera_property_that_looks_like_an_output_is_refused(prop):
+    (line, reason), = _cfg_safety.risky_lines(
+        _cfg_safety.startup_lines(f"ConfigGroup,System,Startup,Camera,{prop},1\n"), {"Camera": "Camera"})
+    assert "looks like a trigger, output, light or cooling control" in reason
+
+
+def test_camera_sensor_settings_and_image_processors_are_let_through():
+    lines = _cfg_safety.startup_lines("ConfigGroup,System,Startup,Camera,Binning,2\n"
+                                      "ConfigGroup,System,Startup,Proc,Anything,1\n")
+    assert _cfg_safety.risky_lines(lines, {"Camera": "Camera", "Proc": "ImageProcessor"}) == []
+
+
+def test_the_checked_bytes_are_the_loaded_bytes(adapter_dir, tmp_path, monkeypatch):
+    """MMCore is handed a private copy of the bytes that were hashed and checked, never the original path."""
+    cfg = write(tmp_path, "orig.cfg", cfg_without_startup(adapter_dir))
+    host = MMCoreHost("bytes", config_file=cfg, adapter_paths=(adapter_dir,))
+    seen = {}
+    import shutil
+    real = shutil.rmtree
+
+    def spy(folder, *args, **kwargs):                  # the copy is read just before it is removed
+        copy = Path(folder, "checked.cfg")
+        seen["path"], seen["sha"] = str(copy), sha256_of(copy.read_bytes())
+        return real(folder, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", spy)
+    host.connect()
+    try:
+        assert seen["path"] != cfg and seen["sha"] == host.config_sha256 == sha256_of(Path(cfg).read_bytes())
+        assert not Path(seen["path"]).exists()                              # the private copy is removed again
+        assert host.core.systemConfigurationFile() == seen["path"]          # and it is what MMCore loaded
+        assert host.config_path == str(Path(cfg).resolve())
+    finally:
+        host.shutdown()
+
+
+def test_a_directory_or_missing_cfg_is_not_found(adapter_dir, tmp_path):
+    from imswitch_device_micromanager._core import MMConfigFileNotFoundError
+    for name in (str(tmp_path / "nope.cfg"), str(tmp_path)):
+        with pytest.raises(MMConfigFileNotFoundError):
+            MMCoreHost("nf", config_file=name, adapter_paths=(adapter_dir,)).connect()

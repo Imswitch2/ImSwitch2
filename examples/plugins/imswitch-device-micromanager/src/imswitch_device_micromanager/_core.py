@@ -352,14 +352,7 @@ class MMCoreHost:
             config = Path(str(self.config_file)).expanduser()
             if not config.exists() and not config.is_absolute() and getattr(core, '_mm_path', None):
                 config = Path(core._mm_path) / str(self.config_file)       # as CMMCorePlus resolves it
-            if config.is_file():
-                self._check_config_file(core, config)
-            try:
-                core.loadSystemConfiguration(str(config))
-            except FileNotFoundError as exc:
-                raise MMConfigFileNotFoundError(
-                    f"Micro-Manager configuration file not found: {exc}") from exc
-            self._logger.info("Loaded Micro-Manager configuration %s", config)
+            self._load_checked_config(core, config)
 
         # After the config: a .cfg may switch it on, and MMCore would then open and
         # close a shutter around every snap behind the bridge's back.
@@ -368,21 +361,31 @@ class MMCoreHost:
         from imswitch.pluginapi import QUEUED_FRAME_OVERHEAD_BYTES
         self._frame_overhead_bytes = QUEUED_FRAME_OVERHEAD_BYTES
 
-    def _check_config_file(self, core, config: Path) -> None:
-        """Refuse a ``.cfg`` whose load would act on hardware, unless the setup allows it.
+    def _load_checked_config(self, core, config: Path) -> None:
+        """Read the ``.cfg`` once, refuse it if it would act on hardware, and load exactly those bytes.
 
-        Runs before MMCore reads the file, at every start and every reconnect (the file may have
-        changed). Records the path and the sha256 of the bytes it checked, and re-reads the file
-        just before loading: a file that changed in between is refused, not loaded.
+        Runs at every start and every reconnect (the file may have changed). The bytes read here are
+        hashed, checked (:mod:`._cfg_safety`: read the way MMCore reads, unknown lines refused, startup
+        settings denied unless the device is known to be inert) and then written to a private
+        temporary file that MMCore loads: there is no second read of ``config`` and so no window in
+        which it could change. Records the path and the sha256 of the bytes.
         """
         import hashlib
+        import shutil
+        import tempfile
 
         from . import _cfg_safety
 
-        data = config.read_bytes()
+        try:
+            data = config.read_bytes()
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as exc:
+            raise MMConfigFileNotFoundError(f"Micro-Manager configuration file not found: {exc}") from exc
         self.config_path = str(config.resolve())
         self.config_sha256 = hashlib.sha256(data).hexdigest()
         text = data.decode('utf-8', errors='replace')
+        bad = _cfg_safety.unreadable_lines(text)
+        if bad:
+            raise StartupMotionRefusedError(_cfg_safety.unreadable_message(str(config), bad, self.name))
         lines = _cfg_safety.startup_lines(text)
         self.startup_lines = tuple(lines)
         if lines and not self.allow_startup_motion:
@@ -393,9 +396,14 @@ class MMCoreHost:
             self._logger.warning(
                 'allowStartupMotion is set: loading %s will apply %d startup line(s) to devices: %s',
                 config, len(lines), '; '.join(str(line) for line in lines[:6]))
-        if hashlib.sha256(config.read_bytes()).hexdigest() != self.config_sha256:
-            raise StartupMotionRefusedError(
-                f'Micro-Manager configuration {config} changed while it was being checked; not loaded')
+        folder = tempfile.mkdtemp(prefix='imswitch-mm-cfg-')              # mode 0700
+        try:
+            checked = Path(folder, 'checked.cfg')
+            checked.write_bytes(data)
+            core.loadSystemConfiguration(str(checked))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self._logger.info("Loaded Micro-Manager configuration %s (sha256 %s)", config, self.config_sha256)
 
     def _resolve_adapter_paths(self) -> Tuple[List[str], str]:
         """Explicit ``adapterPaths`` > ``MICROMANAGER_PATH`` > ``find_micromanager()``."""

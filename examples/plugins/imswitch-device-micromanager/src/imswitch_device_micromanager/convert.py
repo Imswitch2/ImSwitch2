@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from ._cfg_safety import RISKY_TYPES as RISKY_STARTUP_TYPES
+from ._cfg_safety import startup_refusal
 from ._core import (
     SIGNALS_BACKEND,
     SIGNALS_BACKEND_ENV,
@@ -574,11 +574,11 @@ def build_setup(model: CfgModel, types: Mapping[str, Any], hub_name: str = 'MMCo
         hub_properties['adapterPaths'] = [str(p) for p in adapter_paths]
     startup = [(device, prop) for device, prop, _value in model.config_groups.get('System', {}).get('Startup', [])
                if device != CORE_LABEL
-               and (types.get(device) is None or type_name(types[device]) in RISKY_STARTUP_TYPES)]
+               and startup_refusal(None if types.get(device) is None else type_name(types[device]), prop)]
     if startup:
         todos.append(
             f"rs232devices[{hub_name!r}]: the .cfg's System/Startup preset sets "
-            f"{', '.join(f'{d}.{p}' for d, p in startup)}, which can move a stage, switch a shutter or turn a wheel "
+            f"{', '.join(f'{d}.{p}' for d, p in startup)}, which can move a stage, switch a shutter, a light or turn a wheel "
             f"at every start; the hub REFUSES to load it. Remove those lines from the .cfg, or set "
             f"managerProperties.allowStartupMotion to true if the lab wants it (not written).")
     hub = {'managerName': MANAGER_HUB, 'managerProperties': hub_properties}
