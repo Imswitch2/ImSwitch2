@@ -64,6 +64,38 @@ def test_build_ome_meta_uses_scan_step_and_parameter_units():
     assert time_meta.scale[0] == 0.025
 
 
+def test_a_cameras_exposure_time_is_never_written_as_its_frame_interval():
+    """An exposure is how long a frame integrates, not how far frames are apart.
+
+    Every spelling a camera uses for it, and ``getExposureTime`` too, used to
+    be read as the interval and written as the OME ``TimeIncrement``. The
+    camera here declares only an exposure, so no interval is known and none
+    is claimed; a lapse interval handed in explicitly still is.
+    """
+    class _ExposureOnly(_OmeMetaDetector):
+        parameters = {
+            'Real exposure time': _Param(0.01, 's'),
+            'Set exposure time': _Param(10, 'ms'),
+            'Exposure': _Param(10, 'ms'),
+        }
+
+        def getExposureTime(self):
+            return 0.01
+
+    class _Detectors(_OmeMetaDetectors):
+        def __getitem__(self, name):
+            return _ExposureOnly()
+
+    manager = RecordingManager(_Detectors())
+
+    assert manager._declaredFrameIntervalSeconds(_ExposureOnly()) is None
+    undeclared = manager.buildOmeMeta('Cam', MODE_TIMELAPSE, 4)
+    assert not undeclared.time_interval_known
+    assert 'TimeIncrement' not in undeclared.tiff_metadata()
+    lapse = manager.buildOmeMeta('Cam', MODE_TIMELAPSE, 4, frameIntervalS=2.0)
+    assert lapse.time_interval_known and lapse.scale[0] == 2.0
+
+
 def test_recording_manager_retains_timed_out_writer_until_it_exits():
     manager = RecordingManager(_OmeMetaDetectors())
     worker = manager._RecordingManager__recordingWorker

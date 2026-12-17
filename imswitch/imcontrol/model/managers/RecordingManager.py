@@ -3832,16 +3832,37 @@ class RecordingManager(SignalInterface):
     def _declaredFrameIntervalSeconds(self, det) -> Optional[float]:
         """The frame interval a detector itself declares, or ``None``.
 
-        No fallback here on purpose. One second substituted for an undeclared
-        interval is a wrong basis for anything that acts on it: a watchdog
-        that took it as "this camera frames every second" would have given
-        every undeclared detector a three-second allowance it never earned,
-        and the OME metadata below would claim a time increment nobody
-        measured. With ``None`` it writes none.
+        Only a parameter that names an interval counts. An exposure time is
+        how long one frame integrates, not how far apart frames are: read as
+        an interval it would be written as the OME ``TimeIncrement`` of a
+        series whose frames come at a different rhythm, so no exposure key
+        and no ``getExposureTime`` answer is used here.
+
+        No fallback either, on purpose. One second substituted for an
+        undeclared interval is a wrong basis for anything that acts on it: a
+        watchdog that took it as "this camera frames every second" would have
+        given every undeclared detector a three-second allowance it never
+        earned, and the OME metadata below would claim a time increment nobody
+        measured. With ``None`` it writes none. A camera time lapse passes
+        its own lapse interval to :meth:`buildOmeMeta` explicitly.
         """
         params = getattr(det, 'parameters', {}) or {}
-        for key in ('Internal frame interval', 'Frame interval', 'Real exposure time',
-                    'Set exposure time', 'Exposure', 'exposure'):
+        for key in ('Internal frame interval', 'Frame interval'):
+            if key in params:
+                seconds = self._parameter_seconds(params[key])
+                if seconds is not None and seconds > 0:
+                    return seconds
+        return None
+
+    def _declaredExposureSeconds(self, det) -> Optional[float]:
+        """How long one frame of ``det`` integrates, or ``None``.
+
+        Not an interval: it is only a lower bound on how long a frame can take,
+        which is all a stall watchdog needs from it. It never reaches the
+        image metadata.
+        """
+        params = getattr(det, 'parameters', {}) or {}
+        for key in ('Real exposure time', 'Set exposure time', 'Exposure', 'exposure'):
             if key in params:
                 seconds = self._parameter_seconds(params[key])
                 if seconds is not None and seconds > 0:
@@ -5238,13 +5259,17 @@ class RecordingWorker(Worker):
         """How long this detector may go without a frame before it is stalled.
 
         The larger of the flat floor and a few of the detector's own declared
-        frame intervals, read from the same parameters the OME metadata uses.
+        frame intervals, or of its exposure where it declares no interval (a
+        frame cannot arrive faster than it integrates). The exposure only
+        sizes this allowance; it is never an interval in the image metadata.
         A detector that declares nothing keeps the floor exactly as before.
         """
         floor = float(self.stallTimeout)
         try:
             det = self.__recordingManager.detectorsManager[detectorName]
-            interval = self.__recordingManager._declaredFrameIntervalSeconds(det)
+            interval = (
+                self.__recordingManager._declaredFrameIntervalSeconds(det)
+                or self.__recordingManager._declaredExposureSeconds(det))
         except Exception:
             return floor
         if interval is None or interval <= 0:
