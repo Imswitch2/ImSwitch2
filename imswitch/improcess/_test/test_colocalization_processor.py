@@ -122,3 +122,49 @@ def test_colocalization_result_saves_hdf5(tmp_path):
         assert "records" in h5
         assert "scatter" in h5
         assert h5["records"]["pearson"][0] == pytest.approx(1.0)
+
+
+def _two_roi_result():
+    a = np.zeros((2, 40, 40))
+    a[0, 5:15, 5:15] = 1000.0
+    a[1, 5:15, 5:15] = 1000.0
+    rois = [ROIRecord("r1", "rectangle", (0, 20, 0, 20)), ROIRecord("r2", "rectangle", (20, 40, 20, 40))]
+    result = MinimalResult(name="x", data=a, axis_labels=["C", "Y", "X"])
+    params = {"compare_axis": "C", "index_a": 0, "index_b": 1, "rois": rois}
+    return result, params
+
+
+def test_the_scatter_holds_the_pixels_of_the_rois_not_the_whole_frame():
+    result, params = _two_roi_result()
+
+    coloc = ColocalizationProcessor().apply(result, params)
+
+    assert coloc.analysis.scatter_a.size == 2 * 20 * 20
+    assert coloc.analysis.scatter_a.size == sum(r.pixel_count for r in coloc.analysis.records)
+    assert "2 regions" in coloc.plot_payloads()[0].title
+
+
+def test_a_roi_colocalization_saves_as_hdf5(tmp_path):
+    result, params = _two_roi_result()
+    coloc = ColocalizationProcessor().apply(result, params)
+
+    receipt = coloc.save(tmp_path / "coloc.hdf5", "hdf5")
+
+    with h5py.File(receipt.primary, "r") as h5:
+        assert h5.attrs["region_count"] == 2
+        assert list(h5["records/name"].asstr()) == ["r1", "r2"]
+
+
+def test_a_constant_channel_or_a_threshold_above_the_data_is_refused_with_a_reason():
+    from imswitch.improcess.processors.colocalization.processor import ColocalizationProcessor
+
+    rng = np.random.default_rng(0)
+    stack = np.stack([rng.random((32, 32)), np.full((32, 32), 3.0)])
+    result = MinimalResult("two", stack, axis_labels=["C", "Y", "X"])
+    with pytest.raises(ValueError, match="Channel B is constant"):
+        ColocalizationProcessor().apply(result, {"compare_axis": "C", "index_a": 0, "index_b": 1})
+    stack[1] = rng.random((32, 32))
+    result = MinimalResult("two", stack, axis_labels=["C", "Y", "X"])
+    with pytest.raises(ValueError, match="Threshold A"):
+        ColocalizationProcessor().apply(result, {"compare_axis": "C", "index_a": 0, "index_b": 1,
+                                                 "threshold_a": 5.0})

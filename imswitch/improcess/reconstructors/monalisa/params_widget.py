@@ -8,6 +8,7 @@ import json
 import re
 
 from qtpy import QtCore, QtWidgets
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.improcess.reconstructors.follow_input import FollowsInput
 
 from .collapsible_section import CompactSection
@@ -2166,7 +2167,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             save_detector_fitting(self._detector_id, estimator, fit.mode, fit.shape,
                                   fit.size_px, sigma_factor=fit.sigma_factor, path=path)
         except (OSError, ValueError) as exc:
-            QtWidgets.QMessageBox.warning(self, "Could not save fitting defaults", str(exc))
+            QtWidgets.QMessageBox.warning(self, "Could not save fitting defaults", describeError(exc, "Could not save fitting defaults"))
             return
         self._setup_defaults = read_detector_defaults(self._detector_id, path=path)
         self._footprint_user_override = False
@@ -2200,7 +2201,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         try:
             save_detector_default(self._detector_id, key, value, path=path)
         except (OSError, ValueError) as exc:
-            QtWidgets.QMessageBox.warning(self, "Could not save setup default", str(exc))
+            QtWidgets.QMessageBox.warning(self, "Could not save setup default", describeError(exc, "Could not save setup default"))
             return
         self._setup_defaults = read_detector_defaults(self._detector_id, path=path)
         self._sync_locked_mode_availability()

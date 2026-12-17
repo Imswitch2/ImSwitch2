@@ -5,6 +5,7 @@ import traceback
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.model import dirtools
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.workflows.smart_mode_workflow import (
@@ -195,6 +196,12 @@ class SetupModesController(ImConWidgetController):
         self._shortcutManager = shortcutManager
         self._shortcutsMenu = shortcutsMenu
         self._mainWindow = mainWindow
+        # The modes are listed when the backend is set, which at startup is
+        # before the manager exists: register their shortcuts now, or a saved
+        # mode's key does nothing until the list is next refreshed.
+        pending = self.__dict__.get('_pendingShortcutSummaries')
+        if pending is not None:
+            self._rebuildShortcuts(pending)
 
     def setSmartModeService(self, smartModeService):
         """Inject the live smart-microscopy mode service."""
@@ -379,7 +386,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Could not save manager draft for %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Save preset changes', str(exc))
+            self._widget.showError('Save preset changes', describeError(exc, 'Save preset changes'))
             return
         self._clearActiveMode(modeName)
         if newName != modeName:
@@ -399,7 +406,7 @@ class SetupModesController(ImConWidgetController):
         try:
             choices = self._setupModeController.getSetupModeGroupCaptureChoices(groupId)
         except Exception as exc:
-            self._widget.showError('Edit preset controls', str(exc))
+            self._widget.showError('Edit preset controls', describeError(exc, 'Edit preset controls'))
             return
         allNames = list(dict.fromkeys(list(choices) + list(state)))
         owned = self._setupModeController.getSetupModeGroupOwnership(groupId)
@@ -428,7 +435,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to edit preset controls for %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Edit preset controls', str(exc))
+            self._widget.showError('Edit preset controls', describeError(exc, 'Edit preset controls'))
             return
         self.refreshModes(self._widget.getSelectedModeName())
         self._refreshModeManager(modeName)
@@ -484,7 +491,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to prepare preset creation')
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Setup modes', str(exc))
+            self._widget.showError('Setup modes', describeError(exc, 'Setup modes'))
             return
 
         selectedName = None if creation else self._widget.getSelectedModeName()
@@ -534,7 +541,7 @@ class SetupModesController(ImConWidgetController):
         except Exception as exc:
             self._logger.error('Failed to save setup mode %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError('Save setup mode', str(exc))
+            self._widget.showError('Save setup mode', describeError(exc, 'Save setup mode'))
             return
         self._setActiveMode(modeName, saved.get('mode'))
         self.refreshModes(modeName)
@@ -1644,8 +1651,12 @@ class SetupModesController(ImConWidgetController):
 
         # Only route through manager if it's been injected
         if self._shortcutManager is None or self._shortcutsMenu is None or self._mainWindow is None:
-            self._logger.warning('ShortcutManager not injected; mode shortcuts disabled')
+            # Normal at startup; setShortcutManager registers these then.
+            self._pendingShortcutSummaries = list(modeSummaries)
+            self._logger.debug('ShortcutManager not injected yet; mode shortcuts '
+                               'are registered when it is')
             return
+        self._pendingShortcutSummaries = None
 
         from imswitch.imcommon.model import ShortcutScope
 

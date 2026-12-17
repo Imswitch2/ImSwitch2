@@ -1,71 +1,89 @@
-import numpy as np
 import pyqtgraph as pg
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
 
+#: The panel's search: 10 µm around the current Z in 0.5 µm steps (21 frames).
+DEFAULT_RANGE_UM = 10.0
+DEFAULT_STEP_UM = 0.5
+
+
+class _CompactGraph(pg.GraphicsLayoutWidget):
+    """The sharpness plot at a modest preferred height: pyqtgraph's own size
+    hint asks for more than the controls and the neighbouring docks can spare."""
+
+    def sizeHint(self):
+        return QtCore.QSize(260, 130)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(120, 80)
+
+
 class AutofocusWidget(Widget):
-    """ Widget containing focus lock interface. """
+    """ One software autofocus search: the button, its range and step, the
+    sharpness curve of the last search and what came of it. """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Focus lock
         self.focusButton = guitools.BetterPushButton('Autofocus', icon=instrumentIcon('focus'))
         self.focusButton.setCheckable(True)
-        self.focusButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                      QtWidgets.QSizePolicy.Expanding)
 
-        self.zStepRangeEdit = QtWidgets.QLineEdit('100')
-        self.zStepRangeLabel = QtWidgets.QLabel('Focus search range (nm)')
-        self.zStepSizeEdit = QtWidgets.QLineEdit('10')
-        self.zStepSizeLabel = QtWidgets.QLabel('Stepsize (nm)')
+        # Both are in the unit of the Z positioner, µm on every stage ImSwitch
+        # drives (the labels used to say nm, with defaults that swept 100 µm).
+        self.zStepRangeEdit = QtWidgets.QLineEdit(f'{DEFAULT_RANGE_UM:g}')
+        self.zStepRangeLabel = QtWidgets.QLabel('Range (µm)')
+        self.zStepRangeEdit.setToolTip(
+            'The search covers this much Z, half below and half above where Z is now.')
+        self.zStepSizeEdit = QtWidgets.QLineEdit(f'{DEFAULT_STEP_UM:g}')
+        self.zStepSizeLabel = QtWidgets.QLabel('Step (µm)')
+        self.zStepSizeEdit.setToolTip('Z distance between the frames of the search.')
+        for edit in (self.zStepRangeEdit, self.zStepSizeEdit):
+            edit.setMaximumWidth(70)
 
-        # self.focusDataBox = QtWidgets.QCheckBox('Save data')  # Connect to exportData
-        #self.camDialogButton = guitools.BetterPushButton('Camera Dialog')
+        self.statusLabel = QtWidgets.QLabel('No search yet')
+        self.statusLabel.setWordWrap(True)
 
-        # Piezo absolute positioning
-        self.positionLabel = QtWidgets.QLabel(
-            'Position (µm)')  # Potentially disregard this and only use in the positioning widget?
-        self.positionEdit = QtWidgets.QLineEdit('50')
-        #self.positionSetButton = guitools.BetterPushButton('Set')
-
-        # Focus lock graph
-        self.AutofocusGraph = pg.GraphicsLayoutWidget()
+        # Sharpness against Z of the last search, and where it ended.
+        self.AutofocusGraph = _CompactGraph()
         self.AutofocusGraph.setAntialiasing(True)
         self.focusPlot = self.AutofocusGraph.addPlot(row=1, col=0)
-        self.focusPlot.setLabels(bottom=('Motion', 'µm'), left=('Contrast', 'A.U.'))
+        self.focusPlot.setLabels(bottom=('Z', 'µm'), left=('Sharpness', 'A.U.'))
         self.focusPlot.showGrid(x=True, y=True)
-        # update this (self.focusPlotCurve.setData(X,Y)) with update(focusSignal) function
-        self.focusPlotCurve = self.focusPlot.plot(pen='y')
+        self.focusPlotCurve = self.focusPlot.plot(pen='y', symbol='o', symbolSize=4)
+        self.focusMarker = pg.InfiniteLine(angle=90, movable=False, pen='g')
+        self.focusMarker.hide()
+        self.focusPlot.addItem(self.focusMarker)
 
-        # Webcam graph
-        self.webcamGraph = pg.GraphicsLayoutWidget()
-        self.camImg = pg.ImageItem(border='w')
-        self.camImg.setImage(np.zeros((100, 100)))
-        self.vb = self.webcamGraph.addViewBox(invertY=True, invertX=False)
-        self.vb.setAspectLocked(True)
-        self.vb.addItem(self.camImg)
-
-        # PROCESS DATA THREAD - ADD SOMEWHERE ELSE, NOT HERE, AS IT HAS NO GRAPHICAL ELEMENTS!
-
-        # GUI layout below
         grid = QtWidgets.QGridLayout()
         self.setLayout(grid)
-        grid.addWidget(self.AutofocusGraph, 0, 0, 1, 9)
-        grid.addWidget(self.webcamGraph, 0, 9, 4, 1)
-        grid.addWidget(self.focusButton, 1, 5, 2, 1)
-        grid.addWidget(self.zStepRangeLabel, 3, 4)
-        grid.addWidget(self.zStepRangeEdit, 4, 4)
-        grid.addWidget(self.zStepSizeLabel, 3, 5)
-        grid.addWidget(self.zStepSizeEdit, 4, 5)
-        grid.addWidget(self.positionLabel, 1, 6)
-        grid.addWidget(self.positionEdit, 1, 7)
-        #grid.addWidget(self.positionSetButton, 2, 6, 1, 2)
-        
+        # The controls first: in a short dock they are what must stay in view.
+        grid.addWidget(self.focusButton, 0, 0)
+        grid.addWidget(self.zStepRangeLabel, 0, 1)
+        grid.addWidget(self.zStepRangeEdit, 0, 2)
+        grid.addWidget(self.zStepSizeLabel, 0, 3)
+        grid.addWidget(self.zStepSizeEdit, 0, 4)
+        grid.addWidget(self.statusLabel, 1, 0, 1, 6)
+        grid.addWidget(self.AutofocusGraph, 2, 0, 1, 6)
+        grid.setColumnStretch(5, 1)
+        grid.setRowStretch(2, 1)
+
+    def setStatus(self, text):
+        """ What the last search did, under the button. """
+        self.statusLabel.setText(text)
+
+    def showSearch(self, zPositions, sharpness, focusZ=None):
+        """ The curve of a search and, when it found one, the Z it ended on. """
+        self.focusPlotCurve.setData(list(zPositions), list(sharpness))
+        if focusZ is None:
+            self.focusMarker.hide()
+        else:
+            self.focusMarker.setValue(float(focusZ))
+            self.focusMarker.show()
+
 
 # Copyright (C) 2020-2021 ImSwitch developers
 # This file is part of ImSwitch.

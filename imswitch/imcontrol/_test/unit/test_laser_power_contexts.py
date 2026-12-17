@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+import pytest
 from unittest.mock import Mock, patch
 
 from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
@@ -729,3 +730,14 @@ def test_live_screening_resolution_expands_gate_power_device_without_other_devic
     assert ctrl.resolveLiveIlluminationLasers(['gate', 'Camera', 'gate']) == (
         'gate', '488'
     )
+
+
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_saving_a_preset_without_a_name_is_refused(name):
+    setup = ViewSetupInfo(laserPresets={})
+    ctrl = _controller(live=2.0, setup=setup)
+
+    with pytest.raises(ValueError):
+        ctrl.saveLaserPreset(name)
+
+    assert setup.laserPresets == {}

@@ -239,6 +239,11 @@ def _removeEmptyParents(directory, userRoot):
         directory = directory.parent
 
 
+class UserFolderError(OSError):
+    """ The user folder cannot be created or used at all. Its text is meant
+    to be shown to the user as it is. """
+
+
 def initUserFilesIfNeeded():
     """ Initializes all directories that will be used to store user data, and
     copies the shipped default files -- or brings untouched copies of older
@@ -253,7 +258,7 @@ def initUserFilesIfNeeded():
             # This runs at import, before a log file or a window exists: the
             # message is all the user gets, so it names the folder and the
             # way out instead of a bare errno from deep inside os.makedirs.
-            raise OSError(
+            raise UserFolderError(
                 f'ImSwitch cannot create or use its user folder "{userFileDir}" '
                 f'({type(error).__name__}: {error}). Check that '
                 f'"{_baseUserFilesDir}" is a folder you can write to.'
@@ -262,6 +267,14 @@ def initUserFilesIfNeeded():
     if _userDefaultsSynced:
         return
     _userDefaultsSynced = True
+
+    from . import userfolder
+    unwritable = userfolder.checkWritable(_baseUserFilesDir)
+    if unwritable is not None:
+        # The folders exist, so ImSwitch can read what is there; copying the
+        # defaults would only fail file by file.
+        userfolder.reportUnwritable(unwritable)
+        return
 
     report = syncUserDefaults(DataFileDirs.UserDefaults, _baseUserFilesDir,
                               loadDefaultsHistory())

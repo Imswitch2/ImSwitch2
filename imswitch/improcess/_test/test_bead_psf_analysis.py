@@ -318,3 +318,15 @@ def test_a_frame_stack_is_searched_on_its_projection_and_fitted_in_focus():
     assert len(first_plane_only.fitted()) < len(analysis.fitted())
     averaged = average_psf(stack, analysis, select_beads(analysis, Selection()))
     assert averaged.fwhm["fwhm_x"] == pytest.approx(FWHM_FACTOR * 1.8 * PX, rel=0.05)
+
+
+def test_a_stack_too_short_for_one_bead_says_so_instead_of_blaming_the_edge():
+    rng = np.random.default_rng(5)
+    shape = (9, 200, 200)
+    lateral = _positions(8, shape[1:], 20, 40, rng)
+    centers = np.column_stack([np.full(8, 4.0), lateral])
+    image = rng.poisson(_render(shape, centers, (3.0, 1.5, 1.5), np.full(8, 800.0), 100.0)).astype(np.float32)
+    analysis = analyze_beads(image, BeadPSFParams(pixel_size=(200.0, 65.0, 65.0),
+                                                  expected_fwhm_nm=(230.0, 1400.0)))
+    assert analysis.beads and all(b["status"] == STATUS_BORDER for b in analysis.beads)
+    assert any("planes" in w and "taller" in w for w in analysis.warnings)

@@ -44,6 +44,8 @@ class ScanWidgetAdvanced(SuperScanWidget):
         # --- Scan timing params ---
         self.seqTimePar = QtWidgets.QLineEdit("0.02")  # ms
         self.phaseDelayPar = QtWidgets.QLineEdit("0")  # µs
+        self._lastSeqTimeMs = 0.02
+        self._lastPhaseDelayUs = 0.0
         # No D3 field: the pause before a slice is the slice positioner's
         # declared settleTimeS (GalvoScanDesigner.slice_pause_us).
 
@@ -869,12 +871,27 @@ class ScanWidgetAdvanced(SuperScanWidget):
     def getScanDim(self, i: int) -> str:
         return self.scanPar["scanDim" + str(i)].currentText()
 
+    @staticmethod
+    def _typedNumber(edit, fallback):
+        """The number typed in a timing field, or ``fallback`` while the text is
+        not one (empty, ``-``, ``1e``, ``abc``): a field being retyped passes
+        through such states, and every keystroke rebuilds the scan from it."""
+        try:
+            value = float(edit.text())
+        except ValueError:
+            return fallback
+        return value if np.isfinite(value) else fallback
+
     def getSeqTimePar(self):
-        # seconds
-        return float(self.seqTimePar.text()) / 1000.0
+        # seconds; the last good dwell while the field holds no number
+        value = self._typedNumber(self.seqTimePar, self._lastSeqTimeMs)
+        self._lastSeqTimeMs = value
+        return value / 1000.0
 
     def getPhaseDelayPar(self):
-        return float(self.phaseDelayPar.text())
+        value = self._typedNumber(self.phaseDelayPar, self._lastPhaseDelayUs)
+        self._lastPhaseDelayUs = value
+        return value
 
 
     # Setters used by controller

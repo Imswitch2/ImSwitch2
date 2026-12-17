@@ -12,6 +12,20 @@ from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, Com
 from imswitch.imcommon.model import initLogger
 from qtpy.QtCore import QTimer
 
+def _requireFinite(what, value):
+    """Raise ValueError unless ``value`` is a finite number (a NaN move would
+    leave the stage's recorded position NaN for good)."""
+    if not math.isfinite(float(value)):
+        raise ValueError(f'{what} must be a finite number, got {value!r}')
+
+
+def _isPositiveFinite(value) -> bool:
+    try:
+        return math.isfinite(float(value)) and float(value) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 class PositionerController(ImConWidgetController, StatefulComponentMixin):
     """ Linked to PositionerWidget."""
 
@@ -866,6 +880,7 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     def move(self, positionerName, axis, dist):
         """Move positioner by ``dist`` in the specified axis."""
+        _requireFinite('distance', dist)
         pManager = self._master.positionersManager[positionerName]
         shouldAutoReenableJoystick = self._shouldAutoReenableJoystickAfterMove(pManager)
         try:
@@ -880,6 +895,7 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     def setPos(self, positionerName, axis, position):
         """Move the positioner to an absolute position."""
+        _requireFinite('position', position)
         pManager = self._master.positionersManager[positionerName]
         shouldAutoReenableJoystick = self._shouldAutoReenableJoystickAfterMove(pManager)
         try:
@@ -892,13 +908,26 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
                 self.updatePosition(positionerName, axis)
         self._scheduleJoystickAutoReenable(positionerName, axis, shouldAutoReenableJoystick)
 
+    def _stepDistance(self, positionerName, axis):
+        """The jog distance from the step field, or None (and a warning) if the
+        field is empty, not a number or not finite."""
+        try:
+            stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
+            _requireFinite('step size', stepSize)
+        except ValueError as err:
+            self.__logger.warning(f'Not moving {positionerName} {axis}: invalid step size ({err})')
+            return None
+        return stepSize
+
     def stepUp(self, positionerName, axis):
-        stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
-        self.move(positionerName, axis, stepSize)
+        stepSize = self._stepDistance(positionerName, axis)
+        if stepSize is not None:
+            self.move(positionerName, axis, stepSize)
 
     def stepDown(self, positionerName, axis):
-        stepSize = self._widget.getStepSize(positionerName, axis) * self._getStepModeMultiplier()
-        self.move(positionerName, axis, -stepSize)
+        stepSize = self._stepDistance(positionerName, axis)
+        if stepSize is not None:
+            self.move(positionerName, axis, -stepSize)
 
     def setSpeedGUI(self):
         positionerName = self.getPositionerNames()[0]
@@ -906,7 +935,10 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
         self.setSpeed(positionerName=positionerName, speed=speed)
 
     def setSpeed(self, positionerName, speed=(1000,1000,1000)):
-        self._master.positionersManager[positionerName].setSpeed(speed)
+        manager = self._master.positionersManager[positionerName]
+        if not hasattr(manager, 'setSpeed'):
+            raise RuntimeError(f'The positioner {positionerName!r} does not support setting its speed.')
+        manager.setSpeed(speed)
         
     def updatePosition(self, positionerName, axis):
         pManager = self._master.positionersManager[positionerName]
@@ -1084,9 +1116,13 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setPositionerStepSize(self, positionerName: str, stepSize: float) -> None:
-        """ Sets the step size of the specified positioner to the specified
-        number of micrometers. """
-        self._widget.setStepSize(positionerName, stepSize)
+        """ Sets the step size of every axis of the specified positioner to
+        the specified number of micrometers. Raises ValueError for a step that
+        is not a positive, finite number. """
+        if not _isPositiveFinite(stepSize):
+            raise ValueError(f'The step size must be a positive number, not {stepSize!r}.')
+        for axis in self._master.positionersManager[positionerName].axes:
+            self._widget.setStepSize(positionerName, axis, stepSize)
 
     @APIExport(runOnUIThread=True)
     def movePositioner(self, positionerName: str, axis: str, dist: float) -> None:
@@ -1101,7 +1137,8 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setPositionerSpeed(self, positionerName: str, speed: float) -> None:
-        """ Moves the specified positioner axis to the specified position. """
+        """ Sets the speed of the specified positioner. Raises RuntimeError
+        when that positioner cannot set its speed. """
         self.setSpeed(positionerName, speed)
 
     @APIExport(runOnUIThread=True)

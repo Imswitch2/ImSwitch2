@@ -2,6 +2,7 @@ import pytest
 
 from imswitch.imcontrol.model import configfiletools, setupfolder
 from imswitch.imcontrol.model.Options import Options
+from imswitch.imcontrol.model.SetupInfo import SetupInfo as ViewSetupInfo
 
 
 def _useDefaultSetupFolder(monkeypatch, folder):
@@ -70,6 +71,7 @@ def test_imcontrol_load_error_view_exposes_hardware_recovery(qtbot):
     assert [action.text() for action in hardware.actions()] == [
         'Pick hardware setup…',
         'Edit hardware configuration…',
+        'Install device packages…',
     ]
     assert 'Hardware Control could not start' in view.recoveryHeaderLabel.text()
     assert 'choose another setup' in view.recoveryHelpLabel.text()
@@ -146,3 +148,18 @@ def test_a_missing_setup_opens_the_picker_with_the_same_named_file_suggested(
         assert saved == 'archive_2024/rig.json'
     else:
         assert saved == 'rig.json'
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('{"detectors": {\n "cam": }', 'line 2'),
+    ('[1, 2]', 'JSON object'),
+])
+def test_an_unreadable_setup_file_error_names_the_file(tmp_path, text, expected):
+    """The start-up error page shows the exception text: a bare
+    "Expecting value: line 1 column 1" does not say which file."""
+    (tmp_path / 'rig.json').write_text(text, encoding='utf-8')
+    options = Options(setupFileName='rig.json', setupFolder=str(tmp_path))
+    with pytest.raises(ValueError) as error:
+        configfiletools.loadSetupInfo(options, ViewSetupInfo)
+    assert str(tmp_path / 'rig.json') in str(error.value)
+    assert expected in str(error.value)

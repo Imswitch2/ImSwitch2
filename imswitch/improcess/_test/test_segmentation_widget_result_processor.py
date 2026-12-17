@@ -257,3 +257,18 @@ def test_segmentation_widget_wiring_creates_result_processor_controller():
     
     assert "segmentation" in controller._resultProcessorControllers
     assert controller._resultProcessorControllers["segmentation"].widget is widget
+
+
+def test_segment_is_off_for_a_result_that_is_not_an_image():
+    """A spot table has ``data`` too; Segment used to run on its (points x
+    columns) grid and publish a nonsense label image."""
+    widget = _make_widget()
+    allowed, texts = [], []
+    widget._allowRun = allowed.append
+    widget.summaryLabel = SimpleNamespace(setText=texts.append)
+
+    widget.setCurrentResult(SimpleNamespace(name='image', data=np.zeros((10, 10))))
+    widget.setCurrentResult(SimpleNamespace(name='spots', kind='points', data=np.zeros((6, 6))))
+
+    assert allowed == [True, False]
+    assert 'needs an image' in texts[-1] and 'points' in texts[-1]

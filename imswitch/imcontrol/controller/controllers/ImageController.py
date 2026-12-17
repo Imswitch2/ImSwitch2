@@ -172,6 +172,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 volume = volumes[detectorName] = TransformedVolume()
             display_im, display_scale = volume.apply(im, scale, transform, plane)
 
+            # A detector has no layer until its first frame is set below; the
+            # levels of that frame are then set after it (levelAfterShow).
+            shownOnce = self.__dict__.setdefault('_shownOnce', set())
+            levelAfterShow = not init and detectorName not in shownOnce
+            shownOnce.add(detectorName)
             if not init:
                 self.autoLevels([detectorName], display_im)
 
@@ -187,6 +192,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
             )
+            if levelAfterShow:
+                # The first live view of a session showed the image against
+                # napari's default limits of 0 to 1: every pixel saturated,
+                # until Auto levels was pressed or live view restarted.
+                self.autoLevels([detectorName], display_im)
             # Told once per change, after the layer shows it: a panel that maps
             # viewer points to scanner positions re-projects on this.
             if shown != self._shownScanGeometry.get(detectorName):
@@ -358,6 +368,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         the pixels shown no longer carry that scan's geometry."""
         self.__dict__.get('_lastFrames', {}).pop(detectorName, None)
         self.__dict__.get('_toldAxes', {}).pop(detectorName, None)
+        self.__dict__.get('_shownOnce', set()).discard(detectorName)   # its layer goes
         if hasattr(self._widget, 'setSummableAxes'):
             self._widget.setSummableAxes(detectorName, [], None)
         if self._shownScanGeometry.get(detectorName) is not None:

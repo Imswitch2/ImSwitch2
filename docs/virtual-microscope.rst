@@ -605,7 +605,9 @@ events of 77 ms over four frames, at 100 % of 19 ms in one or two, some 60
 molecules on at a time over the whole cell. Raise the 405 nm laser when the
 frames get sparse. Record a few thousand frames and localise them in
 ImProcess (``smlm-localizer``; the setup loads the SMLM processors): the
-localisations have about 3800 photons and trace the microtubules. The
+localisations have about 3800 photons and trace the microtubules. Or watch
+them appear while the camera runs: the setup has the Live Reconstruction
+panel (*Free-running*, **Live**). The
 camera logs at start-up what it runs on::
 
     Virtual SMLM on Camera: 500000 molecules of AF647: 3823 photons per
@@ -618,7 +620,8 @@ Shipped setups and demos
   APD in STED mode and a widefield camera on the ``vimentin`` cell; a 640 nm
   excitation and a 775 nm STED laser with analog power lines. Raise the STED
   laser and the image sharpens from about 205 nm to about 60 nm and dims, and
-  the donut bleaches what it scans.
+  the donut bleaches what it scans. It has the Live Reconstruction panel
+  (*View only* on the APD: switch **Live** on and run a scan).
 * ``python -m imswitch.demo confocal`` -- the confocal point-scanning mock.
 * ``python -m imswitch.demo monalisa`` -- the MoNaLISA camera on the
   ``omp25`` mitochondria (rsEGFP2), in planes with a 412 nm axial response
