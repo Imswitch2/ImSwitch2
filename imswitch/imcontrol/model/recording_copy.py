@@ -45,7 +45,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .recording_actions import destinationProblems
+from .recording_actions import callWithTimeout, destinationProblems
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,13 @@ SCRATCH_PREFIX = '.imswitch-copy-'
 _SCRATCH_NAME = re.compile(r'^\.imswitch-copy-[A-Za-z0-9_]{8}$')
 #: A scratch folder untouched for this long (seconds) is taken to be left by an interrupted copy.
 STALE_SCRATCH_S = 3600.0
+#: While a copy verifies, the scratch folder's own time is touched this often
+#: (seconds), so that another computer's stale-scratch cleanup never takes a
+#: folder whose copy is still being verified (a verify of many GB can take longer than STALE_SCRATCH_S).
+SCRATCH_TOUCH_S = 600.0
+#: Closing waits at most this long (seconds) for the removal of a scratch
+#: folder on a share that does not answer.
+SCRATCH_REMOVE_WAIT_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -343,6 +350,7 @@ class CopyQueue:
         self._closed = False
         self._stop = threading.Event()
         self._scratch: Optional[str] = None  # the running copy's scratch folder
+        self._scratchLeft: List[str] = []  # scratch folders a close could not remove
 
     def submit(self, job: CopyJob) -> bool:
         """Queue a job. False when the queue has been shut down."""
@@ -393,10 +401,21 @@ class CopyQueue:
                 # One long write that does not look at the stop flag (a custom
                 # mover, a share that hangs): do not leave its scratch folder
                 # behind when the process ends.
+                # The removal runs on a daemon thread that the close waits for
+                # only briefly: on a dead share it would hang as the worker does.
                 scratch = self._scratch
                 if scratch:
-                    shutil.rmtree(scratch, ignore_errors=True)
+                    finished, _ = callWithTimeout(
+                        lambda: shutil.rmtree(scratch, ignore_errors=True),
+                        SCRATCH_REMOVE_WAIT_S, 'AfterRecordingScratchRemoval')
+                    if not finished:
+                        self._scratchLeft.append(scratch)
         return self.pending()
+
+    def scratchLeft(self) -> List[str]:
+        """Scratch folders the last :meth:`shutdown` could not remove in time
+        (the share did not answer); they are to be removed by hand."""
+        return list(self._scratchLeft)
 
     def _noteScratch(self, path: Optional[str]) -> None:
         self._scratch = path

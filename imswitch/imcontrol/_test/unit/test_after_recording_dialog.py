@@ -4,6 +4,7 @@ Offscreen widgets; the controller methods are run on a stub of the main
 controller, as the Recordings folder dialog's are.
 """
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -65,7 +66,8 @@ def test_every_row_says_why_it_cannot_run(dialog, tmp_path, qtbot):
         ra.AfterRecordingAction(kind='teleport'),
         ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'ok')),
     ])
-    qtbot.waitUntil(lambda: dialog.table.cellWidget(2, 6).text() == '', timeout=5000)  # the destination check
+    qtbot.waitUntil(lambda: dialog.table.cellWidget(2, 6).text() == ''
+                    and 'does not exist' in dialog.table.cellWidget(0, 6).text(), timeout=5000)  # the checks
     problems = [dialog.table.cellWidget(r, 6).text() for r in range(3)]
     assert 'does not exist' in problems[0]
     assert 'teleport' in problems[1]
@@ -182,7 +184,7 @@ def test_a_destination_that_does_not_answer_is_said_not_waited_for(dialog, tmp_p
     dialog.checkTimeoutMs = 100
     dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_COPY, destination=str(tmp_path / 'nas'))])
     label = dialog.table.cellWidget(0, 6)
-    qtbot.waitUntil(lambda: 'did not answer' in label.text(), timeout=5000)
+    qtbot.waitUntil(lambda: 'not reachable (still checking)' in label.text(), timeout=5000)
     release.set()
     qtbot.waitUntil(lambda: label.text() == '', timeout=5000)  # the late answer replaces it
 
@@ -195,3 +197,23 @@ def test_the_while_acquiring_box_belongs_to_copy_rows_and_round_trips(dialog, tm
     box = lambda row: dialog.table.cellWidget(row, 5).whileAcquiring  # noqa: E731
     assert box(0).isChecked() and box(0).isVisible() and not box(1).isVisible()
     assert dialog.actions() == actions
+
+
+# N3: the dialog starts one probe thread per distinct destination text and per
+# dialog opening; on a dead share none of them ends, and nothing reuses them.
+def test_reviewer_N3_probe_threads_do_not_pile_up_on_a_dead_share(qtbot, monkeypatch, tmp_path):
+    from imswitch.imcontrol.view.AfterRecordingDialog import AfterRecordingDialog
+    release = threading.Event()
+    monkeypatch.setattr(ra, 'destinationProblems', lambda folder: release.wait(20) and [])
+    try:
+        for n in range(5):  # opened five times (or five edits of the folder)
+            dialog = AfterRecordingDialog()
+            dialog.checkTimeoutMs = 50
+            dialog.setActions([ra.AfterRecordingAction(kind=ra.KIND_COPY, destination='/nas/x')],
+                              setup='s.json')
+            qtbot.wait(600)
+            dialog.deleteLater()
+        alive = [t for t in threading.enumerate() if t.name == 'AfterRecordingDestinationCheck']
+        assert len(alive) <= 1, f'{len(alive)} probe threads hang on one dead destination'
+    finally:
+        release.set()

@@ -25,6 +25,7 @@ rest of the batch.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import uuid
@@ -398,6 +399,11 @@ class ActionRunner:
         """Give up on what is still queued; returns the copies not made, after
         reporting them."""
         left = self._copy.shutdown(0)
+        for scratch in self._copy.scratchLeft():
+            self._report('error', f'ImSwitch closed while a copy was still writing and the '
+                                  f'destination did not answer: the unfinished copy is left on '
+                                  f'{os.path.dirname(scratch)} in {os.path.basename(scratch)}: '
+                                  f'remove it by hand.')
         if left:
             names = ', '.join(f'{job.source} -> {job.destinationFolder}' for job in left)
             self._report('error', f'ImSwitch closed before {len(left)} file(s) were '

@@ -15,7 +15,7 @@ from __future__ import annotations
 import itertools
 import os
 import threading
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from qtpy import QtCore, QtWidgets
 
@@ -35,6 +35,46 @@ _COLUMNS = ('On', 'Action', 'Applies to', 'Folder or script', '', 'Options', 'Pr
 _C_ON, _C_KIND, _C_APPLIES, _C_TARGET, _C_BROWSE, _C_OPTIONS, _C_PROBLEM = range(7)
 
 
+class _SharedProbes:
+    """At most one file-system probe thread per (kind, text), for every row of
+    every dialog: a row, or a dialog opened again, that asks about a destination
+    or script that is already being probed waits for that answer instead of
+    starting a thread of its own (on a dead share none of them would end)."""
+
+    _lock = threading.Lock()
+    _waiting: Dict[Tuple[str, str], List[Callable[[list], None]]] = {}
+
+    @classmethod
+    def start(cls, key: Tuple[str, str], probe: Callable[[], list],
+              callback: Callable[[list], None]) -> None:
+        """``callback(problems)`` is called on the probe's thread when it answers."""
+        with cls._lock:
+            waiting = cls._waiting.get(key)
+            if waiting is not None:
+                waiting.append(callback)
+                return
+            cls._waiting[key] = [callback]
+        threading.Thread(target=cls._run, args=(key, probe), daemon=True,
+                         name='AfterRecordingDestinationCheck').start()
+
+    @classmethod
+    def _run(cls, key: Tuple[str, str], probe: Callable[[], list]) -> None:
+        try:
+            problems = list(probe())
+        except Exception as error:  # noqa: BLE001
+            problems = [f'{key[1]!r} could not be checked: {error}']
+        with cls._lock:
+            callbacks = cls._waiting.pop(key, [])
+        for callback in callbacks:
+            try:
+                callback(problems)
+            except Exception:  # noqa: BLE001 -- one dialog's end must not stop the others
+                pass
+
+
+_NOT_REACHABLE = 'not reachable (still checking)'
+
+
 class AfterRecordingDialog(QtWidgets.QDialog):
     """Edit the list of after-recording actions; the controller saves it."""
 
@@ -42,10 +82,10 @@ class AfterRecordingDialog(QtWidgets.QDialog):
     sigSaveRequested = QtCore.Signal(list)
     #: The operator asked to drop the script runs that are held.
     sigDiscardHeldRequested = QtCore.Signal()
-    #: (ticket, problems): a background check of a copy destination has answered.
+    #: (ticket, problems): a background check of a copy destination or script has answered.
     _sigDestinationChecked = QtCore.Signal(int, list)
-    #: How long a background check of a destination may take before the row says
-    #: it has not answered (a share that hangs must not freeze the dialog).
+    #: How long a background check may take before the row says "not reachable
+    #: (still checking)" (a share that hangs must not freeze the dialog).
     checkTimeoutMs = 3000
 
     def __init__(self, parent=None, *args, **kwargs):
@@ -247,12 +287,15 @@ class AfterRecordingDialog(QtWidgets.QDialog):
                 # no file system on this thread: a share may hang; destinations are checked below
                 problems = ra.validate(action, setup=self._setup, probe=False)
             label._wanted = None
-            if (not problems and action.kind == ra.KIND_COPY and action.destination.strip()
-                    and '_raw' not in action.extra):
-                try:
-                    label._wanted = ra.expandDestination(action.destination, setup=self._setup)
-                except ValueError:
-                    pass
+            if not problems and '_raw' not in action.extra:
+                if action.kind == ra.KIND_COPY and action.destination.strip():
+                    try:
+                        label._wanted = ('dir', ra.expandDestination(action.destination,
+                                                                    setup=self._setup))
+                    except ValueError:
+                        pass
+                elif action.kind == ra.KIND_SCRIPT and action.script.strip():
+                    label._wanted = ('script', action.script.strip())
             label._syntax = problems
             self._showProblems(label)
         if any(self.table.cellWidget(r, _C_PROBLEM)._wanted is not None
@@ -263,7 +306,8 @@ class AfterRecordingDialog(QtWidgets.QDialog):
 
     def _showProblems(self, label) -> None:
         """The row's problems: what the text says, then the destination check
-        (``checking...``, its answer, or that it did not answer in time)."""
+        (``checking...``, its answer, or that it did not answer in time).
+        ``label._wanted`` is ``(kind, text)``: ``'dir'`` or ``'script'``."""
         problems = list(label._syntax)
         wanted = label._wanted
         if wanted is not None:
@@ -271,15 +315,17 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             if checked is not None and checked[0] == wanted:
                 problems.extend(checked[1])
             else:
-                problems.append('checking the destination…')
+                problems.append('checking the script…' if wanted[0] == 'script'
+                                else 'checking the destination…')
         text = ' '.join(problems)
         label.setText(text)
         label.setToolTip(text)
-        failed = [p for p in problems if p != 'checking the destination…']
+        failed = [p for p in problems if not p.startswith('checking the ')]
         label.setStyleSheet('color: #b00020;' if failed else '')
 
     def _startChecks(self) -> None:
-        """Ask a worker thread about each copy destination not checked yet."""
+        """Ask a worker thread about each copy destination or script not checked
+        yet (one thread per text, shared; see :class:`_SharedProbes`)."""
         for row in range(self.table.rowCount()):
             label = self.table.cellWidget(row, _C_PROBLEM)
             wanted = getattr(label, '_wanted', None)
@@ -290,15 +336,15 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             label._inFlight = wanted
             label._ticket = ticket
             self._checking[ticket] = label
-            threading.Thread(target=self._probe, args=(ticket, wanted), daemon=True,
-                             name='AfterRecordingDestinationCheck').start()
+            kind, text = wanted
+            probe = ((lambda folder=text: ra.destinationProblems(folder)) if kind == 'dir'
+                     else (lambda script=text: ra.scriptProblems(script)))
+            _SharedProbes.start(wanted, probe,
+                                lambda problems, t=ticket: self._answered(t, problems))
             QtCore.QTimer.singleShot(self.checkTimeoutMs, lambda t=ticket: self._onCheckTimeout(t))
 
-    def _probe(self, ticket: int, folder: str) -> None:
-        try:
-            problems = ra.destinationProblems(folder)
-        except Exception as error:  # noqa: BLE001
-            problems = [f'The destination {folder!r} could not be checked: {error}']
+    def _answered(self, ticket: int, problems: list) -> None:
+        """On the probe's thread: hand the answer to the dialog's thread."""
         try:
             self._sigDestinationChecked.emit(ticket, problems)
         except RuntimeError:
@@ -325,8 +371,9 @@ class AfterRecordingDialog(QtWidgets.QDialog):
             if getattr(label, '_ticket', None) != ticket:
                 return
             label._checked = (label._inFlight,
-                              [f'The destination did not answer within {self.checkTimeoutMs / 1000:g} s '
-                               f'(is the share mounted?). The copy will try when it runs.'])
+                              [f'The {"script" if label._wanted[0] == "script" else "destination"} is '
+                               f'{_NOT_REACHABLE}: no answer within {self.checkTimeoutMs / 1000:g} s '
+                               f'(is the share mounted?). It is looked at again when it is used.'])
             self._showProblems(label)
         except RuntimeError:
             pass

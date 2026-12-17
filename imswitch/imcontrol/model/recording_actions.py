@@ -30,6 +30,7 @@ import json
 import os
 import re
 import string
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -245,6 +246,34 @@ def destinationProblems(folder: str) -> List[str]:
     if not os.access(anchor, os.W_OK | os.X_OK):
         return [f'The destination {folder!r} cannot be written: {anchor!r} is not writable by this user.']
     return []
+
+
+def scriptProblems(script: str) -> List[str]:
+    """Why the script file cannot be run, as sentences; empty when it can.
+    Touches the file system (a share can hang): worker thread only."""
+    if not os.path.isfile(os.path.expanduser(script)):
+        return [f'The script file {script!r} does not exist.']
+    return []
+
+
+def callWithTimeout(function, timeout: float, name: str = 'AfterRecordingProbe'):
+    """Run ``function()`` on a daemon thread and wait at most ``timeout``
+    seconds. Returns ``(finished, result)``; an exception of ``function``
+    becomes its ``result``. A call that does not finish is left behind (a
+    thread stuck on a dead share cannot be stopped) and never blocks the caller
+    for longer than ``timeout``."""
+    box: List[Any] = []
+
+    def run():
+        try:
+            box.append(function())
+        except Exception as error:  # noqa: BLE001
+            box.append(error)
+
+    thread = threading.Thread(target=run, daemon=True, name=name)
+    thread.start()
+    thread.join(timeout)
+    return (True, box[0]) if box else (False, None)
 
 
 def validate(action: AfterRecordingAction, *, setup: Optional[str] = None,

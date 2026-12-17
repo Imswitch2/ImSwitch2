@@ -12,6 +12,8 @@ import time
 import h5py
 import numpy as np
 
+from imswitch.imcontrol.model import recording_actions as rc_actions
+from imswitch.imcontrol.model import recording_copy as rc
 from imswitch.imcontrol.model.recording_copy import (
     CopyJob, CopyQueue, chunkedCopy, copyVerified, removeStaleScratch, sha256Of,
 )
@@ -305,3 +307,90 @@ def test_a_destination_that_vanishes_is_reported_with_the_scratch_path(tmp_path)
 
     outcome = copyVerified(CopyJob(src, str(nas)), copyFile=vanishing)
     assert not outcome.ok and 'went away' in outcome.reason and '.imswitch-copy-' in outcome.reason
+
+
+# -- N2: closing is bounded even when the share hangs ------------------------------------------------
+
+
+def test_N2_shutdown_stays_bounded_when_the_share_hangs_and_names_the_scratch_folder(tmp_path, monkeypatch):
+    src = tmp_path / 'big.h5'
+    src.write_bytes(b'x' * 1024)
+    stuck = threading.Event()
+
+    def hungWrite(a, b):
+        open(b, 'wb').close()
+        stuck.wait(30)  # a write that never returns (a hard NFS mount that is gone)
+
+    seen = []
+
+    def hungRmtree(path, *a, **k):
+        seen.append(threading.current_thread())
+        stuck.wait(30)  # the unlink hangs on the same dead share
+
+    monkeypatch.setattr(rc, 'SCRATCH_REMOVE_WAIT_S', 0.3)
+    monkeypatch.setattr(rc.shutil, 'rmtree', hungRmtree)
+    queue = CopyQueue(lambda outcome: None, copyFile=hungWrite)
+    queue.submit(CopyJob(str(src), str(tmp_path / 'nas')))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not queue._scratch:
+        time.sleep(0.01)
+    scratch = queue._scratch
+    assert scratch
+    start = time.monotonic()
+    try:
+        left = queue.shutdown(0)
+        elapsed = time.monotonic() - start
+    finally:
+        stuck.set()
+    assert elapsed < 4.0, f'close blocked {elapsed:.1f} s on a hung share'
+    assert len(left) == 1
+    assert queue.scratchLeft() == [scratch]
+    assert seen and all(t is not threading.main_thread() for t in seen), 'removal ran on the calling thread'
+
+
+def test_N2_the_runner_reports_the_scratch_folder_it_could_not_remove(tmp_path):
+    from imswitch.imcontrol.model.recording_action_runner import ActionRunner
+    reports = []
+    runner = ActionRunner(loadActions=lambda: rc_actions.LoadResult([]), setup=None,
+                          report=lambda level, text: reports.append((level, text)))
+    runner._copy._scratchLeft.append(str(tmp_path / 'nas' / '.imswitch-copy-abcd1234'))
+    runner.finishClose()
+    assert any(level == 'error' and 'remove it by hand' in text and str(tmp_path / 'nas') in text
+               for level, text in reports)
+
+
+# N2 (close not bounded): the copy worker is stuck in a write on a dead share,
+# so shutdown() removes the scratch folder from the calling (GUI) thread; that
+# rmtree hits the same dead share and blocks the close with no bound.
+def test_reviewer_N2_shutdown_stays_bounded_when_the_share_hangs(tmp_path, monkeypatch):
+    src = tmp_path / 'big.h5'
+    src.write_bytes(b'x' * 1024)
+    stuck = threading.Event()
+
+    def hungWrite(a, b):
+        open(b, 'wb').close()
+        stuck.wait(30)  # a write that never returns (hard NFS mount gone)
+
+    realRmtree = shutil.rmtree
+
+    def hungRmtree(path, *a, **k):
+        if threading.current_thread() is threading.main_thread():
+            stuck.wait(30)  # unlink on the same dead share
+        return realRmtree(path, *a, **k)
+
+    monkeypatch.setattr(rc.shutil, 'rmtree', hungRmtree)
+    q = CopyQueue(lambda o: None, copyFile=hungWrite)
+    q.submit(CopyJob(str(src), str(tmp_path / 'nas')))
+    time.sleep(0.3)
+    t0 = time.monotonic()
+    done = threading.Event()
+    # run shutdown on the main thread as the GUI does; a watchdog releases it
+    watchdog = threading.Timer(8.0, stuck.set)
+    watchdog.start()
+    try:
+        q.shutdown(0)
+    finally:
+        watchdog.cancel()
+        stuck.set()
+    elapsed = time.monotonic() - t0
+    assert elapsed < 5.0, f'shutdown(0) blocked {elapsed:.1f} s on a hung share (unbounded on a rig)'
