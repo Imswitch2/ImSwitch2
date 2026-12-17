@@ -382,6 +382,11 @@ class InstalledWidget:
     #: ``package_metadata``); a manifest's name need not be its package's name.
     distribution: str = ""
     version: str = ""
+    #: The command's ``module:attribute`` and whether the manifest asks napari
+    #: to build the widget from the function's signature (``autogenerate``);
+    #: what :mod:`.napari_functions` needs to tell a plain function from a widget.
+    python_name: str = ""
+    autogenerate: bool = False
 
 
 @dataclass(frozen=True)
@@ -435,10 +440,16 @@ def inspect_installed_plugins(manager=None) -> InstalledPlugins:
         package = getattr(manifest, "package_metadata", None)
         distribution = str(getattr(package, "name", "") or "")
         version = str(getattr(package, "version", "") or "")
+        python_names = {
+            str(getattr(command, "id", "") or ""): str(getattr(command, "python_name", "") or "")
+            for command in (getattr(contributions, "commands", None) or [])
+        }
         for widget in (getattr(contributions, "widgets", None) or []):
+            command_id = str(getattr(widget, "command", "") or "")
             widgets.append(InstalledWidget(
-                name, str(getattr(widget, "display_name", "") or ""), str(getattr(widget, "command", "") or ""),
-                distribution, version,
+                name, str(getattr(widget, "display_name", "") or ""), command_id,
+                distribution, version, python_names.get(command_id, ""),
+                bool(getattr(widget, "autogenerate", False)),
             ))
         if getattr(contributions, "readers", None):
             readers.add(name)
