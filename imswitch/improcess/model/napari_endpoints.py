@@ -200,25 +200,20 @@ class NapariWriterFormat:
 
 BUILTIN_ENDPOINTS: tuple[NapariEndpoint, ...] = (
     NapariEndpoint(
-        id="napari-storm:dock",
-        label="napari-storm",
-        lane="dock",
-        plugin_name="napari-storm",
-        widget_name="Napari STORM",
-        kinds=("localization",),
-        verified=True,
-        description="SMLM rendering; receives the localization table as a Points layer",
-    ),
-    NapariEndpoint(
         id="napari-storm:reader",
-        label="napari-storm (open exported Picasso file)",
+        label="Open in napari-storm",
         lane="reader",
         plugin_name="napari-storm",
+        widget_name="Napari STORM",
         reader_plugin="napari-storm",
         export_format="picasso-hdf5",
         kinds=("localization",),
         verified=True,
-        description="Exports a Picasso HDF5 and opens it with napari-storm's own reader",
+        description=(
+            "Loads the localizations into napari-storm's dock as a dataset "
+            "(through a temporary Picasso HDF5 + YAML when napari-storm has no "
+            "in-memory import)"
+        ),
     ),
     NapariEndpoint(
         id="napari-skimage:gaussian",
@@ -258,6 +253,29 @@ BUILTIN_ENDPOINTS: tuple[NapariEndpoint, ...] = (
         ),
     ),
 )
+
+
+#: The built-in that loads a localization result into napari-storm's dock.
+NAPARI_STORM_ENDPOINT_ID = "napari-storm:reader"
+
+#: Built-in ids that no longer exist, and the built-in that took their place.
+#: ``napari-storm:dock`` added the localizations as a Points layer and opened
+#: napari-storm's dock beside it; the dock keeps its own dataset list and does
+#: not read layers, so it stayed empty. A setup file or drop-in adapter that
+#: still names a retired id is accepted and gets the replacement.
+RETIRED_ENDPOINT_IDS: dict[str, str] = {
+    "napari-storm:dock": NAPARI_STORM_ENDPOINT_ID,
+}
+
+#: Plugins whose dock widgets do not read the viewer's layers, and the
+#: endpoint that does hand them data. A dock endpoint for one of them
+#: ("add the result's layers, open the dock beside them") would offer
+#: something that cannot work, whatever id it is written under, so it is
+#: replaced the same way as a retired id; an installed widget of such a
+#: plugin is not listed as an unverified dock either.
+PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS: dict[str, str] = {
+    "napari-storm": NAPARI_STORM_ENDPOINT_ID,
+}
 
 
 # --------------------------------------------------------------------------
@@ -455,24 +473,63 @@ def discover_endpoints(
     config: dict | None = None,
     builtin: Iterable[NapariEndpoint] = BUILTIN_ENDPOINTS,
     include_unverified: bool = True,
+    notes: list[str] | None = None,
 ) -> tuple[list[NapariEndpoint], list[str]]:
     """Every endpoint that could be offered, verified adapters first.
 
     Precedence by id: config over drop-in plugin files over built-in. A
     discovered widget that a verified adapter already covers (same plugin,
-    matching widget name) is not listed a second time as unverified.
+    matching widget name) is not listed a second time as unverified, and
+    neither is a widget of a plugin whose docks read no layers
+    (:data:`PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS`).
+
+    An entry that names a retired built-in id (:data:`RETIRED_ENDPOINT_IDS`),
+    or that is a dock of a plugin whose docks read no layers, is not an
+    error: the built-in that replaced it is offered instead, and a sentence
+    saying so is appended to ``notes`` when a list is passed. So is a
+    sentence for every entry that redefines a built-in under its own id.
     """
     installed = installed if installed is not None else inspect_installed_plugins()
     by_id: dict[str, NapariEndpoint] = {endpoint.id: endpoint for endpoint in builtin}
+    builtin_ids = frozenset(by_id)
+
+    def accept(endpoint: NapariEndpoint, origin: str) -> None:
+        replacement = RETIRED_ENDPOINT_IDS.get(endpoint.id)
+        why = "which no longer exists"
+        if replacement is None and endpoint.lane == "dock":
+            replacement = PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS.get(endpoint.plugin_name)
+            why = f"a dock of {endpoint.plugin_name}, which does not read the viewer's layers"
+        if replacement is None:
+            if notes is not None and endpoint.id in builtin_ids:
+                notes.append(
+                    f"{origin} redefines the built-in endpoint {endpoint.id!r} "
+                    f"as {endpoint.label!r}"
+                )
+            by_id[endpoint.id] = endpoint
+            return
+        if endpoint.id == replacement and replacement not in builtin_ids:
+            # Nothing to fall back on (a caller passed its own built-ins).
+            by_id[endpoint.id] = endpoint
+            return
+        if notes is not None:
+            current = by_id.get(replacement)
+            notes.append(
+                f"{origin} names the endpoint {endpoint.id!r}, {why}; "
+                + (f"{current.label!r} ({replacement}) is offered instead"
+                   if current is not None else f"use {replacement!r}")
+            )
+
     for endpoint in user_endpoints():
-        by_id[endpoint.id] = endpoint
+        accept(endpoint, "A drop-in plugin file")
     configured, errors = endpoints_from_config(config)
     for endpoint in configured:
-        by_id[endpoint.id] = endpoint
+        accept(endpoint, "processing.napariEndpoints")
 
     if include_unverified:
         verified_docks = [e for e in by_id.values() if e.lane == "dock" and e.verified]
         for widget in installed.widgets:
+            if widget.plugin_name in PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS:
+                continue
             covered = any(
                 e.plugin_name == widget.plugin_name and e.widget_matches(widget.display_name)
                 for e in verified_docks
@@ -553,12 +610,23 @@ def resolve_widget(endpoint: NapariEndpoint, installed: InstalledPlugins) -> str
     return None
 
 
+def _file_stem(name: str) -> str:
+    """``name`` as a file stem: recognisably the result's name, safe on disk.
+
+    A reader usually names what it opens after the file (napari-storm's
+    dataset list does), so the name is kept as written, case and spaces
+    included, and only what a file system or a path parser trips over is
+    replaced. A dot is replaced too: writers and readers split suffixes on it.
+    """
+    stem = re.sub(r"[^\w ()+\-]+", "_", str(name or "")).strip(" _")
+    return stem[:120] or "result"
+
+
 def export_filename(endpoint: NapariEndpoint, result) -> str:
     exporter = endpoint.exporter
     if exporter is None:
         raise EndpointError(f"{endpoint.id} has no exporter")
-    stem = _slug(getattr(result, "name", "") or "result")
-    return f"{stem}{exporter.suffix}"
+    return f"{_file_stem(getattr(result, 'name', ''))}{exporter.suffix}"
 
 
 def export_result(endpoint: NapariEndpoint, result, directory: Path) -> Path:
@@ -645,9 +713,12 @@ __all__ = [
     "InstalledPlugins",
     "InstalledWidget",
     "LANES",
+    "NAPARI_STORM_ENDPOINT_ID",
     "NapariEndpoint",
     "NapariWriterFormat",
     "OutputMapping",
+    "PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS",
+    "RETIRED_ENDPOINT_IDS",
     "availability",
     "clear_user_endpoints",
     "discover_endpoints",

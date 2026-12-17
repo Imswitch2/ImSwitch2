@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import h5py
 import numpy as np
 
 from imswitch.improcess.model.array_result import ArrayProcessingResult
@@ -85,7 +84,7 @@ class PSFMeasurementResult(ProcessingResult):
     """
 
     kind = "table"
-    supported_formats = ("hdf5", "csv")
+    supported_formats = ("hdf5", "zarr", "csv")
     list_icon = "mdi6.chart-bell-curve"
 
     def list_summary(self) -> str:
@@ -334,11 +333,14 @@ class PSFMeasurementResult(ProcessingResult):
         return {key: Path(path).with_name(name) for key, name in names.items()}
 
     def write_files(self, plan, document) -> None:
-        from imswitch.improcess.model.save_protocol import embed_hdf5_path, write_companion_json
+        from imswitch.improcess.model.save_protocol import write_companion_json
 
-        if plan.fmt == "hdf5":
-            self._save_hdf5(plan.primary)
-            embed_hdf5_path(plan.primary, document)
+        if plan.fmt in ("hdf5", "zarr"):
+            from imswitch.improcess.model.container_io import embed_document, open_container
+
+            with open_container(plan.primary, plan.fmt, "w") as container:
+                self.write_container(container)
+                embed_document(container, document)
         elif plan.fmt == "csv":
             _write_csv(plan.primary, self.bead_rows())
             companions = self._csv_companions(plan.primary)
@@ -347,35 +349,45 @@ class PSFMeasurementResult(ProcessingResult):
                 _write_csv(companions["zernike"], self.aberrations.rows(), ZERNIKE_COLUMNS)
             write_companion_json(plan.primary, document)
         else:
-            raise ValueError(f"{type(self).__name__} supports HDF5 or CSV/TXT, got {plan.fmt!r}")
+            raise ValueError(
+                f"{type(self).__name__} supports HDF5, Zarr or CSV/TXT, got {plan.fmt!r}"
+            )
 
-    def _save_hdf5(self, path: Path) -> None:
-        with h5py.File(str(path), "w") as h5:
-            attrs = {
-                "source": self.source_name, "unit": self.unit, "pixel_size": list(self.run.pixel_size),
-                "n_candidates": self.summary["n_candidates"], "n_selected": self.summary["n_selected"],
-                "warnings": self.warnings, "notes": list(self.summary.get("notes", [])),
-                "selection": self.summary.get("selection", {}), "params": self.params,
-                "report": self.report(),
-            }
-            if self.summary.get("aberrations_skipped"):
-                attrs["aberrations_skipped"] = self.summary["aberrations_skipped"]
-            _write_attrs(h5, attrs)
-            _write_table(h5.create_group("beads"), self.bead_rows())
-            _write_table(h5.create_group("summary"), self.summary_rows(), SUMMARY_COLUMNS)
-            if self.averaged is not None:
-                dataset = h5.create_dataset("average_psf", data=np.asarray(self.averaged.image, dtype=np.float32))
-                _write_attrs(dataset, {"n": self.averaged.n, "bead_ids": list(self.averaged.bead_ids),
-                                       "fwhm": self.averaged.fwhm, "pixel_size": list(self.run.pixel_size),
-                                       "unit": self.unit})
-            fit = self.aberrations
-            if fit is not None:
-                group = h5.create_group("aberrations")
-                _write_attrs(group, {**aberration_scalars(fit), "warnings": fit.warnings})
-                _write_table(group.create_group("zernike"), fit.rows(), ZERNIKE_COLUMNS)
-                group.create_dataset("wavefront_nm", data=fit.wavefront().astype(np.float32))
-                group.create_dataset("data", data=np.asarray(fit.data, dtype=np.float32))
-                group.create_dataset("model", data=np.asarray(fit.model, dtype=np.float32))
+    def write_container(self, container) -> None:
+        """The measurement in an open HDF5 file or Zarr store, the same in
+        both: the bead and summary tables, the averaged PSF, the aberration
+        fit, and the graphs and Results rows in the shared layout (``plots``,
+        ``table``), which is what the file reopens from."""
+        from imswitch.improcess.model.measurement_result import write_measurement
+
+        attrs = {
+            "source": self.source_name, "unit": self.unit, "pixel_size": list(self.run.pixel_size),
+            "n_candidates": self.summary["n_candidates"], "n_selected": self.summary["n_selected"],
+            "warnings": self.warnings, "notes": list(self.summary.get("notes", [])),
+            "selection": self.summary.get("selection", {}), "params": self.params,
+            "report": self.report(),
+        }
+        if self.summary.get("aberrations_skipped"):
+            attrs["aberrations_skipped"] = self.summary["aberrations_skipped"]
+        _write_attrs(container, attrs)
+        _write_table(container.group("beads"), self.bead_rows())
+        _write_table(container.group("summary"), self.summary_rows(), SUMMARY_COLUMNS)
+        if self.averaged is not None:
+            dataset = container.write(
+                "average_psf", np.asarray(self.averaged.image, dtype=np.float32)
+            )
+            _write_attrs(dataset, {"n": self.averaged.n, "bead_ids": list(self.averaged.bead_ids),
+                                   "fwhm": self.averaged.fwhm, "pixel_size": list(self.run.pixel_size),
+                                   "unit": self.unit})
+        fit = self.aberrations
+        if fit is not None:
+            group = container.group("aberrations")
+            _write_attrs(group, {**aberration_scalars(fit), "warnings": fit.warnings})
+            _write_table(group.group("zernike"), fit.rows(), ZERNIKE_COLUMNS)
+            group.write("wavefront_nm", fit.wavefront().astype(np.float32))
+            group.write("data", np.asarray(fit.data, dtype=np.float32))
+            group.write("model", np.asarray(fit.model, dtype=np.float32))
+        write_measurement(container, self)
 
 
 SUMMARY_COLUMNS = ["metric", "unit", "n", "mean", "std", "sem", "median", "mad", "averaged_psf", "theory", "value"]
@@ -532,16 +544,17 @@ def _json_default(value):
 
 
 def _write_attrs(node, attrs: dict) -> None:
-    """Scalars as attributes, anything else as JSON text."""
+    """Scalars as attributes, anything else as JSON text. ``node`` is a
+    :class:`~imswitch.improcess.model.container_io.Container`."""
     import json
 
     for key, value in attrs.items():
         if value is None:
             continue
         if isinstance(value, (bool, int, float, str, np.integer, np.floating)):
-            node.attrs[str(key)] = value
+            node.set_attr(str(key), value)
         else:
-            node.attrs[str(key)] = json.dumps(value, default=_json_default, ensure_ascii=False)
+            node.set_attr(str(key), json.dumps(value, default=_json_default, ensure_ascii=False))
 
 
 def _columns(rows: list[dict], columns: list[str] | None) -> list[str]:
@@ -554,15 +567,14 @@ def _columns(rows: list[dict], columns: list[str] | None) -> list[str]:
 
 
 def _write_table(group, rows: list[dict], columns: list[str] | None = None) -> None:
-    """One dataset per column: numbers as float64 (None -> NaN), else text."""
-    group.attrs["row_count"] = len(rows)
+    """One array per column: numbers as float64 (None -> NaN), else text."""
+    group.set_attr("row_count", len(rows))
     for column in _columns(rows, columns):
         values = [row.get(column) for row in rows]
         if all(isinstance(v, (int, float, np.integer, np.floating)) or v is None for v in values):
-            group.create_dataset(column, data=np.array([_as_float(v) for v in values], dtype=np.float64))
+            group.write(column, np.array([_as_float(v) for v in values], dtype=np.float64))
         else:
-            dtype = h5py.string_dtype(encoding="utf-8")
-            group.create_dataset(column, data=np.array(["" if v is None else str(v) for v in values], dtype=dtype))
+            group.write(column, np.array(["" if v is None else str(v) for v in values], dtype=str))
 
 
 def _write_csv(path: Path, rows: list[dict], columns: list[str] | None = None) -> None:

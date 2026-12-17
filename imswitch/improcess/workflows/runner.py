@@ -61,7 +61,8 @@ MODES = ("run", "replay")
 STATE_PARAM = "_state"
 
 _SUFFIX = {"tiff": ".ome.tif", "hdf5": ".h5", "zarr": ".ome.zarr", "csv": ".csv",
-           "picasso": ".hdf5", "imagej": ".tif", "json": ".json"}
+           "picasso": ".hdf5", "imagej": ".tif", "json": ".json",
+           "thunderstorm": ".csv"}
 
 #: The placeholders a ``Save`` step's ``path_template`` may use; what
 #: :func:`render_save_path` fills in, and what an editor can offer.
