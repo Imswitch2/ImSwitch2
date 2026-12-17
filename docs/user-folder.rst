@@ -83,7 +83,10 @@ Settings and remembered state
        approved scan scripts, replay device choices, the Profile panel's
        custom fit formulas and others.
    * - ``imcontrol_widget_states/``
-     - The panel settings restored at start, per setup.
+     - The panel settings restored at start, per setup.  This includes the
+       Tiling panel (grid, step, options, orientation) and the Timelapse panel
+       (timepoints, interval), and which detectors are ticked under *Acquire
+       with* in the View panel.
    * - ``imcontrol_setup_modes/``
      - Named setup modes. Their settings and groups are the two
        ``imcontrol_setup_mode_*.json`` files beside the folder.
@@ -91,8 +94,26 @@ Settings and remembered state
      - ImProcess keyboard shortcuts and large ROI sets.
    * - ``logs/``
      - ``imswitch.log`` and stall reports.
+   * - ``.lock``
+     - Held by the running ImSwitch2 so that two instances do not share the
+       folder; see below.
 
 New settings files go into ``config/``.
+
+One ImSwitch2 per user folder
+-----------------------------
+
+Two instances on the same folder would share the log, the options and the
+saved state, and compete for the hardware.  The first one holds a lock on
+``.lock`` (the system releases it when the program ends, so a crash leaves
+nothing stale).  A second one says which process has the folder and quits
+unless you choose *Start anyway*; unattended, it quits by itself after 60 s.
+Setting ``IMSWITCH_ALLOW_SECOND_INSTANCE=1`` starts without asking (the
+:doc:`virtual-rig` does).  A lock that cannot be taken is only a warning.
+
+If the user folder cannot be created, or exists but cannot be written
+(permissions, a read-only mount, a full disk), ImSwitch2 stops with one line
+that says so instead of a traceback.
 
 
 What you write or collect
