@@ -19,6 +19,7 @@ import threading
 from dataclasses import replace
 from typing import Callable
 
+import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.model import initLogger
@@ -295,6 +296,16 @@ class FijiController(QtCore.QObject):
         )
         new.triggered.connect(lambda _checked=False: self.importNewImages())
 
+        history = self._fijiHistoryOf(result)
+        reproduce = menu.addAction("Reproduce selected import as a step")
+        reproduce.setEnabled(history is not None)
+        reproduce.setToolTip(
+            "Run what Fiji recorded for this image as a macro in ImProcess's own headless Fiji, on the same "
+            "input, and keep it as a reproducible step if it gives the same pixels"
+            if history is not None else "Select an image taken back from Fiji first"
+        )
+        reproduce.triggered.connect(lambda _checked=False: self.reproduceCurrent())
+
         stop = menu.addAction("Stop Fiji")
         stop.setEnabled(running)
         stop.setToolTip("Close Fiji and its process" if running else "Fiji is not running")
@@ -441,6 +452,77 @@ class FijiController(QtCore.QObject):
         self._sentResults.clear()
         self._imported.clear()
         self._status("Fiji stopped.")
+
+    # -- reproducing an import -----------------------------------------------------
+
+    @staticmethod
+    def _fijiHistoryOf(result):
+        """The Fiji history recorded with an imported result, or None."""
+        if result is None:
+            return None
+        node = output_node(result) or {}
+        if node.get("op") not in ("external-import",) or node.get("tool") != "fiji":
+            return None
+        return (node.get("details") or {}).get("fiji_history")
+
+    def reproduceCurrent(self, result=None, *, timeout_s: float = 600.0):
+        """Run what Fiji recorded for an imported image as a ``fiji-macro`` step
+        on the same input, compare, and publish the step's result with the verdict.
+
+        Refused with the reason when the history is not a complete linear
+        chain from an image ImSwitch sent, or the input is no longer open.
+        """
+        from imswitch.improcess.fiji.reproduce import macro_from_history
+        from imswitch.improcess.processors.base import normalize_processor_output
+        from imswitch.improcess.processors.fiji_macro import FijiMacroProcessor
+        from imswitch.improcess.workflows.verify import compare_arrays
+
+        result = result if result is not None else self._currentResult()
+        history = self._fijiHistoryOf(result)
+        if history is None:
+            self._status("Select an image taken back from Fiji first.")
+            return None
+        macro, why = macro_from_history(history)
+        source = self._resultsByUid().get((getattr(result, "lineage", ()) or ("",))[-1])
+        if source is not None:
+            # The result open under that uid must be the very node the import was made from.
+            from imswitch.improcess.model.provenance import output_ref
+
+            inputs = (output_node(result) or {}).get("inputs") or []
+            if not inputs or output_ref(source).get("node") != inputs[0].get("node"):
+                source = None
+        if macro is None or source is None:
+            reason = why or "the image it was sent from is no longer open in ImProcess"
+            self._status(f"{result.name} cannot be reproduced as a step: {reason}.")
+            QtWidgets.QMessageBox.information(self._dialogParent(), "Reproduce as a step",
+                                              f"{result.name} cannot be reproduced as a step:\n{reason}.")
+            return None
+        processor = FijiMacroProcessor()
+        params = {"macro": macro, "args": "", "timeout_s": int(timeout_s)}
+        imported = np.asarray(result.data)
+
+        def job():
+            out = processor.apply(source, dict(params))
+            (step,) = normalize_processor_output(out, source, processor, params, ())
+            return step, compare_arrays(imported, np.asarray(step.data))
+
+        def done(value):
+            step, (verdict, reason, _max_abs, _max_rel) = value
+            step.name = f"{result.name} (reproduced)" if verdict == "identical" else f"{result.name} (rerun, differs)"
+            step.metadata["reproduces"] = {"import": result.name, "verdict": verdict, "difference": reason}
+            self._commChannel.sigResultProduced.emit(step, step.name)
+            if verdict == "identical":
+                self._status(f"{result.name} reproduced exactly as a Fiji macro step: {step.name}.")
+            else:
+                message = (f"The recorded commands, run again in a headless Fiji, give other pixels than "
+                           f"{result.name} ({verdict}: {reason}). Something the recorder does not see (a "
+                           "selection, an ROI, a setting) took part. The step's result is kept as "
+                           f"{step.name} for comparison; the import stays as it was.")
+                self._status(message)
+                QtWidgets.QMessageBox.information(self._dialogParent(), "Reproduce as a step", message)
+
+        self._submit("reproduce", job, done)
+        return macro
 
     # -- sending ------------------------------------------------------------------
 

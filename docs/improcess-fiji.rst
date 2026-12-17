@@ -513,6 +513,27 @@ running (after a *Fiji macro* run in this session); otherwise only the bridge
 packages are compared, and the replayed result records the environment of the
 host it started, so the two nodes can be compared.
 
+Reproducing what you did in your Fiji
+-------------------------------------
+
+An image taken back with *Import from Fiji…* records what Fiji showed of its
+history: the menu commands, their options and which image each ran on. When
+that history is a complete, linear chain starting from the image ImProcess
+sent, **Plugins > Fiji > Reproduce selected import as a step** writes it as a
+macro, runs it as a *Fiji macro* step on the same input in ImProcess's own
+headless Fiji, and compares the result with the imported pixels:
+
+- **identical**: the step's result is added as ``<name> (reproduced)``, a
+  replayable step with the macro, the software and the digests recorded -- the
+  import, which could not be replayed, now has a reproducible twin;
+- **different**: the recorded commands do not explain the imported pixels
+  (something the recorder does not see took part: a selection, an ROI, a
+  setting, a random seed). The step's result is kept for comparison, the
+  message says how far apart they are, and the import stays as it was.
+
+A history that is partial, that branches, whose image did not start as one
+ImProcess sent, or whose input is no longer open is refused with the reason.
+
 What is guaranteed, and what is not
 -----------------------------------
 
