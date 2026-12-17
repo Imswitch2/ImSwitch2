@@ -238,12 +238,41 @@ dispatched, not the plugin's first compatible writer.
 
 Every import records an ``external-import`` step (``tool: napari``) in the
 result's provenance (files written earlier may carry the older name
-``napari-import``), naming the plugin, the widget, the layer and the grid decision. Such a step
+``napari-import``), naming the plugin, the widget, the layer and the grid
+decision, and with them what makes it checkable later: the plugin's
+distribution and version, the npe2 command of the widget, napari's and npe2's
+versions, the endpoint (and whether its adapter is verified), the session the
+data were sent in, the digest of the imported data, and any translation,
+rotation, shear or affine of the layer that the result cannot keep (it is also
+in the result's metadata, ``layer_transform``). Such a step
 is not replayable by definition. Exporting the workflow of a result that went
 through one does not refuse any more: the step becomes an input called
 ``from_napari`` that you bind when running, what was sent to the plugin is
 saved as ``..._for_napari``, and a message says what was left out (see
 *Results with an interactive step* in :doc:`improcess-workflows`).
+
+Reproducible results from a plugin's algorithm
+==============================================
+
+Working a plugin's dock widget by hand is exploration: ImProcess sees only the
+layer you take back, so the step cannot be run again. When a plugin's
+algorithm should give a result you can reproduce, ImSwitch runs it itself, as
+a **processor**: parameters in the panel, a worker thread, progress and
+Cancel, a provenance step that replays in a workflow. Such a processor
+declares the packages it hands the work to (``tool_packages``); its step then
+carries their versions (with Python's and any tool-specific extras such as a
+solver) and the digests of its inputs and outputs, and a replay warns when the
+software changed.
+
+**Track cells (ultrack)** is the model (see *Cell tracking with ultrack* in
+:doc:`improcess`): the complete configuration of the run with every default,
+checked against what the plugin actually held; the solver named instead of
+left to the plugin's choice; one thread and a time limit; a fresh database
+for every run; the plugin in a child process so Cancel stops it. A wrapper for
+another plugin should answer the same questions: which of its settings can
+change the result without being shown, does it pick anything by itself
+(solver, device, thread count, random seed), does it keep state between runs,
+and can it be stopped.
 
 Adapters
 ========
