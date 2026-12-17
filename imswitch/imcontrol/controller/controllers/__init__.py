@@ -65,6 +65,7 @@ _CONTROLLER_MODULES = {
     "WorkflowFacadeController": "WorkflowFacadeController",
     "ReservationController": "ReservationController",
     "ReplayController": "ReplayController",
+    "AfterRecordingController": "AfterRecordingController",
     "InstrumentsController": "InstrumentsController",
 }
 
