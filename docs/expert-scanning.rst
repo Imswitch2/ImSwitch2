@@ -450,6 +450,8 @@ code you trust.
 
 .. _scanning-only-regions:
 
+.. _expert-scanning-regions:
+
 Scanning only regions
 ---------------------
 
@@ -486,7 +488,9 @@ scanners' range, refuses a field too close to its edge. A regions program
 runs only as planned: a different measurement window, grid pixel or time on
 the path is refused with the reason -- plan it again. Regions paths are made
 by their planner (from a script or the Smart Pipeline), not from a
-**Trajectory** form.
+**Trajectory** form. The Smart Pipeline's ``scan-regions`` action plans one
+from an overview's segmentation and runs it on this panel (see
+:ref:`the Smart Pipeline's Scan regions <gui-smart-pipeline-scan-regions>`).
 
 How much faster it is depends on the scanners: the gain approaches 1 / the
 fraction scanned only when a line is long compared with a turnaround. At
