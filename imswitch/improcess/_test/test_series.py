@@ -315,7 +315,7 @@ def test_the_builtin_policies():
 
     policies = {rid: cls.series_policy for rid, cls in classes.items()}
     assert policies["tiling-mosaic"] == "own" and classes["tiling-mosaic"].series_default == "all"
-    for rid in ("time-lapse", "monalisa", "monalisa-legacy", "monalisa-lattice", "smlm-localizer"):
+    for rid in ("time-lapse", "monalisa", "smlm-localizer"):
         assert policies[rid] == "none", rid
     for rid in ("view-only", "snouty", "snouty-projections", "beadrec", "linestep-sum", "widefield-starss"):
         assert policies[rid] == "default" and classes[rid].series_default == "this", rid

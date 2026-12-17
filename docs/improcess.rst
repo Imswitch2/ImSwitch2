@@ -924,8 +924,6 @@ Built-in plugins
 ID                      Type           Purpose
 ======================= ============== ====================================================
 monalisa                Reconstructor  MoNaLISA point-scanning SIM (the full method needs Windows + CUDA DLL)
-monalisa-legacy         Reconstructor  Internal adapter behind MoNaLISA's full method; not for direct use
-monalisa-lattice        Reconstructor  Experimental MoNaLISA reconstruction for any lattice, geometry read from the frames
 view-only               Reconstructor  Pass-through; raw frames wrapped as a result
 widefield-starss        Reconstructor  H/V WidefieldSTARSS anisotropy maps and region metrics
 snouty                  Reconstructor  SNOUTY / OPM / MS-RESOLFT lightsheet deskew
@@ -980,10 +978,10 @@ smlm-group              Processor      Link blinking repeats into photon-weighte
 table-to-localizations  Processor      Promote a points table to localizations with an explicit column mapping
 ======================= ============== ====================================================
 
-*Tools → Load reconstructor* also lists ``monalisa-legacy``, as *MoNaLISA
-(classic)*.  It has no parameter panel of its own: it is what ``monalisa``
-runs when its *Reconstruction method* is ``MoNaLISA``, so pick ``monalisa``
-instead.
+The former ``monalisa-lattice`` and ``monalisa-legacy`` reconstructors are
+retired: ``monalisa`` is the only MoNaLISA reconstructor. A setup that still
+names the old ids loads without them (a warning is logged), and Config Studio
+shows a warning, not an error, for them.
 
 Processor categories and compatibility
 ======================================
@@ -2140,6 +2138,28 @@ draw it exactly:
 - arrowheads and scale-bar labels are drawn on the locked *Annotation
   details* layer;
 - napari's own scale bar and the placed or exported scale bars are separate.
+
+.. _improcess-tags:
+
+Finding recordings by tag
+-------------------------
+
+Write ``#mitochondria`` (any ``#word``) in **File → Session notes…** in ImControl
+and every recording made afterwards carries that tag (see :ref:`session-notes`).
+The Session panel reads the tags from each recording and offers them:
+
+* Type ``#mitochondria`` in the filter box of the Session list.  A tag in the
+  box searches **every subfolder** of the Session, not only the folder you are
+  looking at; each row then shows its folder in front of the name.  Several
+  tags must all be present (``#mito #drug``); words without ``#`` still narrow
+  the list by name, and the other filters (favorites, dimension, state) apply
+  as usual.  Clear the box to go back to browsing folders.
+* The **#** button next to the box lists the tags found in the Session, with
+  how many recordings carry each, and ticks them in and out of the filter.
+
+Tags are lower case and match by prefix, so ``#cells`` also finds
+``#cells/hela``.  A recording made before its note had tags, or a TIFF whose
+description is not a plain note, has none.
 
 .. _improcess-sorter:
 
@@ -4286,12 +4306,6 @@ The built-ins:
      - ``(Z|Frame|Plane, Y, X)``
      - yes; loops over T, C, …
    * - ``monalisa``
-     - ``(*, Y, X)``
-     - yes; loops over T, C, …
-   * - ``monalisa-lattice``
-     - ``(*, Y, X)``
-     - yes; loops over T, C, …
-   * - ``monalisa-legacy``
      - ``(*, Y, X)``
      - yes; loops over T, C, …
    * - ``beadrec``

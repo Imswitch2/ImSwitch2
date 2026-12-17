@@ -164,7 +164,7 @@ def test_the_3d_snouty_path_is_unchanged(registry, tmp_path):
 
 
 def test_monalisa_reads_a_default_pixel_size_from_the_attributes(registry):
-    for plugin_id in ("monalisa", "monalisa-lattice"):
+    for plugin_id in ("monalisa",):
         plugin = registry.get_reconstructor(plugin_id)
         assert plugin.core_dims_in == ("*", "Y", "X")
         defaults = type(plugin).default_params()
