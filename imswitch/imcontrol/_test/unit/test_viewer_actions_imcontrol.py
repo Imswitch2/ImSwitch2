@@ -73,6 +73,10 @@ def test_positioner_limits_from_setup_properties():
     assert positionerLimits(manager({'positionLimitsUm': {'X': [-5, 5]}}), 'Y') is None
     assert positionerLimits(manager({'travelRangeUm': 8000}), 'X') == (0.0, 8000.0)
     assert positionerLimits(manager({}), 'X') is None
+    # Setup format 2: the manager's own travel range wins over the properties.
+    ranged = SimpleNamespace(rangeUm=[-20.0, 180.0],
+                             _positionerInfo=SimpleNamespace(managerProperties={}))
+    assert positionerLimits(ranged, 'Z') == (-20.0, 180.0)
 
 
 def test_camera_roi_identity_clamped_and_offset_by_frame_start():
