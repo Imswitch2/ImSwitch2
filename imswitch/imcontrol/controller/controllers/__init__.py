@@ -34,6 +34,7 @@ _CONTROLLER_MODULES = {
     "LineProfileController": "LineProfileController",
     "LiveReconController": "LiveReconController",
     "MotCorrController": "MotCorrController",
+    "PlacementController": "PlacementController",
     "PositionerController": "PositionerController",
     "RecordingController": "RecordingController",
     "RotationScanController": "RotationScanController",

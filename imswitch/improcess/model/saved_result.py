@@ -309,6 +309,9 @@ def load_saved_result(
             result.lineage = tuple(str(item) for item in lineage)
     except Exception:
         pass
+    from imswitch.improcess.model.result_placement import restore_saved_placement
+
+    restore_saved_placement(result, getattr(backing, "attrs", None) or {})
 
     curve = _as_curve(result, backing)
     if curve is not result:
