@@ -2,6 +2,7 @@
 (row, col) vs (x, y), flipped and rotated displays), the refusals, and the
 disabled-with-reason cases. Pinned frame: a camera delivering 40 rows x 60
 columns (raw), 0.5 um per pixel in y and 0.25 um in x."""
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,6 +18,8 @@ from imswitch.imcontrol.controller.viewer_actions_imcontrol import (
     ActionRefused, ImControlViewerActions, StageCalibration, cameraRoiFromDisplayRect,
     checkStageMove, clickToStageOffset, imageOffsetToStage, lineMeasurement, positionerLimits,
 )
+
+from imswitch.imcontrol.controller.scan_region_mapping import rectangle_to_extents  # noqa: E402
 
 RAW = (40, 60)
 SIZE = (0.5, 0.25)  # (y, x) um per raw pixel
@@ -292,6 +295,159 @@ def test_the_scan_region_is_the_drawn_rectangle_in_world_micrometres():
     assert offered(rig, context)['scan.regionFromRect'][0] is True
     rig.registry.run(rig.registry._actions['scan.regionFromRect'], context)
     assert drawn == [[[-14.75, -14.75], [-14.75, 5.25], [5.25, 5.25], [5.25, -14.75]]]
+
+
+# -- the scan actions on a stand-in panel -------------------------------------------------
+
+def _scanRig(busy=False, mode='overview', reference='Camera'):
+    """The rig of ``build`` with a stand-in simple point scan panel whose model
+    is the real plan and geometry: X and Y at 0.5 um pixels, 100 x 100 px,
+    first pixel centred at -24.75 um, scanners reaching -50..50 um. The live
+    layer shows it at scale 0.5, so world = data pixels / 2 (um from the first
+    pixel centre) and scanner = world - 24.75."""
+    from imswitch.imcontrol.model.scan_frame import AxisGeometry, DisplayedScanGeometry, FrameGeometry
+    from imswitch.imcontrol.model.simple_scan import AxisRegion, SimpleScanPlan, snap_length_um
+
+    rig = build()
+    rig.live.scale = (0.5, 0.5)
+    shown = DisplayedScanGeometry(
+        FrameGeometry(axes=(AxisGeometry('X', 0.5, 100, -24.75), AxisGeometry('Y', 0.5, 100, -24.75))),
+        DisplayTransform(), (100, 100))
+    axes = {'X': (-50.0, 50.0), 'Y': (-50.0, 50.0)}
+    limits = SimpleNamespace(axis_names=('X', 'Y'), overview_axes=('X', 'Y'),
+                             axis=lambda name: SimpleNamespace(range_um=axes[name]))
+    state = {
+        'reference': reference, 'mode': mode, 'limits': limits,
+        'acquisition': SimpleScanPlan(
+            dims=('X', 'Y'),
+            regions={'X': AxisRegion(0.0, 10.0, 0.1), 'Y': AxisRegion(0.0, 5.0, 0.1)},
+            dwell_s=2e-5, channels=(('405',),)),
+    }
+    calls = SimpleNamespace(drawn=[], edited=[], started=[], reference=[])
+
+    def regionDrawn(vertices):
+        calls.drawn.append(vertices)
+        plan = state['acquisition']
+        regions = dict(plan.regions)
+        for device, (low, high) in rectangle_to_extents(vertices, shown).items():
+            step = regions[device].step_um
+            regions[device] = AxisRegion((low + high) / 2, snap_length_um(high - low, step), step)
+        state['acquisition'] = dataclasses.replace(plan, regions=regions)
+        if not busy:
+            state['mode'] = 'acquisition'
+
+    def regionExtents(_shown):
+        return {d: (r.center_um - r.length_um / 2, r.center_um + r.length_um / 2)
+                for d, r in state['acquisition'].regions.items()}
+
+    def edited(plan):
+        calls.edited.append(plan)
+        state['acquisition'] = plan
+
+    scan = SimpleNamespace(
+        _simple=lambda: state, _shownReference=lambda: shown, _regionExtents=regionExtents,
+        _onRegionDrawn=regionDrawn, _onAcquisitionEdited=edited, _isBusy=lambda: busy,
+        scanPage=lambda: 'simple', cloakOwnsBackend=lambda: True,
+        runScan=lambda: calls.started.append(state['mode']),
+        _pointDetectorNames=lambda: ['Camera', 'Other'],
+        setReferenceDetector=lambda name: calls.reference.append(name))
+    rig.actions._controllers['Scan'] = scan
+    rig.shown, rig.state, rig.calls, rig.scan = shown, state, calls, scan
+    return rig
+
+
+def _extents(rig, vertices):
+    return {d: tuple(round(v, 6) for v in span)
+            for d, span in rectangle_to_extents(vertices, rig.shown).items()}
+
+
+def test_centre_here_keeps_the_region_size_and_centres_it_on_the_click():
+    rig = _scanRig()
+    context = ctx(rig, POINT, (30.0, 40.0))         # world um: scanner X 15.25, Y 5.25
+    assert offered(rig, context)['scan.centreHere'][0] is True
+    rig.registry.run(rig.registry._actions['scan.centreHere'], context)
+    assert _extents(rig, rig.calls.drawn[0]) == {'X': (10.25, 20.25), 'Y': (2.75, 7.75)}
+    assert rig.calls.started == []                  # setting a region emits nothing
+
+
+def test_centre_here_refuses_a_region_that_would_leave_the_scanners_reach():
+    rig = _scanRig()
+    ok, reason = offered(rig, ctx(rig, POINT, (30.0, 90.0)))['scan.centreHere']   # X 65.25
+    assert not ok and 'outside the scanners' in reason and 'X' in reason
+    rig.registry.run(rig.registry._actions['scan.centreHere'], ctx(rig, POINT, (30.0, 90.0)))
+    assert rig.calls.drawn == []
+
+
+def test_zoom_sets_the_rectangle_and_keeps_the_pixel_count_of_the_longer_axis():
+    rig = _scanRig()
+    context = ctx(rig, RECT, (10.0, 10.0), (14.0, 18.0))   # X 8 um wide, Y 4 um tall
+    assert offered(rig, context)['scan.zoomToRect'][0] is True
+    rig.registry.run(rig.registry._actions['scan.zoomToRect'], context)
+    plan = rig.state['acquisition']
+    # X was the longer axis with 100 px: the 8 um side gets 100 px, 80 nm
+    assert plan.regions['X'].step_um == pytest.approx(0.08)
+    assert plan.regions['Y'].step_um == pytest.approx(0.08)
+    assert plan.regions['X'].length_um == pytest.approx(8.0)
+    assert plan.regions['X'].pixels == 100
+    assert plan.regions['Y'].length_um == pytest.approx(4.0)
+    assert plan.regions['X'].center_um == pytest.approx(-10.75)
+    assert rig.calls.started == []
+
+
+def test_zoom_refuses_a_rectangle_that_is_too_small_with_the_reason():
+    rig = _scanRig()
+    ok, reason = offered(rig, ctx(rig, RECT, (10.0, 10.0), (10.2, 10.2)))['scan.zoomToRect']
+    assert not ok and 'too small' in reason
+
+
+def test_acquire_sets_the_region_and_starts_the_acquisition_when_idle():
+    rig = _scanRig(mode='overview')
+    context = ctx(rig, RECT, (10.0, 10.0), (20.0, 30.0))
+    assert offered(rig, context)['scan.acquireRect'][0] is True
+    rig.registry.run(rig.registry._actions['scan.acquireRect'], context)
+    assert _extents(rig, rig.calls.drawn[0]) == {'X': (-14.75, 5.25), 'Y': (-14.75, -4.75)}
+    assert rig.calls.started == ['acquisition']        # in Acquisition, after the region
+
+
+def test_acquire_is_greyed_while_a_scan_runs_and_starts_nothing():
+    rig = _scanRig(busy=True, mode='overview')
+    context = ctx(rig, RECT, (10.0, 10.0), (20.0, 30.0))
+    ok, reason = offered(rig, context)['scan.acquireRect']
+    assert not ok and reason == 'stop the overview first'
+    assert rig.registry.run(rig.registry._actions['scan.acquireRect'], context) is False
+    assert rig.calls.drawn == [] and rig.calls.started == []
+    # the plain region action still works while the overview runs
+    assert offered(rig, context)['scan.regionFromRect'][0] is True
+
+
+def test_acquire_refuses_a_rectangle_beyond_the_reach_rather_than_cutting_it():
+    rig = _scanRig()
+    ok, reason = offered(rig, ctx(rig, RECT, (10.0, 60.0), (20.0, 90.0)))['scan.acquireRect']
+    assert not ok and 'outside the scanners' in reason
+
+
+def test_another_detector_is_refused_naming_the_reference_and_can_become_it():
+    rig = _scanRig()
+    other = _Layer((100, 100), scale=(0.5, 0.5))
+    rig.actions._image.detectorOfLayer = lambda layer: 'Other' if layer is other else 'Camera'
+    rect = GestureContext(gesture=RECT, points=[(10.0, 10.0), (20.0, 30.0)], layer=other)
+    for actionId in ('scan.regionFromRect', 'scan.zoomToRect', 'scan.acquireRect'):
+        ok, reason = offered(rig, rect)[actionId]
+        assert not ok and "'Camera'" in reason and 'Use Other as the scan reference' in reason
+    point = GestureContext(gesture=POINT, points=[(5.0, 5.0)], layer=other)
+    ok, _ = offered(rig, point)['scan.centreHere']
+    assert not ok
+    entries = {a.actionId: a for a, _ok, _r in rig.registry.actionsFor(point)}
+    assert offered(rig, point)['scan.useReference'][0] is True
+    assert entries['scan.useReference'].label == 'Use Other as the scan reference'
+    rig.registry.run(entries['scan.useReference'], point)
+    assert rig.calls.reference == ['Other']
+
+
+def test_the_reference_entry_is_greyed_on_the_reference_itself():
+    rig = _scanRig()
+    ok, reason = offered(rig, ctx(rig, POINT, (5.0, 5.0)))['scan.useReference']
+    assert not ok and 'already' in reason
 
 
 def test_measure_distance_reports_pixels_and_micrometres_on_the_live_layer():

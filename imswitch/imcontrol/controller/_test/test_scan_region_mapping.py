@@ -15,10 +15,12 @@ from imswitch.imcontrol.controller.display_transform import (
     raw_to_display_point,
 )
 from imswitch.imcontrol.controller.scan_region_mapping import (
+    centred_extents,
     extents_to_rectangle,
     rectangle_to_extents,
     scanner_to_world,
     world_to_scanner,
+    zoomed_step_um,
 )
 from imswitch.imcontrol.model.scan_frame import (
     AxisGeometry,
@@ -127,3 +129,15 @@ def test_a_single_axis_frame_maps_its_one_axis():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_centred_extents_move_named_devices_and_keep_sizes():
+    moved = centred_extents({'X': (0.0, 10.0), 'Y': (-1.0, 1.0), 'Z': (5.0, 5.0)},
+                            {'X': 20.0, 'Y': 0.5})
+    assert moved == {'X': (15.0, 25.0), 'Y': (-0.5, 1.5), 'Z': (5.0, 5.0)}
+
+
+def test_zoomed_step_is_the_longest_side_over_the_pixel_count_on_the_nm_grid():
+    assert zoomed_step_um([8.0, 4.0], 100) == pytest.approx(0.08)
+    assert zoomed_step_um([4.0], 137) == pytest.approx(0.029)       # 29.197 nm, snapped
+    assert zoomed_step_um([0.0004], 1000) == pytest.approx(0.001)   # never below 1 nm

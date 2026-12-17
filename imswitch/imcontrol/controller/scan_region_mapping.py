@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from imswitch.imcontrol.model.scan_frame import AxisGeometry, DisplayedScanGeometry
+from imswitch.imcontrol.model.simple_scan import quantize_step_um
 from .display_transform import display_to_raw_point, raw_to_display_point
 
 
@@ -98,9 +99,34 @@ def extents_to_rectangle(extents: Mapping[str, Tuple[float, float]],
     return [list(scanner_to_world(corner, shown)) for corner in corners]
 
 
+def centred_extents(extents: Mapping[str, Tuple[float, float]],
+                    positions: Mapping[str, float]) -> Dict[str, Tuple[float, float]]:
+    """``extents`` (per device, (low, high)) moved so each device named in
+    ``positions`` is centred on its position; the sizes stay. Devices not in
+    ``positions`` keep their extent."""
+    moved: Dict[str, Tuple[float, float]] = {}
+    for device, (low, high) in extents.items():
+        if device in positions:
+            half = (high - low) / 2.0
+            moved[device] = (positions[device] - half, positions[device] + half)
+        else:
+            moved[device] = (low, high)
+    return moved
+
+
+def zoomed_step_um(lengths_um: Sequence[float], pixels: int) -> float:
+    """The pixel size that gives the longest of ``lengths_um`` ``pixels``
+    pixels, on the 1 nm grid the panel keeps its steps on (``Zoom here``:
+    the region shrinks, the pixel count stays)."""
+    longest = max(float(length) for length in lengths_um)
+    return quantize_step_um(longest / max(1, int(pixels)))
+
+
 __all__ = [
+    'centred_extents',
     'extents_to_rectangle',
     'rectangle_to_extents',
     'scanner_to_world',
     'world_to_scanner',
+    'zoomed_step_um',
 ]
