@@ -7,6 +7,8 @@
     python -m imswitch.improcess.workflows run WORKFLOW.yaml --input a.h5 --out results/ --set radius=3
     python -m imswitch.improcess.workflows controls WORKFLOW.yaml
     python -m imswitch.improcess.workflows list
+    python -m imswitch.improcess.workflows verify RESULT.h5 [--rtol 1e-6] [--json]
+    python -m imswitch.improcess.workflows report RESULT.h5 [--json | --requirements]
 """
 
 from __future__ import annotations
@@ -280,6 +282,35 @@ def cmd_replay(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    from imswitch.improcess.workflows.verify import verify_file
+
+    report = verify_file(args.file, registry=_registry(args), rtol=args.rtol, atol=args.atol,
+                         allow_drift=args.allow_drift, verify_hash=args.verify_hash)
+    print(report.to_json() if args.json else "\n".join(report.lines()))
+    if report.verdict == "unverifiable":
+        return 2
+    return 0 if report.ok else 1
+
+
+def cmd_report(args) -> int:
+    from imswitch.improcess.model.methods_report import methods_report
+    from imswitch.improcess.model.provenance_io import read_provenance
+
+    document = read_provenance(args.file)
+    if document.graph is None or not document.node:
+        print(f"{args.file} holds no provenance graph", file=sys.stderr)
+        return 2
+    report = methods_report(document.graph, document.node)
+    if args.json:
+        print(report.to_json())
+    elif args.requirements:
+        print(report.requirements(), end="")
+    else:
+        print(report.text(), end="")
+    return 0
+
+
 def _loop_note(node: dict) -> str:
     """What a node looped over, for ``show-provenance``: ``[looped over T=2]``
     for an auto-indexed step, ``[map over T=12]`` / ``[fold over T=12, carry
@@ -382,6 +413,26 @@ def main(argv=None) -> int:
     p_replay.add_argument("--verify-hash", action="store_true",
                           help="require and check the sha256 recorded for every source (needs a run made with --hash-sources)")
     p_replay.set_defaults(func=cmd_replay)
+
+    p_verify = sub.add_parser("verify", help="rebuild a saved result from its provenance, run it here and "
+                                             "compare with the stored data (exit 0 reproduced, 1 different, 2 cannot tell)")
+    p_verify.add_argument("file", help="a file ImProcess wrote")
+    p_verify.add_argument("--rtol", type=float, default=0.0,
+                          help="accept differences up to this fraction of the stored data's range (default 0: bit for bit)")
+    p_verify.add_argument("--atol", type=float, default=0.0, help="accept absolute differences up to this")
+    p_verify.add_argument("--allow-drift", action="store_true", help="run even if a source changed since")
+    p_verify.add_argument("--verify-hash", action="store_true",
+                          help="also require and check each source's recorded sha256")
+    p_verify.add_argument("--json", action="store_true", help="the report as JSON")
+    p_verify.set_defaults(func=cmd_verify)
+
+    p_report = sub.add_parser("report", help="the methods text, software, pinned requirements and citations "
+                                             "of a saved result, from its provenance")
+    p_report.add_argument("file", help="a file ImProcess wrote")
+    group = p_report.add_mutually_exclusive_group()
+    group.add_argument("--json", action="store_true", help="the report as JSON")
+    group.add_argument("--requirements", action="store_true", help="only the pinned requirements (pip -r)")
+    p_report.set_defaults(func=cmd_report)
 
     p_show = sub.add_parser("show-provenance", help="print the provenance a file carries (what to hand an LLM)")
     p_show.add_argument("file")
