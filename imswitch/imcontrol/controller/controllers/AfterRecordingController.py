@@ -31,12 +31,20 @@ class AfterRecordingController(ImConWidgetController):
         self.sigReport.connect(self._deliver)
         self.runner = ActionRunner(
             loadActions=recording_actions.loadActions, setup=setupName,
-            report=self.sigReport.emit)
+            report=self.sigReport.emit, openInImProcess=self._openInImProcess)
         self._master.recordingManager.sigFilesWritten.connect(self._onFilesWritten)
 
     def setStatusLine(self, show):
         """``show(text, error)`` puts a message on the main window's status line."""
         self._statusLine = show
+
+    def _openInImProcess(self, paths):
+        """ Asks ImProcess to open ``paths``; False when it is not loaded. """
+        channel = self._moduleCommChannel
+        if channel is None or not channel.isModuleRegistered('improcess'):
+            return False
+        channel.sigOpenInImProcess.emit(list(paths))
+        return True
 
     def _onFilesWritten(self, record):
         try:

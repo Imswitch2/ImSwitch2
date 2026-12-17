@@ -98,3 +98,25 @@ def test_closing_reports_the_copies_that_were_not_made(tmp_path):
     rig.runner.beginClose()
     rig.runner.onFilesWritten(_files(tmp_path, 'late.h5'))  # after closing: taken by nobody
     assert rig.runner.copyPending() == [] and not (tmp_path / 'nas').exists()
+
+
+def test_open_in_improcess_hands_the_paths_over_and_reports_once_when_improcess_is_absent(tmp_path):
+    action = ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)
+    opened = []
+    loaded = []
+    reports = []
+
+    def openInImProcess(paths):
+        opened.append(paths)
+        return bool(loaded)
+
+    runner = ActionRunner(
+        loadActions=lambda: ra.LoadResult([action]), setup=None,
+        report=lambda level, text: reports.append((level, text)), openInImProcess=openInImProcess)
+    record = _files(tmp_path, 'a.h5', 'b.h5')
+    runner.onFilesWritten(record)
+    runner.onFilesWritten(record)
+    assert len(reports) == 1 and reports[0][0] == 'warning' and 'not loaded' in reports[0][1]
+    loaded.append(True)  # ImProcess loaded now
+    runner.onFilesWritten(record)
+    assert opened[-1] == list(record.paths) and len(reports) == 1

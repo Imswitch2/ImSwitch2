@@ -89,6 +89,10 @@ class ImProcessMainController(MainController):
         external = getattr(self.__moduleCommChannel, 'sigProcessingResultProduced', None)
         if external is not None:
             external.connect(self._onExternalResultProduced)
+        # Files ImControl asks to be opened (its after-recording action).
+        openRequests = getattr(self.__moduleCommChannel, 'sigOpenInImProcess', None)
+        if openRequests is not None:
+            openRequests.connect(self._onOpenInImProcess)
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImProcessWidgetControllerFactory(
@@ -1089,6 +1093,25 @@ class ImProcessMainController(MainController):
             return bool(payloads())
         except Exception:
             return False
+
+    def _onOpenInImProcess(self, paths):
+        """Open the files ImControl announced, as File > Quick load data does.
+
+        A failure is said in the status bar and the log, never raised into the
+        signal that carried the request.
+        """
+        paths = [str(path) for path in (paths or ())]
+        if not paths:
+            return
+        try:
+            self.mainViewController.fileIOController.quickLoadPaths(paths)
+        except Exception as error:
+            self.__logger.error(f'Could not open {paths} sent by ImControl', exc_info=True)
+            self.__commChannel.sigStatusMessage.emit(
+                f'Could not open {len(paths)} file(s) sent by ImControl: {error}')
+            return
+        self.__commChannel.sigStatusMessage.emit(
+            f'Opened {len(paths)} file(s) sent by ImControl')
 
     def _onExternalResultProduced(self, result, name):
         """Fold a result produced by another module into the reconstruction list.

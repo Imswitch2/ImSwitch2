@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Callable, List, Optional, Set
 
 from .recording_actions import (
-    KIND_COPY, AfterRecordingAction, FilesWritten, LoadResult, expandDestination, validate,
+    KIND_COPY, KIND_OPEN_IN_IMPROCESS, AfterRecordingAction, FilesWritten, LoadResult, expandDestination, validate,
 )
 from .recording_copy import CopyJob, CopyOutcome, CopyQueue
 
@@ -21,8 +21,11 @@ Report = Callable[[str, str], None]
 
 class ActionRunner:
     def __init__(self, *, loadActions: Callable[[], LoadResult], setup: Optional[str],
-                 report: Report, copyQueue: Optional[CopyQueue] = None):
+                 report: Report, copyQueue: Optional[CopyQueue] = None,
+                 openInImProcess: Optional[Callable[[List[str]], bool]] = None):
         self._loadActions = loadActions
+        #: ``open(paths) -> bool``: False when ImProcess is not loaded.
+        self._open = openInImProcess
         self._setup = setup
         self._report = report
         self._copy = copyQueue or CopyQueue(self._onCopyOutcome)
@@ -61,6 +64,10 @@ class ActionRunner:
                 if not self._copy.submit(CopyJob(path, folder, action.describe())):
                     self._report('error', f'After recording: {path} was not copied to '
                                           f'{folder}: ImSwitch is closing.')
+        elif action.kind == KIND_OPEN_IN_IMPROCESS:
+            if self._open is None or not self._open(list(record.paths)):
+                self._reportOnce('warning', 'After recording: "open in ImProcess" is set, '
+                                            'but ImProcess is not loaded, so nothing is opened.')
 
     # -- copy -----------------------------------------------------------------
 

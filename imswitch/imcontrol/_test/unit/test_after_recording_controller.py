@@ -99,3 +99,24 @@ def test_closing_waits_for_queued_copies_then_reports_the_rest(qtbot, rig, monke
     release.set()
     qtbot.waitUntil(lambda: any('closed before 1 file' in text for text, _ in rig.lines), timeout=5000)
     assert not (rig.nas / f'snap_{NAME}.h5').exists()
+
+
+def test_open_in_improcess_goes_over_the_module_channel_only_when_improcess_is_loaded(qtbot, rig):
+    from imswitch.imcommon.controller import ModuleCommunicationChannel
+    channel = ModuleCommunicationChannel()
+    rig.controller._moduleCommChannel = channel
+    sent = []
+    channel.sigOpenInImProcess.connect(sent.append)
+    _save(rig, ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS, appliesTo=ra.APPLIES_SNAPS))
+
+    rig.manager.snap([NAME], str(rig.tmp / 'one'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.lines)  # ImProcess not registered: said once, nothing sent
+    assert sent == [] and 'not loaded' in rig.lines[0][0]
+    rig.manager.snap([NAME], str(rig.tmp / 'two'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    qtbot.wait(200)
+    assert len(rig.lines) == 1  # not said again
+
+    channel.register(SimpleNamespace(__name__='imswitch.improcess'))
+    rig.manager.snap([NAME], str(rig.tmp / 'three'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: sent)
+    assert [os.path.basename(p) for p in sent[0]] == [f'three_{NAME}.h5']
