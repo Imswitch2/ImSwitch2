@@ -85,6 +85,11 @@ What the plugin receives, by result kind:
        preview histogram is added as a context layer only when the endpoint
        asks for it (``includePreview``), translated to the table's minimum coordinate because
        that is where the preview was binned.
+   * - tracks
+     - One **Tracks** layer: the ``[track_id, t, (z), y, x]`` rows, the
+       division/merge graph and the per-row properties. The layer ``scale``
+       is ``[time_step or 1, *coordinate_scale]`` and the units follow
+       ``time_unit`` and ``scale_unit``.
    * - table, curve
      - No layer form. These results reach no endpoint; save them to a file
        instead.
@@ -148,7 +153,15 @@ the dialog pre-selects the source and says what the plugin calls the layer.
    * - Shapes
      - ROIs in the ROI manager
      - rectangles, ellipses, polygons, paths, lines
-   * - Surface, Tracks, Vectors
+   * - Tracks
+     - tracks result
+     - rows, graph and properties as napari holds them; the layer's scale
+       becomes ``time_step`` (axis 0) and ``coordinate_scale``; the
+       translation is folded into the rows like a Points layer's (a rotated,
+       sheared or affine layer is refused); recorded as an
+       ``external-import`` step with the digest of the rows. This is how the
+       output of a tracker such as ultrack comes back
+   * - Surface, Vectors
      - refused
      -
 
@@ -347,7 +360,7 @@ to a coding agent.
 2. **Choose the lane.** Widget → ``dock``. Reader only → ``reader``; use
    ``detached`` only if the plugin fails inside an embedded viewer.
 3. **Decide the kinds.** Which ImProcess result kinds make sense (image,
-   composite, rgb, labels, localization). For a reader, pick the export
+   composite, rgb, labels, localization, tracks). For a reader, pick the export
    format the reader actually parses; verify by opening an exported file in
    plain napari first.
 4. **Declare output mappings** if the plugin creates layers worth taking

@@ -27,6 +27,7 @@ from imswitch.improcess.model.labels_result import LabelsResult
 from imswitch.improcess.model.localization_result import LocalizationResult
 from imswitch.improcess.model.localization_schema import localizations_from_columns
 from imswitch.improcess.model.points_table_result import PointsTableResult
+from imswitch.improcess.model.tracks_result import TracksResult
 from imswitch.improcess.model.provenance import graph_of, record_reconstruction
 from imswitch.improcess.model.provenance_io import read_provenance
 from imswitch.improcess.model.roi_mask_result import ROIMaskResult
@@ -181,6 +182,8 @@ def _factories(tmp_path):
         "labels": lambda: LabelsResult("labels", np.arange(16, dtype=np.int32).reshape(4, 4)),
         "roi-mask": lambda: ROIMaskResult("mask", np.arange(16, dtype=np.int32).reshape(4, 4), roi_names=["a", "b"]),
         "points-table": lambda: PointsTableResult("pts", np.zeros((3, 2)), properties={"score": np.arange(3.0)}),
+        "tracks": lambda: TracksResult("trk", np.array([[1, 0, 1.0, 2.0], [1, 1, 1.5, 2.5], [2, 1, 4.0, 5.0]]),
+                                       graph={2: [1]}, properties={"score": np.arange(3.0)}),
         "localization": _locs,
         "view-only": lambda: ViewOnlyResult("raw", _rng().random((3, 4, 4)).astype(np.float32), ["T", "Y", "X"]),
         "composite": lambda: CompositeResult("comp", _rng().random((2, 4, 4)).astype(np.float32), ["C", "Y", "X"],
@@ -234,7 +237,7 @@ def _psf_measurement():
 
 
 _ALL = [
-    "array", "labels", "roi-mask", "points-table", "localization", "view-only", "composite", "rgb",
+    "array", "labels", "roi-mask", "points-table", "tracks", "localization", "view-only", "composite", "rgb",
     "multicolor-apply", "projection", "frc", "colocalization", "psf-measurement",
     "segmentation", "denoise",
     "drift", "multicolor-registration", "monalisa", "snouty", "snouty-projections", "tiling",
@@ -248,7 +251,7 @@ def _cases():
 
     classes = {
         "array": ArrayProcessingResult, "labels": LabelsResult, "roi-mask": ROIMaskResult,
-        "points-table": PointsTableResult, "localization": LocalizationResult,
+        "points-table": PointsTableResult, "tracks": TracksResult, "localization": LocalizationResult,
         "view-only": ViewOnlyResult, "composite": CompositeResult, "rgb": RGBResult,
         "multicolor-apply": MulticolorApplyResult, "projection": ProjectionResult, "frc": FRCResult,
         "colocalization": ColocalizationResult,

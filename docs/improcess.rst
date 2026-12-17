@@ -1150,6 +1150,32 @@ its second input), and ``pick`` accepts only ``points``.
        lateral pixel size and Z step; ``table``: the table's own per-axis
        scale and unit). The only path from a points table to emitters.
 
+Tracks
+------
+
+A tracker's output (the napari plugin ultrack, a script, a napari ``Tracks``
+layer taken back through *Import layer*) is a ``TracksResult``, kind
+``tracks``. It is not a points table, because its rows are linked through
+time, and it is not a localization result. It holds:
+
+- ``tracks``: an ``(N, 2 + D)`` float64 array in napari's column order,
+  ``[track_id, t, (z), y, x]`` with ``D`` = 2 or 3. ``track_id`` and ``t``
+  are integer-valued, every value is finite.
+- ``graph``: ``{track_id: [parent_track_id, ...]}`` for divisions and
+  merges; every id must be a track in the rows.
+- ``properties``: one value per row (score, label, ...).
+- ``coordinate_scale`` (one value per spatial axis, in ``scale_unit``) and
+  ``time_step`` (per frame, in ``time_unit``); the rows themselves stay in
+  index units.
+
+The results list shows ``12 tracks, 340 points, 2 divisions``; the Results
+table lists the rows. The result opens in napari as a ``Tracks`` layer and
+saves as **HDF5** (datasets ``tracks`` and ``properties/*``, the rest as JSON
+attributes) or **CSV** (rows, plus ``<name>.tracks.json`` for the graph and
+scales and ``<name>.provenance.json``); both carry the provenance graph, and
+``TracksResult.load(path)`` reads either back unchanged. Provenance hashes the
+rows (``digest_payload``).
+
 Kinds the axis processors do not take
 -------------------------------------
 

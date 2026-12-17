@@ -668,7 +668,7 @@ class ImageToolbarController:
             return False
         # Metric tables and curves carry 2D data arrays but are not images;
         # duplicate/contrast/LUT/stack actions must not be offered on them.
-        return result_kind(result) not in ("table", "curve")
+        return result_kind(result) not in ("table", "curve", "tracks")
 
     def _selectedProcessingResults(self):
         """Selected image results, falling back to the active one.

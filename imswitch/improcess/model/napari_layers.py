@@ -24,7 +24,7 @@ from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_t
 from imswitch.improcess.model.result import result_kind
 
 #: Kinds that have a napari layer representation at all.
-LAYERABLE_KINDS = ("image", "composite", "rgb", "labels", "localization")
+LAYERABLE_KINDS = ("image", "composite", "rgb", "labels", "localization", "tracks")
 
 #: ``scale_unit`` values -> pint-style unit names napari understands.
 _UNITS = {"um": "micrometer", "µm": "micrometer", "nm": "nanometer", "mm": "millimeter", "m": "meter"}
@@ -89,6 +89,8 @@ def result_to_layer_data(
     kind = result_kind(result)
     if kind not in LAYERABLE_KINDS:
         raise NotLayerable(f"a {kind!r} result has no napari layer representation")
+    if kind == "tracks":
+        return [tracks_layer(result, session_uid=session_uid)]
     if kind == "localization":
         layers = [localization_points(result, session_uid=session_uid)]
         if include_preview:
@@ -185,6 +187,49 @@ def _layer_from_spec(result, spec, *, session_uid) -> LayerData:
     if spec.display_levels is not None:
         kwargs["contrast_limits"] = (float(spec.display_levels[0]), float(spec.display_levels[1]))
     return (data, kwargs, "image")
+
+
+# --------------------------------------------------------------------------
+# tracks
+# --------------------------------------------------------------------------
+
+#: ``time_unit`` values -> pint-style names napari understands.
+_TIME_UNITS = {"s": "second", "sec": "second", "second": "second", "seconds": "second",
+               "ms": "millisecond", "millisecond": "millisecond", "milliseconds": "millisecond",
+               "min": "minute", "minute": "minute", "minutes": "minute",
+               "h": "hour", "hr": "hour", "hour": "hour", "hours": "hour"}
+
+
+def tracks_layer(result, *, session_uid: str | None = None) -> LayerData:
+    """The tracks as one napari ``Tracks`` layer.
+
+    Data are the result's ``[track_id, t, (z), y, x]`` rows in index units; the
+    layer ``scale`` is ``[time_step or 1, *coordinate_scale]``, so the layer
+    sits where the same result's images do. The graph and per-row properties
+    go along.
+    """
+    scale = result.napari_scale()
+    metadata = {
+        **_base_metadata(result, session_uid=session_uid),
+        "axis_labels": list(result.axis_names),
+        "scale_unit": str(result.scale_unit),
+        "time_unit": str(result.time_unit),
+        "n_tracks": int(result.n_tracks),
+    }
+    kwargs: dict[str, Any] = {
+        "name": str(getattr(result, "name", "") or "tracks"),
+        "scale": tuple(float(v) for v in scale),
+        "metadata": metadata,
+    }
+    time_unit = _TIME_UNITS.get(str(result.time_unit).strip().lower())
+    space = layer_units(result.scale_unit, len(scale) - 1)
+    if time_unit or space:
+        kwargs["units"] = (time_unit or "pixel", *(space or ("pixel",) * (len(scale) - 1)))
+    if result.graph:
+        kwargs["graph"] = {int(k): [int(p) for p in v] for k, v in result.graph.items()}
+    if result.properties:
+        kwargs["properties"] = {k: np.asarray(v) for k, v in result.properties.items()}
+    return (np.array(result.tracks, copy=True), kwargs, "tracks")
 
 
 # --------------------------------------------------------------------------
@@ -294,6 +339,7 @@ __all__ = [
     "localization_preview",
     "localization_transform",
     "result_to_layer_data",
+    "tracks_layer",
 ]
 
 
