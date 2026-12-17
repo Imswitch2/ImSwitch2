@@ -396,6 +396,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "multicolor-registration",
     "napari-function",
     "pick",
+    "placement-overlay",
     "projection",
     "psf-bead-select",
     "psf-resolution",
