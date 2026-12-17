@@ -1084,9 +1084,10 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setPositionerStepSize(self, positionerName: str, stepSize: float) -> None:
-        """ Sets the step size of the specified positioner to the specified
-        number of micrometers. """
-        self._widget.setStepSize(positionerName, stepSize)
+        """ Sets the step size of every axis of the specified positioner to
+        the specified number of micrometers. """
+        for axis in self._master.positionersManager[positionerName].axes:
+            self._widget.setStepSize(positionerName, axis, stepSize)
 
     @APIExport(runOnUIThread=True)
     def movePositioner(self, positionerName: str, axis: str, dist: float) -> None:
