@@ -306,7 +306,7 @@ class MicroManagerDeviceMixin:
             self._idle_poll.wait(BUSY_POLL_S)
 
     # ------------------------------------------------------------- provenance
-    #: Whether :meth:`provenance` includes the hub's ``getSystemStateCache`` snapshot (no device I/O) (the camera's does:
+    #: Whether :meth:`provenance` includes the hub's ``getSystemStateCache`` snapshot (no device I/O; the camera's does:
     #: its attributes reach every recording; see ``_provenance``).
     BRIDGE_RECORDS_SYSTEM_STATE = False
 

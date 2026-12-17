@@ -25,7 +25,7 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkKind,
     RawFrameUnavailableError,
     configuredCameraPixelSize,
-    _queueBudgetBytes as queueBudgetBytes,
+    queueBudgetBytes,
 )
 from imswitch.imcontrol.model.managers.lasers.LaserManager import LaserManager, RawDriveError
 from imswitch.imcontrol.model.devices.status import (

@@ -185,8 +185,9 @@ The hub: ``micromanager.core``
        of such a core is not under ImSwitch2's control.
    * - ``allowStartupMotion``
      - bool
-     - Optional, default ``false``. Load a ``.cfg`` whose ``System`` / ``Startup`` preset acts on a stage,
-       shutter, filter wheel or output (see :ref:`mm-safety`). Anything that is not exactly ``true``
+     - Optional, default ``false``. Load a ``.cfg`` whose ``System`` / ``Startup`` preset (or post-init
+       ``Property`` line) acts on anything but ``Core``, an image processor or a non-output camera property: a stage,
+       shutter, filter wheel, output, or a Generic laser or controller (see :ref:`mm-safety`). Anything that is not exactly ``true``
        counts as ``false``.
 
 **What the hub does.** It constructs its own ``CMMCorePlus`` with the ``psygnal`` signal backend (under
@@ -573,38 +574,79 @@ Safety rules
 The bridge moves real hardware once a rig runs it. Everything below has been exercised on the Micro-Manager
 demo adapters only (simulated); no rig has run it. When in doubt the bridge refuses, and it says why.
 
-**A ``.cfg`` that acts on hardware when it loads is refused.** ``loadSystemConfiguration`` applies the
-``System`` / ``Startup`` preset (and any ``Property`` line after ``Property,Core,Initialize,1``) at every
-start **and at every reconnect**, before ImSwitch2 has bounded or checked anything. The hub reads the file
-as text first. If a line of the Startup preset, or a post-init ``Property`` line, sets a property of a device
-of type Stage, XYStage, Shutter, State (filter wheels, turrets, light paths), SignalIO, Galvo or SLM, or of a
-device whose type it cannot determine, the hub does not load the file: its status is ERROR and the message
-names the file, the line numbers, the lines and why each one matters. Lines on the pseudo-device ``Core``
-(roles such as the current camera) and on cameras are fine. The same check runs on every reconnect, so a
-``.cfg`` edited since the start is checked again; the bytes that were checked are hashed, and a file that
-changed between the check and the load is not loaded. To accept such a ``.cfg`` (the lab wants it, or it is the
-demo configuration, whose Startup preset turns a demo wheel) set ``managerProperties.allowStartupMotion`` to
-``true`` on the hub; the loaded lines are then logged as a warning. A light whose ``enable`` or ``power``
-property the ``.cfg`` sets at load is refused by the light manager the same way, whatever its device type.
+**The bridge is red-zone equivalent.** It can move stages, open shutters and switch light sources, and no rig has
+run it. Treat every change to it as a change to a red-zone path: an independent reviewer, and a rig test (the
+checklist below) before it reaches a microscope.
+
+**A ``.cfg`` that acts on hardware when it loads is refused, and the file is read as MMCore reads it.**
+``loadSystemConfiguration`` applies the ``System`` / ``Startup`` preset (and any ``Property`` line after
+``Property,Core,Initialize,1``) at every start **and at every reconnect**, before ImSwitch2 has bounded or
+checked anything. The hub reads the file first, with MMCore's own rules: lines end at a newline and are cut at
+a carriage return or a NUL byte; only a line whose *first character* is ``#`` is a comment; fields split on
+``,`` with no quoting or trimming and **empty fields dropped**, so ``ConfigGroup,System,,Startup,Z,Position,100``
+and a trailing comma are the same command as without them. It then **fails closed**: a line that is not a
+command MMCore knows (``Device``, ``Label``, ``Property``, ``Delay``, ``FocusDirection``, ``ConfigGroup``,
+``Config``, ``ConfigPixelSize``, ``PixelSize_um``, ``PixelSizeAffine``, ``PixelSizeAngle_dxdz``,
+``PixelSizeAngle_dydz``, ``PixelSizeOptimalZ_Um``, ``Parent``) with a field count it accepts is refused, even
+with ``allowStartupMotion`` (MMCore silently ignores some such lines, for example an indented one or a
+lower-case command, so the reader cannot tell what a future MMCore would do with them). The counts were read
+off MMCore 12.5.1 by loading files.
+
+Startup settings are **denied by default**. Without ``allowStartupMotion: true`` every line of the Startup
+preset, and every post-init ``Property`` line, is refused unless it is on the pseudo-device ``Core`` (roles such
+as the current camera), on a device of type ImageProcessor, or on a Camera whose property name does not look
+like a trigger, output, strobe, sync, light, LED, laser, shutter, fan, cooling or pump control. Stage, XYStage,
+Shutter, State, SignalIO, Galvo, SLM, Hub, pump, autofocus and **Generic** devices (Micro-Manager laser and
+controller adapters are often Generic) and devices of unknown type are refused. The status of the hub is ERROR
+and the message names the file, the line numbers, the lines and why each matters. Nothing is loaded.
+
+MMCore loads **exactly the bytes that were checked**: the hub reads the file once, hashes those bytes, checks
+them and hands MMCore a private temporary copy of them (removed afterwards), so there is no second read in which
+the file could change. The same check runs on every reconnect. To accept such a ``.cfg`` (the lab wants it, or
+it is the demo configuration, whose Startup preset turns a demo wheel) set ``managerProperties.allowStartupMotion``
+to ``true`` on the hub; the loaded lines are then logged as a warning. A light whose ``enable`` or ``power``
+property the ``.cfg`` sets at load is refused by the light manager the same way, whatever its device type; it is
+switched off and read back first, so a refused light is not left emitting.
 
 **Stage moves are bounded and finite.** Every move, absolute or relative, Z or XY, is refused, before
 anything is sent to the device, when its target is not a finite number (NaN, infinity) or lies outside
-``posRangeUm`` of that axis; a relative target is the position read from the device plus the distance. A
-refusal raises ``ValueError`` naming the stage, the axis, the target and the range, and the stage stays
-where it was. Only the axis that is moved is checked: the other axis of an XYStage is sent its current
-value, so a stage that stands outside its range can be moved back in. ``posRangeUm`` is required: a stage
-without it does not load. The converter does not invent one; it lists it as a TODO. The ``Reference`` action
-(``homeable: true`` only) goes to the adapter's own origin and is not bounded by the range: it is an explicit
-action on a stage the setup declared homeable.
+``posRangeUm`` of that axis. A relative move is turned into its absolute target (the position read from the
+device plus the distance), the target is checked, and **that absolute target is what is sent** (``setPosition``
+or ``setXYPosition``): the value that was checked is the value that moves the stage. A refusal raises
+``ValueError`` naming the stage, the axis, the target and the range, and the stage stays where it was. Only the
+axis that is moved is checked: the other axis of an XYStage is sent its current value, so a stage that stands
+outside its range can be moved back in. ``posRangeUm`` is required: a stage without it does not load. The
+converter does not invent one; it lists it as a TODO. ``posRangeUm`` is in **MMCore's coordinates**, which an
+adapter may re-zero at power-up or on ``Reference``: recheck it after every power-up and after every
+Reference. The ``Reference`` action (``homeable: true`` only) goes to the adapter's own origin and is
+**unbounded**: use it for XY only, unless the Z home direction is known, and with the sample removed.
 
 **Lights and shutters are off when adopted.** When a light, or a flip mirror on a Shutter, is adopted (at
 start, when a device that was absent appears, and on every reconnect) it is switched off, the shutter
-closed, and the device is asked: only a device that reads back off is reported ready. One that does not read
-back off is an error in Hardware status and is not adopted as ready. A light's power property is left as it
-is; emission is the switch. A State device used as a flip mirror is only observed, never moved by adoption.
-Nothing here starts emission or motion by itself: restoring a saved state at startup is the controllers' job
-and they never move a flip mirror or switch a light on then; a flip mirror's ``initial_state`` is the setup's
-explicit instruction and is applied after a shutter was verified closed.
+closed, and the device is asked: only a device that reads back off is reported ready (a light's ``_ready``
+is set only after that read-back, also on a reconnect). One that does not read back off is an error in Hardware
+status and is not adopted as ready. "Verified off" is what the **adapter reports**; check it with a power meter.
+A light's power property is left as it is (power is **not** zeroed): emission is the switch, and for a TTL or
+analog keyed laser the Micro-Manager enable may not be the real gate. A light whose ``enable`` property and
+``power`` property are the same property of the same device is a setup error naming both (writing the power
+would switch emission on); the light is switched off and read back before the error is raised. A State device
+used as a flip mirror is only observed, never moved by adoption. A flip mirror on a Shutter whose
+``initial_state`` would open the shutter at startup is a setup error ("remove initial_state") unless the hub
+has ``allowStartupMotion: true``. Restoring a saved state at startup is the controllers' job and they never
+move a flip mirror or switch a light on then. Only devices a light manager maps are switched off:
+**devices in the ``.cfg`` that no light manager maps are never switched off.**
+
+Before the first connection to a rig
+------------------------------------
+
+- ``grep`` the lab's ``.cfg`` for ``Startup``, ``Initialize`` and every ``Property`` line after it; know what
+  each does.
+- ``initializeAllDevices`` (``Property,Core,Initialize,1``) may home or switch on, per adapter. Find out for
+  each adapter **before the first connect**: objective retracted, lasers interlocked.
+- List the devices the ``.cfg`` loads that no light manager maps (lasers, LED drivers, shutters, DA lines):
+  the bridge never switches them off. Check them by eye or with a power meter.
+- Check "verified off" with a power meter; for TTL or analog keyed lasers find the real gate.
+- Set ``posRangeUm`` small, recheck it after power-up and after Reference.
 
 .. _mm-provenance:
 
@@ -629,18 +671,33 @@ a fact that cannot be found says ``unknown``, and "there is no such thing" (no `
      - the installed distributions
    * - ``MM adapter library``, ``MM device name``, ``MM device description``
      - the library the label was loaded from, the device inside it and what the adapter says it is
-   * - ``MM adapter library path``, ``MM adapter library sha256``
-     - the library file found on the adapter search path and its hash
+   * - ``MM adapter library path``, ``MM adapter library sha256``, ``MM adapter library identified by``
+     - the library file MMCore loaded and its hash, taken **once** when the library was loaded (a file replaced
+       later does not change it). MMCore finds ``libmmgr_dal_<Library>`` (``.so.0`` on Linux, no suffix or
+       ``.dylib`` on macOS, ``mmgr_dal_<Library>.dll`` on Windows) in its adapter search paths in order; on Linux the file
+       is cross-checked against ``/proc/self/maps``. ``identified by`` says how, or why the path and hash are
+       ``unknown``; nothing is guessed.
    * - ``MM cfg path``, ``MM cfg sha256``
      - the ``.cfg`` the hub loaded and the hash of the bytes that were safety-checked
    * - ``MM pre-init properties``
      - JSON ``{property: value}`` of the device's pre-init properties (what it was created with)
-   * - ``MM system state``, ``MM system state captured``
-     - camera only: compact JSON of ``core.getSystemState()`` (every property of every device) and the UTC
-       time it was read. It is read when the attributes are refreshed and no stream is running, and not
-       re-read during a stream (the last snapshot, with its own time, is reused), so it can predate the
-       recording start by whatever changed since. A per-recording refresh and a recording-level
-       ``MicroManager:<hub>:SystemState`` key need a hook in the core that ImSwitch2 does not have yet.
+   * - ``MM system state``, ``MM system state source``, ``MM system state captured``, ``MM system state note``
+     - camera only: compact JSON of ``core.getSystemStateCache()``, source ``cache``, and the UTC time the cache
+       was read. **No device is asked** (``getSystemState`` is never called, in a stream or out of it): a value
+       is as fresh as MMCore's last write or update of it, **stage positions in it are cached, not the position
+       now**, and devices loaded after the configuration may be missing. A per-recording refresh and a
+       recording-level ``MicroManager:<hub>:SystemState`` key need a hook in the core that ImSwitch2 does not have yet.
+
+Only the camera's attributes reach a recording (as ``Detector:<name>:<key>``); the other managers carry the
+same keys in ``recordingAttributes`` for scripts until ImSwitch2 reads them.
+
+What the plugin imports
+-----------------------
+
+Device APIs (managers, status, descriptors, detector helpers) come only from ``imswitch.pluginapi``. Logging
+comes from ``imswitch.imcommon`` (``initLogger``). The headless runner (``python -m imswitch_device_micromanager``,
+``headless.py``) is different on purpose: it boots ImControl and so imports ``imswitch.imcontrol`` and
+``imswitch.imcommon`` pieces, and the test helpers borrow the smoke test's GUI stubs.
 
 
 Device types the bridge does not map

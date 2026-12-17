@@ -1308,7 +1308,7 @@ class MMCoreHost:
         """Bounded by the per-detector queue budget, in bytes, like ``DetectorManager``.
 
         DetectorManager declares a consumer's stream incomplete when its queue
-        would exceed ``_queueBudgetBytes()`` (it drops the backlog and fails the
+        would exceed ``queueBudgetBytes()`` (it drops the backlog and fails the
         consumer's next read), and admits one delivery to an empty queue however
         large. Same here: the budget and the per-frame cost are DetectorManager's,
         the frame that does not fit evicts the *oldest* one (a deque makes that

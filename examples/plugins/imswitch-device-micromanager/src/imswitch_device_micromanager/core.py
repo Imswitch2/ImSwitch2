@@ -36,7 +36,7 @@ class MicroManagerCoreManager(DeviceManagerStatusMixin):
     - ``logDir``: folder for MMCore's own log file
     - ``adoptExistingCore``: reuse the process-wide ``CMMCorePlus``
     - ``allowStartupMotion`` (default false): load a ``.cfg`` whose ``System``/``Startup`` preset
-      (or a post-init ``Property`` line) acts on a stage, shutter, filter wheel or output. Without
+      (or a post-init ``Property`` line) acts on anything but ``Core``, an image processor or a non-output camera property (a stage, shutter, filter wheel, output or a Generic laser or controller), and any line MMCore's loader would not take as a known command. Without
       it such a file is refused, naming the lines (see ``_cfg_safety``)
     """
 

@@ -162,28 +162,39 @@ drain latency, overflow behaviour, signal backend); it is not part of the packag
 
 ## Rig checklist (nothing here has touched a microscope yet)
 
-Everything is verified on the Micro-Manager demo adapters only. On a rig, safest step first; stop at the
-first surprise and send the log.
+This plugin is **red-zone equivalent**: it can move stages, open shutters and switch light sources. Everything
+is verified on the Micro-Manager demo adapters only. On a rig, safest step first; stop at the first surprise and
+send the log.
 
+0. **Before the first connect.** `grep` the lab's `.cfg` for `Startup`, `Initialize` and every `Property` line
+   after it. `initializeAllDevices` (`Property,Core,Initialize,1`) may home or switch on, per adapter: find out
+   for each adapter before the first connect, with the objective retracted and the lasers interlocked. List
+   the devices the `.cfg` loads that **no light manager maps** (lasers, LED drivers, shutters, DA lines): the
+   bridge never switches them off; check them by eye or with a power meter.
 1. **Demo configuration, no hardware.** Install with `mm-test-adapters`, boot `demo_scope.json`, record a few
    frames. The recording's `<detector>/metadata/Detector` group has the `Camera:MM ...` provenance keys.
 2. **Your `.cfg` with the Startup preset refused.** Point a hub at the lab's `.cfg` with `allowStartupMotion`
    *not* set, hardware powered but nothing in the light path that can be hurt (objective retracted, lasers
-   interlocked). If the `.cfg` has a `System`/`Startup` preset that touches a stage, shutter, wheel or
-   output, the hub must report ERROR and name the lines; nothing may move. Take those lines out of the
-   `.cfg` (or decide to set `allowStartupMotion: true`, with the objective clear) and reconnect: the same
-   check runs again.
+   interlocked). Every `System`/`Startup` or post-init `Property` line except on `Core`, image processors and
+   non-output cameras must make the hub report ERROR and name the lines (Generic devices, which many laser
+   and controller adapters are, included); nothing may move. Take those lines out of the `.cfg` (or decide to
+   set `allowStartupMotion: true`, with the objective clear) and reconnect: the same check runs again.
 3. **Lights.** With the lasers' interlock or beam block in place, start with a light open or on: after the
-   start it must be off and Hardware status must show *emission off (verified)*. Switch it on and off from the
-   Laser panel and watch the physical shutter or power meter. Repeat after **Reconnect**.
+   start it must be off and Hardware status must show *emission off (verified)*. "Verified" is what the
+   adapter reports: confirm it with a **power meter**. Power is not zeroed, and for a TTL or analog keyed laser
+   the Micro-Manager enable may not be the real gate: find the real gate. Switch it on and off from the Laser
+   panel and watch the physical shutter or power meter. Repeat after **Reconnect**.
 4. **A stage inside a tiny range.** Give each stage a `posRangeUm` of a few micrometres around where it is,
    objective retracted from the sample. A move inside must work; a move outside, and `nan` or `inf` from a
    script, must be refused with a message while the stage stays (read the position on its own controller).
-   Widen the range only after that.
-5. **Reference.** Only for a stage with `homeable: true`, only with the stage clear: the Reference action
-   homes to the adapter's own origin and is not bounded by `posRangeUm`.
+   Widen the range only after that. `posRangeUm` is in MMCore's coordinates: recheck it after every power-up
+   and after every Reference.
+5. **Reference.** Only for a stage with `homeable: true`, only with the stage clear and the sample removed:
+   the Reference action homes to the adapter's own origin and is **unbounded** by `posRangeUm`. Use it for XY
+   only unless the Z home direction is known.
 6. **Recording.** Record with the real camera, then check the library path and sha256 in the file against the
-   adapter you installed, and the `.cfg` sha256 against `sha256sum` of the file.
+   adapter you installed (the hash was taken when MMCore loaded the library), and the `.cfg` sha256 against
+   `sha256sum` of the file.
 
 ## Rig comparison
 

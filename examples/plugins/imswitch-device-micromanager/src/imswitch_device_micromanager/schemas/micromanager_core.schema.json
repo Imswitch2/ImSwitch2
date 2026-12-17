@@ -33,7 +33,7 @@
     "allowStartupMotion": {
       "type": "boolean",
       "default": false,
-      "description": "Load a .cfg whose System/Startup preset (or a Property line after Initialize) sets a property of a Stage, XYStage, Shutter, State (filter wheel, turret), SignalIO, Galvo or SLM device. MMCore applies that preset at every start and reconnect, before ImSwitch2 can bound or check anything, so such a file is refused (naming the lines) unless this is true."
+      "description": "Load a .cfg whose System/Startup preset (or a Property line after Initialize) sets a property of any device except Core, an ImageProcessor or a Camera property that is not an output, trigger, light or cooling control (Stage, XYStage, Shutter, State, SignalIO, Galvo, SLM, Generic and unknown devices are refused). MMCore applies that preset at every start and reconnect, before ImSwitch2 can bound or check anything, so such a file is refused (naming the lines) unless this is true."
     }
   }
 }
