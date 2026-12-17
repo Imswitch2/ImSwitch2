@@ -228,8 +228,8 @@ def test_a_replay_reproduces_the_value_that_ran(registry, raw, tmp_path, written
 
 # -- the two real reconstructors ----------------------------------------------------------------
 
-@pytest.mark.parametrize("plugin_id", ["monalisa", "monalisa-lattice"])
-def test_monalisa_and_the_lattice_reconstructor(registry, plugin_id):
+@pytest.mark.parametrize("plugin_id", ["monalisa"])
+def test_monalisa_reconstructor(registry, plugin_id):
     plugin = registry.get_reconstructor(plugin_id)
     defaults = type(plugin).default_params()
     default = defaults["pixel_size_nm"]

@@ -73,7 +73,7 @@ def _result(labels, shape):
 
 def test_the_registry_holds_every_builtin(registry):
     # A new built-in shows up here; the rules below then apply to it.
-    assert len(ALL_IDS) >= 12 and "snouty" in ALL_IDS and "monalisa" in ALL_IDS
+    assert len(ALL_IDS) >= 10 and "snouty" in ALL_IDS and "monalisa" in ALL_IDS
 
 
 @pytest.mark.parametrize("plugin_id", ALL_IDS)

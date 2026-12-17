@@ -353,3 +353,59 @@ def test_two_auto_projections_refuse_a_flat_intermediate_instead_of_producing_a_
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def _zarr_store(path, shape=(2, 8, 8)):
+    zarr = pytest.importorskip("zarr")
+    group = zarr.open_group(str(path), mode="w")
+    data = np.random.default_rng(0).random(shape).astype(np.float32)
+    if hasattr(group, "create_array"):
+        group.create_array("data", data=data)
+    else:
+        group.create_dataset("data", data=data)
+    return path
+
+
+def _click_in_question(monkeypatch, text):
+    from qtpy import QtWidgets
+
+    def fake_exec(box):
+        box._picked = next(b for b in box.buttons() if b.text() == text)
+        return 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "clickedButton", lambda box: box._picked)
+
+
+def test_run_over_files_offers_zarr_folders(tmp_path, monkeypatch):
+    """A Zarr store is a directory a file dialog cannot select: the recordings
+    question must offer a folder picker for it."""
+    controller = _controller([], [])
+    store = _zarr_store(tmp_path / "scan.zarr")
+    picked = []
+    monkeypatch.setattr(controller, "_askZarrFolders", lambda: picked.append(1) or [str(store)])
+    _click_in_question(monkeypatch, "Zarr folders...")
+    assert controller._askRecordings("Supported files (*.h5)") == [str(store)]
+    assert picked
+    _click_in_question(monkeypatch, "Cancel")
+    assert controller._askRecordings("Supported files (*.h5)") == []
+
+
+def test_run_over_files_runs_a_zarr_store(tmp_path, monkeypatch):
+    from imswitch.improcess.controller import WorkflowController as module
+
+    controller = _controller([], [])
+    store = _zarr_store(tmp_path / "scan.zarr")
+    wf_path = _chain().save(tmp_path / "chain.yaml")
+    captured = {}
+
+    class Capture(module._RunWorker):
+        def __init__(self, workflow, registry, out_dir, parent=None, *, overwrite=False, bindings_list=None):
+            captured["bindings"] = list(bindings_list)
+            super().__init__(workflow, registry, out_dir, parent, overwrite=overwrite, bindings_list=bindings_list)
+
+    monkeypatch.setattr(module, "_RunWorker", Capture)
+    monkeypatch.setattr(controller, "_askRecordings", lambda name_filter: [str(store)])
+    assert controller.runWorkflowOverFiles(str(wf_path), out_dir=str(tmp_path / "o"), overwrite=False)
+    assert [b["raw"].path for b in captured["bindings"]] == [str(store)]
+    assert controller.cancelRun(5000) is True
