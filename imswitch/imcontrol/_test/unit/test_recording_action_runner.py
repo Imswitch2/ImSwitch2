@@ -191,8 +191,11 @@ def test_scripts_never_run_between_lapse_timepoints_and_then_run_in_order_one_at
 
 def test_a_script_started_by_an_acquisition_that_begins_meanwhile_waits_again(tmp_path):
     rig = _ScriptRig(tmp_path)
+    rig.busy = 'the running recording'
     rig.runner.onFilesWritten(_files(tmp_path, 'a.h5'))
-    rig.runner.onFilesWritten(_files(tmp_path, 'b.h5'))
+    rig.runner.onFilesWritten(_files(tmp_path, 'b.h5', kind=ra.FILES_SNAP))
+    rig.busy = None
+    rig.runner.releaseScripts()
     assert len(rig.runs) == 1
     rig.busy = 'the running scan'  # the next acquisition starts while script 1 runs
     rig.finishLast()
@@ -244,3 +247,51 @@ def test_closing_drops_held_scripts_and_says_so(tmp_path):
     rig.busy = None
     rig.runner.releaseScripts()
     assert rig.runs == []
+
+
+# -- scripts: our own hook's files, the missing module, the repeated hold message -----------------
+
+
+def _scriptRunner(tmp_path, reports, **kwargs):
+    script = tmp_path / 'hook.py'
+    script.write_text('pass\n')
+    actions = [ra.AfterRecordingAction(kind=ra.KIND_SCRIPT, script=str(script))]
+    return ActionRunner(loadActions=lambda: ra.LoadResult(actions), setup='s.json',
+                        report=lambda level, text: reports.append((level, text)), **kwargs)
+
+
+def test_a_hook_scripts_own_files_do_not_retrigger_it(tmp_path):
+    reports, runs = [], []
+    runner = None
+
+    def runScript(path, inputs, requestId):
+        runs.append(requestId)
+        # the script takes a reference snap -> RecordingManager announces it
+        runner.onFilesWritten(ra.FilesWritten(paths=(str(tmp_path / f'ref{len(runs)}.h5'),),
+                                              kind=ra.FILES_SNAP))
+
+    runner = _scriptRunner(tmp_path, reports, runScript=runScript)
+    runner.onFilesWritten(ra.FilesWritten(paths=(str(tmp_path / 'rec.h5'),)))
+    for _ in range(5):
+        runner.scriptFinished(runs[-1], True)
+    assert len(runs) == 1, f'the hook ran {len(runs)} times on its own output (unbounded loop)'
+    assert any('written by an after-recording script' in text and 'not run' in text
+               for _level, text in reports)
+    # after it has ended, files are announced as usual
+    runner.onFilesWritten(ra.FilesWritten(paths=(str(tmp_path / 'next.h5'),)))
+    assert len(runs) == 2
+
+
+def test_the_hold_is_said_again_every_minute_not_every_poll(tmp_path):
+    reports, now = [], [1000.0]
+    runner = _scriptRunner(tmp_path, reports, runScript=lambda *a: None,
+                           isBusy=lambda: 'the running scan', clock=lambda: now[0])
+    runner.onFilesWritten(ra.FilesWritten(paths=('/x/a.h5',)))
+    for _ in range(5):
+        runner.releaseScripts()
+    held = lambda: [t for _l, t in reports if 'held until the running scan' in t]  # noqa: E731
+    assert len(held()) == 1
+    now[0] += 61
+    runner.releaseScripts()
+    runner.releaseScripts()
+    assert len(held()) == 2

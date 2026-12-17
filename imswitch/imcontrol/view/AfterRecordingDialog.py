@@ -38,6 +38,8 @@ class AfterRecordingDialog(QtWidgets.QDialog):
 
     #: (list of AfterRecordingAction) -- the operator asked to save these.
     sigSaveRequested = QtCore.Signal(list)
+    #: The operator asked to drop the script runs that are held.
+    sigDiscardHeldRequested = QtCore.Signal()
 
     def __init__(self, parent=None, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
@@ -76,6 +78,11 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         self.addButton.clicked.connect(lambda: self.addAction())
         self.removeButton.clicked.connect(self.removeSelected)
 
+        self.discardButton = QtWidgets.QPushButton('Discard held script runs (0)')
+        self.discardButton.setToolTip(
+            'Script runs wait while anything acquires. If that wait will not end, drop them.')
+        self.discardButton.clicked.connect(self.sigDiscardHeldRequested)
+
         self.statusLabel = QtWidgets.QLabel()
         self.statusLabel.setWordWrap(True)
 
@@ -89,6 +96,7 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         edit.addWidget(self.addButton)
         edit.addWidget(self.removeButton)
         edit.addStretch(1)
+        edit.addWidget(self.discardButton)
         layout = QtWidgets.QVBoxLayout()
         layout.addWidget(intro)
         layout.addWidget(self.table)
@@ -98,6 +106,7 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         self.setLayout(layout)
         self.resize(900, 0)
         self.setStatus('')
+        self.setHeldRuns(0)
 
     # -- values ---------------------------------------------------------------
 
@@ -154,6 +163,11 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         for row in sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True):
             self.table.removeRow(row)
             del self._extras[row]
+
+    def setHeldRuns(self, count: int) -> None:
+        """Show how many script runs are held; the button drops them."""
+        self.discardButton.setText(f'Discard held script runs ({int(count)})')
+        self.discardButton.setEnabled(int(count) > 0)
 
     def setStatus(self, text: str) -> None:
         self.statusLabel.setText(str(text or ''))

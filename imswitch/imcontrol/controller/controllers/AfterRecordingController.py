@@ -40,7 +40,8 @@ class AfterRecordingController(ImConWidgetController):
         self.runner = ActionRunner(
             loadActions=recording_actions.loadActions, setup=setupName,
             report=self.sigReport.emit, openInImProcess=self._openInImProcess,
-            runScript=self._runScript, isBusy=self._busyReason)
+            runScript=self._runScript, isBusy=self._busyReason,
+            isScriptModuleLoaded=self._scriptModuleLoaded)
         self._heldPoll = Timer()
         self._heldPoll.setInterval(HELD_POLL_MS)
         self._heldPoll.timeout.connect(self._releaseScripts)
@@ -101,6 +102,16 @@ class AfterRecordingController(ImConWidgetController):
         if self._otherScripts:
             return 'the running script'
         return None
+
+    def _scriptModuleLoaded(self):
+        channel = self._moduleCommChannel
+        return channel is not None and channel.isModuleRegistered('imscripting')
+
+    def discardHeld(self):
+        """The After recording dialog's escape from a hold: drop held script runs."""
+        count = self.runner.discardHeld()
+        self._syncPoll()
+        return count
 
     def _runScript(self, path, inputs, requestId):
         self._moduleCommChannel.sigRunScriptFile.emit(path, inputs, requestId)

@@ -84,6 +84,7 @@ class ImConMainController(MainController):
         self.__mainView.sigSwitchLayout.connect(self.switchLayout)
         self.__mainView.sigDeleteLayout.connect(self.deleteLayout)
         self.__mainView.afterRecordingDialog.sigSaveRequested.connect(self.saveAfterRecording)
+        self.__mainView.afterRecordingDialog.sigDiscardHeldRequested.connect(self.discardHeldScripts)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
         self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
         self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
@@ -1011,7 +1012,19 @@ class ImConMainController(MainController):
         self.__mainView.afterRecordingDialog.setActions(
             loaded.actions, loaded.problems,
             setup=getattr(self.__options, 'setupFileName', None))
+        self.__mainView.afterRecordingDialog.setHeldRuns(self._heldScriptRuns())
         self.__mainView.showAfterRecordingDialog()
+
+    def _heldScriptRuns(self):
+        controller = self.__dict__.get('afterRecordingController')
+        return controller.runner.heldScripts() if controller is not None else 0
+
+    def discardHeldScripts(self):
+        """After recording dialog: drop the script runs that are held."""
+        controller = self.__dict__.get('afterRecordingController')
+        if controller is not None:
+            controller.discardHeld()
+        self.__mainView.afterRecordingDialog.setHeldRuns(self._heldScriptRuns())
 
     def saveAfterRecording(self, actions):
         """Save the after-recording actions. They apply to the next files

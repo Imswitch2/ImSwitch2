@@ -9,6 +9,7 @@ silently.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
@@ -20,13 +21,18 @@ from .recording_copy import CopyJob, CopyOutcome, CopyQueue
 
 Report = Callable[[str, str], None]
 
+#: A hold is said on the status line again this often (seconds) while it lasts.
+HOLD_REPEAT_S = 60.0
+
 
 class ActionRunner:
     def __init__(self, *, loadActions: Callable[[], LoadResult], setup: Optional[str],
                  report: Report, copyQueue: Optional[CopyQueue] = None,
                  openInImProcess: Optional[Callable[[List[str]], bool]] = None,
                  runScript: Optional[Callable[[str, Dict[str, Any], str], None]] = None,
-                 isBusy: Callable[[], Optional[str]] = lambda: None):
+                 isBusy: Callable[[], Optional[str]] = lambda: None,
+                 isScriptModuleLoaded: Callable[[], bool] = lambda: True,
+                 clock: Callable[[], float] = time.monotonic):
         self._loadActions = loadActions
         #: ``open(paths) -> bool``: False when ImProcess is not loaded.
         self._open = openInImProcess
@@ -35,9 +41,12 @@ class ActionRunner:
         #: ``isBusy() -> reason or None``: why scripts must wait (read-only).
         self._isBusy = isBusy
         #: Script runs waiting for the instrument to be idle, in order.
+        #: ``isScriptModuleLoaded() -> bool``: whether anything answers a script request.
+        self._scriptModuleLoaded = isScriptModuleLoaded
+        self._clock = clock
+        self._holdReportedAt: Optional[float] = None
         self._held: Deque[Tuple[AfterRecordingAction, FilesWritten]] = deque()
         self._scriptRequest: Optional[str] = None  # the run in flight
-        self._holdReported = False
         self._setup = setup
         self._report = report
         self._copy = copyQueue or CopyQueue(self._onCopyOutcome)
@@ -58,6 +67,13 @@ class ActionRunner:
         for action in loaded.actions:
             if not action.enabled or not action.appliesToKind(record.kind):
                 continue
+            if action.kind == KIND_SCRIPT and self._scriptRequest is not None:
+                # Written while one of OUR hook scripts runs (from its request
+                # to its end): a script that records or snaps would otherwise
+                # start itself again for ever. Copies and opening still apply.
+                self._report('info', f'After recording: {action.describe()} not run: the '
+                                     f'files were written by an after-recording script.')
+                continue
             problems = validate(action, setup=self._setup)
             if problems:
                 self._reportOnce('error', f'After recording: {action.describe()} was not '
@@ -77,6 +93,10 @@ class ActionRunner:
                     self._report('error', f'After recording: {path} was not copied to '
                                           f'{folder}: ImSwitch is closing.')
         elif action.kind == KIND_SCRIPT:
+            if not self._scriptModuleLoaded():
+                self._reportOnce('error', f'After recording: {action.describe()} not run: the '
+                                          f'Scripting module is not loaded.')
+                return
             self._held.append((action, record))
             self.releaseScripts()
         elif action.kind == KIND_OPEN_IN_IMPROCESS:
@@ -95,6 +115,17 @@ class ActionRunner:
     def heldScripts(self) -> int:
         return len(self._held)
 
+    def discardHeld(self) -> int:
+        """Drop every held script run (the escape from a hold that will not end);
+        returns how many. Said on the status line, never silent."""
+        count = len(self._held)
+        self._held.clear()
+        self._holdReportedAt = None
+        if count:
+            self._report('warning', f'After recording: {count} held script run(s) were discarded '
+                                    f'at your request; they were not run.')
+        return count
+
     def releaseScripts(self) -> None:
         """Start the next held script run if nothing acquires and no run of
         ours is in flight. Cheap; safe to call as often as you like."""
@@ -102,14 +133,14 @@ class ActionRunner:
             return
         busy = self._isBusy()
         if busy:
-            if not self._holdReported:
-                self._holdReported = True
+            now = self._clock()
+            if self._holdReportedAt is None or now - self._holdReportedAt >= HOLD_REPEAT_S:
+                self._holdReportedAt = now
                 self._report('info', f'After recording: {len(self._held)} script run(s) are '
                                      f'held until {busy} has ended; scripts can move hardware.')
             return
+        self._holdReportedAt = None
         action, record = self._held.popleft()
-        if not self._held:
-            self._holdReported = False
         problems = validate(action, setup=self._setup)
         if problems or self._runScript is None:
             self._report('error', f'After recording: {action.describe()} was not run. '

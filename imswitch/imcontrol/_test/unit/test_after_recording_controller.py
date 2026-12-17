@@ -126,9 +126,11 @@ def test_open_in_improcess_goes_over_the_module_channel_only_when_improcess_is_l
 # -- scripts through the real module channel and the busy state the app exposes ----------------
 
 
-def _scriptRig(rig, tmp_path):
+def _scriptRig(rig, tmp_path, scripting=True):
     from imswitch.imcommon.controller import ModuleCommunicationChannel
     channel = ModuleCommunicationChannel()
+    if scripting:  # the Scripting module answers sigRunScriptFile
+        channel.register(SimpleNamespace(__name__='imswitch.imscripting'))
     rig.controller._moduleCommChannel = channel
     channel.sigScriptRunStarted.connect(rig.controller._onScriptStarted)
     channel.sigScriptRunFinished.connect(rig.controller._onScriptFinished)
@@ -232,3 +234,29 @@ def test_a_script_is_held_while_a_common_stop_activity_runs(qtbot, rig, monkeypa
     assert rig.runs == [], f'hook script started during a running Timelapse: {rig.runs}'
     participant.end()
     _wait(qtbot, lambda: rig.runs)
+
+
+def test_no_script_module_is_reported_not_a_silent_permanent_hold(qtbot, rig, monkeypatch):
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    _scriptRig(rig, rig.tmp, scripting=False)  # a module channel with no EditorController behind it
+    for n in range(2):
+        rig.manager.snap([NAME], str(rig.tmp / f's{n}'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.lines)
+    qtbot.wait(300)
+    errors = [text for text, error in rig.lines if error]
+    assert rig.controller.runner.heldScripts() == 0 and rig.runs == []
+    assert errors and 'Scripting module is not loaded' in errors[0] and 'not run' in errors[0]
+
+
+def test_the_discard_button_drops_held_runs_and_says_so(qtbot, rig, monkeypatch):
+    monkeypatch.setattr('imswitch.imcontrol.controller.controllers.AfterRecordingController.HELD_POLL_MS', 20)
+    _scriptRig(rig, rig.tmp)
+    rig.recordingPanel.lapseCurrent = 1
+    rig.manager.snap([NAME], str(rig.tmp / 'a'), SaveMode.Disk, SaveFormat.HDF5, {NAME: {}})
+    _wait(qtbot, lambda: rig.controller.runner.heldScripts() == 1)
+    assert rig.controller.discardHeld() == 1
+    assert rig.controller.runner.heldScripts() == 0
+    assert any('discarded' in text for text, _ in rig.lines)
+    rig.recordingPanel.lapseCurrent = -1
+    qtbot.wait(200)
+    assert rig.runs == []

@@ -103,6 +103,7 @@ def _controller(dialog, method):
     stub._ImConMainController__mainView = SimpleNamespace(
         afterRecordingDialog=dialog, showAfterRecordingDialog=dialog.show)
     stub._ImConMainController__options = SimpleNamespace(setupFileName='rig.json')
+    stub._heldScriptRuns = lambda: 0
     stub._ImConMainController__logger = SimpleNamespace(
         error=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
     return getattr(module.ImConMainController, method).__get__(stub)
@@ -130,3 +131,11 @@ def test_a_file_that_cannot_be_written_keeps_the_dialog_open_with_the_reason(dia
     _controller(dialog, 'saveAfterRecording')([ra.AfterRecordingAction(kind=ra.KIND_OPEN_IN_IMPROCESS)])
     assert 'Could not save' in dialog.statusLabel.text()
     assert dialog.result() != QtWidgets.QDialog.Accepted
+
+
+def test_the_discard_button_shows_the_held_count_and_asks_for_the_discard(dialog, qtbot):
+    assert not dialog.discardButton.isEnabled()
+    dialog.setHeldRuns(3)
+    assert dialog.discardButton.text() == 'Discard held script runs (3)'
+    with qtbot.waitSignal(dialog.sigDiscardHeldRequested, timeout=1000):
+        dialog.discardButton.click()
