@@ -294,7 +294,8 @@ def test_recording_emits_recording_ended(qtbot, recMode, kwargs):
             **kwargs,
         )
 
-    qtbot.wait(200)  # let the worker thread fully wind down
+    # the worker thread winds down: wait for it, however loaded the machine is
+    qtbot.waitUntil(lambda: not recordingManager.record, timeout=30000)
     assert not recordingManager.record, "Recording should have stopped on its own"
 
 
@@ -3816,9 +3817,12 @@ def test_recording_stall_watchdog(qtbot, caplog, monkeypatch):
     stalled_detector = None
     failures = []
     
+    stalledAt = []
+
     def on_stalled(detector_name):
         nonlocal stalled_detector
         stalled_detector = detector_name
+        stalledAt.append(time.time())
     
     recordingManager.sigRecordingStalled.connect(on_stalled)
     recordingManager.sigRecordingFailed.connect(failures.append)
@@ -3840,19 +3844,23 @@ def test_recording_stall_watchdog(qtbot, caplog, monkeypatch):
         
         # Wait for stall signal with a reasonable timeout (stall timeout + margin)
         try:
-            with qtbot.waitSignal(recordingManager.sigRecordingStalled, timeout=int((short_timeout + 2) * 1000)):
+            with qtbot.waitSignal(recordingManager.sigRecordingStalled, timeout=30000):
                 pass
         except Exception:
             # If signal not emitted, the test will check the state below
             pass
     
-    elapsed = time.time() - start_time
-    
     # Verify the watchdog triggered
     assert stalled_detector is not None, "Stall signal should have been emitted"
+    # the watchdog's own latency: measured at the signal, not after the test
+    # has done its other waiting
+    elapsed = stalledAt[0] - start_time
     assert stalled_detector == detectorName, f"Stalled detector '{stalled_detector}' should match '{detectorName}'"
     
-    # Verify error was logged
+    # Verify error was logged (the worker thread logs it around the signal, not
+    # necessarily before the signal reaches this thread)
+    qtbot.waitUntil(lambda: any(r.levelno == logging.ERROR and 'stalled' in r.message
+                                for r in caplog.records), timeout=30000)
     error_logs = [r for r in caplog.records if r.levelno == logging.ERROR and 'stalled' in r.message]
     assert len(error_logs) > 0, "Expected ERROR log message about stall"
     assert 'no frames received' in error_logs[0].message
@@ -3863,8 +3871,9 @@ def test_recording_stall_watchdog(qtbot, caplog, monkeypatch):
     
     # Verify recording failed closed (thread not hung and no ordinary-success
     # interpretation for the truncated stream).
-    qtbot.wait(200)  # Small delay to let thread finish
+    qtbot.waitUntil(lambda: not recordingManager.record, timeout=30000)  # the thread finishes
     assert not recordingManager.record, "Recording should have stopped after stall"
+    qtbot.waitUntil(lambda: bool(failures), timeout=30000)  # the failure signal is queued to this thread
     assert failures and 'stalled' in failures[0]
 
 

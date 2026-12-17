@@ -27,12 +27,18 @@ from imswitch.improcess.live.job import (
     prepare_discovered_job,
     start_prepared_live_job,
 )
+from imswitch.improcess.live.source_type import LAYOUT_MULTIFILE_LAPSE
+from imswitch.improcess.live.sources import _lapse_index_template
+
 from .basecontrollers import ImProcessWidgetController
 from .LiveReconstructionController import LiveReconstructionController
 
 
 class LiveModeController(ImProcessWidgetController):
     """Live reconstruction mode: watch -> queue -> one run at a time."""
+
+    # (folder, prefix, width, suffix) of per-file lapses followed from their first file
+    _followed_lapses: tuple = ()
 
     def __init__(self, *args, main_controller=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -123,6 +129,7 @@ class LiveModeController(ImProcessWidgetController):
             self._job_queue = JobQueue()
             if path_changed:
                 self._live_seen_entries.clear()
+                self._followed_lapses = ()
             if shared is not None:
                 self._directory_watcher = shared
                 self._owns_directory_watcher = False
@@ -221,6 +228,7 @@ class LiveModeController(ImProcessWidgetController):
         # Cleared with an owned watcher too: _on_entry_found drops anything in
         # this set, so the watcher's re-emitted entries would never run again.
         getattr(self, "_live_seen_entries", set()).clear()
+        self._followed_lapses = ()
         if self._job_queue is not None:
             self._job_queue.reset()
         self._logger.info(
@@ -318,12 +326,23 @@ class LiveModeController(ImProcessWidgetController):
         seen = getattr(self, "_live_seen_entries", None)
         if seen is None:
             seen = self._live_seen_entries = set()
-        if entry in seen:
+        if entry in seen or self._is_followed_lapse_member(entry):
             return
         seen.add(entry)
         self._job_queue.add(entry)
         self._logger.info(f"Discovered entry: {entry}")
         self._process_next_job()
+
+    def _is_followed_lapse_member(self, entry: str) -> bool:
+        """Whether ``entry`` is a later timepoint file of a per-file lapse that is
+        already followed from its first file (it is streamed there, not a new job)."""
+        for folder, prefix, width, suffix in self._followed_lapses:
+            name = os.path.basename(entry)
+            if (os.path.dirname(entry) == folder and name.startswith(prefix)
+                    and name.endswith(suffix)
+                    and name[len(prefix):len(name) - len(suffix)].isdigit()):
+                return True
+        return False
 
     def _process_next_job(self) -> None:
         """Start the next resolvable job, unless a run is already in flight."""
@@ -385,6 +404,10 @@ class LiveModeController(ImProcessWidgetController):
             return
 
         self._currently_processing = True
+        if source_type.layout == LAYOUT_MULTIFILE_LAPSE:
+            template = _lapse_index_template(job.seed_path)
+            if template is not None:
+                self._followed_lapses = (*self._followed_lapses, template[:4])
         self._logger.info(
             f"Processing {job.job_path} (seed {job.seed_path}, "
             f"{source_type.layout})"
