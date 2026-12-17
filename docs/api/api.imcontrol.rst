@@ -43,8 +43,7 @@ api.imcontrol
 
    .. method:: addTarget(x_um: float, y_um: float, enabled: bool = True, source: str = 'imported') -> int
 
-      Append a target at a stage position and return its id. Raises
-      ValueError for a position that is not a finite number.
+      Append a target at a stage position and return its id.
 
       Needs *Tiling* in ``availableWidgets``.
 
@@ -1352,8 +1351,7 @@ api.imcontrol
    .. method:: setDetectorParameter(detectorName: str, parameterName: str, value: Any) -> None
 
       Sets the specified detector-specific parameter to the specified
-      value. Raises ValueError for an exposure that is not a positive,
-      finite number.
+      value.
 
       Needs *Settings* in ``availableWidgets``.
 
@@ -1501,16 +1499,19 @@ api.imcontrol
 
    .. method:: setPositionerSpeed(positionerName: str, speed: float) -> None
 
-      Sets the speed of the specified positioner. Raises RuntimeError
-      when that positioner cannot set its speed.
+      Moves the specified positioner axis to the specified position.
 
       Needs *Positioner* in ``availableWidgets``.
 
    .. method:: setPositionerStepSize(positionerName: str, stepSize: float) -> None
 
       Sets the step size of every axis of the specified positioner to
+<<<<<<< HEAD
       the specified number of micrometers. Raises ValueError for a step that
       is not a positive, finite number.
+=======
+      the specified number of micrometers.
+>>>>>>> origin/claude/project-thread-lw5fu5
 
       Needs *Positioner* in ``availableWidgets``.
 
@@ -1533,8 +1534,7 @@ api.imcontrol
 
    .. method:: setRecFolder(folderPath: str) -> None
 
-      Sets the folder to save recordings into. Raises ValueError for an
-      empty path.
+      Sets the folder to save recordings into.
 
       Needs *Recording* in ``availableWidgets``.
 

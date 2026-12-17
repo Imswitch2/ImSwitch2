@@ -96,7 +96,6 @@ v0.4.1 (Unreleased)
 - **Recordings: the image in an OME-TIFF is named after its detector.** ``Image/@Name`` was ``Image0``. It is the series name of the TIFF, so ImProcess shows the detector name (``Camera``) as the dataset name of a newly recorded OME-TIFF; files recorded before keep ``Image0``. A saved workflow or script that asks for the dataset ``Image0`` of a new recording has to ask for the detector name (a TIFF with one image is still opened without naming it). Simulated only.
 - **Recordings are checked against the standards they claim.** ``test_recording_standards_conformance.py`` writes a snap, a time series and a scan-driven volume through the real storers in HDF5, Zarr and OME-TIFF, validates the OME-XML against the OME schema (``ome-types``) and the Zarr store and its image groups as OME-Zarr 0.5 (``yaozarrs``), and asserts that the three formats decode to the same axes, pixel sizes, acquisition date, instrument and participants block. Neither validator is a dependency: where one is missing its tests are skipped with the reason. ``build_ome_xml`` takes ``container=`` (``'tiff'``, ``'hdf5'``, ``'zarr'``); ``zarr_compat.data_group_names`` lists the groups of a store without the collection's ``OME`` group.
 
-
 v0.4.0 (2026-12-14)
 ===================
 
