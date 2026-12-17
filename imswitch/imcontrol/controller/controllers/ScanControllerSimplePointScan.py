@@ -632,6 +632,13 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
     def runScan(self) -> None:
         """Start. With Save ticked in Acquisition it is Recording's
         "Acquire and save": one recorded scan, or the timelapse."""
+        if self._onSimplePage() and self.__dict__.get('_recordedSeriesActive', False):
+            # Between two timepoints nothing runs, but the timelapse owns the
+            # scanners: a scan of its own would run inside it.
+            self._view.showMessage(
+                'A recorded timelapse of this panel runs: press Stop to end it first.',
+                error=True)
+            return None
         if not self._savesAcquisition():
             return super().runScan()
         if not self.cloakOwnsBackend():
@@ -708,10 +715,11 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         ``length_um`` at ``step_um``, the dwell and the one channel of
         ``lasers`` when given.
 
-        ``length_um`` and ``step_um`` are each a number, for the lateral axes
-        (those of the overview image a box is drawn on), or a mapping
-        axis -> µm. A number never changes another axis: a Z-stack keeps its
-        own length and step. The region is clamped to the scanners' range
+        ``length_um`` and ``step_um`` are each a number, for the axes named in
+        ``centres_um`` (a pipeline step's mapped ``axes``), or without centres
+        for the lateral axes (those of the overview image a box is drawn on);
+        or a mapping axis -> µm. A number never changes another axis: a
+        Z-stack keeps its own length and step unless the step maps Z. The region is clamped to the scanners' range
         (a length longer than the range becomes the range) and the dwell to
         what the fast axis allows. """
         if self._isBusy():
@@ -721,7 +729,8 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         limits = state['limits']
         regions = dict(plan.regions)
         ranges = {axis.name: axis.range_um for axis in limits.axes if axis.range_um is not None}
-        lateral = set(getattr(limits, 'overview_axes', ()) or ())
+        lateral = (set(centres_um) if centres_um
+                   else set(getattr(limits, 'overview_axes', ()) or ()))
 
         def forAxis(value, device):
             if isinstance(value, Mapping):

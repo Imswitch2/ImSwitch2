@@ -648,7 +648,14 @@ class PointScanView(ScanCloakView):
         self._updateSaveControls()
 
     def _updateSaveControls(self):
-        busy = self.isRunning() or self._seriesActive
+        running = self.isRunning()
+        busy = running or self._seriesActive
+        # Between two timepoints no scan runs, yet the timelapse holds the
+        # scanners: Start waits, Stop ends it (setRunning alone would flip them).
+        self.startButton.setEnabled(not busy)
+        self.startButton.setToolTip('A recorded timelapse runs: Stop ends it.'
+                                    if self._seriesActive and not running else '')
+        self.stopButton.setEnabled(busy)
         acquisition = self._mode != 'overview'
         save = self.saveAcquireCheck.isChecked()
         self.saveAcquireCheck.setEnabled(acquisition and not busy)

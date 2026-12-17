@@ -457,6 +457,19 @@ def test_a_pipeline_plan_sizes_the_lateral_axes_and_keeps_the_z_stack(rig):
     assert plan.regions['X'].length_um <= reach[1] - reach[0] + 1e-9
 
 
+def test_a_pipeline_step_that_maps_z_sizes_z(rig):
+    """A run-scan step whose ``axes`` map Z and X (centres named for both)
+    sizes both, as the catalog says; Y, not mapped, keeps its own."""
+    regions = {'X': AxisRegion(0.0, 20.0, 0.5), 'Y': AxisRegion(0.0, 20.0, 0.5),
+               'Z': AxisRegion(2.0, 4.0, 1.0)}
+    _edit(rig, dims=('X', 'Y', 'Z'), regions=regions)
+    rig.scan.applyAcquisitionPlan(centres_um={'Z': 3.0, 'X': 1.0}, length_um=2.0, step_um=0.25)
+    plan = rig.scan._simple()['acquisition']
+    for axis in ('Z', 'X'):
+        assert (plan.regions[axis].length_um, plan.regions[axis].step_um) == pytest.approx((2.0, 0.25))
+    assert (plan.regions['Y'].length_um, plan.regions['Y'].step_um) == pytest.approx((20.0, 0.5))
+
+
 def test_a_z_stack_added_on_the_page_is_centred_at_focus(rig):
     """A new axis starts where the positioner stands (focus), not at 0 µm,
     which on a piezo set to focus elsewhere scanned the wrong planes or was
@@ -651,8 +664,16 @@ def test_stop_between_two_timepoints_ends_this_panels_timelapse(rig, monkeypatch
     rig.scan.setSimpleScanMode('acquisition')
     workflow.publish_scan_series_activity(rig.scan, True)
     assert not rig.widget.saveAcquireCheck.isEnabled()      # settings frozen
-    rig.widget.stopButton.setEnabled(True)
+    assert not rig.widget.startButton.isEnabled()
+    rig.widget.setRunning(True)                             # one timepoint's scan
+    rig.widget.setRunning(False)                            # ... ends; the next waits
+    assert not rig.widget.startButton.isEnabled() and rig.widget.stopButton.isEnabled()
+    rig.scan.runScan()                                      # e.g. from a menu
+    QtTest.QTest.qWait(200)
+    assert rig.count('sigScanStarting') == 0
+    assert 'press Stop' in rig.widget.messageLabel.text()
     rig.widget.stopButton.click()
     assert stopped == [rig.scan]
     workflow.publish_scan_series_activity(rig.scan, False)
     assert rig.widget.saveAcquireCheck.isEnabled()
+    assert rig.widget.startButton.isEnabled()
