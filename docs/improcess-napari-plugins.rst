@@ -274,6 +274,76 @@ change the result without being shown, does it pick anything by itself
 (solver, device, thread count, random seed), does it keep state between runs,
 and can it be stopped.
 
+Plugin functions as steps
+=========================
+
+Most plugin "widgets" are plain functions that napari wraps in a form. Those
+need no napari window, so **napari plugin function** (``napari-function``,
+Tools > Scripting) runs one of them as a step: you pick it from the installed
+plugins, set its parameters in a form built from its signature, and the result
+has a provenance step that replays like any processor's. Anything else stays in
+the napari panel (*The three lanes*).
+
+**What qualifies.** An npe2 widget contribution that is
+
+- an ``autogenerate`` command whose callable is a function, or
+- a ``magic_factory`` object (the function and its ``param_options`` are read
+  from it),
+
+and whose function takes one or more image or labels layers (a napari layer
+object, or the array: ``napari.types.ImageData``, ``LabelsData``) and returns
+an image, labels or points: as an array by its return annotation, a
+``LayerDataTuple`` or a list of them, or a napari layer. Its other parameters
+become form fields: ``int``, ``float``, ``bool``, ``str``, ``Literal``, an
+``Enum`` (recorded by member name) or ``choices`` from ``param_options``, with
+``min``, ``max`` and ``step`` where the plugin gives them. A parameter of any
+other type that has a default stays at it and is listed as *kept at its
+default*. Layer parameters are bound to the selected results in order.
+
+**What is refused, and why.** The panel lists every widget of every installed
+plugin; the ones that cannot run as a step are greyed out with the reason
+(*Check all* loads every plugin to grey them out at once; choosing one loads
+only that plugin).
+
+- a ``QWidget`` or ``Container`` class, a ``FunctionGui`` instance, or a
+  function that needs the ``napari.Viewer``: an interactive widget, use it from
+  the napari panel;
+- a parameter of another type without a default, a points, shapes or generic
+  ``Layer`` input, a function with ``*args`` or ``**kwargs``, a function that does
+  not say what it returns, or a return that is none of the above;
+- a plugin whose module cannot be imported (the error is the reason), and a
+  command that no installed plugin provides (the message names the plugin to
+  install).
+
+A plugin that fails to import never stops discovery: it is one refused entry.
+
+**What is recorded.** The step's parameters are ``{"command": ..., "kwargs":
+{...}}``: the npe2 command id and *every* exposed parameter with the value used,
+defaults included, so a replay does not depend on what a later version of the
+plugin defaults to. The environment adds, next to napari, npe2 and magicgui:
+
+- ``napari_plugin.distribution``, ``napari_plugin.version``,
+  ``napari_plugin.command`` and ``napari_plugin.python_name``, and
+- ``napari_plugin.dep.<package>``: the installed versions of the packages the
+  plugin requires (the scikit-image behind a skimage filter, for one), because
+  the plugin's version alone does not fix what its function computes.
+
+The digests of every input and output are recorded as for any tool step. A
+replay warns, one line per thing, when the plugin or one of those packages is
+another version.
+
+**Grids.** An output sits on the first input's grid only when its shape, axes
+and scale match and the plugin set no translate, rotation, shear or affine on
+it; otherwise it gets a grid of its own and the step says why (the same rule as
+when you take a layer back). A function that changes its input array in place
+fails: it is given a read-only array, and the stored result is never touched.
+
+**Replay and verify.** Replay a saved result from its provenance (or rerun it to check with
+*Workflows > Methods and reproducibility of current result*) on a computer with the same plugin installed;
+without it the step is refused and the message names the plugin to install. The
+function runs on the worker thread with no viewer and no Qt widget; a plugin
+function that opens a window of its own will not work as a step.
+
 Adapters
 ========
 
