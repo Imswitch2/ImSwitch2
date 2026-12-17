@@ -193,10 +193,18 @@ computes the angles of each state and saves them as the named position
 file (``save_to_setup=False``: this session only). Scans, setup modes and
 scripts then select a state like any rotator position
 (``setRotatorNamedPosition``). A rotator tells its named positions apart by
-angle, so two states that need the same angle on one plate cannot both be
-saved (for two plates, H, +45° and circular typically share a plate angle):
-the call refuses and saves nothing; save such states under one rotator-group
-setup mode instead, or choose states with distinct angles.
+angle, so these positions are *commands only* (``matchByAngle`` false): they
+may share a plate angle -- H, +45° and circular typically do on one plate --
+and are never reported as the rotator's current position, since one plate's
+angle does not identify a state.
+
+**Polarisation states as setup modes.**
+``api.imcontrol.savePolarisationModes(id, states)`` saves the states as named
+positions and then makes each one a setup mode ("Polarisation H", ...) in a
+setup-mode group "Polarisation" that holds only the two rotators' positions.
+Each mode *follows* its named position (the angle is the fallback), so saving
+the states again after a recalibration moves the modes along. Choose them in
+the setup modes panel, with a shortcut, or from a script, like any mode.
 
 ``getPolarisationCalibrations()`` lists the saved ones; **Hardware →
 Calibrations…** lists them too, with the fit and the model. In ImProcess the

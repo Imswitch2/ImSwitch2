@@ -438,14 +438,83 @@ def test_states_become_named_positions_of_both_rotators(monkeypatch, tmp_path, d
     controller.__dict__.update(
         _master=SimpleNamespace(rotatorsManager=rotators),
         _setupInfo=SetupInfo(rotators={c: RotatorInfo(managerName='X') for c in cal.controls}))
-    # H, +45 and RCP need the same angle on one of the plates: refused, nothing saved
-    with pytest.raises(ValueError, match='cannot hold these states'):
-        controller.savePolarisationStates(cal.id, {'H': (0.0, 0.0), '+45': (45.0, 0.0),
-                                                   'RCP': (0.0, 45.0)})
-    assert not saved and all(not r.getNamedPositions() for r in rotators.values())
+    # H, +45 and RCP share a plate angle: allowed, they are commands, not readback matches
+    both = controller.savePolarisationStates(cal.id, {'H': (0.0, 0.0), '+45': (45.0, 0.0),
+                                                      'RCP': (0.0, 45.0)}, save_to_setup=False)
+    assert set(both['positions']) == {'pol-H', 'pol-+45', 'pol-RCP'} and not saved
+    assert all(not p.matchByAngle for r in rotators.values()
+               for p in r.getNamedPositions().values())
     out = controller.savePolarisationStates(cal.id, {'a': (10.0, 5.0), 'b': (50.0, 20.0),
                                                      'c': (-30.0, -15.0)})
     assert set(out['positions']) == {'pol-a', 'pol-b', 'pol-c'}
-    assert saved and all(set(r.getNamedPositions()) == set(out['positions'])
+    assert saved and all(set(r.getNamedPositions()) >= set(out['positions'])
                          for r in rotators.values())
+
     assert rotators[cal.controls[0]].getNamedPositions()['pol-a'].label == 'a'
+
+
+
+def test_states_become_setup_modes_of_a_rotator_group(monkeypatch, tmp_path, demo_calibration):
+    """Through a real SetupModeController and the real Rotator controller's mode
+    hooks: each state is a mode that follows its named position."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.model.SetupInfo import RotatorInfo, SetupInfo, validateRotatorPositions
+    from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
+
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path / 'root'), raising=False)
+    monkeypatch.setattr('imswitch.imcontrol.model.calibrations.store.default_store_root',
+                        lambda: tmp_path)
+    PolarisationCalibrationStore(tmp_path).add(demo_calibration)
+    cal = demo_calibration
+    monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (SimpleNamespace(), None))
+    monkeypatch.setattr(configfiletools, 'saveSetupInfo', lambda *a, **k: None)
+
+    class Rot:
+        capabilities = RotatorCapabilities(positionReadback=True)
+
+        def __init__(self):
+            self._rotatorInfo = RotatorInfo(managerName='X')
+
+        def getNamedPositions(self):
+            return dict(self._rotatorInfo.namedPositions or {})
+
+        def namedPositionInfo(self, positions):
+            validateRotatorPositions(dict(positions), 0.1)
+            return replace(self._rotatorInfo, namedPositions=dict(positions))
+
+        def _withinTolerance(self, a, b):
+            return abs(a - b) <= 0.1
+    class Pairs(dict):                      # iterates (name, manager) like MultiManager
+        def __iter__(self):
+            return iter(self.items())
+    rotators = Pairs({c: Rot() for c in cal.controls})
+    rotatorController = RotatorController.__new__(RotatorController)
+    rotatorController.__dict__.update(_master=SimpleNamespace(rotatorsManager=rotators))
+    modes = SetupModeController({'Rotator': rotatorController}, SetupInfo())
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(
+        _master=SimpleNamespace(rotatorsManager=rotators), _setupModes=modes,
+        _setupInfo=SetupInfo(rotators={c: RotatorInfo(managerName='X') for c in cal.controls}))
+    out = controller.savePolarisationModes(cal.id, {'H': (0.0, 0.0), 'RCP': (0.0, 45.0)})
+    assert out['modes'] == ['Polarisation H', 'Polarisation RCP']
+    assert set(modes.listSetupModes()) == set(out['modes'])
+    mode = modes._loadModeByName('Polarisation RCP')
+    assert mode['groupId'] == out['group'] and mode['includedComponents'] == ['Rotator']
+    rows = mode['state']['Rotator']['rotators']
+    assert {r['position_source']['reference'] for r in rows.values()} == {'pol-RCP'}
+    # asking again updates the same modes and keeps one group
+    controller.savePolarisationModes(cal.id, {'H': (0.0, 0.0), 'RCP': (0.0, 45.0)})
+    assert len([g for g in modes.listSetupModeGroups() if g['label'] == 'Polarisation']) == 1
+    # the saved binding resolves to the named position's angle
+    for rotator, row in rows.items():
+        angle = RotatorController._resolvePositionSource(rotators[rotator], row['position_source'])
+        assert angle == pytest.approx(
+            rotators[rotator].getNamedPositions()['pol-RCP'].angleDeg)

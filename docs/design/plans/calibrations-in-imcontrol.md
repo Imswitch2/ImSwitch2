@@ -120,13 +120,16 @@ apply (they have no `conversionFactor`); real-camera and real-stage checks.
 
 ## Polarisation states in scans (Lenny, 2026-12-17)
 
-Decision: a polarisation state is a **named rotator position** (the existing
-`namedPositions` of the rotator entries), optionally part of a setup mode for
-the rotator group. Built: `savePolarisationStates` writes `pol-<name>` on
-both rotators from a calibration. Limit found: named positions of one rotator
-must differ in angle, and two plates give H, +45 and circular the same angle
-on one plate, so such sets are refused. Options if that bites: allow equal
-angles for positions that are not meant to be recognised from readback
-(changes the matching rule in `validateRotatorPositions`), or hold a
-state as a group position in a setup mode. Not built: capturing the rotator
-group into a setup mode (needs the mode capture to know rotators).
+Decision (Lenny): a polarisation state is a **named rotator position**
+(the existing `namedPositions` of the rotator entries), optionally part of a
+setup mode for the rotator group; "do both" for the equal-angle problem.
+Built: `savePolarisationStates` (positions `pol-<name>` on both rotators),
+`RotatorNamedPositionInfo.matchByAngle` (false: a command-only position,
+excluded from the overlap rule and from readback matching, so H, +45 and
+circular may share a plate angle), and `savePolarisationModes` (one setup
+mode per state, in a "Polarisation" group scoped to the rotators' position
+items, following the named position with the angle as fallback). Rotator
+capture in setup modes already existed (`RotatorController` state items
+`rotator/<name>/position`, follow bindings); what was missing was creating
+the modes from a calibration. Not done: showing a state name in the Rotator
+panel (readback cannot name a state; the polarimeter can).
