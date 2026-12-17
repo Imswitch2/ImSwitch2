@@ -420,6 +420,17 @@ class CommunicationChannel(SignalInterface):
     Listeners: SmlmRenderController
     """
 
+    sigPointCloudSuppressionChanged = Signal(object)
+    """(result) — the embedded point cloud of ``result`` was hidden or given back.
+
+    Hidden while the same result is open in napari-storm's dock, which draws
+    it instead; the render-controls panel would otherwise offer controls that
+    change a cloud nobody sees.
+
+    Emitters: ReconstructionViewController
+    Listeners: SmlmRenderController
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.__resultProvider = None
@@ -465,8 +476,9 @@ class CommunicationChannel(SignalInterface):
         """The selected results as ``(displayName, result)``; empty if unknown."""
         return self.__queryProvider("getSelectedResults")
 
-    def getPointCloudViewerProblem(self) -> str:
-        """Why localization results are not drawn as point clouds; "" if they are.
+    def getPointCloudViewerProblem(self, result=None) -> str:
+        """Why localization results (or ``result``) are not drawn as point
+        clouds; "" if they are.
 
         Empty as well when nobody can say, so a missing provider never
         disables the render controls.
@@ -475,7 +487,13 @@ class CommunicationChannel(SignalInterface):
         getter = getattr(provider, "getPointCloudViewerProblem", None)
         if not callable(getter):
             return ""
-        return str(getter() or "")
+        if result is None:
+            return str(getter() or "")
+        try:
+            return str(getter(result) or "")
+        except TypeError:
+            # A provider that only answers for the viewer as a whole.
+            return str(getter() or "")
 
     def __queryProvider(self, method: str) -> list:
         provider = self.__resultProvider
