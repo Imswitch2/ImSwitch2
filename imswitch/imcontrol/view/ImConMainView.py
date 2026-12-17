@@ -348,6 +348,16 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.calibrationsAction.triggered.connect(self.showCalibrations)
         hardware.addAction(self.calibrationsAction)
 
+        from .widgets.CalibrationRunWidget import CalibrationRunWidget
+        self.calibrationRunWidget = self.factory.createWidget(CalibrationRunWidget)
+        self.calibrationRunWidget.hide()
+        self.calibrationRunAction = QtWidgets.QAction('Measure calibration…', self)
+        self.calibrationRunAction.setToolTip(
+            'Measure a calibration with an instrument: waveplate polarisation, laser power.'
+        )
+        self.calibrationRunAction.triggered.connect(self.showCalibrationRun)
+        hardware.addAction(self.calibrationRunAction)
+
         # Add Configure Shortcuts action to Shortcuts menu
         self.configureShortcutsAction = QtWidgets.QAction('Configure Shortcuts…', self)
         self.configureShortcutsAction.triggered.connect(self.sigOpenShortcutEditor)
@@ -780,6 +790,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.calibrationsWidget.show()
         self.calibrationsWidget.raise_()
         self.calibrationsWidget.activateWindow()
+
+    def showCalibrationRun(self):
+        """Show and raise the Measure calibration window."""
+        self.calibrationRunWidget.sigRefreshRequested.emit()
+        self.calibrationRunWidget.show()
+        self.calibrationRunWidget.raise_()
+        self.calibrationRunWidget.activateWindow()
 
     def showPickSetupDialogBlocking(self):
         result = self.pickSetupDialog.exec_()

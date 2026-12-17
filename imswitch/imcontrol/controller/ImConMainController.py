@@ -233,6 +233,15 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
+        # Measure calibration window (Hardware → Measure calibration…): the
+        # scripting API's calibration measurements, from a window.
+        self.calibrationRunController = self.__factory.createController(
+            resolve_controller('CalibrationRunController'), self.__mainView.calibrationRunWidget,
+            instrumentsController=self.instrumentsController,
+            calibrationsController=self.calibrationsController,
+            setupModeController=self.setupModeController,
+        )
+
         # Right-click actions of the live view; the panels are looked up when
         # the menu is built, so none is needed here.
         self.viewerActions = None
@@ -256,7 +265,7 @@ class ImConMainController(MainController):
             + [self.setupModeController, self.__commChannel,
                self.workflowFacadeController, self.reservationController,
                self.replayController,
-               self.calibrationsController]
+               self.calibrationsController, self.calibrationRunController]
             + ([self.instrumentsController]
                if self.instrumentsController not in self.controllers.values() else [])
         )
