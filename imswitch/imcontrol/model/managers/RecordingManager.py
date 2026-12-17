@@ -42,6 +42,8 @@ from imswitch.imcommon.model.acquisition_layout import (
     PAYLOAD_DETECTOR_FRAME_STREAM,
     scan_position_count,
 )
+from imswitch.imcommon.model.ome_from_layout import axes_from_layout, LAYOUT_AXIS_LETTERS
+from imswitch.imcommon.model.ome_from_layout import axes_from_layout
 import abc
 import logging
 
@@ -321,6 +323,17 @@ def annotationsFromAttrs(detectorAttrs: Optional[Dict[str, Any]]) -> Dict[str, A
     return annotations
 
 
+def layoutFromAttrs(detectorAttrs: Optional[Dict[str, Any]]) -> Optional[AcquisitionLayout]:
+    """The acquisition layout one detector's flat attributes carry, or None."""
+    encoded = (detectorAttrs or {}).get('AcquisitionLayout:json')
+    if not encoded:
+        return None
+    try:
+        return decode_acquisition_layout(encoded)
+    except Exception:
+        return None
+
+
 @dataclass(frozen=True)
 class StreamPayloadInfo:
     """Exact container location and shape of one finalising stream.
@@ -488,7 +501,8 @@ class Storer(abc.ABC):
             for key, value in (attrs or {}).items()
             if (
                 isinstance(key, str)
-                and (key.startswith("AcquisitionLayout:") or key in recording_keys)
+                and (key.startswith(("AcquisitionLayout:", "Axes:"))
+                     or key in recording_keys)
             )
         }
 
@@ -3888,12 +3902,19 @@ class RecordingManager(SignalInterface):
 
     def buildOmeMeta(self, detectorName, mode, nFrames, scanDims=None,
                      scanStepSizes=None, frameIntervalS=None, annotations=None,
-                     stagePositionUm=None):
+                     stagePositionUm=None, layout=None):
         """Build the shared :class:`OmeImageMeta` for a detector from recording
-        context. ``mode`` is a normalized recording mode (see recording_metadata),
-        ``scanDims`` is ``(Nx, Ny, Nz)`` from the scan controller (for z-stack
-        axis labeling), and ``scanStepSizes`` is ``(x, y, z)``. Scan steps are
-        authoritative spatial calibration for scan-driven detectors."""
+        context. ``mode`` is a normalized recording mode (see recording_metadata).
+
+        ``layout`` is the detector's declared acquisition layout. When it
+        names the axes (:func:`~imswitch.imcommon.model.ome_from_layout.axes_from_layout`)
+        the leading axes and their steps come from it alone, and ``scanDims``
+        and ``nFrames`` are not consulted for them. Without a layout, or one
+        that cannot name the axes, ``scanDims`` (``(Nx, Ny, Nz)`` from the
+        scan controller) and the frame count guess them
+        (:func:`recording_metadata.axes_for_recording`, the fallback).
+        ``scanStepSizes`` is ``(x, y, z)``; scan steps are authoritative
+        spatial calibration for scan-driven detectors."""
         det = self.__detectorsManager[detectorName]
         pix = framePixelSizeUm(det)
         py = pix[1] if len(pix) > 1 else 1.0
@@ -3918,13 +3939,15 @@ class RecordingManager(SignalInterface):
         # file then claims no time increment instead of an invented second.
         t_interval = (float(frameIntervalS) if frameIntervalS is not None
                       else self._declaredFrameIntervalSeconds(det))
+        layoutAxes = axes_from_layout(layout, nFrames)
         return _ome.build_ome_image_meta(
             detectorName, mode, nFrames,
             pixel_size_yx_um=(py, px), scan_dims=scanDims,
             z_step_um=z_step, t_interval_s=t_interval,
             dtype=det.dtype, annotations=annotations or {},
             stage_position_um=stagePositionUm,
-            scan_driven=bool(getattr(det, 'isScanDriven', False)))
+            scan_driven=bool(getattr(det, 'isScanDriven', False)),
+            layout_axes=layoutAxes)
 
     @staticmethod
     def _splitRecordingSuffix(path):
@@ -4300,63 +4323,42 @@ class WriterThread(threading.Thread):
         leading.sort(key=order.__getitem__)
         return ''.join(leading) + 'YX'
 
-    #: OME letter for each storage axis or loop kind that has exactly one.
-    #: ``cycle``, ``repeat`` and ``tcspc_bin`` have none, and a frame axis
-    #: that unfolds several loops -- a camera frame stream over a raster --
-    #: has none either; both leave the naming to ``_logical_axes``.
-    _LAYOUT_AXIS_LETTERS = {
-        'detector_y': 'Y', 'detector_x': 'X',
-        'scan_y': 'Y', 'scan_x': 'X', 'scan_z': 'Z', 'plane': 'Z',
-        'condition': 'C', 'time': 'T',
-    }
-
     @classmethod
     def _layout_logical_axes(cls, layout, n_frames, logical_rank):
         """The payload's axes as its acquisition layout declares them, or None.
 
-        The layout lists the stored axes in array order, so where every one
-        of them has a single OME letter the axis names are known rather than
-        guessed. ``None`` whenever that does not hold -- no layout, an axis
-        with no letter, a frame axis unfolding several loops, a rank the
-        layout does not account for, or a result not ending in ``YX`` -- and
-        the caller keeps the frame-count guess.
+        See :func:`imswitch.imcommon.model.ome_from_layout.axes_from_layout`
+        for the rules; ``None`` means the caller keeps the frame-count guess.
         """
-        if layout is None:
-            return None
-        letters = []
-        for axis in layout.storage_axes:
-            if axis == 'frame':
-                if n_frames <= 1:
-                    continue                    # the writer's wrapper, dropped
-                unfolding = [
-                    loop for loop in layout.event_loops
-                    if loop.storage_axis is None and int(loop.count) > 1
-                ]
-                if len(unfolding) != 1:
-                    return None
-                letter = cls._LAYOUT_AXIS_LETTERS.get(unfolding[0].kind)
-            else:
-                letter = cls._LAYOUT_AXIS_LETTERS.get(axis)
-            if letter is None:
-                return None
-            letters.append(letter)
-        axes = ''.join(letters)
-        if (len(axes) != logical_rank or len(set(axes)) != len(axes)
-                or not axes.endswith('YX')):
-            return None
-        return axes
+        declared = axes_from_layout(layout, n_frames, logical_rank)
+        return None if declared is None else declared.letters
 
     def _declared_layout(self, detectorName):
         """This detector's recorded acquisition layout, or None."""
-        encoded = (self._attrs.get(detectorName) or {}).get(
-            'AcquisitionLayout:json'
-        )
-        if not encoded:
+        return layoutFromAttrs(self._attrs.get(detectorName))
+
+    def _declared_payload_axes(self, layout, n_frames, stored_shape,
+                               remove_frame_wrapper):
+        """``(axes, stored_axes)`` the layout declares for a payload, or None.
+
+        The container was named from the layout at start with its frame axis
+        present (at least two frames), so a stored array is described the same
+        way here, and only then is a single-frame wrapper split off the
+        logical axes. The wrapper keeps the letter the container gave it.
+        """
+        if layout is None:
             return None
-        try:
-            return decode_acquisition_layout(encoded)
-        except Exception:
-            return None
+        if remove_frame_wrapper:
+            stored = axes_from_layout(layout, 2, len(stored_shape))
+            if stored is None or 'frame' not in layout.storage_axes:
+                return None
+            position = list(layout.storage_axes).index('frame')
+            axes = stored.letters[:position] + stored.letters[position + 1:]
+            if not axes.endswith('YX'):
+                return None
+            return axes, stored.letters
+        declared = axes_from_layout(layout, n_frames, len(stored_shape))
+        return None if declared is None else (declared.letters, declared.letters)
 
     def _final_payload_locators(self, payload_info):
         locators = {}
@@ -4377,37 +4379,63 @@ class WriterThread(threading.Thread):
             logical_shape = (
                 stored_shape[1:] if remove_frame_wrapper else stored_shape
             )
-            guessed = self._logical_axes(
-                self._recordingMode,
-                n_frames,
-                self._scanDims,
-                len(logical_shape),
-                self._scanDrivenDetectors.get(detectorName, False),
-                planned_frames=(getattr(self, '_plannedFrames', None)
-                                or {}).get(detectorName),
-            )
-            # The layout, where it names every axis, rather than the guess:
-            # the manifest of a tiling run takes these for each payload, and
-            # two descriptions of one array that can disagree unchecked are
-            # worse than one.
-            declared = self._layout_logical_axes(
-                self._declared_layout(detectorName), n_frames,
-                len(logical_shape),
-            )
-            axes = declared or guessed
-            if declared and declared != guessed:
-                logger.info(
-                    f'Payload axes for "{detectorName}": the acquisition layout '
-                    f'names them {declared}; the frame-count guess would have '
-                    f'said {guessed}.'
+            layout = self._declared_layout(detectorName)
+            declared = self._declared_payload_axes(
+                layout, n_frames,
+                stored_shape if remove_frame_wrapper else logical_shape,
+                remove_frame_wrapper)
+
+            def guess():
+                return self._logical_axes(
+                    self._recordingMode,
+                    n_frames,
+                    self._scanDims,
+                    len(logical_shape),
+                    self._scanDrivenDetectors.get(detectorName, False),
+                    planned_frames=(getattr(self, '_plannedFrames', None)
+                                    or {}).get(detectorName),
                 )
-            stored_axes = f'T{axes}' if remove_frame_wrapper else axes
+
+            if declared is not None:
+                # The layout names the axes, as it did for the container at
+                # start, so the two cannot disagree. The frame-count guess is
+                # only compared for the record.
+                axes, stored_axes = declared
+                try:
+                    guessed = guess()
+                except ValueError:
+                    guessed = None
+                if guessed != axes:
+                    logger.info(
+                        f'Payload axes for "{detectorName}": the acquisition '
+                        f'layout names them {axes}; the frame-count guess '
+                        f'would have said {guessed}.'
+                    )
+            else:
+                # Never lose data over metadata: no layout, or one that cannot
+                # name this array, leaves the frame-count guess.
+                axes = guess()
+                stored_axes = f'T{axes}' if remove_frame_wrapper else axes
+                if layout is not None:
+                    logger.warning(
+                        f'Payload axes for "{detectorName}": the acquisition '
+                        f'layout (storage axes {tuple(layout.storage_axes)}) '
+                        f'cannot name this {len(stored_shape)}-axis array of '
+                        f'{n_frames} frame(s), so the frame-count guess '
+                        f'{axes} is used; the container may name its axes '
+                        f'differently.'
+                    )
             if len(set(stored_axes)) != len(stored_axes):
-                raise ValueError(
-                    f'Payload for {detectorName!r} needs a logical T axis '
-                    'inside a singleton writer frame; the recording model '
-                    'cannot name both dimensions without ambiguity'
+                # Never lose data over metadata: the wrapper cannot be called
+                # T beside a logical T, so it takes the first letter the
+                # logical axes leave free, and the locator says so.
+                free = next(letter for letter in 'TCZ' if letter not in axes)
+                logger.warning(
+                    f'Payload for "{detectorName}" has a logical T axis inside '
+                    f'a singleton writer frame; the writer frame is named '
+                    f'{free} in its stored axes.'
                 )
+                stored_axes = f'{free}{axes}'
             locators[detectorName] = PayloadLocator(
                 path=str(self._publicPaths[detectorName]),
                 detector=detectorName,
@@ -5407,15 +5435,32 @@ class RecordingWorker(Worker):
             getattr(self, 'recLapseIntervalS', None)
             if self.recMode == RecMode.CameraLapse else None
         )
+        # Where the acquisition is declared (a layout), the axes and their
+        # steps are the declaration's; the frame-count guess names them only
+        # for a recording without one. The file says which decided.
+        layouts = {
+            detectorName: layoutFromAttrs(augmented_attrs.get(detectorName))
+            for detectorName in self.detectorNames
+        }
+        omeFrames = {
+            detectorName: max(2, int((expected_frames or {}).get(detectorName, 2)))
+            for detectorName in self.detectorNames
+        }
+        for detectorName in self.detectorNames:
+            declared = axes_from_layout(layouts[detectorName],
+                                        omeFrames[detectorName]) is not None
+            augmented_attrs.setdefault(detectorName, {})[_ome.AXES_SOURCE_KEY] = (
+                _ome.AXES_SOURCE_LAYOUT if declared
+                else _ome.AXES_SOURCE_FRAME_COUNT)
         storer.omeMeta = {
             detectorName: self.__recordingManager.buildOmeMeta(
-                detectorName, mode,
-                max(2, int((expected_frames or {}).get(detectorName, 2))),
+                detectorName, mode, omeFrames[detectorName],
                 scanDims=scanDims,
                 scanStepSizes=scanStepSizes,
                 frameIntervalS=frameIntervalS,
                 annotations=annotationsFromAttrs(
-                    augmented_attrs.get(detectorName)))
+                    augmented_attrs.get(detectorName)),
+                layout=layouts[detectorName])
             for detectorName in self.detectorNames
         }
 

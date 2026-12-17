@@ -304,6 +304,10 @@ def test_camera_point_scan_layout_survives_producer_gate_worker_storer_resolver(
             assert dataset.attrs['recording:expected_frames'] == POSITIONS
             assert _text(dataset.attrs['recording:completion_outcome']) == 'complete'
             assert int(dataset.attrs.get('recording:discarded_frames', 0)) == 0
+            # The raster's frames are a sequence the layout declares: the
+            # file's axes come from it, and says so.
+            assert [_text(axis) for axis in dataset.attrs['axes']] == ['T', 'Y', 'X']
+            assert _text(h5file['Camera/metadata/Axes'].attrs['source']) == 'layout'
 
             resolved = _resolve(dataset, 'Camera')
             assert resolved.is_usable, [issue.code for issue in resolved.issues]

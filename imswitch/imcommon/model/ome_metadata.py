@@ -304,7 +304,8 @@ class OmeImageMeta:
         stores always carry a leading frame axis (e.g. a 2D snap stored as
         ``(1, Y, X)``), so a leading ``t`` axis (scale 1) is prepended as needed.
         NGFF requires a scale entry for every axis, so a ``t`` axis whose
-        interval is unknown (:attr:`time_interval_known` False) carries 1.0.
+        interval is unknown (:attr:`time_interval_known` False) carries 1.0
+        and no unit: it stays type ``time`` but does not claim seconds.
         """
         src = self.padded_to(ndim) if ndim is not None else self
         axes_objs = list(src.axes)
@@ -313,7 +314,11 @@ class OmeImageMeta:
         axes = []
         for a in axes_objs:
             entry: Dict[str, Any] = {'name': a.name, 'type': a.type}
-            if a.unit:
+            if a.unit and not (a.name == 't' and a.type == 'time'
+                               and not src.time_interval_known):
+                # A ``t`` axis whose interval nobody declared is a sequence,
+                # not a clock: its scale 1.0 is NGFF's required placeholder
+                # and must not read as "one second" -- so no unit is claimed.
                 entry['unit'] = 'micrometer' if a.unit == _SPACE_UNIT else (
                     'second' if a.unit == _TIME_UNIT else a.unit)
             axes.append(entry)

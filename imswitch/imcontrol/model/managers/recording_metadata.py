@@ -61,6 +61,12 @@ _RECMODE_TO_MODE = {
 }
 
 from imswitch.imcommon.model.ome_metadata import _SPACE_UNIT, _TIME_UNIT  # noqa: E402
+from imswitch.imcommon.model.ome_from_layout import LayoutAxes  # noqa: E402
+
+#: Annotation / attribute saying how a recording's axes were decided.
+AXES_SOURCE_KEY = 'Axes:source'
+AXES_SOURCE_LAYOUT = 'layout'
+AXES_SOURCE_FRAME_COUNT = 'frame-count'
 
 
 
@@ -75,6 +81,14 @@ def axes_for_recording(mode: str, n_frames: int,
                        scan_dims: Optional[Sequence[int]] = None,
                        *, scan_driven: bool = False) -> List[str]:
     """Return the ordered OME axis names for a recorded ``(frames, Y, X)`` stack.
+
+    **Fallback only.** This guesses the meaning of the leading axis from the
+    recording mode and the number of frames, and is used for recordings that
+    have no acquisition layout (a camera time lapse, a snap, a tile). Where a
+    layout exists the axes are *declared* by it
+    (:func:`imswitch.imcommon.model.ome_from_layout.axes_from_layout`) and
+    this function is not consulted; the file says which of the two decided
+    in its ``Axes:source`` annotation.
 
     The recorded data is always frame-stacked as ``(N, Y, X)``; this decides what the
     leading ``N`` axis *means* (and whether it collapses to a plain ``YX`` image):
@@ -154,8 +168,17 @@ def build_ome_image_meta(
     annotations: Optional[Dict[str, Any]] = None,
     stage_position_um: Optional[Sequence[float]] = None,
     scan_driven: bool = False,
+    layout_axes: Optional[LayoutAxes] = None,
 ) -> OmeImageMeta:
     """Build an :class:`OmeImageMeta` from recording context.
+
+    With ``layout_axes`` (what the acquisition layout declares, see
+    :func:`imswitch.imcommon.model.ome_from_layout.axes_from_layout`) the
+    leading axes and their scales are exactly those: a step the layout does
+    not declare is the placeholder 1.0 that OME-NGFF needs a number for, and
+    the interval of a ``t`` axis is known only when the layout declares it
+    (or, for a camera time lapse, when ``t_interval_s`` is given). Without it
+    the axes are the frame-count guess of :func:`axes_for_recording`.
 
     ``pixel_size_yx_um`` is ``(y, x)`` (matches ``DetectorManager.pixelSizeUm[1:]``);
     ``z_step_um`` is the scan Z step, ``t_interval_s`` the frame interval of a
@@ -167,12 +190,22 @@ def build_ome_image_meta(
     the placeholder scale 1.0 (OME-NGFF needs a number per axis) and
     ``time_interval_known`` False, so no ``TimeIncrement`` is written.
     """
-    axes_names = axes_for_recording(mode, n_frames, scan_dims,
-                                    scan_driven=scan_driven)
+    py, px = float(pixel_size_yx_um[0]), float(pixel_size_yx_um[1])
+    if layout_axes is not None:
+        axes_names = [letter.lower() for letter in layout_axes.letters]
+        declared = dict(zip(axes_names, layout_axes.steps))
+        t_step = declared.get('t')
+        if t_step is None and mode == MODE_TIMELAPSE:
+            t_step = t_interval_s       # a lapse the camera was told to keep
+        timed = 't' in axes_names and t_step is not None
+        z_step_um = declared.get('z') if declared.get('z') is not None else 1.0
+        t_interval_s = t_step
+    else:
+        axes_names = axes_for_recording(mode, n_frames, scan_dims,
+                                        scan_driven=scan_driven)
+        timed = mode == MODE_TIMELAPSE and t_interval_s is not None
     axes: List[OmeAxis] = []
     scale: List[float] = []
-    py, px = float(pixel_size_yx_um[0]), float(pixel_size_yx_um[1])
-    timed = mode == MODE_TIMELAPSE and t_interval_s is not None
     for nm in axes_names:
         if nm == 'x':
             axes.append(OmeAxis('x', 'space', _SPACE_UNIT)); scale.append(px)
@@ -180,6 +213,8 @@ def build_ome_image_meta(
             axes.append(OmeAxis('y', 'space', _SPACE_UNIT)); scale.append(py)
         elif nm == 'z':
             axes.append(OmeAxis('z', 'space', _SPACE_UNIT)); scale.append(float(z_step_um))
+        elif nm == 'c':
+            axes.append(OmeAxis('c', 'channel')); scale.append(1.0)
         elif nm == 't':
             axes.append(OmeAxis('t', 'time', _TIME_UNIT)); scale.append(float(t_interval_s) if timed else 1.0)
 

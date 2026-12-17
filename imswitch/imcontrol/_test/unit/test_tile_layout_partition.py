@@ -237,14 +237,18 @@ def test_assembled_payload_axes_come_from_the_layout(storage, n_frames, rank, ex
     assert WriterThread._layout_logical_axes(layout, n_frames, rank) == expected
 
 
-def test_a_frame_stream_over_a_raster_has_no_single_letter_for_its_frames():
+def test_a_frame_stream_over_a_raster_is_a_sequence_of_frames_named_t():
+    """The frames of a camera over a raster unfold two loops, so they are a
+    sequence (T) with no interval or spacing claimed. This used to be "no
+    letter, leave it to the guess", which is how the layout and the frame
+    count could name one array differently."""
     stream = AcquisitionLayout(
         schema=ACQUISITION_LAYOUT_SCHEMA, payload_kind=PAYLOAD_DETECTOR_FRAME_STREAM,
         detector="Camera", storage_axes=("frame", "detector_y", "detector_x"),
         event_loops=(AcquisitionLoop("scan_y", "scan_y", 4),
                      AcquisitionLoop("scan_x", "scan_x", 6)),
     )
-    assert WriterThread._layout_logical_axes(stream, 24, 3) is None     # the parked X'/Y' case
+    assert WriterThread._layout_logical_axes(stream, 24, 3) == "TYX"
     assert WriterThread._layout_logical_axes(stream, 1, 2) == "YX"
 
 

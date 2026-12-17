@@ -230,21 +230,30 @@ def time_interval_known(result, meta: OmeImageMeta, times_s=None) -> bool:
     stated one second or nothing at all (the one-frame axis around a scan
     image, the frames of a scan stream). Writing that 1.0 back as
     ``TimeIncrement`` would turn "unknown" into "one second". So the interval
-    counts as unknown only when both hold: the scale is exactly the default
-    1.0, and the attributes the result carries from its source
-    (``result.attrs``) come from a container that states an interval and
-    state none. Any other scale was set by someone, per-plane times make the
+    counts as unknown only when the attributes the result carries from its source
+    (``result.attrs``) say so outright (``time_interval_known`` False, which
+    wins over the number), or when both hold: the scale is exactly the default
+    1.0, and the source is a container that states an interval and states
+    none. Any other scale was set by someone, per-plane times make the
     series timed, and a result with no source attributes is written as before.
     """
     time_scale = next(
         (scale for axis, scale in zip(meta.axes, meta.scale) if axis.name == "t"), None
     )
-    if time_scale is None or float(time_scale) != 1.0:
+    if time_scale is None:
         return True
     if times_s is not None and any(value is not None for value in times_s):
         return True
     attrs = getattr(result, "attrs", None)
-    return _declares_time_interval(attrs if isinstance(attrs, dict) else {}) is not False
+    attrs = attrs if isinstance(attrs, dict) else {}
+    # Where the source states outright whether its T scale is an interval,
+    # that statement wins over what the number looks like.
+    marker = attrs.get(TIME_INTERVAL_KNOWN_KEY)
+    if isinstance(marker, (bool, np.bool_)):
+        return bool(marker)
+    if float(time_scale) != 1.0:
+        return True
+    return _declares_time_interval(attrs) is not False
 
 
 def result_annotations(result, extra: dict | None = None) -> dict[str, Any]:
