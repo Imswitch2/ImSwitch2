@@ -204,6 +204,20 @@ class CalibrationsWidget(Widget):
                     if selected == ('calibration', entry['id'], laser['name']):
                         reselect = child
                 item.setExpanded(True)
+            polarisation = model.get('polarisation', ())
+            if polarisation:
+                group = QtWidgets.QTreeWidgetItem(
+                    ['Polarisation (waveplates, measured in Hardware → Measure calibration…)', ''])
+                group.setData(0, _ROLE, None)
+                self.tree.addTopLevelItem(group)
+                for entry in polarisation:
+                    child = QtWidgets.QTreeWidgetItem([entry['title'], entry['created'][:10]])
+                    child.setData(0, _ROLE, ('polarisation', entry['id']))
+                    child.setToolTip(0, f'{entry["id"]}\n{entry["path"]}')
+                    group.addChild(child)
+                    if selected == ('polarisation', entry['id']):
+                        reselect = child
+                group.setExpanded(True)
             others = model.get('others', ())
             if others:
                 group = QtWidgets.QTreeWidgetItem(['Other devices (not offered by default)', ''])
