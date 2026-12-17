@@ -87,7 +87,7 @@ def test_controls_are_disabled_without_a_localization_result(qtbot):
     widget = SmlmRenderWidget()
     qtbot.addWidget(widget)
     widget.setResultContext(available=False)
-    assert not widget.isEnabled()
+    assert not widget.controlsEnabled()
 
 
 def test_variable_mode_is_unavailable_without_uncertainty(qtbot):
@@ -241,14 +241,14 @@ def test_depth_colouring_is_refused_without_a_z_axis(display):
     result = _result(with_z=False)
     display._overrides = {"mode": 0, "z_color_encoding": True}
 
-    assert display._settings(display._traits(result)).z_color_encoding is False
+    assert display._depth_coloured(display._settings(display._traits(result))) is False
 
 
 def test_depth_colouring_survives_when_the_data_supports_it(display):
     result = _result(with_z=True)
     display._overrides = {"mode": 0, "z_color_encoding": True}
 
-    assert display._settings(display._traits(result)).z_color_encoding is True
+    assert display._depth_coloured(display._settings(display._traits(result))) is True
 
 
 def test_a_render_range_narrows_what_is_drawn(display):
@@ -353,6 +353,86 @@ def test_depth_colouring_reaches_the_plan_as_depth(display):
     z = np.asarray(result.locs.z_nm, dtype=float)
     # Normalized depth: perfectly rank-correlated with z, unlike intensity.
     assert np.corrcoef(values, z)[0, 1] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_every_panel_setting_is_accepted_by_the_installed_release(display):
+    """One refused keyword and the panel changes nothing at all.
+
+    napari-storm 3.3 renamed colour-by-depth; the panel kept sending the old
+    name, every redraw was refused, and the controls looked dead.
+    """
+    result = _result(with_z=True)
+    display.show(result)
+    for depth in (True, False):
+        overrides = {
+            "mode": 0, "fixed_sigma_xy_nm": 30.0, "fixed_sigma_z_nm": 60.0,
+            "z_color_encoding": depth,
+        }
+        assert display.apply_settings(result, overrides) is True
+        planned = display._settings(display._traits(result))
+        assert planned.fixed_sigma_xy_nm == 30.0
+        assert display._depth_coloured(planned) is depth
+
+
+def test_a_setting_the_release_does_not_know_is_left_out(display):
+    result = _result()
+    display._overrides = {"mode": 0, "not_a_napari_storm_setting": 1}
+
+    assert display._settings(display._traits(result)).mode == 0
+
+
+# -- when nothing can draw the change -----------------------------------------
+
+
+def test_the_panel_says_why_it_cannot_change_anything(qtbot):
+    widget = SmlmRenderWidget()
+    qtbot.addWidget(widget)
+
+    widget.setResultContext(available=False, problem="napari-storm is not installed")
+
+    assert not widget.controlsEnabled()
+    assert "not installed" in widget._status.text()
+
+
+def test_a_missing_package_is_named_with_its_install_line():
+    adapter = NapariStormDisplay(object())
+    adapter._import_failed = True  # as after a failed import
+
+    assert adapter.importable is False
+    assert "imswitch2[storm]" in adapter.problem
+
+
+def test_a_working_viewer_reports_no_problem(display):
+    assert display.problem == ""
+
+
+class _Channel:
+    """The slice of the communication channel the render controller uses."""
+
+    def __init__(self, problem):
+        self._problem = problem
+
+    def getPointCloudViewerProblem(self):
+        return self._problem
+
+
+@pytest.mark.parametrize("problem", ["", "switched off in this setup"])
+def test_the_controller_disables_the_panel_when_no_viewer_draws(qtbot, problem):
+    from imswitch.improcess.controller.SmlmRenderController import SmlmRenderController
+
+    widget = SmlmRenderWidget()
+    qtbot.addWidget(widget)
+    controller = SmlmRenderController.__new__(SmlmRenderController)
+    controller._widget = widget
+    controller._commChannel = _Channel(problem)
+    controller._result = None
+
+    controller.setResult(_result())
+
+    assert widget.controlsEnabled() is (not problem)
+    assert (controller._result is None) is bool(problem)
+    if problem:
+        assert problem in widget._status.text()
 
 
 # -- mode seeding -----------------------------------------------------------

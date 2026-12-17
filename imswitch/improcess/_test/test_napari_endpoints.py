@@ -9,6 +9,8 @@ from imswitch.improcess.model.localization_result import LocalizationResult
 from imswitch.improcess.model.localization_schema import localizations_from_columns
 from imswitch.improcess.model.napari_endpoints import (
     BUILTIN_ENDPOINTS,
+    NAPARI_STORM_ENDPOINT_ID,
+    RETIRED_ENDPOINT_IDS,
     EndpointError,
     InstalledPlugins,
     InstalledWidget,
@@ -102,11 +104,96 @@ def test_config_entries_become_verified_adapters_and_bad_ones_are_reported():
 
 
 def test_config_overrides_a_builtin_with_the_same_id():
+    config = {"napariEndpoints": [{"id": "napari-skimage:gaussian", "label": "Custom blur", "lane": "dock",
+                                   "plugin": "napari-skimage", "widget": "Gaussian*", "kinds": ["image"]}]}
+    notes = []
+    endpoints, errors = discover_endpoints(installed=_installed(), config=config, notes=notes)
+    blur = [e for e in endpoints if e.id == "napari-skimage:gaussian"]
+    assert errors == [] and len(blur) == 1 and blur[0].label == "Custom blur"
+    assert len(notes) == 1 and "redefines" in notes[0] and "napari-skimage:gaussian" in notes[0]
+
+
+# -- napari-storm: one entry, and the ids that used to exist ---------------------------------
+
+def _storm_entries(endpoints):
+    return [e for e in endpoints if e.plugin_name == "napari-storm"]
+
+
+def test_exactly_one_napari_storm_entry_is_offered_for_localizations():
+    endpoints, errors = discover_endpoints(installed=_installed())
+    assert errors == []
+    storm = _storm_entries(endpoints)
+    assert [(e.id, e.label, e.lane) for e in storm] == [
+        (NAPARI_STORM_ENDPOINT_ID, "Open in napari-storm", "reader")
+    ]
+    assert storm[0].export_format == "picasso-hdf5" and storm[0].reader_plugin == "napari-storm"
+    offered = [e for e in endpoints_for(_locs(), endpoints) if e.plugin_name == "napari-storm"]
+    assert offered == storm
+    # The Points-layer-beside-an-empty-dock entry is gone, also as an
+    # "(unverified)" dock rediscovered from the installed widget.
+    assert not any(e.lane == "dock" for e in storm)
+    assert "napari-storm:dock" in RETIRED_ENDPOINT_IDS
+
+
+def test_a_setup_that_names_the_retired_dock_id_validates_and_gets_the_working_entry():
     config = {"napariEndpoints": [{"id": "napari-storm:dock", "label": "Custom storm", "lane": "dock",
                                    "plugin": "napari-storm", "widget": "Napari STORM", "kinds": ["localization"]}]}
-    endpoints, _ = discover_endpoints(installed=_installed(), config=config)
-    storm = [e for e in endpoints if e.id == "napari-storm:dock"]
-    assert len(storm) == 1 and storm[0].label == "Custom storm"
+    notes = []
+    endpoints, errors = discover_endpoints(installed=_installed(), config=config, notes=notes)
+    assert errors == []
+    storm = _storm_entries(endpoints)
+    assert [(e.id, e.label) for e in storm] == [(NAPARI_STORM_ENDPOINT_ID, "Open in napari-storm")]
+    assert len(notes) == 1
+    assert "napari-storm:dock" in notes[0] and "Open in napari-storm" in notes[0]
+    assert "processing.napariEndpoints" in notes[0]
+
+
+def test_a_setup_that_redefines_the_reader_id_keeps_working_and_is_logged():
+    config = {"napariEndpoints": [{"id": "napari-storm:reader", "label": "napari-storm (via Picasso HDF5)",
+                                   "lane": "reader", "plugin": "napari-storm", "reader": "napari-storm",
+                                   "export": "picasso-hdf5", "kinds": ["localization"]}]}
+    notes = []
+    endpoints, errors = discover_endpoints(installed=_installed(), config=config, notes=notes)
+    assert errors == []
+    storm = _storm_entries(endpoints)
+    assert [(e.id, e.label) for e in storm] == [("napari-storm:reader", "napari-storm (via Picasso HDF5)")]
+    assert (storm[0].lane, storm[0].export_format) == ("reader", "picasso-hdf5")
+    assert len(notes) == 1 and "napari-storm:reader" in notes[0]
+
+
+def test_a_napari_storm_dock_under_any_id_is_replaced_by_the_working_entry():
+    config = {"napariEndpoints": [
+        {"id": "lab:storm", "label": "Our storm", "lane": "dock", "plugin": "napari-storm",
+         "widget": "Napari STORM", "kinds": ["localization"]},
+        {"id": "napari-storm:reader", "label": "Storm as a dock", "lane": "dock", "plugin": "napari-storm",
+         "widget": "Napari STORM", "kinds": ["localization"]},
+    ]}
+    notes = []
+    endpoints, errors = discover_endpoints(installed=_installed(), config=config, notes=notes)
+    assert errors == []
+    assert [(e.id, e.label, e.lane) for e in _storm_entries(endpoints)] == [
+        (NAPARI_STORM_ENDPOINT_ID, "Open in napari-storm", "reader")
+    ]
+    assert len(notes) == 2 and all("does not read the viewer's layers" in note for note in notes)
+
+
+def test_retired_ids_from_a_drop_in_plugin_file_are_replaced_too(monkeypatch):
+    from imswitch.improcess.model import napari_endpoints
+
+    old = NapariEndpoint(id="napari-storm:dock", label="Old", lane="dock", plugin_name="napari-storm",
+                         widget_name="Napari STORM", kinds=("localization",), verified=True)
+    monkeypatch.setattr(napari_endpoints, "user_endpoints", lambda: [old])
+    notes = []
+    endpoints, _ = discover_endpoints(installed=_installed(), notes=notes)
+    assert [e.id for e in _storm_entries(endpoints)] == [NAPARI_STORM_ENDPOINT_ID]
+    assert len(notes) == 1 and notes[0].startswith("A drop-in plugin file")
+
+
+def test_notes_are_optional():
+    config = {"napariEndpoints": [{"id": "napari-storm:dock", "lane": "dock", "plugin": "napari-storm",
+                                   "widget": "Napari STORM", "kinds": ["localization"]}]}
+    endpoints, errors = discover_endpoints(installed=_installed(), config=config)
+    assert errors == [] and [e.id for e in _storm_entries(endpoints)] == [NAPARI_STORM_ENDPOINT_ID]
 
 
 # -- discovery ------------------------------------------------------------------------
@@ -118,8 +205,10 @@ def test_discovery_adds_unverified_docks_only_for_widgets_no_adapter_covers():
     assert [e.id for e in unverified] == ["some-plugin:do-things"]
     assert unverified[0].kinds == ()
     assert "(unverified)" in unverified[0].label
-    # covered by adapters: no duplicate entries for storm / skimage widgets
-    assert sum(e.plugin_name == "napari-storm" and e.lane == "dock" for e in endpoints) == 1
+    # covered by adapters: no duplicate entry for the skimage widget, and
+    # none at all for napari-storm's dock, which reads no layers
+    assert sum(e.plugin_name == "napari-skimage" and "Gaussian" in str(e.widget_name) for e in endpoints) == 1
+    assert sum(e.plugin_name == "napari-storm" and e.lane == "dock" for e in endpoints) == 0
     assert endpoints[0].verified is True          # verified first
 
 
@@ -142,7 +231,7 @@ def test_dock_endpoints_are_gated_by_layerability_then_kinds():
     image_offers = {e.id for e in endpoints_for(_image(), endpoints)}
     assert "napari-skimage:gaussian" in image_offers
     assert "some-plugin:do-things" in image_offers            # unverified: any layerable kind
-    assert "napari-storm:dock" not in image_offers            # declared localization only
+    assert "napari-skimage:gaussian" not in {e.id for e in endpoints_for(_locs(), endpoints)}  # image only
     table_offers = endpoints_for(PointsTableResult("t", np.zeros((1, 2))), endpoints)
     assert table_offers == []                                 # not layerable, even for unverified
 
@@ -150,7 +239,7 @@ def test_dock_endpoints_are_gated_by_layerability_then_kinds():
 def test_reader_endpoints_need_the_verified_pair_for_the_kind():
     endpoints, _ = discover_endpoints(installed=_installed())
     offers = {e.id for e in endpoints_for(_locs(), endpoints)}
-    assert {"napari-storm:dock", "napari-storm:reader"} <= offers
+    assert "napari-storm:reader" in offers and "napari-storm:dock" not in offers
     assert "napari-skimage:gaussian" not in offers
 
 
@@ -159,9 +248,12 @@ def test_availability_names_the_missing_plugin():
     gaussian = next(e for e in endpoints if e.id == "napari-skimage:gaussian")
     ok, reason = availability(gaussian, _installed(plugin_names=frozenset({"napari-storm"}), widgets=()))
     assert not ok and "pip install napari-skimage" in reason
-    storm_dock = next(e for e in endpoints if e.id == "napari-storm:dock")
-    ok, reason = availability(storm_dock, _installed(widgets=()))
+    ok, reason = availability(gaussian, _installed(widgets=()))
     assert not ok and "no widget named" in reason
+    storm = next(e for e in endpoints if e.id == NAPARI_STORM_ENDPOINT_ID)
+    ok, reason = availability(storm, _installed(plugin_names=frozenset({"napari-skimage"})))
+    assert not ok and "pip install napari-storm" in reason
+    assert availability(storm, _installed()) == (True, "")
 
 
 # -- export -----------------------------------------------------------------------------------
@@ -169,6 +261,11 @@ def test_availability_names_the_missing_plugin():
 def test_export_writes_the_format_the_reader_expects(tmp_path):
     endpoint = next(e for e in BUILTIN_ENDPOINTS if e.id == "napari-storm:reader")
     assert export_filename(endpoint, _locs()) == "locs.hdf5"
+    # napari-storm names the dataset after the file, so the result's name is
+    # kept as written; only what a file system or a suffix parser trips over goes.
+    named = LocalizationResult("Cell 3 (drift corrected) v1.2: a/b", _locs().locs, pixel_size_nm=100.0)
+    assert export_filename(endpoint, named) == "Cell 3 (drift corrected) v1_2_ a_b.hdf5"
+    assert export_filename(endpoint, LocalizationResult("", _locs().locs, pixel_size_nm=100.0)) == "result.hdf5"
     path = export_result(endpoint, _locs(), tmp_path / "exp")
     assert path.exists() and path.suffix == ".hdf5"
     assert (tmp_path / "exp" / "locs.yaml").exists()      # Picasso sidecar comes along

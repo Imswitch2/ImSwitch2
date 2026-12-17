@@ -351,6 +351,87 @@ def test_localizer_process_produces_localization_result():
     assert result.metadata["fit_method"] == "gausslq"
 
 
+def test_localize_stack_reports_every_frame_with_the_running_count():
+    frame = _synthetic_frame(emitters=[(16.0, 20.0), (40.0, 48.0)])
+    stack = np.stack([frame, np.full_like(frame, 10.0), frame]).reshape(1, 3, 64, 64)
+    calls = []
+
+    localize_stack(stack, threshold=20.0, roi=9, pixel_size_nm=100.0,
+                   on_frame=lambda *call: calls.append(call))
+
+    assert calls == [(1, 3, 2), (2, 3, 2), (3, 3, 4)]
+
+
+def test_batch_progress_follows_the_frames_instead_of_jumping_at_the_end():
+    from imswitch.improcess.reconstructors.base import ReconstructionContext
+
+    frame = _synthetic_frame(emitters=[(16.0, 20.0)])
+    data_obj = _FakeDataObj(np.stack([frame] * 10))
+    updates = []
+    context = ReconstructionContext(progress_callback=updates.append)
+
+    SmlmLocalizer().process(
+        data_obj, {"threshold": 20.0, "roi": 9, "pixel_size_nm": 100.0}, context)
+
+    fractions = [update.fraction for update in updates]
+    assert fractions[0] == 0.0 and updates[0].message == "reading frames"
+    assert fractions == sorted(fractions)
+    per_frame = [update for update in updates if update.phase == "assemble"]
+    assert [update.completed for update in per_frame] == list(range(1, 11))
+    # Half the frames done reads as about half the bar, not a late phase.
+    assert per_frame[4].fraction == pytest.approx(0.525)
+    assert per_frame[4].message == "frame 5/10, 5 localizations"
+    assert fractions[-1] == 1.0 and updates[-1].message == "10 localizations"
+
+
+def test_a_long_movie_sends_a_bounded_number_of_progress_updates():
+    from imswitch.improcess.reconstructors.base import ReconstructionContext
+
+    updates = []
+    on_frame = SmlmLocalizer._frame_reporter(
+        ReconstructionContext(progress_callback=updates.append))
+    for done in range(1, 50001):
+        on_frame(done, 50000, 0)
+
+    assert len(updates) <= 201
+    assert updates[-1].completed == 50000
+
+
+def test_a_batch_run_stops_at_the_next_frame_when_cancelled():
+    from imswitch.improcess.reconstructors.base import (
+        ReconstructionCancelled,
+        ReconstructionContext,
+    )
+
+    frame = _synthetic_frame(emitters=[(16.0, 20.0)])
+    data_obj = _FakeDataObj(np.stack([frame] * 10))
+    updates = []
+    context = ReconstructionContext(progress_callback=updates.append)
+
+    def cancel_after_three(update):
+        updates.append(update)
+        if update.completed == 3 and update.phase == "assemble":
+            context.cancellation_token.cancel()
+
+    context.progress_callback = cancel_after_three
+    with pytest.raises(ReconstructionCancelled):
+        SmlmLocalizer().process(
+            data_obj, {"threshold": 20.0, "roi": 9, "pixel_size_nm": 100.0}, context)
+
+    assert max(update.completed for update in updates) == 3
+
+
+def test_a_stated_fraction_never_moves_the_bar_backwards():
+    from imswitch.improcess.reconstructors.base import ReconstructionContext
+
+    context = ReconstructionContext()
+    assert context.report("assemble", 1, 2, fraction=0.4).fraction == 0.4
+    assert context.report("assemble", 1, 4, fraction=0.2).fraction == 0.4
+    assert context.report("finalize", 1, 1, fraction=7).fraction == 1.0
+    # Without one, each phase still owns an equal share.
+    assert ReconstructionContext().report("assemble", 1, 2).fraction == pytest.approx(0.7)
+
+
 def test_localizer_registers_in_registry():
     from imswitch.improcess.reconstructors import (
         available_reconstructor_ids,
