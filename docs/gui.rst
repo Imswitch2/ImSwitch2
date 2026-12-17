@@ -321,10 +321,17 @@ apply to the next files written.
        destination is checked by the background worker, never on the
        window's thread, so a share that does not answer cannot freeze the
        window (the dialog also checks it in the background and shows
-       "checking…", then the answer, or that none came within 3 s).  **A copy
+       "checking…", then the answer, or "not reachable (still checking)" when none
+       came within 3 s; one check at most runs per folder text).  **A copy
        waits while anything acquires**, because it would compete with the
        next recording for the disk; tick **Also while acquiring**
-       (``copyWhileAcquiring`` in the file) to copy at once.
+       (``copyWhileAcquiring`` in the file) to copy at once.  Waiting copies
+       are given to the copy worker **one file at a time**, asking again
+       whether anything acquires before each, so a recording that starts in
+       the middle of a 200-file batch shares the disk with one file, not with
+       the rest.  ``{date}`` is expanded when the files are written (when the
+       hold starts): a lapse that runs over midnight is copied into the first
+       day's folder.  Two identical actions run once.
    * - Open in ImProcess
      - Opens the files in ImProcess as **File → Quick load data** does with
        files you pick (the first becomes Current data).  When ImProcess is
@@ -371,14 +378,26 @@ event-triggered runs, Lifetime, live reconstruction), the brightfield
 timelapse and Autofocus, and a script somebody else runs.  An acquisition of
 a plugin is covered only if it uses the acquisition gate or the common Stop;
 if one does not, do not let a script action move the stage while it runs.
+A remote API client (Pyro or REST) or an interactive ImScripting session that
+runs its own move-and-snap loop is not seen as acquiring either, between its
+steps, so a hook script can run between them: do not use a script action that
+moves the stage while such a loop is running.  Identical actions (the same
+kind, target and options) run once.
 
 While a script action runs it takes part in the common Stop as
-"After-recording script" (a Stop ends it) and the bottom of the window says
+"After-recording script" (any Stop ends it, including a Stop that a hook
+script itself calls with ``stopAcquisition``: that ends the hook too) and the bottom of the window says
 "After-recording script running: <name>" until it has ended.  Nothing stops
 you from starting a recording, a scan or a tiling run meanwhile: a script may
 itself record or scan, so the acquisition gate is not used to refuse them.
 **Starting an acquisition while a script action runs is your decision**; the
-script may be moving the stage.
+script may be moving the stage.  When an acquisition starts (another activity
+of the common Stop, or a recording) while the script runs, the status line
+shows once, as an error: "An acquisition started while the after-recording
+script <name> runs; it may move hardware. Stop ends both."  Nothing is
+refused.  The script's file is looked for by a background worker that waits at
+most a second; if the share does not answer the run is not made and the status
+line says "script not reachable".
 
 An action that cannot work -- a script file that is gone, a destination that
 cannot be written, a kind from a newer file -- is not dropped: it stays in
