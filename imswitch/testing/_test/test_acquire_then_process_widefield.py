@@ -67,7 +67,10 @@ rig.report(
     framesAfterStep=int(moved.sum()), firstMovedFrame=int(np.argmax(moved)),
     dxAfter=float(np.median(drift[moved, 1])) if moved.any() else 0.0,
     dyAfter=float(np.median(drift[moved, 0])) if moved.any() else 0.0,
-    driftBefore=float(np.abs(drift[~moved]).max()),
+    # The frame just before the step can be exposed while the stage moves;
+    # it is neither before nor after. The whole curve goes into the report.
+    driftBefore=float(np.abs(drift[:max(1, int(np.argmax(moved)) - 1)]).max()),
+    drift=drift.tolist(),
     # The cell is there: bright structure well above the camera's dark level.
     darkLevel=float(np.percentile(raw[0], 5)), bright=float(np.percentile(raw[0], 99.9)),
     # The step is in the raw stack and gone from the corrected one.
