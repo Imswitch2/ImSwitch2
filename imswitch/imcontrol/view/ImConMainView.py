@@ -179,6 +179,11 @@ class ImConMainView(QtWidgets.QMainWindow):
     sigOpenMemoryLimits = QtCore.Signal()
     sigOpenRecordingFolder = QtCore.Signal()
     sigOpenAfterRecording = QtCore.Signal()
+    #: View > Layouts: save the panel arrangement under a name / switch to a
+    #: saved one (its name) / delete one.
+    sigSaveLayoutAs = QtCore.Signal()
+    sigSwitchLayout = QtCore.Signal(str)
+    sigDeleteLayout = QtCore.Signal()
     sigOpenSetupFolder = QtCore.Signal()
     sigOpenAddPanel = QtCore.Signal()
     # Emitted on show/hide (i.e. module tab switches in the multi-module
@@ -323,6 +328,18 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.resetLayoutAction.triggered.connect(self.resetDockLayout)
         view.addAction(self.resetLayoutAction)
+
+        # Named layouts: the arrangement of the panels, kept under a name per
+        # setup (model/named_layouts.py). The saved names are put in by
+        # setNamedLayouts once the controller has read them.
+        self.layoutsMenu = view.addMenu('Layouts')
+        self.layoutsMenu.setToolTipsVisible(True)
+        self.layoutsMenu.setToolTip(
+            'Save the way the panels are arranged under a name, and switch between'
+            ' saved arrangements. Kept per hardware setup on this computer; never'
+            ' touches hardware.'
+        )
+        self.setNamedLayouts([])
 
         # Imported by class, not through the lazy ``widgets`` namespace: once
         # anything imports the HardwareStatusWidget *module* directly, the
@@ -582,6 +599,51 @@ class ImConMainView(QtWidgets.QMainWindow):
         dock = self.docks.get('Log')
         if dock is not None:
             dock.show() if visible else dock.hide()
+
+    def setNamedLayouts(self, names):
+        """Rebuild View > Layouts: save, the saved names, delete, default."""
+        menu = self.layoutsMenu
+        menu.clear()
+        saveAction = menu.addAction('Save current layout as…')
+        saveAction.setToolTip('Keep the present panel arrangement under a name.')
+        saveAction.triggered.connect(lambda _checked=False: self.sigSaveLayoutAs.emit())
+        menu.addSeparator()
+        for name in names:
+            action = menu.addAction(name)  # the name is data, not a mnemonic
+            action.setText(name.replace('&', '&&'))
+            action.setToolTip(f'Arrange the panels as saved in “{name}”.')
+            action.triggered.connect(
+                lambda _checked=False, layoutName=name: self.sigSwitchLayout.emit(layoutName))
+        if names:
+            menu.addSeparator()
+        deleteAction = menu.addAction('Delete layout…')
+        deleteAction.setEnabled(bool(names))
+        deleteAction.triggered.connect(lambda _checked=False: self.sigDeleteLayout.emit())
+        defaultAction = menu.addAction('Default layout')
+        defaultAction.setToolTip('Where this hardware setup puts the panels (as Reset panel layout).')
+        defaultAction.triggered.connect(lambda _checked=False: self.resetDockLayout())
+
+    def askLayoutName(self, message=''):
+        """Ask for the name to save the layout under; None when cancelled."""
+        text, ok = QtWidgets.QInputDialog.getText(
+            self, 'Save current layout',
+            (message + '\n\n' if message else '') + 'Name of the layout:')
+        return text if ok else None
+
+    def askToReplaceLayout(self, name):
+        answer = QtWidgets.QMessageBox.question(
+            self, 'Save current layout', f'A layout named “{name}” exists. Replace it?')
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def askLayoutToDelete(self, names):
+        """Ask which saved layout to delete and to confirm; None when cancelled."""
+        name, ok = QtWidgets.QInputDialog.getItem(
+            self, 'Delete layout', 'Layout to delete:', list(names), 0, False)
+        if not ok:
+            return None
+        answer = QtWidgets.QMessageBox.question(
+            self, 'Delete layout', f'Delete the layout “{name}”? This cannot be undone.')
+        return name if answer == QtWidgets.QMessageBox.Yes else None
 
     def resetDockLayout(self):
         """ Put the panels back where this hardware setup puts them.
