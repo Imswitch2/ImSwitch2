@@ -267,6 +267,18 @@ api.imcontrol
 
       Needs *Settings* in ``availableWidgets``.
 
+   .. method:: getDetectorPlacement(detectorName: 'str') -> 'dict'
+
+      Where ``detectorName``'s pixels are in the sample for the frame it
+      shows now: ``status`` (``reference``, ``calibrated``, ``uncalibrated``
+      or ``unplaced``), ``calibration`` id, ``conversion`` (``exact`` or
+      ``assumed``), ``notes``, ``units`` (``um``) and ``pixel_to_sample``,
+      the 3x3 affine on ``(row, col, 1)`` of the raw pixels as delivered
+      (``None`` when unplaced), plus ``problem``: why it is not placed
+      (empty when placed).
+
+      Always available.
+
    .. method:: getFileName()
 
       Gets the filename of the data to save.
@@ -971,6 +983,16 @@ api.imcontrol
 
       Needs *Image* in ``availableWidgets``.
 
+   .. method:: mapDetectorPoints(points: 'list', fromDetector: 'str', toDetector: 'str' = '') -> 'list'
+
+      Map ``points``, ``(row, col)`` raw pixels of ``fromDetector`` (as
+      delivered, before any display transform), to the raw ``(row, col)``
+      pixels of ``toDetector``, or to sample micrometres ``(y, x)`` when
+      ``toDetector`` is empty. Raises ValueError, with the reason, when
+      either detector is not placed.
+
+      Always available.
+
    .. method:: measureLaserPowerLut(laser: 'str', meter: 'str', drive_values: 'Sequence[float]', confirm_dark: 'Optional[Callable[[], bool]]' = None, folder: 'Optional[str]' = None, samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, allow_unverified_timing: 'bool' = False, notes: 'str' = '', progress: 'Optional[Callable]' = None) -> 'LaserLutReport'
 
       Measure a laser's power against its raw drive and write the
@@ -1422,6 +1444,14 @@ api.imcontrol
       RuntimeError while a recording of that detector is running.
 
       Needs *Settings* in ``availableWidgets``.
+
+   .. method:: setDetectorOverlay(enabled: 'bool') -> 'list'
+
+      Draw every placed detector's live image over the reference
+      detector's (``enabled=True``) or stop doing so. Returns one line per
+      detector that is not drawn, saying why.
+
+      Always available.
 
    .. method:: setDetectorParameter(detectorName: str, parameterName: str, value: Any) -> None
 

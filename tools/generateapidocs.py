@@ -46,6 +46,7 @@ _ALWAYS_LOADED = {
     'ReplayController': 'imswitch.imcontrol.controller.controllers.ReplayController',
     'CalibrationsController': 'imswitch.imcontrol.controller.controllers.CalibrationsController',
     'CalibrationRunController': 'imswitch.imcontrol.controller.controllers.CalibrationRunController',
+    'PlacementController': 'imswitch.imcontrol.controller.controllers.PlacementController',
 }
 
 

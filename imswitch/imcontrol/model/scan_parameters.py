@@ -117,21 +117,8 @@ def lag_report(phase_delay_us, scan_rate_hz, timer_rate_hz) -> dict:
             'residual_s': detector - gate}
 
 
-def pixels_for_length_step(length, step) -> int:
-    """Canonical pixel/step count for one scan axis: ``round(length / step)``.
-
-    Single source of truth for ``pixels = axis_length / axis_step_size`` so the
-    GUI display, ``getDimsScan()``, the digital ``Nx``/``Ny``, and the scan
-    signal designers cannot drift onto different rounding rules again (they
-    previously used a mix of ``round`` / ``int`` / ``ceil``, so the GUI pixel
-    count, the recorded OME dimensions, and the real number of scanned lines all
-    disagreed for non-divisible ratios). Returns at least 1 for any active axis
-    (``step != 0``), matching the designers' "always run one position" guard.
-    """
-    step = float(step)
-    if step == 0:
-        return 1
-    return max(1, int(round(float(length) / step)))
+# Shared with ImProcess (recordings are placed with the same rule).
+from imswitch.imcommon.model.scan_geometry import pixels_for_length_step  # noqa: E402,F401
 
 
 def scan_axis_provenance(positioners_scan, positioners_info,
@@ -156,8 +143,10 @@ def scan_axis_provenance(positioners_scan, positioners_info,
     the 1-length dummy entries ``build_analog`` appends for non-scan axes.
     An entry with no corresponding length/step is kept (legacy behavior).
 
-    Deliberately not consumed anywhere in ImSwitch (no ImProcess reader): it
-    exists for the person or tool opening the file. See
+    Read back by the shared scan-geometry rule
+    (:func:`imswitch.imcommon.model.scan_geometry.scan_geometry_from_attributes`:
+    bead calibration, and ImProcess placing a point-scan recording), and by
+    the person or tool opening the file. See
     ``docs/galvo-designer-single-axis-findings.md`` (retired; see git history), phase C.
     """
     devices = []
