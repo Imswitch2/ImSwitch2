@@ -1509,6 +1509,7 @@ api.imcontrol
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
       the specified number of micrometers. Raises ValueError for a step that
       is not a positive, finite number.
 =======
@@ -1520,6 +1521,9 @@ api.imcontrol
 =======
       the specified number of micrometers.
 >>>>>>> origin/claude/project-thread-vq2zq5
+=======
+      the specified number of micrometers.
+>>>>>>> origin/claude/project-thread-qi9lwa
 
       Needs *Positioner* in ``availableWidgets``.
 
