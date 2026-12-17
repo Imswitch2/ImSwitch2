@@ -33,6 +33,8 @@ given read-only arrays or napari layer objects (which need no GUI).
 
 from __future__ import annotations
 
+import threading
+import time
 from types import SimpleNamespace
 from typing import Callable
 
@@ -64,15 +66,29 @@ def clear_function_cache() -> None:
     _CACHE.clear()
 
 
-def function_for(command: str) -> NapariFunction | None:
-    """The classified function behind ``command``, or None when no installed plugin has it."""
+def refresh_installed_plugins() -> None:
+    """Forget what was learned about the installed plugins (the panel's *Check all*):
+    the next lookup reads the environment again and imports the plugin again."""
+    _CACHE.clear()
+    nf.candidate_widgets(plugin_manager(), refresh=True)
+
+
+def function_for(command: str, timeout: float | None = None) -> NapariFunction | None:
+    """The classified function behind ``command``, or None when no installed plugin has it.
+
+    Imports the plugin's module (once; the answer is cached). ``timeout`` bounds that
+    import; a plugin that exceeds it is a refused function (not cached, so a later
+    call tries again).
+    """
     command = str(command or "")
     if not command:
         return None
     if command not in _CACHE:
-        found = nf.find_function(command, plugin_manager())
+        found = nf.find_function(command, plugin_manager(), timeout=timeout)
         if found is None:
             return None
+        if timeout is not None and found.reason.startswith("importing the plugin took longer"):
+            return found
         _CACHE[command] = found
     return _CACHE[command]
 
@@ -150,19 +166,28 @@ class NapariFunctionProcessor(Processor):
         return super().encode_params(params)
 
     def tool_environment(self, params=None) -> dict:
-        """The plugin behind the command, from its npe2 manifest (no import)."""
+        """The plugin behind the command, from the manifest data read once per
+        process (or from the function already resolved for it). Never imports a
+        plugin module: it runs for every node and every drift check."""
         command = str((params or {}).get("command") or "")
-        widget = next((w for w in nf.candidate_widgets(plugin_manager()) if w.command == command), None)
-        if widget is None:
-            return {"napari_plugin.command": command, "napari_plugin.state": "not installed"}
+        resolved = _CACHE.get(command)
+        if resolved is not None:
+            distribution, version, command_id, python_name = (
+                resolved.distribution, resolved.version, resolved.command, resolved.python_name)
+        else:
+            widget = nf.widget_of(command, plugin_manager()) if command else None
+            if widget is None:
+                return {"napari_plugin.command": command, "napari_plugin.state": "not installed"}
+            distribution, version, command_id, python_name = (
+                widget.distribution, widget.version, widget.command, widget.python_name)
         env = {
-            "napari_plugin.distribution": widget.distribution,
-            "napari_plugin.version": widget.version,
-            "napari_plugin.command": widget.command,
-            "napari_plugin.python_name": widget.python_name,
+            "napari_plugin.distribution": distribution,
+            "napari_plugin.version": version,
+            "napari_plugin.command": command_id,
+            "napari_plugin.python_name": python_name,
         }
-        for name, version in nf.plugin_dependencies(widget.distribution).items():
-            env[f"napari_plugin.dep.{name}"] = version
+        for name, dependency in nf.plugin_dependencies(distribution).items():
+            env[f"napari_plugin.dep.{name}"] = dependency
         return env
 
     # -- gate ---------------------------------------------------------------------------------
@@ -183,14 +208,20 @@ class NapariFunctionProcessor(Processor):
             return ok, reason
         try:
             params = self._panel.get_values()
+            command = str(params.get("command") or "")
+            # The gate runs on the GUI thread: it never imports a plugin. The panel's worker does.
+            fn = self._panel.function_of(command)
+            if command and fn is None and self._panel.is_loading(command):
+                return False, f"still loading {command}"
         except Exception:  # noqa: BLE001 - a panel in teardown must not break the gate
             return ok, reason
-        return self.check_run(params, results)
+        return self.check_run(params, results, import_plugin=False)
 
-    def check_run(self, params: dict, results) -> tuple[bool, str]:
+    def check_run(self, params: dict, results, import_plugin: bool = True) -> tuple[bool, str]:
         """Whether the function ``params`` name can run on ``results``, and if not why."""
         command = str((params or {}).get("command") or "")
-        fn = function_for(command)
+        fn = function_for(command) if import_plugin else _CACHE.get(command) or (
+            self._panel.function_of(command) if self._panel is not None else None)
         problem = _problem(command, fn)
         if problem:
             return False, problem
@@ -237,8 +268,39 @@ class NapariFunctionProcessor(Processor):
         return self._panel
 
 
+class _Bridge(QtCore.QObject):
+    """Runs a job on a daemon thread; what it emits arrives on the thread this object lives in
+    (the GUI thread), as a queued signal."""
+
+    delivered = QtCore.Signal(object)
+
+    def spawn(self, job: Callable) -> None:
+        def run():
+            try:
+                job(self._emit)
+            except BaseException as exc:  # noqa: BLE001 - a job that dies must still end the panel's busy state
+                self._emit(("failed", exc))
+
+        threading.Thread(target=run, name="napari-function-panel", daemon=True).start()
+
+    def _emit(self, payload) -> None:
+        try:
+            self.delivered.emit(payload)
+        except RuntimeError:        # the panel was deleted while the job ran
+            pass
+
+
 class _FunctionPanel(QtWidgets.QWidget):
-    """A combo of the installed plugin functions by plugin, and the form of the chosen one."""
+    """A combo of the installed plugin functions by plugin, and the form of the chosen one.
+
+    Nothing here imports a plugin on the GUI thread. The list of installed plugins, a chosen
+    function and *Check all* are resolved by worker threads and applied here when they
+    deliver; each import is bounded (:data:`~imswitch.improcess.model.napari_functions.IMPORT_TIMEOUT`),
+    so a plugin that hangs or exits becomes a refused entry and the panel stays usable.
+    """
+
+    #: Seconds the one-time reading of the installed plugins may take.
+    LIST_TIMEOUT = 90.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -246,7 +308,15 @@ class _FunctionPanel(QtWidgets.QWidget):
 
         self._resolved: dict[str, NapariFunction] = {}
         self._pending: dict = {}
+        self._want = ""                 # the command set_values asked for, kept until the list is there
+        self._shown = ""                # the command whose form is on screen
+        self._widgets = None            # None until the installed plugins are listed
+        self._resolving: set[str] = set()
+        self._checking = False
+        self._cancel = False
         self._updating = False
+        self._bridge = _Bridge(self)
+        self._bridge.delivered.connect(self._deliver)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QtWidgets.QHBoxLayout()
@@ -256,8 +326,8 @@ class _FunctionPanel(QtWidgets.QWidget):
             "magic_factory function taking image or labels layers. Others are listed greyed out with the reason.")
         row.addWidget(self._combo, 1)
         self._check = QtWidgets.QPushButton("Check all")
-        self._check.setToolTip("Load every plugin and grey out the functions that cannot run as a step "
-                               "(imports each plugin, which can take a while)")
+        self._check.setToolTip("Read the installed plugins again, load every one in the background and grey out the "
+                               "functions that cannot run as a step (imports each plugin, which can take a while)")
         row.addWidget(self._check)
         layout.addLayout(row)
         self._status = QtWidgets.QLabel()
@@ -271,6 +341,63 @@ class _FunctionPanel(QtWidgets.QWidget):
         self._combo.currentIndexChanged.connect(self._on_chosen)
         self._check.clicked.connect(self._check_all)
         self._show(None, "")
+        self._start_listing()
+
+    # -- background work ----------------------------------------------------------------------
+
+    def is_busy(self) -> bool:
+        """Whether a worker is still reading the installed plugins or importing one."""
+        return self._widgets is None or bool(self._resolving) or self._checking
+
+    def wait_until_idle(self, timeout: float = 60.0) -> bool:
+        """Process events until no worker is running (tests, headless use); False on timeout."""
+        deadline = time.monotonic() + float(timeout)
+        while self.is_busy():
+            if time.monotonic() > deadline:
+                return False
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.005)
+        QtWidgets.QApplication.processEvents()
+        return True
+
+    def _start_listing(self) -> None:
+        self._status.setText("Listing the installed napari plugins…")
+        self._check.setEnabled(False)
+
+        def job(emit):
+            finished, value, error = nf.run_bounded(lambda: nf.candidate_widgets(plugin_manager()), self.LIST_TIMEOUT)
+            emit(("listed", finished, value, error))
+
+        self._bridge.spawn(job)
+
+    def _deliver(self, payload) -> None:
+        kind = payload[0]
+        if kind == "listed":
+            self._on_listed(*payload[1:])
+        elif kind == "resolved":
+            self._on_resolved(*payload[1:])
+        elif kind == "checked":
+            self._on_checked(*payload[1:])
+        elif kind == "check-done":
+            self._on_check_done()
+        elif kind == "failed":
+            self._resolving.clear()
+            self._checking = False
+            self._check.setEnabled(self._widgets is not None)
+            self._status.setText(f"Loading the plugins failed: {type(payload[1]).__name__}: {payload[1]}")
+
+    def _on_listed(self, finished, widgets, error) -> None:
+        if not finished:
+            self._status.setText(f"Reading the installed plugins took longer than {self.LIST_TIMEOUT:g} s; "
+                                 "none are listed. Restart ImSwitch, or type the command id of the function.")
+            widgets = []
+        elif error is not None:
+            self._status.setText(f"The installed plugins could not be read: {type(error).__name__}: {error}")
+            widgets = []
+        self._widgets = list(widgets or [])
+        self._check.setEnabled(True)
+        self._fill(keep=self._want)
+        self._load(self._want, self._pending)
 
     # -- the list -----------------------------------------------------------------------------
 
@@ -279,9 +406,8 @@ class _FunctionPanel(QtWidgets.QWidget):
         placeholder = QtGui.QStandardItem(_CHOOSE)
         placeholder.setData("", QtCore.Qt.UserRole)
         model.appendRow(placeholder)
-        widgets = nf.candidate_widgets(plugin_manager())
         by_plugin: dict[str, list] = {}
-        for widget in widgets:
+        for widget in self._widgets or []:
             by_plugin.setdefault(widget.plugin_name, []).append(widget)
         bold = QtGui.QFont()
         bold.setBold(True)
@@ -313,7 +439,7 @@ class _FunctionPanel(QtWidgets.QWidget):
 
     def _select(self, command: str) -> None:
         row = self._row_of(command)
-        if row < 0 and command:
+        if row < 0 and command and self._widgets is not None:
             # Not installed here: still shown, so a recorded step's panel says what it names.
             item = QtGui.QStandardItem(f"{command} (not installed)")
             item.setData(command, QtCore.Qt.UserRole)
@@ -335,76 +461,136 @@ class _FunctionPanel(QtWidgets.QWidget):
             item.setFlags(QtCore.Qt.NoItemFlags)
             item.setToolTip(fn.reason)
 
-    def _check_all(self) -> None:
-        keep = self._command()
-        for widget in nf.candidate_widgets(plugin_manager()):
-            self._resolve(widget.command)
-        self._updating = True
-        try:
-            for command, fn in self._resolved.items():
-                self._mark(command, fn)
-        finally:
-            self._updating = False
-        self._select(keep)
+    # -- Check all ----------------------------------------------------------------------------
 
-    def _resolve(self, command: str) -> NapariFunction | None:
-        if command not in self._resolved:
-            fn = function_for(command)
-            if fn is None:
-                return None
+    def _check_all(self) -> None:
+        if self._checking:
+            self._cancel = True
+            self._check.setEnabled(False)
+            self._status.setText("Stopping after the plugin being checked…")
+            return
+        self._checking, self._cancel = True, False
+        self._check.setText("Stop")
+        self._status.setText("Reading the installed plugins again…")
+
+        def job(emit):
+            finished, widgets, error = nf.run_bounded(
+                lambda: (refresh_installed_plugins(), nf.candidate_widgets(plugin_manager()))[1], self.LIST_TIMEOUT)
+            if not finished or error is not None:
+                emit(("check-done",))
+                return
+            commands = [w.command for w in widgets]
+            for number, command in enumerate(commands, 1):
+                if self._cancel:
+                    break
+                emit(("checked", command, function_for(command, timeout=nf.IMPORT_TIMEOUT), number, len(commands)))
+            emit(("check-done",))
+
+        self._bridge.spawn(job)
+
+    def _on_checked(self, command, fn, number, total) -> None:
+        if fn is not None:
             self._resolved[command] = fn
-        return self._resolved[command]
+            self._mark(command, fn)
+        if command == self._command() and self._shown != command:
+            self._show(fn, command, self._pending)
+        self._status.setText(f"Checked {number} of {total} functions…")
+
+    def _on_check_done(self) -> None:
+        self._checking = False
+        stopped, self._cancel = self._cancel, False
+        self._check.setText("Check all")
+        self._check.setEnabled(True)
+        command = self._command()
+        self._show(self._resolved.get(command), command, None, keep_form=self._shown == command)
+        if stopped:
+            self._status.setText("Check stopped. " + self._status.text())
 
     # -- the chosen function ------------------------------------------------------------------
 
     def _command(self) -> str:
+        if self._widgets is None:
+            return self._want
         return str(self._combo.currentData(QtCore.Qt.UserRole) or "")
 
     def _on_chosen(self, _index) -> None:
         if self._updating:
             return
-        command = self._command()
-        fn = self._resolve(command) if command else None
-        if fn is not None:
-            self._mark(command, fn)
+        self._want = self._command()
         self._pending = {}
-        self._show(fn, command)
+        self._load(self._want, {})
 
-    def _show(self, fn: NapariFunction | None, command: str, values=None) -> None:
+    def _load(self, command: str, values=None) -> None:
+        """Show ``command``'s form; when its plugin is not imported yet, a worker does that first."""
+        fn = self._resolved.get(command) or _CACHE.get(command)
+        if not command:
+            self._show(None, "")
+        elif fn is not None:
+            self._resolved[command] = fn
+            self._mark(command, fn)
+            self._show(fn, command, values)
+        else:
+            self._shown = ""
+            self._form.set_plugin(SimpleNamespace(fields=(), extra_keys=(), series_fields=()), {})
+            self._status.setText(f"Loading {command} (imports its plugin; the panel stays usable)…")
+            if command not in self._resolving:
+                self._resolving.add(command)
+                self._bridge.spawn(lambda emit: emit(("resolved", command, function_for(command, timeout=nf.IMPORT_TIMEOUT))))
+
+    def _on_resolved(self, command, fn) -> None:
+        self._resolving.discard(command)
+        if fn is not None:
+            self._resolved[command] = fn
+            self._mark(command, fn)
+        if command == self._command():
+            self._show(fn, command, self._pending)
+
+    def _status_text(self, fn: NapariFunction | None, command: str) -> str:
         problem = _problem(command, fn) if command else ""
         if not command:
-            self._status.setText("Pick a function of an installed napari plugin.")
-        elif problem:
-            self._status.setText(problem)
-        else:
-            fixed = f" Kept at their defaults: {', '.join(n for n, _ in fn.fixed)}." if fn.fixed else ""
-            inputs = ", ".join(f"{i.name} ({i.kind})" for i in fn.inputs)
-            self._status.setText(f"{fn.distribution} {fn.version}. Inputs, in this order: {inputs}.{fixed}")
+            return "Pick a function of an installed napari plugin."
+        if problem:
+            return problem
+        fixed = f" Kept at their defaults: {', '.join(n for n, _ in fn.fixed)}." if fn.fixed else ""
+        inputs = ", ".join(f"{i.name} ({i.kind}{', optional' if i.optional else ''})" for i in fn.inputs)
+        return f"{fn.distribution} {fn.version}. Inputs, in this order: {inputs}.{fixed}"
+
+    def _show(self, fn: NapariFunction | None, command: str, values=None, keep_form: bool = False) -> None:
+        self._status.setText(self._status_text(fn, command))
+        if keep_form:
+            return
+        self._shown = command
         spec = SimpleNamespace(fields=tuple(fn.params) if fn is not None and fn.available else (),
                                extra_keys=(), series_fields=())
         self._form.set_plugin(spec, values or {})
 
+    def function_of(self, command: str) -> NapariFunction | None:
+        """The function behind ``command`` if it is already loaded (never imports)."""
+        return self._resolved.get(command) or _CACHE.get(command)
+
+    def is_loading(self, command: str = "") -> bool:
+        return self._widgets is None or (command or self._command()) in self._resolving
+
     def get_values(self) -> dict:
         command = self._command()
         fn = self._resolved.get(command)
-        if fn is not None and fn.available:
+        if fn is not None and fn.available and self._shown == command:
             return {"command": command, "kwargs": dict(self._form.values())}
         return {"command": command, "kwargs": dict(self._pending)}
 
     def set_values(self, values) -> None:
         values = dict(values or {})
-        command = str(values.get("command") or "")
-        kwargs = dict(values.get("kwargs") or {})
+        self._want = str(values.get("command") or "")
+        self._pending = dict(values.get("kwargs") or {})
+        if self._widgets is None:
+            return                      # applied when the list of installed plugins arrives
         self._updating = True
         try:
-            self._select(command)
+            self._select(self._want)
         finally:
             self._updating = False
-        fn = self._resolve(command) if command else None
-        if fn is not None:
-            self._mark(command, fn)
-        self._pending = kwargs if fn is None or not fn.available else {}
-        self._show(fn, command, kwargs)
+        self._load(self._want, self._pending)
 
 
-__all__ = ["NapariFunctionProcessor", "clear_function_cache", "function_for", "plugin_manager"]
+__all__ = ["NapariFunctionProcessor", "clear_function_cache", "function_for", "plugin_manager",
+           "refresh_installed_plugins"]

@@ -43,6 +43,7 @@ import importlib
 import inspect
 import math
 import numbers
+import threading
 import typing
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -129,9 +130,14 @@ class NapariFunction:
 # discovery
 # --------------------------------------------------------------------------
 
-def candidate_widgets(manager=None) -> list[InstalledWidget]:
-    """Every installed npe2 widget contribution, without importing any plugin."""
-    return list(inspect_installed_plugins(manager).widgets)
+def candidate_widgets(manager=None, *, include_npe1: bool = True, refresh: bool = False) -> list[InstalledWidget]:
+    """Every installed npe2 widget contribution, without importing a plugin's
+    widget module (indexing the first-generation plugins does import theirs).
+
+    Read once per process (see :func:`~.napari_endpoints.inspect_installed_plugins`);
+    ``refresh`` reads the environment again; ``include_npe1=False`` reads manifests only.
+    """
+    return list(inspect_installed_plugins(manager, include_npe1=include_npe1, refresh=refresh).widgets)
 
 
 def discover_functions(manager=None, *, command: str | None = None) -> list[NapariFunction]:
@@ -148,10 +154,26 @@ def discover_functions(manager=None, *, command: str | None = None) -> list[Napa
     return sorted(out, key=lambda f: (f.plugin.lower(), f.title.lower(), f.command))
 
 
-def find_function(command: str, manager=None) -> NapariFunction | None:
-    """The contribution with npe2 command id ``command``, classified, or None."""
-    found = discover_functions(manager, command=str(command))
-    return found[0] if found else None
+def widget_of(command: str, manager=None) -> InstalledWidget | None:
+    """The installed widget contribution with npe2 command id ``command`` (manifest
+    data only), or None. Manifests are read first; first-generation plugins are
+    indexed (which imports them) only when the command is not among them."""
+    command = str(command)
+    for include_npe1 in (False, True):
+        for widget in candidate_widgets(manager, include_npe1=include_npe1):
+            if widget.command == command:
+                return widget
+    return None
+
+
+def find_function(command: str, manager=None, *, timeout: float | None = None) -> NapariFunction | None:
+    """The contribution with npe2 command id ``command``, classified, or None.
+
+    ``timeout`` bounds the import of the plugin's module (see :func:`describe_widget_bounded`)."""
+    widget = widget_of(command, manager)
+    if widget is None:
+        return None
+    return describe_widget(widget) if timeout is None else describe_widget_bounded(widget, timeout)
 
 
 def describe_widget(widget: InstalledWidget) -> NapariFunction:
@@ -164,7 +186,7 @@ def describe_widget(widget: InstalledWidget) -> NapariFunction:
         return NapariFunction(**base, reason="the manifest names no callable for this widget")
     try:
         target = resolve_python_name(widget.python_name)
-    except Exception as exc:  # noqa: BLE001 - a broken plugin is a refused entry
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - a broken plugin (even one that exits) is a refused entry
         return NapariFunction(**base, reason=f"the plugin cannot be imported: {type(exc).__name__}: {exc}")
     try:
         function, options = _function_of(target, widget.autogenerate)
@@ -173,6 +195,49 @@ def describe_widget(widget: InstalledWidget) -> NapariFunction:
         return NapariFunction(**base, reason=str(exc))
     except Exception as exc:  # noqa: BLE001
         return NapariFunction(**base, reason=f"the function could not be inspected: {type(exc).__name__}: {exc}")
+
+
+#: Seconds a plugin module may take to import when a caller asks for a bounded resolve.
+IMPORT_TIMEOUT = 30.0
+
+
+def run_bounded(job: Callable, timeout: float):
+    """``(finished, value, error)`` of ``job()`` run on a daemon thread that is
+    waited for at most ``timeout`` seconds.
+
+    A job that raises (anything, ``SystemExit`` included) gives ``error``; one
+    that does not finish in time gives ``finished=False`` and goes on in the
+    background (a hung import cannot be interrupted; it only holds its own
+    module's import lock). The caller is never blocked longer than ``timeout``.
+    """
+    box: dict = {}
+
+    def target():
+        try:
+            box["value"] = job()
+        except BaseException as exc:  # noqa: BLE001 - nothing a plugin does may end the waiter's thread silently
+            box["error"] = exc
+
+    thread = threading.Thread(target=target, name="napari-function-bounded", daemon=True)
+    thread.start()
+    thread.join(max(0.0, float(timeout)))
+    if thread.is_alive():
+        return False, None, None
+    return True, box.get("value"), box.get("error")
+
+
+def describe_widget_bounded(widget: InstalledWidget, timeout: float = IMPORT_TIMEOUT) -> NapariFunction:
+    """:func:`describe_widget` that returns, as a refused entry, when the plugin
+    takes longer than ``timeout`` seconds to import (or dies trying)."""
+    finished, value, error = run_bounded(lambda: describe_widget(widget), timeout)
+    if finished and error is None:
+        return value
+    base = dict(command=widget.command, plugin=widget.plugin_name, distribution=widget.distribution,
+                version=widget.version, display_name=widget.display_name, python_name=widget.python_name)
+    if not finished:
+        return NapariFunction(**base, reason=f"importing the plugin took longer than {timeout:g} s; it was left "
+                                             "importing in the background (restart ImSwitch if it never finishes)")
+    return NapariFunction(**base, reason=f"the plugin cannot be imported: {type(error).__name__}: {error}")
 
 
 def resolve_python_name(python_name: str):
@@ -638,9 +703,13 @@ __all__ = [
     "check_function_inputs",
     "coerce_kwargs",
     "describe_widget",
+    "describe_widget_bounded",
     "discover_functions",
     "find_function",
     "fixed_changes",
+    "IMPORT_TIMEOUT",
     "plugin_dependencies",
     "resolve_python_name",
+    "run_bounded",
+    "widget_of",
 ]

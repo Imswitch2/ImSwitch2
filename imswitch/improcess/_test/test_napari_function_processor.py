@@ -20,6 +20,7 @@ from napari_fn_fake_plugin import scaled as _scaled  # noqa: E402,F401 - must im
 from test_napari_functions import ENTRIES, fake_manager  # noqa: E402
 
 from imswitch.imcommon.model.tool_environment import array_digest  # noqa: E402
+from imswitch.improcess.model import napari_functions as nf  # noqa: E402
 from imswitch.improcess.model import provenance as prov  # noqa: E402
 from imswitch.improcess.model.array_result import ArrayProcessingResult  # noqa: E402
 from imswitch.improcess.model.labels_result import LabelsResult  # noqa: E402
@@ -196,9 +197,15 @@ def _items(widget):
     return [model.item(row) for row in range(model.rowCount())]
 
 
-def test_the_panel_lists_functions_by_plugin_and_starts_empty(qapp):
-    processor = NapariFunctionProcessor()
+def _panel(processor=None):
+    processor = processor or NapariFunctionProcessor()
     widget = processor.make_param_widget(None)
+    assert widget.wait_until_idle(30), "the panel never finished listing the plugins"
+    return processor, widget
+
+
+def test_the_panel_lists_functions_by_plugin_and_starts_empty(qapp):
+    processor, widget = _panel()
     assert widget.get_values() == {"command": "", "kwargs": {}}
     texts = [item.text().strip() for item in _items(widget)]
     assert texts[1] == "fake-plugin" and "binarize" in texts and "scaled" in texts
@@ -206,9 +213,9 @@ def test_the_panel_lists_functions_by_plugin_and_starts_empty(qapp):
 
 
 def test_choosing_a_function_shows_its_form_and_round_trips_its_values(qapp):
-    processor = NapariFunctionProcessor()
-    widget = processor.make_param_widget(None)
+    processor, widget = _panel()
     widget.set_values({"command": "fake.scaled", "kwargs": {"gain": 4.5, "mode": "times"}})
+    assert widget.wait_until_idle(30)
     values = widget.get_values()
     assert values == {"command": "fake.scaled",
                       "kwargs": {"gain": 4.5, "mode": "times", "repeat": 1, "speed": "fast"}}
@@ -221,11 +228,20 @@ def test_choosing_a_function_shows_its_form_and_round_trips_its_values(qapp):
     assert prov.output_node(out)["params"]["kwargs"]["gain"] == 1.5
 
 
+def test_values_set_before_the_plugins_are_listed_are_kept_and_applied(qapp):
+    widget = NapariFunctionProcessor().make_param_widget(None)
+    widget.set_values({"command": "fake.scaled", "kwargs": {"gain": 4.5}})     # the worker has not delivered yet
+    assert widget.get_values() == {"command": "fake.scaled", "kwargs": {"gain": 4.5}}
+    assert widget.wait_until_idle(30)
+    assert widget.get_values()["kwargs"]["gain"] == 4.5 and widget._combo.currentData() == "fake.scaled"
+
+
 def test_refused_functions_are_greyed_out_with_their_reason_after_a_check(qapp):
     from qtpy import QtCore
 
-    widget = NapariFunctionProcessor().make_param_widget(None)
+    _, widget = _panel()
     widget._check_all()
+    assert widget.wait_until_idle(60)
     by_command = {item.data(QtCore.Qt.UserRole): item for item in _items(widget) if item.data(QtCore.Qt.UserRole)}
     assert not (by_command["fake.panel"].flags() & QtCore.Qt.ItemIsEnabled)
     assert "interactive widget" in by_command["fake.panel"].toolTip()
@@ -234,12 +250,127 @@ def test_refused_functions_are_greyed_out_with_their_reason_after_a_check(qapp):
 
 
 def test_a_recorded_command_that_is_not_installed_is_shown_and_kept(qapp):
-    processor = NapariFunctionProcessor()
-    widget = processor.make_param_widget(None)
+    processor, widget = _panel()
     widget.set_values({"command": "gone.thing", "kwargs": {"a": 1}})
+    assert widget.wait_until_idle(30)
     assert widget.get_values() == {"command": "gone.thing", "kwargs": {"a": 1}}
     ok, why = processor.check_inputs([_image()])
     assert not ok and "install the plugin 'gone'" in why
+
+
+# -- nothing is imported on the GUI thread, nothing hangs it ------------------------------------
+
+def test_the_panel_imports_no_plugin_on_the_gui_thread(qapp, monkeypatch):
+    import threading
+
+    gui = threading.get_ident()
+    seen = []
+    real = nf.resolve_python_name
+    monkeypatch.setattr(nf, "resolve_python_name", lambda name: (seen.append(threading.get_ident()), real(name))[1])
+    processor, widget = _panel()
+    assert seen == []                                  # listing reads manifests only
+    widget.set_values({"command": "fake.scaled", "kwargs": {}})
+    ok, why = processor.check_inputs([_image()])       # the gate on the GUI thread: no import either
+    assert gui not in seen and (ok or "loading" in why)
+    assert widget.wait_until_idle(30)
+    assert seen and gui not in seen                    # the import ran, on a worker
+    assert processor.check_inputs([_image()]) == (True, "")
+
+
+def test_a_plugin_that_hangs_on_import_is_a_refused_entry_and_the_panel_stays_usable(qapp, monkeypatch):
+    import threading
+
+    release = threading.Event()
+    real = nf.resolve_python_name
+
+    def slow(name):
+        if name.endswith(":binarize"):
+            release.wait(30)
+        return real(name)
+
+    monkeypatch.setattr(nf, "resolve_python_name", slow)
+    monkeypatch.setattr(nf, "IMPORT_TIMEOUT", 0.3)
+    processor, widget = _panel()
+    try:
+        widget.set_values({"command": "fake.binarize", "kwargs": {}})
+        import time
+
+        started = time.monotonic()
+        assert widget.wait_until_idle(10)
+        assert time.monotonic() - started < 5
+        assert "took longer than 0.3 s" in widget._status.text()
+        ok, why = processor.check_inputs([_image()])
+        assert not ok and "took longer" in why
+        # the other functions still load
+        widget.set_values({"command": "fake.scaled", "kwargs": {}})
+        assert widget.wait_until_idle(10) and processor.check_inputs([_image()]) == (True, "")
+    finally:
+        release.set()
+
+
+def test_a_plugin_that_exits_on_import_is_a_refused_entry(monkeypatch):
+    def exits(name):
+        raise SystemExit(3)
+
+    monkeypatch.setattr(nf, "resolve_python_name", exits)
+    fn = nf.find_function("fake.binarize", fake_manager(*ENTRIES), timeout=5)
+    assert not fn.available and "SystemExit" in fn.reason
+    fn = nf.find_function("fake.binarize", fake_manager(*ENTRIES))
+    assert not fn.available and "SystemExit" in fn.reason
+
+
+def test_run_bounded_returns_at_the_timeout_and_reports_errors():
+    import threading
+    import time
+
+    gate = threading.Event()
+    started = time.monotonic()
+    assert nf.run_bounded(gate.wait, 0.2) == (False, None, None)
+    assert time.monotonic() - started < 2
+    gate.set()
+    finished, value, error = nf.run_bounded(lambda: 1 / 0, 5)
+    assert finished and value is None and isinstance(error, ZeroDivisionError)
+
+
+def test_tool_environment_reads_manifest_data_and_imports_no_plugin(monkeypatch):
+    calls = []
+    monkeypatch.setattr(nf, "resolve_python_name", lambda name: calls.append(name))
+    module.clear_function_cache()
+    env = NapariFunctionProcessor().tool_environment({"command": "fake.binarize"})
+    assert calls == [] and env["napari_plugin.version"] == "1.2.3" and env["napari_plugin.distribution"] == "fake-dist"
+    assert NapariFunctionProcessor().tool_environment({"command": "nope.x"}) == {
+        "napari_plugin.command": "nope.x", "napari_plugin.state": "not installed"}
+
+
+def test_the_installed_plugins_are_read_once_per_process_until_refreshed(monkeypatch):
+    from imswitch.improcess.model import napari_endpoints as ne
+
+    reads = []
+
+    class Manager:
+        def discover(self, include_npe1=False):
+            reads.append(include_npe1)
+
+        def index_npe1_adapters(self):
+            reads.append("index")
+
+        def iter_manifests(self):
+            return iter(())
+
+    import npe2
+
+    monkeypatch.setattr(npe2.PluginManager, "instance", staticmethod(lambda: Manager()))
+    ne.clear_installed_cache()
+    try:
+        for _ in range(5):
+            nf.candidate_widgets()
+        assert reads == [True, "index"]                      # one reading for five lookups
+        nf.candidate_widgets(include_npe1=False)             # served by the full reading
+        assert reads == [True, "index"]
+        nf.candidate_widgets(refresh=True)
+        assert reads == [True, "index", True, "index"]
+    finally:
+        ne.clear_installed_cache()
 
 
 # -- replay -------------------------------------------------------------------------------------

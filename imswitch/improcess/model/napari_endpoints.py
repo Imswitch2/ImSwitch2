@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -405,24 +406,57 @@ class InstalledPlugins:
         return [w for w in self.widgets if w.plugin_name == plugin_name]
 
 
-def inspect_installed_plugins(manager=None) -> InstalledPlugins:
-    """Read the npe2 plugin manager once; never raises.
+#: What discovery learned about the real npe2 manager, per process: ``{include_npe1: InstalledPlugins}``.
+#: Discovering costs seconds (it imports every first-generation plugin to index
+#: its adapters), so it is done once; :func:`inspect_installed_plugins` with
+#: ``refresh=True`` (the panel's *Check all*) reads the environment again.
+_INSTALLED: dict[bool, "InstalledPlugins"] = {}
+_INSTALLED_LOCK = threading.RLock()
 
-    npe1 plugins are indexed too (napari still loads them through npe2's
-    adapter), so a plugin that only has an old-style hook is not invisible.
+
+def clear_installed_cache() -> None:
+    with _INSTALLED_LOCK:
+        _INSTALLED.clear()
+
+
+def inspect_installed_plugins(manager=None, *, include_npe1: bool = True, refresh: bool = False) -> InstalledPlugins:
+    """Read the npe2 plugin manager; never raises.
+
+    ``manager=None`` reads npe2's own, once per process (cached; ``refresh``
+    reads it again). npe1 plugins are indexed too (napari still loads them
+    through npe2's adapter), so a plugin that only has an old-style hook is not
+    invisible; ``include_npe1=False`` skips that, which reads manifests only and
+    imports no plugin module -- a cached full reading serves it as well.
+    A manager given (a test's fake) is read as it is, uncached.
     """
-    if manager is None:
-        try:
-            from npe2 import PluginManager
+    if manager is not None:
+        return _inspect(manager)
+    with _INSTALLED_LOCK:
+        if refresh:
+            _INSTALLED.clear()
+        found = _INSTALLED.get(True) or (None if include_npe1 else _INSTALLED.get(False))
+        if found is None:
+            found = _INSTALLED[include_npe1] = _discover(include_npe1)
+        return found
 
-            manager = PluginManager.instance()
-            try:
-                manager.discover(include_npe1=True)
+
+def _discover(include_npe1: bool) -> InstalledPlugins:
+    try:
+        from npe2 import PluginManager
+
+        manager = PluginManager.instance()
+        try:
+            manager.discover(include_npe1=include_npe1)
+            if include_npe1:
                 manager.index_npe1_adapters()
-            except Exception:
-                pass
         except Exception:
-            return InstalledPlugins()
+            pass
+    except Exception:
+        return InstalledPlugins()
+    return _inspect(manager)
+
+
+def _inspect(manager) -> InstalledPlugins:
     names: set[str] = set()
     widgets: list[InstalledWidget] = []
     readers: set[str] = set()
@@ -717,6 +751,7 @@ __all__ = [
     "export_filename",
     "export_result",
     "exporter_for",
+    "clear_installed_cache",
     "inspect_installed_plugins",
     "register_user_endpoints",
     "resolve_widget",

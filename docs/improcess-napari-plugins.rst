@@ -305,8 +305,11 @@ annotated ``Optional[...] = None`` may be left out (the last ones only).
 
 **What is refused, and why.** The panel lists every widget of every installed
 plugin; the ones that cannot run as a step are greyed out with the reason
-(*Check all* loads every plugin to grey them out at once; choosing one loads
-only that plugin).
+(*Check all* reads the installed plugins again and loads every one to grey them
+out at once; choosing one loads only that plugin). The installed plugins are
+read once per process, and every plugin import runs on a worker thread, never
+the one that draws the panel; an import that takes longer than 30 s, or that
+exits, is a refused entry with that reason and the panel stays usable.
 
 - a ``QWidget`` or ``Container`` class, a ``FunctionGui`` instance, or a
   function that needs the ``napari.Viewer``: an interactive widget, use it from
