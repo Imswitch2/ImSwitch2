@@ -148,6 +148,7 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         self._power = self._parse_power(properties.get('power'), laserInfo)
         self._bridge_attach(properties, lowLevelManagers)
         self._resolved: Optional[_Resolved] = None
+        self._believed_on: Optional[bool] = None     # what the manager last drove the gate to (None: never)
         self._model = ''
         self._ready = False
         self._last_error: Optional[str] = None
@@ -291,8 +292,7 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
                 except _Refusal:
                     raise
                 except ValueError as exc:                 # the device is loaded but is not what the setup says
-                    outcome = self._close_loaded_shutter()
-                    raise _Refusal(f'{exc}. {outcome}' if outcome else str(exc)) from exc
+                    raise self._unresolved_refusal(str(exc)) from exc
                 core = self._host.core
                 self._resolved = self._guard(core, self._resolve_enable)
                 self._guard(core, self._check_startup_lines)
@@ -300,9 +300,40 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
                 self._guard(core, self._check_gate_is_not_power)
                 return f'{core.getDeviceLibrary(self._label)}/{core.getDeviceName(self._label)}'
         except BaseException:
+            self._resolved = None                         # a half-resolved block (off only) is not kept
             if self._inline_loaded and not loaded_before:
                 self._unload_inline()
             raise
+
+    def _unresolved_refusal(self, text: str) -> '_Refusal':
+        """The refusal for a light whose ``off`` could not be resolved, so nothing could be driven.
+
+        A loaded Shutter is closed and read back (:meth:`_close_loaded_shutter`); anything else, and a
+        shutter that did not read back closed, is NOT switched off: the message says so plainly and the
+        manager and the hub go to ERROR so that the light is not silently forgotten.
+        """
+        outcome = self._close_loaded_shutter()
+        if outcome and 'was closed and read back closed' in outcome:
+            return _Refusal(f'{text}. {outcome}')
+        try:
+            loaded = self._host.has_device(self._label)
+        except Exception:                                 # noqa: BLE001 - treat as loaded: say the worse thing
+            loaded = True
+        if not loaded:
+            return _Refusal(text)                         # no such device: there is nothing that could be on
+        message = f'NOT switched off: {text}; check this light by hand'
+        if outcome:
+            message += f'. {outcome}'
+        self._flag_error(message, f'{self._label}: not verified off, check it by hand')
+        return _Refusal(message)
+
+    def _flag_error(self, message: str, summary: str) -> None:
+        """Mark this manager and its hub ERROR with ``message``; never raises."""
+        try:
+            self._setConnectionError(message, summary=summary)
+            self._hub._setConnectionError(message, summary=summary)
+        except Exception as exc:                          # noqa: BLE001 - the refusal itself still goes out
+            self.__logger.error('Light %s: could not record the error status: %s', self._setupName, exc)
 
     def _guard(self, core, step):
         """``step(core)``; any refusal of it switches the light off and verifies that first.
@@ -320,8 +351,7 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
             text = str(exc) if isinstance(exc, ValueError) else f'{type(exc).__name__}: {exc}'
             if self._resolved is not None:
                 self._off_then_refuse(core, text)
-            outcome = self._close_loaded_shutter()
-            raise _Refusal(f'{text}. {outcome}' if outcome else text) from exc
+            raise self._unresolved_refusal(text) from exc
 
     def _check_startup_lines(self, core) -> None:
         """Refuse a light whose emission or power property the ``.cfg`` set at load time, unless allowed.
@@ -387,18 +417,28 @@ class MicroManagerLightManager(MicroManagerDeviceMixin, LaserManager):
         return f"laser {self._setupName!r}: Micro-Manager device {self._label!r}"
 
     def _resolve_enable(self, core) -> _Resolved:
+        """Resolve the enable block, ``off`` FIRST.
+
+        As soon as ``off`` is known, ``self._resolved`` holds it (``on`` still unknown), so that a refusal
+        of ``on`` or of anything after it can still switch the light off and read that back
+        (:meth:`_off_then_refuse`). When ``off`` itself cannot be resolved nothing can be driven:
+        :meth:`_guard` then says so plainly.
+        """
         spec = self._enable
         if spec.kind == KIND_SHUTTER:
             return _Resolved(True, False)
         if spec.kind == KIND_STATE:
-            on, off = self._state_index(core, spec.on, 'on'), self._state_index(core, spec.off, 'off')
+            off = self._state_index(core, spec.off, 'off')
+            self._resolved = _Resolved(None, off)
+            on = self._state_index(core, spec.on, 'on')
             if on == off:
                 raise ValueError(
                     f"{self._where()}: enable.on {spec.on!r} and enable.off {spec.off!r} are both state {on}; "
                     f"they must differ")
             return _Resolved(on, off)
-        on = self._property_text(core, self._label, spec.name, spec.on, 'on')
         off = self._property_text(core, self._label, spec.name, spec.off, 'off')
+        self._resolved = _Resolved(None, off)
+        on = self._property_text(core, self._label, spec.name, spec.on, 'on')
         if _same_value(on, off):
             raise ValueError(f"{self._where()}: enable.on and enable.off are both {on!r}; they must differ")
         return _Resolved(on, off)

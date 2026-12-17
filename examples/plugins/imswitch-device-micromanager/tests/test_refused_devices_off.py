@@ -83,8 +83,8 @@ def test_a_property_light_on_an_open_shutter_refused_before_it_resolves_closes_i
 def test_a_state_light_refused_before_it_resolves_says_the_state_device_was_not_moved(hub):
     core = hub.host.core
     before = core.getState("LED")
-    with pytest.raises(ValueError, match=r"no state labelled 'Nope'.*State device.*did not move it"):
-        light(hub, label="LED", enable={"kind": "state", "on": "Nope", "off": "Closed"})
+    with pytest.raises(ValueError, match=r"NOT switched off: .*no state labelled 'Nope'.*State device.*did not move it"):
+        light(hub, label="LED", enable={"kind": "state", "on": "470nm", "off": "Nope"})
     assert core.getState("LED") == before
 
 
@@ -157,3 +157,38 @@ def test_a_shutter_or_state_light_whose_power_is_the_devices_own_state_is_refuse
         assert core.getShutterOpen(WHITE) is False
     if label == "LED":
         assert core.getState("LED") == 0 or core.getShutterOpen("LED Shutter") is False
+
+
+# ------------------------------------- third review, SF1: `off` is resolved and driven before anything else is refused
+def _property_enable(on, off):
+    return {"kind": "property", "name": "Voltage", "on": on, "off": off}
+
+
+def test_a_property_light_refused_for_an_invalid_on_is_switched_off_first(hub):
+    """cex_property_on_invalid: the device was left emitting; enable.on is out of limits, enable.off is valid."""
+    hub.host.load_device("DA", "DemoCamera", "D-DA")
+    core = hub.host.core
+    core.setProperty("DA", "Voltage", 5)
+    with pytest.raises(ValueError, match=r"99 \(enable.on\) is outside the limits.*switched off and read back off"):
+        light(hub, label="DA", enable=_property_enable(99, 0), hi=1)
+    assert float(core.getProperty("DA", "Voltage")) == 0.0
+
+
+def test_a_state_light_refused_for_an_unknown_on_label_is_moved_to_off_first(hub):
+    core = hub.host.core
+    core.setState("LED", 1)
+    with pytest.raises(ValueError, match=r"no state labelled 'Nope'.*switched off and read back off"):
+        light(hub, label="LED", enable={"kind": "state", "on": "Nope", "off": "Closed"})
+    assert core.getState("LED") == int(core.getStateFromLabel("LED", "Closed"))
+
+
+def test_a_light_whose_off_cannot_be_resolved_says_it_was_not_switched_off_and_the_hub_is_in_error(hub):
+    from imswitch.imcontrol.model.devices.status import DeviceConnectionState
+
+    hub.host.load_device("DA", "DemoCamera", "D-DA")
+    core = hub.host.core
+    core.setProperty("DA", "Voltage", 5)
+    with pytest.raises(ValueError, match=r"NOT switched off: .*99 \(enable.off\) is outside the limits.*check this light by hand"):
+        light(hub, label="DA", enable=_property_enable(1, 99), hi=1)
+    assert float(core.getProperty("DA", "Voltage")) == 5.0                   # nothing could be driven
+    assert hub.connectionState is DeviceConnectionState.ERROR
