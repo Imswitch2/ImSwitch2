@@ -378,6 +378,10 @@ class InstalledWidget:
     plugin_name: str
     display_name: str
     command: str = ""
+    #: The installed distribution behind the manifest and its version (npe2's
+    #: ``package_metadata``); a manifest's name need not be its package's name.
+    distribution: str = ""
+    version: str = ""
 
 
 @dataclass(frozen=True)
@@ -428,9 +432,13 @@ def inspect_installed_plugins(manager=None) -> InstalledPlugins:
             continue
         names.add(name)
         contributions = getattr(manifest, "contributions", None)
+        package = getattr(manifest, "package_metadata", None)
+        distribution = str(getattr(package, "name", "") or "")
+        version = str(getattr(package, "version", "") or "")
         for widget in (getattr(contributions, "widgets", None) or []):
             widgets.append(InstalledWidget(
-                name, str(getattr(widget, "display_name", "") or ""), str(getattr(widget, "command", "") or "")
+                name, str(getattr(widget, "display_name", "") or ""), str(getattr(widget, "command", "") or ""),
+                distribution, version,
             ))
         if getattr(contributions, "readers", None):
             readers.add(name)
@@ -629,6 +637,47 @@ def writer_accepts(writer: NapariWriterFormat, layer_types: Iterable[str]) -> bo
         if counts.get(layer_type, 0) < low:
             return False
     return True
+
+
+def import_details(
+    plugin_name: str,
+    widget_name: str | None,
+    *,
+    endpoint: "NapariEndpoint | None" = None,
+    installed: InstalledPlugins | None = None,
+    session_uid: str | None = None,
+) -> dict:
+    """What an import's provenance node records about the plugin that made
+    the layer: its distribution and version, the npe2 command of the widget,
+    napari's and npe2's versions, the endpoint and whether it is verified,
+    and the session the data were sent in. The step stays non-replayable --
+    ImSwitch did not run it -- but it can say what produced the result and
+    notice another version later."""
+    from imswitch.imcommon.model.tool_environment import distribution_version
+
+    mine = [w for w in (installed.widgets if installed is not None else ()) if w.plugin_name == plugin_name]
+    # The widget that made the layer; with none named, a command is recorded
+    # only when the plugin has exactly one widget (else it would be a guess).
+    chosen = [w for w in mine if w.display_name == widget_name] if widget_name is not None else mine
+    command = chosen[0].command if len(chosen) == 1 else ""
+    # The manifest name is not always the package name (pip's): prefer what
+    # npe2 read from the package itself.
+    known = next((w for w in mine if w.distribution), None)
+    distribution = known.distribution if known is not None else str(plugin_name)
+    version = (known.version if known is not None and known.version else None) or distribution_version(distribution)
+    details = {
+        "plugin_distribution": distribution,
+        "plugin_version": version,
+        "command": command,
+        "napari_version": distribution_version("napari"),
+        "npe2_version": distribution_version("npe2"),
+    }
+    if endpoint is not None:
+        details.update(endpoint_id=endpoint.id, lane=endpoint.lane, verified=bool(endpoint.verified),
+                       include_preview=bool(endpoint.include_preview))
+    if session_uid:
+        details["session_uid"] = str(session_uid)
+    return details
 
 
 def writer_formats_for(layer_types: Iterable[str], installed: InstalledPlugins) -> list[NapariWriterFormat]:

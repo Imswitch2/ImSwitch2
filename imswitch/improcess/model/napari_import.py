@@ -29,6 +29,7 @@ import numpy as np
 from imswitch.improcess.model.array_result import ArrayProcessingResult
 from imswitch.improcess.model.labels_result import LabelsResult
 from imswitch.improcess.model.points_table_result import PointsTableResult
+from imswitch.imcommon.model.tool_environment import array_digest
 from imswitch.improcess.model.provenance import record_import
 
 IMPORTABLE_LAYER_TYPES = ("image", "labels", "points", "shapes")
@@ -224,6 +225,28 @@ class ImportedLayer:
     reason: str = ""
 
 
+def layer_transform(snapshot: LayerSnapshot) -> dict:
+    """The layer's placement beyond its scale: a non-zero ``translate`` and
+    any non-identity ``rotate``/``shear``/``affine``, as plain lists; empty
+    when the layer is placed by its scale alone. An image or labels result
+    keeps none of it (so it is written down); points and tracks fold a
+    translate into their coordinates and say so with ``transform_baked``."""
+    out: dict[str, Any] = {}
+    translate = [float(v) for v in (snapshot.translate or ())]
+    if any(abs(v) > 0 for v in translate):
+        out["translate"] = translate
+    for key in ("rotate", "shear", "affine"):
+        value = getattr(snapshot, key, None)
+        if value is None:
+            continue
+        array = np.asarray(value, dtype=float)
+        identity = (np.zeros_like(array) if key == "shear"
+                    else np.eye(*array.shape) if array.ndim == 2 and array.shape[0] == array.shape[1] else None)
+        if identity is None or not np.allclose(array, identity):
+            out[key] = array.tolist()
+    return out
+
+
 def import_layer(
     snapshot: LayerSnapshot,
     source_result,
@@ -240,6 +263,13 @@ def import_layer(
     if layer_type not in IMPORTABLE_LAYER_TYPES:
         raise NotImportable(f"a {snapshot.layer_type} layer cannot be imported as a result")
     label = name or snapshot.name
+    transform = layer_transform(snapshot)
+    details = dict(details or {})
+    if transform:
+        # How the layer was placed, written down whatever the result does with
+        # it (images and labels keep a scale only; points and tracks fold the
+        # translate in, see transform_baked).
+        details["layer_transform"] = transform
     unit, scales = normalized_units(snapshot, source_result)
 
     if layer_type == "shapes":
@@ -257,8 +287,10 @@ def import_layer(
             properties=snapshot.properties,
             coordinate_scale=list(scales),
             scale_unit=unit,
-            metadata={"layer_name": snapshot.name, "layer_type": "points", "transform_baked": baked},
+            metadata={"layer_name": snapshot.name, "layer_type": "points", "transform_baked": baked,
+                      **({"layer_transform": transform} if transform else {})},
         )
+        details["data_digest"] = array_digest(coords)
         record_import(
             result, plugin_name=plugin_name, widget_name=widget_name,
             layer_name=snapshot.name, layer_type="points", grid="n/a",
@@ -279,13 +311,15 @@ def import_layer(
         "axis_labels": axis_labels,
         "axis_scales": list(scales),
         "scale_unit": unit,
-        "metadata": {"layer_name": snapshot.name, "layer_type": layer_type, "grid": grid},
+        "metadata": {"layer_name": snapshot.name, "layer_type": layer_type, "grid": grid,
+                     **({"layer_transform": transform} if transform else {})},
     }
     if layer_type == "labels":
         result = LabelsResult(label, np.asarray(snapshot.data), **common)
     else:
         result = ArrayProcessingResult(label, np.asarray(snapshot.data), **common)
 
+    details["data_digest"] = array_digest(result.data)
     if grid == "inherit":
         result.adopt_identity_from(source_result, same_grid=True)
     elif source_result is not None:
