@@ -67,15 +67,13 @@ class DevicePluginRegistry:
                 f"cannot register from '{contribution.plugin_name}'"
             )
         
-        # Register by ID
-        self._by_id[key] = contribution
-        if is_builtin:
-            self._builtins.add(key)
-        
-        # Register by aliases
+        # Check every alias before registering anything: a contribution that
+        # is refused must not stay half registered (its id resolving and
+        # listed while the log says it was skipped).
+        new_aliases = []
         for alias in contribution.manager_name_aliases:
             alias_key = (contribution.kind, alias)
-            
+
             # Check if alias collision with built-in
             if not is_builtin and alias_key in self._builtins:
                 existing = self._by_alias.get(alias_key) or self._by_id.get(alias_key)
@@ -85,7 +83,7 @@ class DevicePluginRegistry:
                         f"manager '{contribution.id}': conflicts with built-in "
                         f"'{existing.id}'"
                     )
-            
+
             # Aliases can map to multiple IDs only if identical contribution
             if alias_key in self._by_alias:
                 existing = self._by_alias[alias_key]
@@ -97,10 +95,17 @@ class DevicePluginRegistry:
                         f"'{contribution.id}' from '{contribution.plugin_name}'"
                     )
             else:
-                self._by_alias[alias_key] = contribution
-                if is_builtin:
-                    self._builtins.add(alias_key)
-    
+                new_aliases.append(alias_key)
+
+        # Register by ID, then by aliases
+        self._by_id[key] = contribution
+        if is_builtin:
+            self._builtins.add(key)
+        for alias_key in new_aliases:
+            self._by_alias[alias_key] = contribution
+            if is_builtin:
+                self._builtins.add(alias_key)
+
     def resolve(
         self,
         kind: str,

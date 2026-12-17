@@ -540,6 +540,21 @@ def test_stop_between_points_cancels_the_held_point(make):
     assert not any(h.laser.active.values())
 
 
+def test_stopping_the_recording_panel_mid_run_is_not_reported_as_done(make):
+    h = make()
+    h.configureCamera(timepoints=5)
+    h.ctrl.startTimelapse()
+    h.releasePoint(0)
+    h.recording.terminal()
+    h.releasePoint(1)
+    h.recording.terminal()
+    # The operator pressed Stop in the Recording panel: the series ends
+    # without a failure and without this panel having asked.
+    h.recording.onEnded(False, '')
+    assert h.widget.statusLabel.text() == 'Stopped after 2/5 timepoints.'
+    assert h.ctrl._run is None
+
+
 def test_stop_during_a_point_leaves_it_running(make):
     h = make()
     h.configureCamera()

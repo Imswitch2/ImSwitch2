@@ -12,7 +12,7 @@ from typing import List
 from dataclasses_json import dataclass_json
 
 import imswitch
-from imswitch.imcommon.model import dirtools, initLogger
+from imswitch.imcommon.model import dirtools, initLogger, userfolder
 
 
 @dataclass_json
@@ -131,9 +131,14 @@ def _writeModulesFile():
     except (OSError, ValueError):
         pass
     temporary = f'{_modulesFilePath}.{os.getpid()}.tmp'
-    with open(temporary, 'w', encoding='utf-8') as modulesFile:
-        modulesFile.write(text)
-    os.replace(temporary, _modulesFilePath)
+    try:
+        with open(temporary, 'w', encoding='utf-8') as modulesFile:
+            modulesFile.write(text)
+        os.replace(temporary, _modulesFilePath)
+    except OSError as error:
+        if not userfolder.isWriteError(error):
+            raise
+        userfolder.reportUnwritable(error, 'the choice of modules')
 
 
 def getAvailableModules():

@@ -81,8 +81,10 @@ class ColocalizationResult(ProcessingResult):
         if self.analysis.scatter_a.size == 0:
             return []
         title = "Colocalization intensity scatter"
-        if self.analysis.records:
+        if len(self.analysis.records) == 1:
             title = f"Colocalization: Pearson {self.analysis.records[0].pearson:.4g}"
+        elif self.analysis.records:
+            title = f"Colocalization intensity scatter ({len(self.analysis.records)} regions)"
         return [
             PlotPayload(
                 title=title,
@@ -110,8 +112,11 @@ class ColocalizationResult(ProcessingResult):
 
         rows = self.analysis.rows()
         container.set_attr("region_count", len(rows))
+        # The ROI Manager's ROIs ride along in the parameters; they are
+        # objects, not attributes. Their names are in the table.
         container.set_attrs({
             str(key): value for key, value in {**self.analysis.metadata, **self.params}.items()
+            if value is not None and isinstance(value, (str, bytes, bool, int, float, np.generic))
         })
         table = container.group("records")
         for key in rows[0].keys() if rows else []:

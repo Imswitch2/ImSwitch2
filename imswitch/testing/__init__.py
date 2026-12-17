@@ -215,7 +215,8 @@ def run(script=None, *, setup=None, demo=None, modules=DEFAULT_MODULES, home=Non
     argumentsPath.write_text(json.dumps(arguments, indent=1), encoding='utf-8')
     (folder / 'result.json').unlink(missing_ok=True)
 
-    environment = dict(os.environ, MPLBACKEND='Agg', HOME=str(home), USERPROFILE=str(home))
+    environment = dict(os.environ, MPLBACKEND='Agg', HOME=str(home), USERPROFILE=str(home),
+                       IMSWITCH_ALLOW_SECOND_INSTANCE='1')
     # pytest-qt and friends are not wanted in the child; neither is a worker id.
     environment.pop('PYTEST_XDIST_WORKER', None)
     environment.pop('IMSWITCH_TEST_KEEP_HOME', None)

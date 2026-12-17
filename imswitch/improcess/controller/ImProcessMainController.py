@@ -1376,6 +1376,15 @@ class _ROIManagerStateAdapter:
     def getStateSchemaVersion(self) -> int:
         return 1
 
+    componentName = _ROI_MANAGER_STATE_KEY
+
+    def getComponentState(self) -> Dict[str, Any]:
+        return self.getWidgetState()
+
+    def applyComponentState(self, state: Dict[str, Any], *, applyMode: Any = None) -> list:
+        self.setWidgetState(state)
+        return []
+
 
 class _GuiLayoutStateAdapter:
     """Persistence adapter for ImProcess's passive dock layout state."""
@@ -1418,6 +1427,17 @@ class _GuiLayoutStateAdapter:
     def getStateSchemaVersion(self) -> int:
         """Return the GUI layout persistence schema version."""
         return 5
+
+    # The registry (WidgetStatePersistence) speaks the unified state contract;
+    # the two methods above are the older names this adapter and its tests use.
+    componentName = _GUI_LAYOUT_STATE_KEY
+
+    def getComponentState(self) -> Dict[str, Any]:
+        return self.getWidgetState()
+
+    def applyComponentState(self, state: Dict[str, Any], *, applyMode: Any = None) -> list:
+        self.setWidgetState(state)
+        return []
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

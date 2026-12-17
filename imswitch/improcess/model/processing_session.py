@@ -47,6 +47,10 @@ _RESULT_SUFFIXES = (
 )
 
 
+# A file younger than this that cannot be opened is probably still being written.
+UNREADABLE_SETTLE_SECONDS = 5.0
+
+
 def _norm_path(path: str | Path) -> str:
     """Stable comparison form without requiring the path to exist."""
     text = os.path.abspath(os.path.expanduser(str(path)))
@@ -228,7 +232,8 @@ class SessionDataset:
 
     @property
     def manual_available(self) -> bool:
-        if self.raw_deleted or self.kind == "tiling-timelapse":
+        if (self.raw_deleted or self.kind == "tiling-timelapse"
+                or self.acquisition_state == "unreadable"):
             return False
         if self.kind != "tiling":
             return True
@@ -338,6 +343,9 @@ class ProcessingSession:
         # the one on disk to be its own kind; until then a write first looks
         # at what it is about to replace.
         self._manifest_vetted = False
+        #: Said to the user once the Session opens: set when the manifest on
+        #: disk was set aside rather than used (the log has the details).
+        self.manifest_notice: str | None = None
 
     @property
     def manifest_path(self) -> Path:
@@ -581,7 +589,9 @@ class ProcessingSession:
                     dataset.auto_process_ignored = old.auto_process_ignored
             if failed_families:
                 discovered = [ds for ds in discovered
-                              if acquisition_family(Path(ds.primary_path)) not in failed_families]
+                              if ds.acquisition_state == "unreadable"
+                              or acquisition_family(Path(ds.primary_path)) not in failed_families]
+                discovered = self._without_shadowing_unreadable(discovered, before)
                 retained = [ds for ds in before if ds.raw_deleted
                             or acquisition_family(Path(ds.primary_path)) not in dirty
                             or acquisition_family(Path(ds.primary_path)) in failed_families]
@@ -782,6 +792,49 @@ class ProcessingSession:
             except Exception:
                 pass
 
+    def _add_unreadable(
+        self, datasets: list[SessionDataset], seen_logical: set[str], path: Path, exc: Exception,
+    ) -> bool:
+        """List a raw file that could not be opened, with the reason.
+
+        An empty or just-modified file is most likely still being written: it
+        stays unresolved (retried on the next catch-up) and is not listed.
+        Returns whether the file is now settled (listed as unreadable).
+        """
+        try:
+            stat = path.stat()
+            if (stat.st_size == 0 and path.is_file()) or time.time() - stat.st_mtime < UNREADABLE_SETTLE_SECONDS:
+                return False
+        except OSError:
+            return False
+        logical = f"unreadable|{_norm_path(path)}"
+        if logical in seen_logical:
+            return True
+        seen_logical.add(logical)
+        reason = " ".join(f"{type(exc).__name__}: {exc}".split())
+        if len(reason) > 200:
+            reason = reason[:197] + "..."
+        datasets.append(SessionDataset(
+            id=_stable_id(logical), label=path.name, kind="scan",
+            primary_path=str(path), primary_dataset=None,
+            source_key=f"scan|{self._relative_source_path(path)}|unreadable",
+            source_refs=[self._source_ref(path, None)],
+            acquisition_state="unreadable", acquisition_detail=f"Could not be read: {reason}",
+        ))
+        return True
+
+    @staticmethod
+    def _without_shadowing_unreadable(discovered, existing):
+        """Drop unreadable entries for families that still have a readable dataset.
+
+        A file being written can fail to open for a moment; the catalog keeps
+        the dataset it already knew instead of flickering to "unreadable".
+        """
+        known = {acquisition_family(Path(ds.primary_path)) for ds in existing
+                 if ds.acquisition_state != "unreadable" and not ds.raw_deleted}
+        return [ds for ds in discovered if ds.acquisition_state != "unreadable"
+                or acquisition_family(Path(ds.primary_path)) not in known]
+
     def _discover_raw_datasets(
         self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False,
         on_progress=None,
@@ -809,10 +862,13 @@ class ProcessingSession:
                     names = list(dataset_names(container))
                     if not names:
                         raise RuntimeError("File does not contain any datasets")
-                except (OSError, RuntimeError):
+                except (OSError, RuntimeError) as exc:
                     failed_families.add(family)
+                    self._add_unreadable(datasets, seen_logical, path, exc)
                     continue
-                except Exception:
+                except Exception as exc:
+                    if not self._add_unreadable(datasets, seen_logical, path, exc):
+                        failed_families.add(family)
                     continue
                 for dataset_name in names:
                     # Prefer the existing time-lapse resolver.  It reads headers
@@ -970,7 +1026,8 @@ class ProcessingSession:
         candidates = self._candidate_raw_sources_for_entry(entry)
         snapshot = (self._try_capture_raw_snapshot(candidates)
                     if self._raw_snapshot is not None else None)
-        discovered = self._discover_raw_datasets(candidates)
+        discovered = self._without_shadowing_unreadable(
+            self._discover_raw_datasets(candidates), self.datasets)
         # A file finalized later as T1 may initially look like an ordinary
         # single-series TIFF. Keep its already-known T0 logical lapse intact
         # rather than replacing that lapse with a premature scan entry.
@@ -1600,6 +1657,10 @@ class ProcessingSession:
             f"Session manifest {path} was not used because {reason}. It is kept "
             f"unchanged as {kept}; favorites, exclusions and deleted-data "
             f"records it held are not in the new manifest"
+        )
+        self.manifest_notice = (
+            f"the saved Session state was not used because {reason}; kept as {kept.name}. "
+            "Favorites and exclusions start empty"
         )
         self._manifest_vetted = True
         return True

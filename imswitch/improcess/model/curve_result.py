@@ -120,7 +120,10 @@ class CurveResult(ArrayProcessingResult):
         # The axis is a calibration, so twelve digits is more than it can mean.
         lines = [f"{_csv_field(x_name)},{_csv_field(self.name)}"]
         # ``!s``: str() keeps a float32's own digits where format() widens it to a double.
-        lines += [f"{x:.12g},{value!s}" for x, value in zip(self.x_values, values)]
+        # str() of a numpy scalar follows the process-wide print options, which
+        # another library may have narrowed (to twelve digits, in the test lane).
+        with np.printoptions(floatmode="unique", precision=17, legacy=False):
+            lines += [f"{x:.12g},{value!s}" for x, value in zip(self.x_values, values)]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

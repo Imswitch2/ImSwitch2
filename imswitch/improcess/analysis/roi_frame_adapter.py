@@ -133,7 +133,9 @@ def frame_from_layer(layer, viewer=None) -> SpatialFrame | None:
         if len(labels) != len(shape):
             labels = [f"D{i}" for i in range(len(shape) - 2)] + ["Y", "X"]
 
-    scale = tuple(float(v) for v in getattr(layer, "scale", ()) or ())
+    # napari hands out the scale as a numpy array, whose truth value is an error.
+    scale = tuple(float(v) for v in np.atleast_1d(getattr(layer, "scale", None) if
+                                                  getattr(layer, "scale", None) is not None else ()))
     unit = str(metadata.get("scale_unit", "px") or "px")
 
     recorded_axes = metadata.get("axes")

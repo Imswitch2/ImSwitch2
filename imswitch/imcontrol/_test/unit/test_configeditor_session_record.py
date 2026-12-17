@@ -113,3 +113,19 @@ class _Label:
 
     def setText(self, text):
         self.text = text
+
+
+def test_a_save_that_fails_leaves_the_existing_file_intact(tmp_path, monkeypatch):
+    """The file used to be emptied before the first byte was written, so a
+    value json cannot write destroyed the config being saved."""
+    target = tmp_path / "scope.json"
+    target.write_text('{"detectors": {"cam": {"x": 1}}}', encoding="utf-8")
+    session = _Session()
+    session._data = {"detectors": {"cam": object()}}
+    session._status = _Label()
+    monkeypatch.setattr(editor.QMessageBox, "critical", lambda *args: None)
+
+    session._write_file(str(target))
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"detectors": {"cam": {"x": 1}}}
+    assert [p.name for p in tmp_path.iterdir()] == ["scope.json"]
