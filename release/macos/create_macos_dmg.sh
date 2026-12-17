@@ -105,7 +105,7 @@ python -m build --outdir "$BUILD_ROOT/wheel" "$REPO_ROOT"
 # With the `hardware` extra (NI-DAQ, pylablib, pyVISA, python-microscope):
 # setup.cfg says what it holds, imswitch.spec collects what is installed.
 WHEEL="$(ls "$BUILD_ROOT/wheel/"*.whl)"
-python -m pip install "${WHEEL}[hardware]"
+python -m pip install "${WHEEL}[hardware,storm]"
 # The device plugins the bundle carries (imswitch.spec,
 # BUNDLED_DEVICE_PLUGINS), built from this checkout.  Not editable.
 python -m pip install --no-deps "$REPO_ROOT/examples/plugins/imswitch-device-tis"
