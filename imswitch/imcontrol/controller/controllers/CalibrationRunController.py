@@ -229,7 +229,7 @@ class CalibrationRunController(ImConWidgetController):
     def _frame(self, detector, frames: int) -> np.ndarray:
         stack = []
         for _ in range(frames):
-            stack.append(np.asarray(detector.getLatestFrame(), dtype=float))
+            stack.append(np.asarray(detector.getLatestFrameShared(), dtype=float))
             time.sleep(0.05)
         return np.mean(stack, axis=0)
 
@@ -274,7 +274,7 @@ class CalibrationRunController(ImConWidgetController):
         if axis not in manager.axes:
             raise KeyError(f'positioner {positioner!r} has no axis {axis!r}')
         pixel = float(np.mean(cam.pixelSizeUm[1:3]))
-        shape = np.asarray(cam.getLatestFrame()).shape
+        shape = np.asarray(cam.getLatestFrameShared()).shape
         if len(shape) != 2:
             raise PositionerScaleError('the detector does not deliver 2D images')
         step = float(step_um) if step_um else 0.05 * min(shape) * pixel

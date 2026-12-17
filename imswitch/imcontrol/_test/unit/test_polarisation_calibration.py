@@ -322,7 +322,7 @@ def _scale_rig(true_um_per_v=10.0, configured=8.0):
         pixelSizeUm = [1.0, pixel, pixel]
         frames = 0
 
-        def getLatestFrame(self):
+        def getLatestFrameShared(self):
             Camera.frames += 1
             x_um = daq.voltage * true_um_per_v            # where the stage really is
             moved = ndimage.shift(scene, (0, -(x_um - 50.0) / pixel), order=3, mode='nearest')
