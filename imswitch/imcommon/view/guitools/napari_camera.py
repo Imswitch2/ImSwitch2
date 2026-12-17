@@ -17,6 +17,10 @@ The rule, in one place so both viewers follow it:
   z, y, x (found by axis label; without labels the natural order is kept), and
   the transposed 2D views become *camera directions* instead
   (:func:`plane_view`).
+* **3D presets** (:class:`Preset3D`): how image layers are rendered in 3D
+  (attenuated MIP by default), a movable slice plane, perspective, the axes
+  overlay and the scale bar. Applied when the viewer is in 3D and handed back
+  on the way to 2D, so 2D is exactly what it was.
 * **A programmatic reset** (a new frame size, a first frame, a new result)
   re-centres and zooms but keeps the angles in 3D (:meth:`Viewer3D.reset_view`);
   in 2D it is ``viewer.reset_view()`` as before. The user's own reset (napari's
@@ -25,6 +29,8 @@ The rule, in one place so both viewers follow it:
 from __future__ import annotations
 
 import re
+import weakref
+from dataclasses import asdict, dataclass
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
@@ -159,6 +165,88 @@ def point_camera(viewer, labels: Sequence) -> bool:
     return True
 
 
+#: The rendering image layers get in 3D unless the user picks another. The
+#: maintainer's switch: set it to 'mip' to make napari's own default the
+#: default again (the combo offers both either way).
+DEFAULT_RENDERING = 'attenuated_mip'
+
+#: (label in the combo, napari ``Image.rendering`` value)
+RENDERINGS = (
+    ('Attenuated MIP', 'attenuated_mip'),
+    ('MIP', 'mip'),
+    ('Iso', 'iso'),
+    ('Translucent', 'translucent'),
+    ('Average', 'average'),
+)
+PERSPECTIVE_ON = 45.0
+
+
+@dataclass(frozen=True)
+class Preset3D:
+    """What the 3D view looks like. The defaults change nothing but the
+    rendering (:data:`DEFAULT_RENDERING`); napari's was MIP."""
+
+    rendering: str = DEFAULT_RENDERING
+    slice_plane: bool = False
+    perspective: bool = False
+    axes: bool = False
+    scale_bar: bool = True
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data) -> 'Preset3D':
+        """The preset a saved state describes; whatever is missing or not
+        valid is the default."""
+        default = cls()
+        if not isinstance(data, dict):
+            return default
+        known = {value for _, value in RENDERINGS}
+        rendering = data.get('rendering')
+        return cls(
+            rendering=rendering if rendering in known else default.rendering,
+            slice_plane=_flag(data, 'slice_plane', default.slice_plane),
+            perspective=_flag(data, 'perspective', default.perspective),
+            axes=_flag(data, 'axes', default.axes),
+            scale_bar=_flag(data, 'scale_bar', default.scale_bar),
+        )
+
+
+def _flag(data, key, default):
+    value = data.get(key, default)
+    return value if isinstance(value, bool) else default
+
+
+def _is_volume_layer(layer) -> bool:
+    return (type(layer).__name__ == 'Image' and not getattr(layer, 'rgb', False)
+            and getattr(layer, 'ndim', 0) >= 3)
+
+
+def apply_layer_preset(viewer, layer, preset: Preset3D) -> bool:
+    """The rendering and slice plane of ``preset`` on one image layer. The
+    plane's normal is the camera's view direction, through the middle of the
+    layer; napari lets the user drag it (shift-drag, in pan/zoom mode)."""
+    if not _is_volume_layer(layer):
+        return False
+    layer.rendering = preset.rendering
+    if preset.slice_plane:
+        layer.depiction = 'plane'
+        try:
+            # pointing at the viewer: (1, 0, 0) when looking down z
+            direction = -np.asarray(viewer.camera.view_direction, dtype=float)
+            norm = float(np.linalg.norm(direction))
+            if norm > 0:
+                layer.plane.normal = tuple(float(c) for c in direction / norm)
+            extent = np.asarray(layer.extent.data, dtype=float)[:, list(viewer.dims.displayed)]
+            layer.plane.position = tuple(float(c) for c in extent.mean(axis=0))
+        except (AttributeError, IndexError, TypeError, ValueError):
+            pass          # the plane keeps napari's own placement
+    elif layer.depiction == 'plane':
+        layer.depiction = 'volume'
+    return True
+
+
 def is_3d(viewer) -> bool:
     try:
         return int(viewer.dims.ndisplay) == 3
@@ -228,7 +316,16 @@ class Viewer3D:
         self._planeKey = None
         #: Results that need the 3D canvas take it here (see ThreeDLoan).
         self.loan = ThreeDLoan(viewer)
+        self._preset = Preset3D()
+        #: Called with the preset when it changes (a control follows it).
+        self.onPresetChanged = []
+        #: What the viewer had before the preset took over, for the way back.
+        self._saved = None
+        #: Layers the preset was applied to since it last changed: a layer
+        #: gets it once, so what the user then sets on it by hand is theirs.
+        self._applied = weakref.WeakSet()
         viewer.dims.events.ndisplay.connect(self._onNdisplay)
+        viewer.layers.events.inserted.connect(self._onLayerInserted)
 
     @property
     def in3d(self) -> bool:
@@ -253,13 +350,84 @@ class Viewer3D:
         self._planeKey = None
         look_down_z(self.viewer)
         self.refresh()
+        self._save_viewer_state()
+        self.apply_preset()
 
     def leave3d(self) -> None:
         """Back in 2D the order the 2D view had comes back (a Bottom view is
-        data transposed for 2D, and shows its plane only in that order)."""
+        data transposed for 2D, and shows its plane only in that order), and
+        so do the overlays and the perspective the 3D preset changed."""
         order, self._order2d = self._order2d, None
         self._planeKey = None
         self._set_order(order)
+        self._restore_viewer_state()
+        self._applied = weakref.WeakSet()
+
+    # -- the preset ---------------------------------------------------------
+
+    @property
+    def preset(self) -> Preset3D:
+        return self._preset
+
+    def set_preset(self, preset: Preset3D) -> None:
+        """Take ``preset``; it is applied now when in 3D, else on entering 3D."""
+        if preset == self._preset:
+            return
+        self._preset = preset
+        if self.in3d:
+            self.apply_preset()
+        for callback in list(self.onPresetChanged):
+            callback(preset)
+
+    def _save_viewer_state(self) -> None:
+        viewer = self.viewer
+        self._saved = {
+            'axes': getattr(getattr(viewer, 'axes', None), 'visible', None),
+            'scale_bar': getattr(getattr(viewer, 'scale_bar', None), 'visible', None),
+            'perspective': getattr(viewer.camera, 'perspective', None),
+        }
+
+    def _restore_viewer_state(self) -> None:
+        saved, self._saved = self._saved, None
+        if saved is None:
+            return
+        viewer = self.viewer
+        for name in ('axes', 'scale_bar'):
+            overlay = getattr(viewer, name, None)
+            if saved[name] is not None and overlay is not None:
+                overlay.visible = saved[name]
+        if saved['perspective'] is not None:
+            viewer.camera.perspective = saved['perspective']
+        for layer in viewer.layers:
+            if type(layer).__name__ == 'Image' and getattr(layer, 'depiction', 'volume') == 'plane':
+                layer.depiction = 'volume'
+
+    def apply_preset(self) -> None:
+        """The preset on the viewer and its image layers. Only in 3D: in 2D
+        nothing of it is touched."""
+        if not self.in3d:
+            return
+        viewer, preset = self.viewer, self._preset
+        viewer.camera.perspective = PERSPECTIVE_ON if preset.perspective else 0.0
+        if getattr(viewer, 'axes', None) is not None:
+            viewer.axes.visible = preset.axes
+        if getattr(viewer, 'scale_bar', None) is not None:
+            viewer.scale_bar.visible = preset.scale_bar
+        self._applied = weakref.WeakSet()
+        self.apply_to_new_layers()
+
+    def apply_to_new_layers(self) -> None:
+        """The preset on the image layers that have not had it yet: a layer
+        added in 3D, or a 2D one that became a volume (a new result)."""
+        if not self.in3d:
+            return
+        for layer in self.viewer.layers:
+            if layer not in self._applied and apply_layer_preset(
+                    self.viewer, layer, self._preset):
+                self._applied.add(layer)
+
+    def _onLayerInserted(self, event=None) -> None:
+        self.apply_to_new_layers()
 
     def refresh(self) -> None:
         """Re-apply the 3D axis order and camera direction for the labels the
@@ -282,6 +450,7 @@ class Viewer3D:
             self._planeKey = key
             if key is not None:
                 point_camera(self.viewer, labels)
+        self.apply_to_new_layers()
 
     def order_for_2d(self) -> Tuple[int, ...]:
         """``dims.order`` as the 2D view has it: while in 3D the one saved at

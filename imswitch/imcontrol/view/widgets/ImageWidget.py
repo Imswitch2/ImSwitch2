@@ -13,6 +13,7 @@ from imswitch.imcommon.algorithms.transforms.conventions import (
 from imswitch.imcommon.model import initLogger, shortcut
 from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_3d_controls import Napari3DControls
 from imswitch.imcommon.view.guitools.napari_camera import Viewer3D
 from imswitch.imcontrol.model.scan_frame import (
     SCAN_GEOMETRY_METADATA_KEY,
@@ -53,6 +54,8 @@ class ImageWidget(QtWidgets.QWidget):
         self.sumAxesWidget = naparitools.NapariSumAxesWidget.addToViewer(self.napariViewer)
         # Lock image and Remove stale.
         self.liveLayerControls = NapariLiveLayerControls.addToViewer(self.napariViewer)
+        # Rendering, slice plane, perspective, axes, scale bar: 3D view only.
+        self.view3dControls = Napari3DControls.addToViewer(self.napariViewer)
         #LR: The next to widgets are etSTED specific and i.m.o. not needed --> at least for now commented
         #self.NapariResetViewWidget = naparitools.NapariResetViewWidget.addToViewer(self.napariViewer, 'right')
         #self.NapariSumImageWidget = naparitools.NapariSumImageWidget.addToViewer(self.napariViewer, 'right')
@@ -129,6 +132,9 @@ class ImageWidget(QtWidgets.QWidget):
         self.napariViewer.dims.events.ndisplay.connect(self._on_ndisplay_changed)
         #: The camera rule of the 3D view (guitools.napari_camera).
         self.viewer3d = Viewer3D(self.napariViewer)
+        view3dControls = self.__dict__.get('view3dControls')
+        if view3dControls is not None:          # not in the headless tests
+            view3dControls.bind(self.viewer3d)
         try:
             self.napariViewer.layers.events.inserted.connect(
                 self._registrationTargetsChanged
@@ -1206,6 +1212,15 @@ class ImageWidget(QtWidgets.QWidget):
             setter = getattr(item, 'setPixelScale', None)
             if setter is not None:
                 setter((sx, sy))
+
+    def getViewPreset(self):
+        """The 3D presets (rendering, slice plane, perspective, axes, scale
+        bar) as a :class:`Preset3D`."""
+        return self.viewer3d.preset
+
+    def setViewPreset(self, preset):
+        """Take a :class:`Preset3D`; it applies in the 3D view."""
+        self.viewer3d.set_preset(preset)
 
     def resetView(self):
         """Fit the view to the layers. In 3D the camera angles are kept: this

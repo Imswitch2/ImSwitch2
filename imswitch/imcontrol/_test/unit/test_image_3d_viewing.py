@@ -135,3 +135,59 @@ def test_a_real_stack_is_not_cut_down_on_return_to_2d(widget):
     widget.setResultLayers('job', [(stack3d, {'name': 'res', 'scale': (1.0, 0.5, 0.25)}, 'image')])
     widget.napariViewer.dims.ndisplay = 2
     assert widget.resultLayers['job']['res'].data.shape == (3, 4, 6)
+
+
+# -- the 3D presets in the live view ---------------------------------------------
+
+from imswitch.imcommon.view.guitools.napari_3d_controls import Napari3DControls  # noqa: E402
+from imswitch.imcommon.view.guitools.napari_camera import Preset3D  # noqa: E402
+from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode  # noqa: E402
+
+
+def test_the_default_rendering_is_attenuated_mip_in_3d_and_untouched_in_2d(rig):
+    rig.publish('Camera', stack(planes=4))
+    layer = rig.widget.imgLayers['Camera']
+    assert layer.rendering == 'mip'                         # 2D: napari's own
+    rig.viewer.dims.ndisplay = 3
+    assert rig.widget.imgLayers['Camera'].rendering == 'attenuated_mip'
+
+
+def test_a_preset_chosen_in_2d_waits_for_3d(rig):
+    rig.publish('Camera', stack(planes=4))
+    rig.widget.setViewPreset(Preset3D(rendering='iso', perspective=True))
+    assert rig.widget.imgLayers['Camera'].rendering == 'mip'
+    assert rig.viewer.camera.perspective == 0.0
+    rig.viewer.dims.ndisplay = 3
+    assert rig.widget.imgLayers['Camera'].rendering == 'iso'
+    assert rig.viewer.camera.perspective == 45.0
+
+
+def test_the_control_and_the_viewer_follow_each_other(qtbot, rig):
+    controls = Napari3DControls(rig.viewer)
+    qtbot.addWidget(controls)
+    controls.bind(rig.widget.viewer3d)
+    controls.renderingCombo.setCurrentIndex(controls.renderingCombo.findData('mip'))
+    controls.axesBox.setChecked(True)
+    assert rig.widget.getViewPreset() == Preset3D(rendering='mip', axes=True)
+    rig.widget.setViewPreset(Preset3D(rendering='average', slice_plane=True))
+    assert controls.renderingCombo.currentData() == 'average'
+    assert controls.planeBox.isChecked() and not controls.axesBox.isChecked()
+
+
+def test_the_preset_is_saved_with_the_viewer_state_only_when_it_is_not_the_default(rig):
+    assert 'view3d' not in rig.controller.getComponentState()
+    rig.widget.setViewPreset(Preset3D(rendering='translucent', axes=True))
+    state = rig.controller.getComponentState()
+    assert state['view3d']['rendering'] == 'translucent'
+    import json
+    json.dumps(state)                                         # a saveable state
+
+    rig.widget.setViewPreset(Preset3D())
+    rig.controller.applyComponentState(
+        state, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
+    assert rig.widget.getViewPreset() == Preset3D(rendering='translucent', axes=True)
+    # a state saved with the default has no key: it restores the default
+    rig.controller.applyComponentState(
+        {'layers': {}, 'liveLayers': {}}, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
+    assert rig.widget.getViewPreset() == Preset3D()
+    assert any('translucent' in line for line in rig.controller.describeComponentState(state))

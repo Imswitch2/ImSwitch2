@@ -137,3 +137,93 @@ def test_the_view_of_a_plane_keeps_the_handedness_of_the_default_camera():
     assert flat(('y', 'z', 'x')) == pytest.approx((0, 1, 0, -1, 0, 0), abs=1e-9)
     assert flat(('x', 'z', 'y')) == pytest.approx((0, 0, -1, -1, 0, 0), abs=1e-9)
     assert plane_view(('y', 'x')) is None
+
+
+# -- the 3D presets ---------------------------------------------------------------
+
+from imswitch.imcommon.view.guitools.napari_camera import (  # noqa: E402
+    DEFAULT_RENDERING, PERSPECTIVE_ON, RENDERINGS, Preset3D,
+)
+
+
+def test_the_default_preset_changes_only_the_rendering_and_is_one_constant():
+    preset = Preset3D()
+    assert preset.rendering == DEFAULT_RENDERING == 'attenuated_mip'
+    assert (preset.slice_plane, preset.perspective, preset.axes, preset.scale_bar) == \
+        (False, False, False, True)
+    assert [label for label, _ in RENDERINGS] == \
+        ['Attenuated MIP', 'MIP', 'Iso', 'Translucent', 'Average']
+    assert 'mip' in {value for _, value in RENDERINGS}
+
+
+def test_a_preset_survives_a_round_trip_and_bad_input_is_the_default():
+    chosen = Preset3D(rendering='iso', slice_plane=True, perspective=True, axes=True,
+                      scale_bar=False)
+    assert Preset3D.from_dict(chosen.to_dict()) == chosen
+    assert Preset3D.from_dict(None) == Preset3D()
+    assert Preset3D.from_dict({'rendering': 'bogus', 'axes': 'yes'}) == Preset3D()
+    assert Preset3D.from_dict({'rendering': 'mip'}).rendering == 'mip'
+
+
+def test_the_preset_applies_to_image_layers_in_3d_only():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    layer = viewer.layers[0]
+    rule.set_preset(Preset3D(rendering='iso', perspective=True, axes=True, scale_bar=True))
+    assert layer.rendering == 'mip'                    # 2D: nothing touched
+    assert viewer.camera.perspective == 0.0
+    assert viewer.axes.visible is False
+    viewer.dims.ndisplay = 3
+    assert layer.rendering == 'iso'
+    assert viewer.camera.perspective == PERSPECTIVE_ON
+    assert viewer.axes.visible is True and viewer.scale_bar.visible is True
+    viewer.dims.ndisplay = 2                           # and handed back
+    assert viewer.camera.perspective == 0.0
+    assert viewer.axes.visible is False
+    assert viewer.scale_bar.visible is False
+
+
+def test_a_change_in_3d_applies_at_once_and_a_new_layer_gets_it():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    assert viewer.layers[0].rendering == 'attenuated_mip'      # the default
+    rule.set_preset(Preset3D(rendering='average'))
+    assert viewer.layers[0].rendering == 'average'
+    second = viewer.add_image(np.random.rand(6, 20, 30))
+    assert second.rendering == 'average'
+
+
+def test_what_the_user_sets_on_a_layer_by_hand_survives_new_results():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    viewer.layers[0].rendering = 'translucent'
+    rule.refresh()                                      # a new result arrives
+    assert viewer.layers[0].rendering == 'translucent'
+
+
+def test_the_slice_plane_is_perpendicular_to_the_view_and_goes_back_to_a_volume():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    rule.set_preset(Preset3D(slice_plane=True))
+    viewer.dims.ndisplay = 3
+    layer = viewer.layers[0]
+    assert layer.depiction == 'plane'
+    assert tuple(layer.plane.normal) == pytest.approx((1.0, 0.0, 0.0), abs=1e-6)   # looking down z
+    assert tuple(layer.plane.position) == pytest.approx((2.5, 9.5, 14.5), abs=1.0)
+    rule.set_preset(Preset3D(slice_plane=False))
+    assert layer.depiction == 'volume'
+    rule.set_preset(Preset3D(slice_plane=True))
+    viewer.dims.ndisplay = 2
+    assert layer.depiction == 'volume'
+
+
+def test_2d_layers_and_rgb_are_left_alone_in_3d():
+    viewer = ViewerModel()
+    flat = viewer.add_image(np.random.rand(20, 30))
+    rgb = viewer.add_image(np.random.rand(6, 20, 3), rgb=True)
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    assert flat.rendering == 'mip' and rgb.rendering == 'mip'
+    assert rule.in3d

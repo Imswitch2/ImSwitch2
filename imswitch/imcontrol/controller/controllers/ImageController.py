@@ -20,6 +20,7 @@ from imswitch.imcontrol.model.managers._scan_execution import (
 )
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.contrast import filled_auto_levels
+from imswitch.imcommon.view.guitools.napari_camera import Preset3D
 import numpy as np
 import re
 from typing import Optional
@@ -648,7 +649,15 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         summed = sorted(self.__dict__.get('_summedDims', set()))
         if summed:
             state['summedDimensions'] = summed
+        preset = self._viewPreset()
+        if preset != Preset3D():
+            state['view3d'] = preset.to_dict()      # only when not the default
         return state
+
+    def _viewPreset(self):
+        getter = getattr(self._widget, 'getViewPreset', None)
+        preset = getter() if callable(getter) else None
+        return preset if isinstance(preset, Preset3D) else Preset3D()
 
     def getSetupModeStateItems(self):
         """Viewer state is independently addressable; never save image pixels."""
@@ -789,6 +798,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             if isinstance(summed, (list, tuple)):
                 self._onSumAxesChanged(tuple(summed))
                 self._toldAxes = {}            # the next frame tells the boxes
+            # The 3D presets are saved only when they differ from the default,
+            # so absent is the default (as with the sum above).
+            setter = getattr(self._widget, 'setViewPreset', None)
+            if callable(setter):
+                setter(Preset3D.from_dict(state.get('view3d')))
         warnings = self._widget.applyLayerVisibilityState(state)
         if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY and isinstance(state, dict):
             if state.get('activeLayer'):
@@ -800,10 +814,17 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         liveLayers = state.get('liveLayers', {}) if isinstance(state, dict) else {}
 
         summed = state.get('summedDimensions', []) if isinstance(state, dict) else []
-        if not layers and not liveLayers and not summed and not (state or {}).get('activeLayer'):
+        view3d = state.get('view3d') if isinstance(state, dict) else None
+        if (not layers and not liveLayers and not summed and not view3d
+                and not (state or {}).get('activeLayer')):
             return ['  no napari layer visibility saved']
 
         summaries = []
+        if isinstance(state, dict) and state.get('view3d'):
+            preset = Preset3D.from_dict(state['view3d'])
+            summaries.append(f'  3D view: {preset.rendering}'
+                             + (', slice plane' if preset.slice_plane else '')
+                             + (', perspective' if preset.perspective else ''))
         if summed:
             summaries.append('  summed in the view: ' + ', '.join(sorted(map(str, summed))))
         if isinstance(state, dict) and state.get('activeLayer'):

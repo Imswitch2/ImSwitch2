@@ -158,3 +158,18 @@ def test_unlabelled_axes_keep_their_natural_order_in_3d():
     view.napariViewer.dims.ndisplay = 3
     assert tuple(view.napariViewer.dims.order) == (0, 1, 2)
     assert tuple(view.napariViewer.camera.angles) == (0.0, 0.0, 0.0)
+
+
+# -- the 3D presets in the viewer ---------------------------------------------------
+
+def test_a_volume_is_rendered_as_attenuated_mip_in_3d_and_mip_stays_one_choice_away():
+    from imswitch.imcommon.view.guitools.napari_camera import Preset3D
+    view = _ModeStub(shape=VOLUME.shape)
+    view.show(VOLUME, 'zyx')
+    assert view.imgLayer.rendering == 'mip'                  # 2D: not touched
+    view.napariViewer.dims.ndisplay = 3
+    assert view.imgLayer.rendering == 'attenuated_mip'
+    view.viewer3d.set_preset(Preset3D(rendering='mip'))
+    assert view.imgLayer.rendering == 'mip'
+    view.show(VOLUME.copy(), 'zyx')                          # a new result keeps the choice
+    assert view.imgLayer.rendering == 'mip'

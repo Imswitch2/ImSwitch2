@@ -6,6 +6,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_3d_controls import Napari3DControls
 from imswitch.imcommon.view.guitools.napari_camera import Viewer3D, is_3d
 from imswitch.improcess.model.content_summary import describe_result
 from imswitch.improcess.model.contrast import safe_display_levels
@@ -226,6 +227,11 @@ class ReconstructionView(QtWidgets.QFrame):
         self.viewLayout.addWidget(self.lockSlicePerResult)
         self.viewLayout.addWidget(self.applyViewToSelected)
         self.viewLayout.addWidget(self.lockZoomPerResult)
+        # Rendering, slice plane, perspective, axes, scale bar: 3D view only.
+        # Kept for the session (the settings beside it are not saved either).
+        self.view3dControls = Napari3DControls(self.napariViewer)
+        self.view3dControls.bind(self.viewer3d)
+        self.viewLayout.addWidget(self.view3dControls)
 
         self.chooseViewBox.setLayout(self.viewLayout)
         self.chooseViewGroup.buttonClicked.connect(self.sigViewChanged)
