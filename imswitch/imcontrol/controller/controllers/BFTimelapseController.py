@@ -32,6 +32,10 @@ class BFTimelapseController(ImConWidgetController):
         if hasattr(super(), '__del__'):
             super().__del__()
 
+    def isRunning(self):
+        """Whether a brightfield timelapse is running (read by the after-recording hold)."""
+        return bool(self.__running)
+
     def initiate(self):
         """ Initiate or stop a bftimelapse experiment. """
         if not self.__running:
