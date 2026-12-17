@@ -227,8 +227,8 @@ _LOOPS = (
 @pytest.mark.parametrize('storage, n_frames, rank, expected', [
     # A point detector's assembled volume, frame wrapper dropped.
     (("frame", "condition", "scan_z", "scan_y", "scan_x"), 1, 4, "CZYX"),
-    # The true array order, not a sorted one.
-    (("frame", "scan_z", "condition", "scan_y", "scan_x"), 1, 4, "ZCYX"),
+    # Not in OME order (T, C, Z): never silently reordered, so unresolved.
+    (("frame", "scan_z", "condition", "scan_y", "scan_x"), 1, 4, None),
     # A rank the layout does not account for: leave it to the guess.
     (("frame", "condition", "scan_z", "scan_y", "scan_x"), 1, 3, None),
 ])
@@ -274,9 +274,10 @@ def _writer_with(layout, *, scan_driven=True):
     return writer
 
 
-def test_the_locator_takes_the_layouts_axes_and_says_when_the_guess_disagreed(monkeypatch):
+def test_the_locator_takes_the_layouts_axes_and_says_unresolved_when_they_cannot_be_named(monkeypatch):
     lines = []
-    monkeypatch.setattr(writer_module, 'logger', SimpleNamespace(info=lines.append))
+    monkeypatch.setattr(writer_module, 'logger',
+                        SimpleNamespace(info=lines.append, warning=lines.append))
     info = SimpleNamespace(stored_shape=(1, 5, 2, 16, 16), frame_axis_stored=True, group='APD')
 
     agreeing = _writer_with(_assembled(("frame", "condition", "scan_z", "scan_y", "scan_x"), _LOOPS))
@@ -286,8 +287,9 @@ def test_the_locator_takes_the_layouts_axes_and_says_when_the_guess_disagreed(mo
 
     declared = _writer_with(_assembled(("frame", "scan_z", "condition", "scan_y", "scan_x"), _LOOPS))
     locator = declared._final_payload_locators({'APD': info})['APD']
-    assert locator.axes == "ZCYX"                       # the declaration, not the guess
-    assert len(lines) == 1 and "ZCYX" in lines[0] and "CZYX" in lines[0]
+    # Z before C is not OME order: no guess is substituted, the file says so.
+    assert locator.axes == "" and len(lines) == 1 and "cannot name" in lines[0]
+    assert declared._attrs['APD']['Axes:source'] == 'unresolved'
 
 
 def test_without_a_layout_the_locator_keeps_the_guess():

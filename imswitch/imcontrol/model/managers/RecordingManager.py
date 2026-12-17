@@ -42,7 +42,6 @@ from imswitch.imcommon.model.acquisition_layout import (
     PAYLOAD_DETECTOR_FRAME_STREAM,
     scan_position_count,
 )
-from imswitch.imcommon.model.ome_from_layout import axes_from_layout, LAYOUT_AXIS_LETTERS
 from imswitch.imcommon.model.ome_from_layout import axes_from_layout
 import abc
 import logging
@@ -332,6 +331,22 @@ def layoutFromAttrs(detectorAttrs: Optional[Dict[str, Any]]) -> Optional[Acquisi
         return decode_acquisition_layout(encoded)
     except Exception:
         return None
+
+
+def axesAttrsFromMeta(meta) -> Dict[str, Any]:
+    """The ``Axes:*`` annotations of ``meta`` (what decided its axes, where
+    each step came from), as file attributes."""
+    return {key: value for key, value in (meta.annotations or {}).items()
+            if isinstance(key, str) and key.startswith('Axes:')}
+
+
+def withAxesAttrs(attrs, omeMeta) -> Dict[str, Dict[str, Any]]:
+    """``attrs`` (per detector) with what decided each detector's axes added:
+    a snap has no layout, so its axes say ``Axes:source`` = ``frame-count``."""
+    merged = {name: dict(values or {}) for name, values in (attrs or {}).items()}
+    for name, meta in (omeMeta or {}).items():
+        merged.setdefault(name, {}).update(axesAttrsFromMeta(meta))
+    return merged
 
 
 @dataclass(frozen=True)
@@ -3717,7 +3732,7 @@ class RecordingManager(SignalInterface):
                             annotations=annotationsFromAttrs((attrs or {}).get(det)))
                         for det, img in images.items()
                     }
-                    store.snap(images, attrs)
+                    store.snap(images, withAxesAttrs(attrs, store.omeMeta))
 
                 if saveMode == SaveMode.RAM or saveMode == SaveMode.DiskAndRAM:
                     for channel, image in images.items():
@@ -3809,7 +3824,7 @@ class RecordingManager(SignalInterface):
                     stagePositionUm=stagePositionUm)
 
         store.omeMeta = omeMeta
-        storedShapes = store.snap(dict(images), attrs)
+        storedShapes = store.snap(dict(images), withAxesAttrs(attrs, omeMeta))
 
         # What the container actually wrote, which the caller cannot infer: an
         # HDF5 snapshot of a 2-D image gains a leading frame axis, a TIFF does
@@ -3919,27 +3934,47 @@ class RecordingManager(SignalInterface):
         pix = framePixelSizeUm(det)
         py = pix[1] if len(pix) > 1 else 1.0
         px = pix[2] if len(pix) > 2 else py
-        z_step = pix[0] if (pix and pix[0]) else 1.0
         # An inactive axis reports a 0 step (getScanStepSizes pads to 3), and 0
         # is not a pixel size -- it would emit PhysicalSize=0 and make every
         # downstream consumer that divides by the scale blow up. So a 0 step
         # always leaves the detector's own value in place.
         xStep, yStep, zStep = (self._scanStep(scanStepSizes, axis)
                                for axis in range(3))
+        xySource = 'detector'
         if getattr(det, 'isScanDriven', False):
             # Scan geometry is authoritative for point detectors: their pixel
             # size *is* the scan step. The detector's own cache is only written
             # once the scan is built, which is after this metadata is
             # snapshotted, so it still describes the previous scan (or the
-            # startup default) at this point.
+            # startup default) at this point. A layout that declares the scan
+            # steps overrides both (see build_ome_image_meta).
+            if xStep or yStep:
+                xySource = 'scan-step-sizes'
             px = xStep or px
             py = yStep or py
-        z_step = zStep or z_step
+        # The Z step: the scan controller's, else the detector's own z pixel
+        # size; None -- unknown, never an invented 1.0 -- when neither says.
+        # (A layout that names the axes replaces this: only its own step counts.)
+        if zStep:
+            z_step, zSource = zStep, 'scan-step-sizes'
+        elif pix and pix[0]:
+            z_step, zSource = float(pix[0]), 'detector'
+        else:
+            z_step, zSource = None, 'unknown'
         # None when neither the caller nor the detector declares one: the
         # file then claims no time increment instead of an invented second.
-        t_interval = (float(frameIntervalS) if frameIntervalS is not None
-                      else self._declaredFrameIntervalSeconds(det))
+        if frameIntervalS is not None:
+            t_interval, tSource = float(frameIntervalS), 'lapse-interval'
+        else:
+            t_interval = self._declaredFrameIntervalSeconds(det)
+            tSource = 'detector:frame-interval'
         layoutAxes = axes_from_layout(layout, nFrames)
+        if layout is None:
+            axesSource = _ome.AXES_SOURCE_FRAME_COUNT
+        elif layoutAxes is not None:
+            axesSource = _ome.AXES_SOURCE_LAYOUT
+        else:
+            axesSource = _ome.AXES_SOURCE_UNRESOLVED
         return _ome.build_ome_image_meta(
             detectorName, mode, nFrames,
             pixel_size_yx_um=(py, px), scan_dims=scanDims,
@@ -3947,7 +3982,8 @@ class RecordingManager(SignalInterface):
             dtype=det.dtype, annotations=annotations or {},
             stage_position_um=stagePositionUm,
             scan_driven=bool(getattr(det, 'isScanDriven', False)),
-            layout_axes=layoutAxes)
+            layout_axes=layoutAxes, xy_source=xySource, z_source=zSource,
+            t_source=tSource, axes_source=axesSource)
 
     @staticmethod
     def _splitRecordingSuffix(path):
@@ -4337,28 +4373,90 @@ class WriterThread(threading.Thread):
         """This detector's recorded acquisition layout, or None."""
         return layoutFromAttrs(self._attrs.get(detectorName))
 
-    def _declared_payload_axes(self, layout, n_frames, stored_shape,
-                               remove_frame_wrapper):
-        """``(axes, stored_axes)`` the layout declares for a payload, or None.
+    def _container_axes(self, detectorName, layout, rank):
+        """The axes the container was named with, for an array of ``rank``
+        stored axes, or None when the layout cannot name them.
 
-        The container was named from the layout at start with its frame axis
-        present (at least two frames), so a stored array is described the same
-        way here, and only then is a single-frame wrapper split off the
-        logical axes. The wrapper keeps the letter the container gave it.
+        One source for the container and the locator: the metadata the storer
+        was given (``omeMeta``), made to the stored rank exactly as the
+        container does (:meth:`OmeImageMeta.padded_to`). Where that metadata
+        is not at hand (a writer driven without a storer's metadata) the same
+        layout function names them, for the frame count the container was
+        named for (at least two: the frame axis present).
         """
-        if layout is None:
+        meta = ((getattr(getattr(self, '_storer', None), 'omeMeta', None) or {})
+                .get(detectorName))
+        if (meta is not None
+                and (meta.annotations or {}).get(_ome.AXES_SOURCE_KEY)
+                == _ome.AXES_SOURCE_LAYOUT):
+            return meta.padded_to(rank).axes_string
+        declared = axes_from_layout(layout, 2)
+        if declared is None or len(declared.letters) < rank:
             return None
-        if remove_frame_wrapper:
-            stored = axes_from_layout(layout, 2, len(stored_shape))
-            if stored is None or 'frame' not in layout.storage_axes:
-                return None
-            position = list(layout.storage_axes).index('frame')
-            axes = stored.letters[:position] + stored.letters[position + 1:]
-            if not axes.endswith('YX'):
-                return None
-            return axes, stored.letters
-        declared = axes_from_layout(layout, n_frames, len(stored_shape))
-        return None if declared is None else (declared.letters, declared.letters)
+        return declared.letters[len(declared.letters) - rank:]
+
+    def _note_axes_unresolved(self, detectorName):
+        """Say in the file's metadata that its axes could not be resolved."""
+        try:
+            attrs = self._attrs.setdefault(detectorName, {})
+            attrs[_ome.AXES_SOURCE_KEY] = _ome.AXES_SOURCE_UNRESOLVED
+            meta = ((getattr(getattr(self, '_storer', None), 'omeMeta', None)
+                     or {}).get(detectorName))
+            if meta is not None:
+                meta.annotations[_ome.AXES_SOURCE_KEY] = _ome.AXES_SOURCE_UNRESOLVED
+        except Exception:  # noqa: BLE001 - metadata never costs the recording
+            pass
+
+    def _payload_axes(self, detectorName, layout, n_frames, stored_shape,
+                      logical_shape, remove_frame_wrapper):
+        """``(axes, stored_axes)`` of one payload; ``('', '')`` when unresolved.
+
+        Never raises: a payload whose axes cannot be named is still located,
+        without axes, and the file's ``Axes:source`` says ``unresolved``.
+        """
+        try:
+            if layout is not None:
+                stored_axes = self._container_axes(
+                    detectorName, layout, len(stored_shape))
+                if stored_axes is not None:
+                    axes = stored_axes[1:] if remove_frame_wrapper else stored_axes
+                    if (axes.endswith('YX') and len(set(stored_axes)) == len(stored_axes)):
+                        return axes, stored_axes
+                logger.warning(
+                    f'Payload axes for "{detectorName}": the acquisition layout '
+                    f'(storage axes {tuple(layout.storage_axes)}) cannot name '
+                    f'this {len(stored_shape)}-axis array of {n_frames} '
+                    f'frame(s); its axes are written as unresolved.')
+                self._note_axes_unresolved(detectorName)
+                return '', ''
+            axes = self._logical_axes(
+                self._recordingMode,
+                n_frames,
+                self._scanDims,
+                len(logical_shape),
+                self._scanDrivenDetectors.get(detectorName, False),
+                planned_frames=(getattr(self, '_plannedFrames', None)
+                                or {}).get(detectorName),
+            )
+            stored_axes = f'T{axes}' if remove_frame_wrapper else axes
+            if len(set(stored_axes)) != len(stored_axes):
+                # The wrapper cannot be called T beside a logical T, so it
+                # takes the first letter the logical axes leave free.
+                free = next((letter for letter in 'TCZ' if letter not in axes), None)
+                if free is None:
+                    raise ValueError('no free letter for the writer frame axis')
+                logger.warning(
+                    f'Payload for "{detectorName}" has a logical T axis inside '
+                    f'a singleton writer frame; the writer frame is named '
+                    f'{free} in its stored axes.')
+                stored_axes = f'{free}{axes}'
+            return axes, stored_axes
+        except Exception as error:  # noqa: BLE001 - never lose data over metadata
+            logger.warning(
+                f'Payload axes for "{detectorName}" could not be named '
+                f'({error}); the payload is located without axes.')
+            self._note_axes_unresolved(detectorName)
+            return '', ''
 
     def _final_payload_locators(self, payload_info):
         locators = {}
@@ -4379,63 +4477,9 @@ class WriterThread(threading.Thread):
             logical_shape = (
                 stored_shape[1:] if remove_frame_wrapper else stored_shape
             )
-            layout = self._declared_layout(detectorName)
-            declared = self._declared_payload_axes(
-                layout, n_frames,
-                stored_shape if remove_frame_wrapper else logical_shape,
-                remove_frame_wrapper)
-
-            def guess():
-                return self._logical_axes(
-                    self._recordingMode,
-                    n_frames,
-                    self._scanDims,
-                    len(logical_shape),
-                    self._scanDrivenDetectors.get(detectorName, False),
-                    planned_frames=(getattr(self, '_plannedFrames', None)
-                                    or {}).get(detectorName),
-                )
-
-            if declared is not None:
-                # The layout names the axes, as it did for the container at
-                # start, so the two cannot disagree. The frame-count guess is
-                # only compared for the record.
-                axes, stored_axes = declared
-                try:
-                    guessed = guess()
-                except ValueError:
-                    guessed = None
-                if guessed != axes:
-                    logger.info(
-                        f'Payload axes for "{detectorName}": the acquisition '
-                        f'layout names them {axes}; the frame-count guess '
-                        f'would have said {guessed}.'
-                    )
-            else:
-                # Never lose data over metadata: no layout, or one that cannot
-                # name this array, leaves the frame-count guess.
-                axes = guess()
-                stored_axes = f'T{axes}' if remove_frame_wrapper else axes
-                if layout is not None:
-                    logger.warning(
-                        f'Payload axes for "{detectorName}": the acquisition '
-                        f'layout (storage axes {tuple(layout.storage_axes)}) '
-                        f'cannot name this {len(stored_shape)}-axis array of '
-                        f'{n_frames} frame(s), so the frame-count guess '
-                        f'{axes} is used; the container may name its axes '
-                        f'differently.'
-                    )
-            if len(set(stored_axes)) != len(stored_axes):
-                # Never lose data over metadata: the wrapper cannot be called
-                # T beside a logical T, so it takes the first letter the
-                # logical axes leave free, and the locator says so.
-                free = next(letter for letter in 'TCZ' if letter not in axes)
-                logger.warning(
-                    f'Payload for "{detectorName}" has a logical T axis inside '
-                    f'a singleton writer frame; the writer frame is named '
-                    f'{free} in its stored axes.'
-                )
-                stored_axes = f'{free}{axes}'
+            axes, stored_axes = self._payload_axes(
+                detectorName, self._declared_layout(detectorName), n_frames,
+                stored_shape, logical_shape, remove_frame_wrapper)
             locators[detectorName] = PayloadLocator(
                 path=str(self._publicPaths[detectorName]),
                 detector=detectorName,
@@ -5446,12 +5490,6 @@ class RecordingWorker(Worker):
             detectorName: max(2, int((expected_frames or {}).get(detectorName, 2)))
             for detectorName in self.detectorNames
         }
-        for detectorName in self.detectorNames:
-            declared = axes_from_layout(layouts[detectorName],
-                                        omeFrames[detectorName]) is not None
-            augmented_attrs.setdefault(detectorName, {})[_ome.AXES_SOURCE_KEY] = (
-                _ome.AXES_SOURCE_LAYOUT if declared
-                else _ome.AXES_SOURCE_FRAME_COUNT)
         storer.omeMeta = {
             detectorName: self.__recordingManager.buildOmeMeta(
                 detectorName, mode, omeFrames[detectorName],
@@ -5463,6 +5501,11 @@ class RecordingWorker(Worker):
                 layout=layouts[detectorName])
             for detectorName in self.detectorNames
         }
+        # What decided the axes and where each step came from goes into the
+        # file's attributes too (HDF5, Zarr), not only into its OME metadata.
+        for detectorName in self.detectorNames:
+            augmented_attrs.setdefault(detectorName, {}).update(
+                axesAttrsFromMeta(storer.omeMeta[detectorName]))
 
         # Start writer thread and wait for openStream handshake
         writerThread = WriterThread(

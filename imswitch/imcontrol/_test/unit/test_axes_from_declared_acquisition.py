@@ -13,6 +13,7 @@ import importlib
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from imswitch.imcommon.model.acquisition_layout import (
     ACQUISITION_LAYOUT_SCHEMA,
@@ -159,7 +160,7 @@ def test_without_a_layout_the_frame_count_still_names_the_axes():
     assert meta.axes_string == 'ZYX' and locator.axes == 'ZYX'
 
 
-def test_a_layout_that_cannot_name_the_array_falls_back_with_a_warning_and_keeps_the_locator(monkeypatch):
+def test_a_layout_that_cannot_name_the_array_locates_it_without_axes_and_says_unresolved(monkeypatch):
     lines = []
     monkeypatch.setattr(writer_module, 'logger',
                         SimpleNamespace(info=lines.append, warning=lines.append))
@@ -170,8 +171,141 @@ def test_a_layout_that_cannot_name_the_array_falls_back_with_a_warning_and_keeps
                      AcquisitionLoop('cycle', 'cycle', 3, storage_axis='cycle'),
                      AcquisitionLoop('plane', 'plane', 4, storage_axis='plane')),
     )
+    writer = _writer(assembled, 1, scan_dims=(1, 1, 4))
 
-    locator = _locator(_writer(assembled, 1, scan_dims=(1, 1, 4)), (1, 2, 3, 4), wrapper=True)
+    locator = _locator(writer, (1, 2, 3, 4), wrapper=True)
 
-    assert locator.axes and len(locator.axes) == 3
-    assert len(lines) == 1 and 'cannot name' in lines[0] and locator.axes in lines[0]
+    assert locator.axes == '' and locator.stored_axes == ''     # no guess
+    assert locator.stored_shape == (1, 2, 3, 4)                  # still located
+    assert len(lines) == 1 and 'cannot name' in lines[0]
+    assert writer._attrs['Cam']['Axes:source'] == 'unresolved'
+
+
+def test_a_malformed_layout_does_not_stop_the_locator(monkeypatch):
+    monkeypatch.setattr(writer_module, 'logger',
+                        SimpleNamespace(info=lambda *_: None, warning=lambda *_: None))
+    writer = _writer(None, 3)
+    writer._declared_layout = lambda name: _stream(
+        AcquisitionLoop('scan_z', 'scan_z', 'many'))      # cannot even be encoded
+
+    locator = _locator(writer, (3, 8, 8))
+
+    assert locator.axes == '' and locator.stored_shape == (3, 8, 8)
+
+
+def test_a_payload_whose_guess_raises_is_located_without_axes(monkeypatch):
+    monkeypatch.setattr(writer_module, 'logger',
+                        SimpleNamespace(info=lambda *_: None, warning=lambda *_: None))
+    writer = _writer(None, 3)
+    writer._logical_axes = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('no'))
+
+    locator = _locator(writer, (3, 8, 8))
+
+    assert locator.axes == '' and locator.stored_shape == (3, 8, 8)
+
+
+# ---------------------------------------------------------------------------
+# What the layout does not declare is unknown, and the file says so
+# ---------------------------------------------------------------------------
+
+def _z_stack(count=5, **loop):
+    return _stream(AcquisitionLoop('scan_z', 'scan_z', count, **loop))
+
+
+def test_a_z_step_the_layout_does_not_declare_is_left_out_not_written_as_one_micrometre():
+    meta = _meta(_z_stack(), 5, (1, 1, 5))
+    md = meta.tiff_metadata()
+
+    assert meta.axes_string == 'ZYX' and not meta.z_step_known
+    assert 'PhysicalSizeZ' not in md and 'PhysicalSizeY' in md
+    assert meta.annotations['Axes:z_step_source'] == 'unknown'
+    assert 'unit' not in meta.ngff_ome_metadata(ndim=3)['multiscales'][0]['axes'][0]
+    assert meta.ngff_ome_metadata(ndim=3)['multiscales'][0]['datasets'][0][
+        'coordinateTransformations'][0]['scale'][0] == 1.0          # NGFF's placeholder
+
+
+def test_a_declared_z_step_is_written_and_its_source_named():
+    meta = _meta(_z_stack(step=100.0, unit='nm'), 5, (1, 1, 5))
+
+    assert meta.z_step_known and meta.tiff_metadata()['PhysicalSizeZ'] == 0.1
+    assert meta.annotations['Axes:z_step_source'] == 'layout:scan_z.step'
+
+
+def test_every_third_position_of_a_z_scan_claims_three_times_the_step():
+    layout = _z_stack(10, step=2.0, unit='um')
+    layout = AcquisitionLayout(
+        schema=layout.schema, payload_kind=layout.payload_kind, detector='Cam',
+        storage_axes=layout.storage_axes, event_loops=layout.event_loops,
+        recorded_event_spans=(RecordedEventSpan(0, 3, stride=3),))
+    assert _meta(layout, 3, (1, 1, 3)).tiff_metadata()['PhysicalSizeZ'] == 6.0
+
+
+def test_an_irregular_selection_of_z_positions_claims_no_step():
+    layout = _z_stack(10, step=2.0, unit='um')
+    layout = AcquisitionLayout(
+        schema=layout.schema, payload_kind=layout.payload_kind, detector='Cam',
+        storage_axes=layout.storage_axes, event_loops=layout.event_loops,
+        recorded_event_spans=(RecordedEventSpan(0, 2), RecordedEventSpan(5, 2)))
+    meta = _meta(layout, 4, (1, 1, 4))
+    assert 'PhysicalSizeZ' not in meta.tiff_metadata()
+    assert meta.annotations['Axes:z_step_source'] == 'unknown'
+
+
+def test_an_assembled_images_pixel_size_is_the_layouts_scan_step_where_declared():
+    layout = AcquisitionLayout(
+        schema=ACQUISITION_LAYOUT_SCHEMA, payload_kind=PAYLOAD_ASSEMBLED_IMAGE,
+        detector='Cam', storage_axes=('frame', 'scan_y', 'scan_x'),
+        event_loops=(AcquisitionLoop('scan_y', 'scan_y', 4, step=0.5, unit='um',
+                                     storage_axis='scan_y'),
+                     AcquisitionLoop('scan_x', 'scan_x', 6, step=250.0, unit='nm',
+                                     storage_axis='scan_x')))
+    meta = _meta(layout, 2, (6, 4, 1))             # the scan controller says 0.1 um
+    by_axis = dict(zip(meta.axes_string, meta.scale))
+
+    assert by_axis['Y'] == 0.5 and by_axis['X'] == 0.25
+    assert meta.annotations['Axes:x_step_source'] == 'layout:scan_x.step'
+
+
+def test_a_recording_without_a_layout_says_frame_count_and_a_layout_that_cannot_says_unresolved():
+    manager = RecordingManager(_Detectors())
+    assert _meta(None, 4, (1, 1, 4)).annotations['Axes:source'] == 'frame-count'
+    bad = AcquisitionLayout(
+        schema=ACQUISITION_LAYOUT_SCHEMA, payload_kind=PAYLOAD_DETECTOR_FRAME_STREAM,
+        detector='Cam', storage_axes=('frame', 'tile', 'detector_y', 'detector_x'),
+        event_loops=(AcquisitionLoop('c', 'cycle', 3),))
+    assert manager.buildOmeMeta('Cam', MODE_SCAN, 3, layout=bad).annotations[
+        'Axes:source'] == 'unresolved'
+    assert _meta(_Z_PIEZO, 10, (10, 0, 0)).annotations['Axes:source'] == 'layout'
+
+
+def test_a_snap_says_its_axes_came_from_the_frame_count():
+    from imswitch.imcontrol.model.managers.RecordingManager import withAxesAttrs
+    manager = RecordingManager(_Detectors())
+    meta = {'Cam': manager.buildOmeMeta('Cam', 'snap', 1)}
+
+    merged = withAxesAttrs({'Cam': {'x': 1}}, meta)
+
+    assert merged['Cam']['Axes:source'] == 'frame-count' and merged['Cam']['x'] == 1
+    assert withAxesAttrs(None, meta)['Cam']['Axes:source'] == 'frame-count'
+
+
+def test_a_saved_acquisition_names_its_axes_from_its_layout():
+    from imswitch.imcontrol.model.workflows.acquisition_output import acquisition_description
+    xml = acquisition_description(np.zeros((10, 8, 8), np.uint16), layout=_Z_PIEZO, name='a')
+
+    assert 'DimensionOrder' in xml and 'SizeZ="10"' in xml
+    assert 'layout' in xml and 'layout:scan_z.step' in xml
+
+
+def test_the_metadata_a_layout_gives_is_valid_ome_xml_and_ome_zarr():
+    ome_types = pytest.importorskip('ome_types')
+    yaozarrs = pytest.importorskip('yaozarrs')
+    from imswitch.imcontrol.model.managers import recording_metadata as rmd
+
+    for layout, shape in ((_Z_PIEZO, (10, 8, 8)), (_z_stack(), (5, 8, 8)),
+                          (_stream(AcquisitionLoop('c', 'condition', 3)), (3, 8, 8))):
+        meta = _meta(layout, shape[0], (1, 1, shape[0]))
+        ome_types.from_xml(rmd.build_ome_xml(meta, shape))
+        ngff = meta.ngff_ome_metadata(path='0', ndim=3)
+        yaozarrs.validate_ome_object({'version': '0.5', **ngff} if 'multiscales' in ngff
+                                     else ngff)

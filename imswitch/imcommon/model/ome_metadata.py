@@ -126,6 +126,11 @@ class OmeImageMeta:
     #: which stays 1.0, but OME-XML gets no ``TimeIncrement``: an optional
     #: attribute left out says "unknown", a 1.0 written there says one second.
     time_interval_known: bool = True
+    #: Whether the ``z`` axis's scale is a step somebody declared. False when
+    #: nobody did: the scale is then NGFF's required placeholder 1.0, OME-XML
+    #: gets no ``PhysicalSizeZ`` (left out says "unknown"; 1.0 would say one
+    #: micrometre), and the OME-NGFF axis carries no unit.
+    z_step_known: bool = True
     #: The detector and the lasers of this image, for OME's ``Instrument``,
     #: or None when nothing is known (see :func:`typed_ome_fields`).
     instrument: Optional[OmeInstrument] = None
@@ -185,7 +190,10 @@ class OmeImageMeta:
             axis.name == 't' for axis in additions)
         return OmeImageMeta(self.name, axes, scale, self.dtype, self.channels,
                             self.acquisition_time, self.annotations,
-                            self.stage_position_um, timed, self.instrument)
+                            self.stage_position_um, timed,
+                            z_step_known=self.z_step_known and not any(
+                                axis.name == 'z' for axis in additions),
+                            instrument=self.instrument)
 
     # ---- serializers -------------------------------------------------------
 
@@ -242,7 +250,7 @@ class OmeImageMeta:
                 md['PhysicalSizeX'] = float(size); md['PhysicalSizeXUnit'] = axis.unit
             elif axis.name == 'y':
                 md['PhysicalSizeY'] = float(size); md['PhysicalSizeYUnit'] = axis.unit
-            elif axis.name == 'z':
+            elif axis.name == 'z' and self.z_step_known:
                 md['PhysicalSizeZ'] = float(size); md['PhysicalSizeZUnit'] = axis.unit
             elif axis.name == 't' and self.time_interval_known:
                 md['TimeIncrement'] = float(size); md['TimeIncrementUnit'] = axis.unit
@@ -315,7 +323,8 @@ class OmeImageMeta:
         for a in axes_objs:
             entry: Dict[str, Any] = {'name': a.name, 'type': a.type}
             if a.unit and not (a.name == 't' and a.type == 'time'
-                               and not src.time_interval_known):
+                               and not src.time_interval_known) \
+                    and not (a.name == 'z' and not src.z_step_known):
                 # A ``t`` axis whose interval nobody declared is a sequence,
                 # not a clock: its scale 1.0 is NGFF's required placeholder
                 # and must not read as "one second" -- so no unit is claimed.
@@ -428,7 +437,7 @@ def _tifffile_ome_xml(
             md['PhysicalSizeX'] = float(size); md['PhysicalSizeXUnit'] = axis.unit
         elif axis.name == 'y':
             md['PhysicalSizeY'] = float(size); md['PhysicalSizeYUnit'] = axis.unit
-        elif axis.name == 'z':
+        elif axis.name == 'z' and meta.z_step_known:
             md['PhysicalSizeZ'] = float(size); md['PhysicalSizeZUnit'] = axis.unit
         elif axis.name == 't' and meta.time_interval_known:
             md['TimeIncrement'] = float(size); md['TimeIncrementUnit'] = axis.unit

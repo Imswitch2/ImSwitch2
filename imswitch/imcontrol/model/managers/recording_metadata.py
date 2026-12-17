@@ -153,6 +153,15 @@ from imswitch.imcommon.model.ome_metadata import (  # noqa: F401
 )
 
 
+#: Annotation keys naming where each axis's step came from.
+AXES_STEP_SOURCE_KEYS = {
+    'x': 'Axes:x_step_source', 'y': 'Axes:y_step_source',
+    'z': 'Axes:z_step_source', 't': 'Axes:t_step_source',
+}
+AXES_SOURCE_UNRESOLVED = 'unresolved'
+STEP_SOURCE_UNKNOWN = 'unknown'
+
+
 def build_ome_image_meta(
     name: str,
     mode: str,
@@ -160,7 +169,7 @@ def build_ome_image_meta(
     *,
     pixel_size_yx_um: Sequence[float] = (1.0, 1.0),
     scan_dims: Optional[Sequence[int]] = None,
-    z_step_um: float = 1.0,
+    z_step_um: Optional[float] = None,
     t_interval_s: Optional[float] = None,
     dtype: Any = None,
     channels: Optional[List[Dict[str, Any]]] = None,
@@ -169,54 +178,95 @@ def build_ome_image_meta(
     stage_position_um: Optional[Sequence[float]] = None,
     scan_driven: bool = False,
     layout_axes: Optional[LayoutAxes] = None,
+    xy_source: str = 'detector',
+    z_source: str = 'unknown',
+    t_source: str = 'unknown',
+    axes_source: Optional[str] = None,
 ) -> OmeImageMeta:
     """Build an :class:`OmeImageMeta` from recording context.
 
     With ``layout_axes`` (what the acquisition layout declares, see
     :func:`imswitch.imcommon.model.ome_from_layout.axes_from_layout`) the
-    leading axes and their scales are exactly those: a step the layout does
-    not declare is the placeholder 1.0 that OME-NGFF needs a number for, and
-    the interval of a ``t`` axis is known only when the layout declares it
-    (or, for a camera time lapse, when ``t_interval_s`` is given). Without it
-    the axes are the frame-count guess of :func:`axes_for_recording`.
+    axes and their scales are exactly those. A step the layout does not
+    declare is *unknown*: ``PhysicalSizeZ`` is left out of OME-XML (like
+    ``TimeIncrement``), and OME-NGFF, which needs a number per axis, gets the
+    placeholder 1.0 without a unit. The Y and X sizes are the layout's scan
+    steps where it declares them, else ``pixel_size_yx_um`` (``xy_source``
+    says whose). The interval of a ``t`` axis is known only when the layout
+    declares it or, for a camera time lapse, when ``t_interval_s`` is given:
+    in timelapse mode an undeclared ``T`` takes the interval the caller
+    passes, which is the lapse interval or the camera's declared ``Internal
+    frame interval`` (``t_source`` says which). Without ``layout_axes`` the
+    axes are the frame-count guess of :func:`axes_for_recording`.
 
     ``pixel_size_yx_um`` is ``(y, x)`` (matches ``DetectorManager.pixelSizeUm[1:]``);
-    ``z_step_um`` is the scan Z step, ``t_interval_s`` the frame interval of a
-    time series, or ``None`` when nobody declared one.
+    ``z_step_um`` is the scan Z step (``None``: unknown), ``t_interval_s`` the
+    frame interval of a time series, or ``None`` when nobody declared one.
 
     Without a layout, a time increment is claimed only for a ``timelapse``
-    whose interval is given (an exposure time is never an interval). The ``t`` axis of a scan's frame stream or of a multi-plane snap is
-    a sequence, not a clock, and an undeclared interval is unknown: those get
-    the placeholder scale 1.0 (OME-NGFF needs a number per axis) and
-    ``time_interval_known`` False, so no ``TimeIncrement`` is written.
+    whose interval is given (an exposure time is never an interval). The ``t``
+    axis of a scan's frame stream or of a multi-plane snap is a sequence, not
+    a clock, and an undeclared interval is unknown: those get the placeholder
+    scale 1.0 (OME-NGFF needs a number per axis) and ``time_interval_known``
+    False, so no ``TimeIncrement`` is written.
+
+    The returned annotations carry ``Axes:source`` (when ``axes_source`` is
+    given) and, per axis present, ``Axes:<axis>_step_source``: where that step
+    came from, or ``unknown``.
     """
     py, px = float(pixel_size_yx_um[0]), float(pixel_size_yx_um[1])
+    sources: Dict[str, str] = {}
     if layout_axes is not None:
         axes_names = [letter.lower() for letter in layout_axes.letters]
         declared = dict(zip(axes_names, layout_axes.steps))
+        declared_sources = dict(zip(axes_names, layout_axes.sources))
+        if declared.get('y') is not None:
+            py = float(declared['y']); sources['y'] = declared_sources['y']
+        if declared.get('x') is not None:
+            px = float(declared['x']); sources['x'] = declared_sources['x']
         t_step = declared.get('t')
-        if t_step is None and mode == MODE_TIMELAPSE:
+        sources['t'] = declared_sources.get('t', STEP_SOURCE_UNKNOWN)
+        if t_step is None and mode == MODE_TIMELAPSE and t_interval_s is not None:
             t_step = t_interval_s       # a lapse the camera was told to keep
+            sources['t'] = t_source
         timed = 't' in axes_names and t_step is not None
-        z_step_um = declared.get('z') if declared.get('z') is not None else 1.0
+        z_step_um = declared.get('z')
+        sources['z'] = (declared_sources.get('z', STEP_SOURCE_UNKNOWN)
+                        if z_step_um is not None else STEP_SOURCE_UNKNOWN)
         t_interval_s = t_step
     else:
         axes_names = axes_for_recording(mode, n_frames, scan_dims,
                                         scan_driven=scan_driven)
         timed = mode == MODE_TIMELAPSE and t_interval_s is not None
+        sources['t'] = t_source if timed else STEP_SOURCE_UNKNOWN
+        sources['z'] = z_source if z_step_um is not None else STEP_SOURCE_UNKNOWN
+    sources.setdefault('y', xy_source)
+    sources.setdefault('x', xy_source)
     axes: List[OmeAxis] = []
     scale: List[float] = []
+    z_known = True
     for nm in axes_names:
         if nm == 'x':
             axes.append(OmeAxis('x', 'space', _SPACE_UNIT)); scale.append(px)
         elif nm == 'y':
             axes.append(OmeAxis('y', 'space', _SPACE_UNIT)); scale.append(py)
         elif nm == 'z':
-            axes.append(OmeAxis('z', 'space', _SPACE_UNIT)); scale.append(float(z_step_um))
+            z_known = z_step_um is not None and float(z_step_um) > 0
+            axes.append(OmeAxis('z', 'space', _SPACE_UNIT))
+            scale.append(float(z_step_um) if z_known else 1.0)
         elif nm == 'c':
             axes.append(OmeAxis('c', 'channel')); scale.append(1.0)
         elif nm == 't':
             axes.append(OmeAxis('t', 'time', _TIME_UNIT)); scale.append(float(t_interval_s) if timed else 1.0)
+    if not z_known:
+        sources['z'] = STEP_SOURCE_UNKNOWN
+
+    notes = dict(annotations or {})
+    if axes_source is not None:
+        notes[AXES_SOURCE_KEY] = axes_source
+    for nm in axes_names:
+        if nm in AXES_STEP_SOURCE_KEYS:
+            notes[AXES_STEP_SOURCE_KEYS[nm]] = sources.get(nm, STEP_SOURCE_UNKNOWN)
 
     return OmeImageMeta(
         name=name,
@@ -225,12 +275,13 @@ def build_ome_image_meta(
         dtype=np.dtype(dtype) if dtype is not None else None,
         channels=channels or [{'name': name}],
         acquisition_time=acquisition_time or datetime.now(timezone.utc).isoformat(),
-        annotations=annotations or {},
+        annotations=notes,
         stage_position_um=(
             tuple(float(v) for v in stage_position_um)
             if stage_position_um is not None else None
         ),
         time_interval_known=timed,
+        z_step_known=z_known,
     )
 
 
