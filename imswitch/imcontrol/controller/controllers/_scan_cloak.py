@@ -296,6 +296,9 @@ class ScanCloakController:
                 'Select a simple profile before acquiring.', error=True
             )
             return
+        # What the last start or stop said (a refusal, "Stopped.") is not about
+        # this one; a refusal of this start is shown again by _onScanRejected.
+        self._view.showMessage('')
         live = self.cloakWantsLive()
         if live:
             self._view.setLive(True)

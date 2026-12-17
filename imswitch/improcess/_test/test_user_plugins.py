@@ -261,3 +261,49 @@ def test_plugin_that_calls_sys_exit_is_reported_and_does_not_stop_discovery(tmp_
     )
     result = discover_plugins(str(tmp_path))
     assert any("a_script" in error.path for error in result.errors)
+
+
+def test_a_drop_in_that_cannot_be_built_does_not_stop_the_others_registering():
+    # register_default_* instantiated each drop-in unguarded: a constructor that
+    # raised or an abstract method left out ended ImProcess's start-up.
+    from imswitch.improcess.processors.base import Processor
+    from imswitch.improcess.reconstructors import (
+        register_default_reconstructors, _USER_RECONSTRUCTOR_CLASSES)
+    from imswitch.improcess.reconstructors.base import Reconstructor
+
+    class Boom(Processor):
+        name = "Boom"
+        id = "user.boom"
+
+        def __init__(self):
+            raise RuntimeError("ctor boom")
+
+    class Fine(Processor):
+        name = "Fine"
+        id = "user.fine"
+        kinds = ("image",)
+        applies_to = property(lambda self: (lambda result: True))
+
+        def make_param_widget(self, parent):
+            return None
+
+        def apply(self, result, params):
+            return result
+
+    class Abstract(Reconstructor):
+        name = "Abstract"
+        id = "user.abstract"
+
+    processors._USER_PROCESSOR_CLASSES.update({"user.boom": Boom, "user.fine": Fine})
+    _USER_RECONSTRUCTOR_CLASSES["user.abstract"] = Abstract
+    try:
+        registry = PluginRegistry()
+        processors.register_default_processors(registry, [])
+        register_default_reconstructors(registry, [])
+        assert "user.fine" in {p.id for p in registry.processors()}
+        assert "user.boom" not in {p.id for p in registry.processors()}
+        assert "user.abstract" not in {r.id for r in registry.reconstructors()}
+    finally:
+        processors._USER_PROCESSOR_CLASSES.pop("user.boom", None)
+        processors._USER_PROCESSOR_CLASSES.pop("user.fine", None)
+        _USER_RECONSTRUCTOR_CLASSES.pop("user.abstract", None)

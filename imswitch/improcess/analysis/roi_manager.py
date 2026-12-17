@@ -119,6 +119,10 @@ class ROIStatsRecord:
         }
         if self.values:
             return {**identity, **self.values, "note": self.note}
+        if not self.measured:
+            # Nothing was measured (an ROI off the image): empty statistics
+            # would add legacy columns next to the measured rows' own.
+            return {**identity, "note": self.note}
         return {
             **identity,
             "area_pixels": self.stats.area_pixels,

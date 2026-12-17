@@ -1299,6 +1299,59 @@ def test_focus_calibration_completes_without_reading_widget_from_worker():
     assert controller.positions[-1] == pytest.approx(0.0)
 
 
+def test_focus_calibration_over_a_range_the_axis_cannot_reach_is_not_fitted():
+    """A sweep far beyond the piezo's travel is refused target by target and the
+    readback sits at the end stop: the slope fitted to it (63 nm per px against
+    643 nm in the mock) became the lock's calibration without a word."""
+    class _FastEvent:
+        flag = False
+
+        def clear(self):
+            self.flag = False
+
+        def set(self):
+            self.flag = True
+
+        def is_set(self):
+            return self.flag
+
+        def wait(self, timeout):
+            return self.flag
+
+    class _Logger2(_Logger):
+        def __init__(self):
+            self.errors = []
+
+        def error(self, message, *args, **kwargs):
+            self.errors.append(message)
+
+    class _Controller:
+        def __init__(self):
+            self.position = 50.0
+            self._logger = _Logger2()
+
+        @property
+        def setPointSignal(self):
+            return 3 * self.position + 2
+
+        def setPositionerAbs(self, target):
+            self.position = min(100.0, max(0.0, target))   # the travel, 0..100 um
+
+        def getPositionerAbs(self):
+            return self.position
+
+    controller = _Controller()
+    thread = FocusCalibThread(controller)
+    thread._stopRequested = _FastEvent()
+    thread.configure(-1e9, 1e9)
+    thread.run()
+
+    assert len(controller._logger.errors) == 1
+    assert 'moved only' in controller._logger.errors[0]
+    assert thread.getData()['signalData'] == []
+    assert controller.position == 50.0                     # back where it started
+
+
 def test_focus_lock_pauses_pi_motion_while_calibrating():
     class _Process:
         def takeResult(self):

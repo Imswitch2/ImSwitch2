@@ -243,6 +243,19 @@ COMPANION_PROCESSORS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _register_user_plugin(register, plugin_id, plugin_class, kind) -> None:
+    """Instantiate and register one drop-in plugin; a plugin that cannot be
+    built (its constructor raises, an abstract method is missing) is logged
+    and left out, not allowed to stop ImProcess from starting."""
+    try:
+        register(plugin_class())
+    except Exception as error:
+        import logging
+        logging.getLogger("imswitch.improcess.plugins").warning(
+            "Drop-in %s %r could not be created and is left out: %s: %s",
+            kind, plugin_id, type(error).__name__, error, exc_info=True)
+
+
 def register_default_processors(registry, filter_ids: list[str] | None = None) -> None:
     """
     Register built-in processors plus all discovered user drop-in plugins.
@@ -281,7 +294,7 @@ def register_default_processors(registry, filter_ids: list[str] | None = None) -
     for pid, plugin_cls in _USER_PROCESSOR_CLASSES.items():
         if pid in registered_ids:
             continue
-        registry.register_processor(plugin_cls())
+        _register_user_plugin(registry.register_processor, pid, plugin_cls, "processor")
 
 
 __all__ = [

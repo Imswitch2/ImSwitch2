@@ -119,6 +119,24 @@ def test_folders(tmp_path):
     assert timepoint_folder(Path('r'), 0, 10).name == 't00'
 
 
+def test_a_second_run_in_the_same_second_does_not_reuse_the_folder(tmp_path, monkeypatch):
+    import datetime as dt
+
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 0, 0, 0)
+
+    monkeypatch.setattr(dt, 'datetime', Frozen)
+    first = timelapse_folder(tmp_path)
+    first.mkdir()
+    (first / 't0').mkdir()
+    second = timelapse_folder(tmp_path)
+    assert second != first and second.name == first.name + '_1'
+    second.mkdir()
+    assert timelapse_folder(tmp_path).name == first.name + '_2'
+
+
 def test_setupinfo_with_and_without_section():
     assert SetupInfo.from_dict({}).timelapse is None
     s = SetupInfo.from_dict({'timelapse': {'defaultTimepoints': 4, 'illuminationSettleMs': 20.0}})
