@@ -208,5 +208,6 @@ start-up, managers, signal buses, the recording path — see
     :caption: Project
 
     contributing
+    acknowledgments
     current-state-and-known-issues
     changelog
