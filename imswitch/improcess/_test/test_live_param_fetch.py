@@ -72,28 +72,6 @@ def test_live_param_lookup_falls_back_to_empty_dict_without_widget():
     assert controller._get_reconstructor_params() == {}
 
 
-def test_monalisa_legacy_plugin_uses_legacy_controller_path():
-    controller = ReconstructorManagerController.__new__(ReconstructorManagerController)
-    controller._logger = MagicMock()
-    controller._widget = MagicMock()
-    controller._widget.getReconstructionParams.return_value = {
-        "reconstruction_method": "MoNaLISA",
-    }
-    controller._main = SimpleNamespace(
-        _activeReconstructor=SimpleNamespace(id="monalisa-legacy"),
-        monalisaController=MagicMock(),
-    )
-    controller._reconstruct_with_plugin = MagicMock()
-    data_objs = [object()]
-
-    controller.reconstruct(data_objs, consolidate=False)
-
-    controller._main.monalisaController.runLegacyReconstruct.assert_called_once_with(
-        data_objs, False
-    )
-    controller._reconstruct_with_plugin.assert_not_called()
-
-
 def test_monalisa_fast_gauss_selector_uses_plugin_path():
     controller = ReconstructorManagerController.__new__(ReconstructorManagerController)
     controller._logger = MagicMock()

@@ -28,6 +28,7 @@ import time
 from typing import Iterable
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.tags import tags_from_attrs
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, walk_sources, acquisition_manifest
 from imswitch.improcess.model.image_sources import dataset_names
@@ -205,6 +206,9 @@ class SessionDataset:
     # from array headers/layout metadata and never require materialising pixels.
     scan_label: str = ""
     decoded_bytes: int | None = None
+    # ``#tag`` words the operator wrote in the session notes of the recording
+    # (lower-case, without the ``#``); the Session list filters on them.
+    tags: tuple[str, ...] = ()
     # A raw source may deliberately be removed while kept reconstructions stay
     # in the Session.  Such entries are restored from the manifest on refresh.
     raw_deleted: bool = False
@@ -768,7 +772,17 @@ class ProcessingSession:
         cls, path: Path, dataset_name: str | None, *, timepoints: int | None = None,
         container=None,
     ) -> tuple[str, int | None]:
-        """Read compact scan semantics/decoded size without loading image pixels.
+        """Compact scan semantics and decoded size; see :meth:`_source_info`."""
+        scan_label, decoded, _tags = cls._source_info(
+            path, dataset_name, timepoints=timepoints, container=container)
+        return scan_label, decoded
+
+    @classmethod
+    def _source_info(
+        cls, path: Path, dataset_name: str | None, *, timepoints: int | None = None,
+        container=None,
+    ) -> tuple[str, int | None, tuple[str, ...]]:
+        """Read scan semantics, decoded size and note tags without loading pixels.
 
         A discovery-owned container is borrowed; standalone callers still
         open and close their own DataObj backing source.
@@ -783,9 +797,13 @@ class ProcessingSession:
                 scan_label = cls._scan_label_from_layout(data_obj.acquisition_layout)
             except Exception:
                 scan_label = ""
-            return scan_label, decoded
+            try:
+                tags = tags_from_attrs(data_obj.attrs)
+            except Exception:
+                tags = ()
+            return scan_label, decoded, tags
         except Exception:
-            return "", None
+            return "", None, ()
         finally:
             try:
                 data_obj.checkAndUnloadData()
@@ -915,7 +933,7 @@ class ProcessingSession:
                         label = str(lapse.name)
                         if lapse.anchor_detector and lapse.anchor_detector not in label:
                             label = f"{label} · {lapse.anchor_detector}"
-                        scan_label, decoded_bytes = self._source_metadata(
+                        scan_label, decoded_bytes, tags = self._source_info(
                             Path(lapse.anchor.path),
                             lapse.anchor.dataset,
                             timepoints=int(lapse.planned_count),
@@ -933,6 +951,7 @@ class ProcessingSession:
                             timepoint_origin=max(0, int(lapse.anchor.ordinal) - int(lapse.anchor_index)),
                             scan_label=scan_label,
                             decoded_bytes=decoded_bytes,
+                            tags=tags,
                         ))
                         continue
 
@@ -951,7 +970,7 @@ class ProcessingSession:
                         continue
                     seen_logical.add(logical)
                     label = path.name if len(names) == 1 else f"{path.name}::{dataset_name}"
-                    scan_label, decoded_bytes = self._source_metadata(
+                    scan_label, decoded_bytes, tags = self._source_info(
                         path, str(dataset_name), container=container,
                     )
                     datasets.append(SessionDataset(
@@ -964,6 +983,7 @@ class ProcessingSession:
                         source_refs=[self._source_ref(path, str(dataset_name))],
                         scan_label=scan_label,
                         decoded_bytes=decoded_bytes,
+                        tags=tags,
                     ))
 
         if on_progress is not None:
@@ -1492,6 +1512,7 @@ class ProcessingSession:
                     timepoint_origin=max(0, int(entry.get("timepoint_origin", 0) or 0)),
                     scan_label=_canonical_spatial_tag(entry.get("scan_label")),
                     decoded_bytes=entry.get("decoded_bytes"),
+                    tags=tuple(str(t) for t in (entry.get("tags") or ()) if str(t)),
                     raw_deleted=True,
                     favorite=bool(entry.get("favorite", False)),
                     auto_process_ignored=bool(entry.get("auto_process_ignored", False)),
