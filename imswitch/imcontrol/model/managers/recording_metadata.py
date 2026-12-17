@@ -184,8 +184,8 @@ def build_ome_image_meta(
     ``z_step_um`` is the scan Z step, ``t_interval_s`` the frame interval of a
     time series, or ``None`` when nobody declared one.
 
-    A time increment is claimed only for a ``timelapse`` whose interval is
-    given. The ``t`` axis of a scan's frame stream or of a multi-plane snap is
+    Without a layout, a time increment is claimed only for a ``timelapse``
+    whose interval is given (an exposure time is never an interval). The ``t`` axis of a scan's frame stream or of a multi-plane snap is
     a sequence, not a clock, and an undeclared interval is unknown: those get
     the placeholder scale 1.0 (OME-NGFF needs a number per axis) and
     ``time_interval_known`` False, so no ``TimeIncrement`` is written.

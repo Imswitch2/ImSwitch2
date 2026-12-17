@@ -52,28 +52,50 @@ Key properties:
   dtype the detector declares; frames of another dtype are cast, with a
   warning logged once per detector.
 * **There is always a leading frame axis.**  A single 2-D frame is stored
-  as ``(1, Y, X)``.  The axes are named from the OME metadata.  The
-  leading axis is ``T`` for a time series, for a single frame, and for the
-  frames a camera takes at the positions of a scan; it is ``Z`` only for a
-  stack of at most one frame per Z plane of the scan.  A scan-driven
-  detector (APD, PMT) delivers a 3D scan as one frame that holds the
-  volume, stored as ``(1, Z, Y, X)`` with axes ``TZYX``: its ``T`` has one
-  position and is the frame axis, not a time.  Point-detector recordings
-  that keep their line-step planes have an extra ``C`` axis,
-  ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes ``axes`` only when
-  OME metadata is available.
+  as ``(1, Y, X)``.  The axes are named from the OME metadata, and the
+  file's ``Axes:source`` attribute (``metadata/Axes@source``; a map
+  annotation in OME-TIFF) says what decided them.  **With an acquisition
+  layout** (``Axes:source`` = ``layout``; every scan recording has one) the
+  axes and their scales are *declared* by it, never guessed from the number
+  of frames: a frame axis that unfolds exactly one counted loop takes that
+  loop's letter (``Z`` for a Z scan or plane loop, ``C`` for a condition
+  loop, ``T`` for a time loop), and a frame axis that unfolds several loops
+  (a camera triggered at every position of a 3D scan, or a time loop over
+  a raster), or only a repeat, cycle or lateral scan loop, is a *sequence*:
+  ``T``, with no interval and no spacing claimed.  A scan-driven detector
+  (APD, PMT) delivers a 3D scan as one frame that holds the volume, stored
+  as ``(1, Z, Y, X)`` with axes ``TZYX``: its ``T`` has one position and is
+  the frame axis, not a time.  Point-detector recordings that keep their
+  line-step planes have an extra ``C`` axis, ``(T, C, Y, X)``.  The payload
+  locator a recording reports (``axes``, ``stored_axes``) is named by the
+  same layout, so the two cannot disagree; a layout that cannot name an
+  array (an axis without an OME letter) falls back with a warning, never
+  with a lost recording.  **Without a layout** (a snap, a camera time lapse,
+  a tile; ``Axes:source`` = ``frame-count``) the frame count guesses: ``T``
+  for a time series, for a single frame and for a stack with more frames
+  than the scan has Z planes; ``Z`` for a stack of at most one frame per Z
+  plane.  Axes are not reversed.  HDF5 writes ``axes`` only when OME
+  metadata is available.
 * **Time increment.**  The OME-XML carries ``TimeIncrement`` only when
-  ``T`` is a time series with a known interval: the frame interval the
-  camera declares, or the lapse interval of a camera timelapse.  It is
-  left out for a one-frame ``T``, for the frames of a scan and for a
-  camera that declares no interval.  OME-Zarr needs a scale for every
-  axis, so there such a ``T`` has scale 1 and the detector group has the
-  attribute ``time_interval_known`` = ``false``.  ImProcess keeps this
-  when it saves a result again: a ``T`` scale of 1 that comes from a file
-  stating no interval is written without ``TimeIncrement`` and without
-  ``time_increment_s`` (HDF5), and with ``time_interval_known`` =
-  ``false`` in Zarr.  A foreign OME-Zarr without the attribute is taken
-  at its word (one second).
+  ``T`` is a time series with a known interval: the step a layout's time
+  loop declares in seconds, a frame interval the camera declares in its
+  parameters (``Internal frame interval``, ``Frame interval``), or the
+  lapse interval of a camera timelapse.  An exposure time is never an
+  interval: it says how long a frame integrates, not how far apart frames
+  are, so a camera that declares only an exposure gets no ``TimeIncrement``.
+  It is left out for a one-frame ``T``, for a frame axis that unfolds
+  several loops (a sequence) and for a camera that declares no interval.
+  A step along ``Z`` is likewise only the layout's declared step, and none
+  where the recorded frames are a sparse selection of the positions.
+  OME-Zarr needs a scale for every axis, so there such a ``T`` has scale 1
+  but keeps no unit (it is of type ``time`` and does not claim seconds), and
+  the detector group has the attribute ``time_interval_known`` = ``false``.
+  ImProcess keeps this when it saves a result again, and where the file
+  states ``time_interval_known`` that statement wins over the look of the
+  scale: a ``T`` scale of 1 that comes from a file stating no interval is
+  written without ``TimeIncrement`` and without ``time_increment_s`` (HDF5),
+  and with ``time_interval_known`` = ``false`` in Zarr.  A foreign OME-Zarr
+  without the attribute is taken at its word (one second).
 * **Pixel size.**  HDF5's ``element_size_um`` takes the calibrated sizes
   from the OME metadata, including the scan Z step of a z-stack.  Zarr's
   ``element_size_um`` is the detector's static pixel size; OME-Zarr readers
