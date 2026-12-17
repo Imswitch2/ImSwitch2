@@ -389,3 +389,37 @@ def test_the_panel_measures_the_brokers_target_layer(panel):
     """Not whatever active_image_layer() happens to return after a click."""
     assert panel._toolService.target_image_layer is not None
     assert panel._active_image_layer() is panel._toolService.target_image_layer
+
+
+# --------------------------------------------------------------------------
+# Detector placements relate the grids of recordings of different detectors
+# --------------------------------------------------------------------------
+
+def _placed(name, matrix, shape=(16, 16)):
+    from imswitch.imcommon.algorithms.transforms.recorded_placement import SamplePlacement
+    from imswitch.improcess.model.array_result import ArrayProcessingResult
+
+    result = ArrayProcessingResult(name, np.zeros(shape, np.float32), ["Y", "X"])
+    result.sample_placement = SamplePlacement(tuple(np.asarray(matrix, float).ravel()), "rig/APD")
+    return result
+
+
+def test_rois_on_one_detector_are_registered_on_another_and_rescale_through_the_placements(panel, monkeypatch):
+    from imswitch.improcess.analysis.roi_frame_adapter import frame_from_result
+
+    camera = _placed("cam", [[0.1, 0, 0], [0, 0.1, 0], [0, 0, 1]])
+    scan = _placed("apd", [[0.5, 0, 1.0], [0, 0.5, 2.0], [0, 0, 1]])
+    panel.setAvailableResults([camera, scan])
+    cam_frame, scan_frame = frame_from_result(camera), frame_from_result(scan)
+    monkeypatch.setattr(panel, "_current_frame", lambda: cam_frame)
+    panel.add_rois([ROIRecord("cell", "rectangle", (20, 40, 30, 50), frame_uid=cam_frame.frame_uid)])
+    panel._set = panel._set.with_frame(cam_frame)
+    verdicts = {result: verdict for result, _roi, verdict in panel.preflight_entries()}
+    assert verdicts == {"cam": "exact", "apd": "registered"}
+
+    monkeypatch.setattr(panel, "_current_frame", lambda: scan_frame)
+    panel.table.selectAll()
+    panel.rescale_selected_to_current_frame()
+    (moved,) = [roi for roi in panel.rois() if roi.frame_uid == scan_frame.frame_uid]
+    # camera rows 20..40 = 2..4 µm -> scan rows (2 - 1) / 0.5 .. (4 - 1) / 0.5 = 2..6; cols 3..5 µm -> 2..6
+    assert moved.bounds == (2, 6, 2, 6)
