@@ -155,7 +155,14 @@ class FileIOController(ImProcessWidgetController):
         immediately. With several sources every selected dataset is catalogued
         and only the first one is promoted to Current data.
         """
-        paths = self._requestQuickLoadPaths()
+        self.quickLoadPaths(self._requestQuickLoadPaths())
+
+    def quickLoadPaths(self, paths):
+        """Quick Load the given paths, exactly as File > Quick load data does
+        once the dialog has chosen them (the first becomes Current data, every
+        one is catalogued). Also how ImControl's after-recording action
+        "open in ImProcess" opens what a recording wrote."""
+        paths = list(paths or [])
         if not paths:
             return
         frame = getattr(self._widget, 'loadedDataFrame', None)
