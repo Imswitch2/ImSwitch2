@@ -82,6 +82,7 @@ _RECONSTRUCTOR_RESULTS = {
     "smlm-localizer": ("imswitch.improcess.model.localization_result", "LocalizationResult"),
     "snouty": ("imswitch.improcess.reconstructors.snouty.result", "SnoutyResult"),
     "snouty-projections": ("imswitch.improcess.reconstructors.snouty_projections.result", "SnoutyProjectionsResult"),
+    "trajectory-regrid": ("imswitch.improcess.reconstructors.trajectory_regrid.reconstructor", "TrajectoryRegridResult"),
     "tiling-mosaic": ("imswitch.improcess.reconstructors.tiling.reconstructor", "TilingMosaicResult"),
     "time-lapse": ("imswitch.improcess.reconstructors.time_lapse.reconstructor", "TimeLapseResult"),
     "view-only": ("imswitch.improcess.reconstructors.view_only.reconstructor", "ViewOnlyResult"),
