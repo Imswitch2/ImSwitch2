@@ -140,6 +140,7 @@ start-up, managers, signal buses, the recording path — see
 
     working-in-imswitch2
     user-folder
+    detector-placement
     modules
     imcontrol
 

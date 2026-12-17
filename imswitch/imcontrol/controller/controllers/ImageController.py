@@ -197,6 +197,15 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 # napari's default limits of 0 to 1: every pixel saturated,
                 # until Auto levels was pressed or live view restarted.
                 self.autoLevels([detectorName], display_im)
+            placement = getattr(self._commChannel, 'placement', None)
+            if placement is not None:
+                try:
+                    placement.frameShown(detectorName, published_shape[-2:], shown)
+                except Exception as e:  # noqa: BLE001 - placement must never stop the live view
+                    self.__dict__.setdefault('_placementWarned', set())
+                    if detectorName not in self._placementWarned:
+                        self._placementWarned.add(detectorName)
+                        self.__logger.warning(f'Placement of {detectorName} not updated: {e}')
             # Told once per change, after the layer shows it: a panel that maps
             # viewer points to scanner positions re-projects on this.
             if shown != self._shownScanGeometry.get(detectorName):

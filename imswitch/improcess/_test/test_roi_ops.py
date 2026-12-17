@@ -342,6 +342,18 @@ def test_a_registered_pair_maps_through_the_recorded_edge():
     assert moved.bounds == (15, 25, 17, 27)
 
 
+def test_an_edge_maps_pixels_to_pixels_whatever_the_frames_calibration():
+    """A TransformEdge is source pixels -> target pixels; calibrated frames must not apply their scale again."""
+    from imswitch.imcommon.algorithms.spatial_frame import InMemoryTransformRegistry, TransformEdge
+
+    source = _frame(0.1, space="space-1")              # 0.1 µm pixels
+    other = _frame(0.5, space="space-2")               # 0.5 µm pixels: 5 source pixels per target pixel
+    edge = TransformEdge("space-1", "space-2", (0.2, 0.0, 3.0, 0.0, 0.2, 4.0, 0.0, 0.0, 1.0))
+    roi = ROIRecord("r", "rectangle", (10, 20, 10, 20))
+    moved = ops.rescale_to_frame(roi, source, other, transforms=InMemoryTransformRegistry([edge]))
+    assert moved.bounds == (5, 7, 6, 8)                # rows 10..20 -> 5..7, cols 10..20 -> 6..8
+
+
 def test_a_different_plane_has_no_mapping_at_all():
     source = _frame(1.0)
     sideways = SpatialFrame(
