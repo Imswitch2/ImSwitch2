@@ -15,7 +15,7 @@
       },
       {
         "id": "napari-storm:reader",
-        "label": "napari-storm (open exported Picasso file)",
+        "label": "Open in napari-storm",
         "lane": "reader",
         "plugin": "napari-storm",
         "reader": "napari-storm",

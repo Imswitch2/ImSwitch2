@@ -5,7 +5,8 @@ computed a single number was refused, and a one-element array became a
 curve. A smart pipeline is made of such small things -- a focus score, a
 "was something detected" -- so they get result kinds of their own
 (``"value"`` and ``"event"``, see :data:`~.result.RESULT_KINDS`). Both are
-one-row tables to the Results dock and save as CSV with a companion JSON.
+one-row tables to the Results dock and save as CSV with a companion JSON, or
+as the same row in HDF5 or Zarr.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ class _RowResult(ProcessingResult):
     """A result that is one record. ``data`` holds its numeric face."""
 
     publishes_table_rows = True
-    supported_formats = ("csv",)
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def __init__(self, name: str, data: np.ndarray, metadata: dict[str, Any] | None = None):
         super().__init__(
@@ -40,13 +41,22 @@ class _RowResult(ProcessingResult):
         from imswitch.improcess.model.save_protocol import SavePlan, companion_json_path
 
         path = Path(path)
-        if fmt != "csv":
-            raise ValueError(f"{type(self).__name__} saves as CSV, got {fmt!r}")
-        return SavePlan(path, fmt, (companion_json_path(path),))
+        if fmt == "csv":
+            return SavePlan(path, fmt, (companion_json_path(path),))
+        if fmt in ("hdf5", "zarr"):
+            return SavePlan(path, fmt)
+        raise ValueError(f"{type(self).__name__} saves as CSV, HDF5 or Zarr, got {fmt!r}")
 
     def write_files(self, plan, document) -> None:
         from imswitch.improcess.model.save_protocol import write_companion_json
 
+        if plan.fmt in ("hdf5", "zarr"):
+            from imswitch.improcess.model.container_io import embed_document, open_container
+
+            with open_container(plan.primary, plan.fmt, "w") as container:
+                self.write_container(container)
+                embed_document(container, document)
+            return
         columns = self.table_columns()
         with open(plan.primary, "w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=columns)
@@ -54,6 +64,44 @@ class _RowResult(ProcessingResult):
             for record in self.table_records():
                 writer.writerow({k: _cell(v) for k, v in record.items()})
         write_companion_json(plan.primary, document)
+
+    def write_container(self, container) -> None:
+        """The record in an open HDF5 file or Zarr store: the row as a table
+        under ``table`` (what the CSV holds), and what the type itself is --
+        the number and its unit, or the verdict and its payload -- as
+        attributes, so a reader needs no table code to get the answer."""
+        from imswitch.improcess.model.container_io import write_marker, write_table
+        from imswitch.improcess.model.points_table_result import _plain_metadata
+
+        write_marker(container, self, ROW_LAYOUT)
+        container.set_attrs(self._row_attributes())
+        container.set_attr("metadata", json.dumps(_plain_metadata(self.metadata), ensure_ascii=False))
+        write_table(container.group("table"), self.table_columns(), self.table_records())
+
+    def _row_attributes(self) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def read_container(container, *, name: str = ""):
+        """The value or event :meth:`write_container` wrote."""
+        from imswitch.improcess.model.container_io import read_marker
+
+        marker = read_marker(container) or {}
+        label = name or str(marker.get("name") or "") or "value"
+        metadata = container.json_attr("metadata", {}) or {}
+        if marker.get("kind") == "event":
+            return EventResult(
+                label, bool(container.attr("fired", False)),
+                payload=container.json_attr("payload", {}) or {}, metadata=metadata,
+            )
+        return ValueResult(
+            label, float(container.attr("value")), unit=str(container.attr("unit", "") or ""),
+            metadata=metadata,
+        )
+
+
+#: Layout id in the result marker of a file :meth:`_RowResult.write_container` wrote.
+ROW_LAYOUT = "row"
 
 
 class ValueResult(_RowResult):
@@ -78,6 +126,9 @@ class ValueResult(_RowResult):
 
     def table_records(self) -> list[dict[str, Any]]:
         return [{"value": self.value, "unit": self.unit}]
+
+    def _row_attributes(self) -> dict[str, Any]:
+        return {"value": self.value, "unit": self.unit}
 
     def __repr__(self) -> str:
         unit = f" {self.unit}" if self.unit else ""
@@ -104,8 +155,18 @@ class EventResult(_RowResult):
     def table_records(self) -> list[dict[str, Any]]:
         return [{"fired": self.fired, **self.payload}]
 
+    def _row_attributes(self) -> dict[str, Any]:
+        # ``payload`` as JSON whatever it holds, so it reads back as the dict.
+        return {"fired": self.fired, "payload": json.dumps(_plain_metadata_for(self.payload))}
+
     def __repr__(self) -> str:
         return f"EventResult({self.name!r}, fired={self.fired}, payload={self.payload})"
+
+
+def _plain_metadata_for(value):
+    from imswitch.improcess.model.container_io import jsonable
+
+    return jsonable(value)
 
 
 def _cell(value):
