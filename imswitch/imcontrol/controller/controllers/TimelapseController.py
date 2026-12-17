@@ -825,6 +825,10 @@ class TimelapseController(ImConWidgetController):
                 self._logger.info(f'Timelapse stopped: {message}')
         elif failed:
             text, isError = f'Failed after {done}/{total} timepoints: {message}', True
+        elif done < total:
+            # The series ended without this panel asking: the Recording
+            # panel's own Stop. Not "Done".
+            text, isError = f'Stopped after {done}/{total} timepoints.', False
         else:
             text, isError = f'Done: {done}/{total} timepoints.', False
         self.sigProgress.emit(done, total)

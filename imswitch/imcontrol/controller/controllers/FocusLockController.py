@@ -3844,6 +3844,16 @@ class FocusCalibThread(Thread):
                 positionData.append(self._controller.getPositionerAbs())
 
             if not cancelled and not self._stopRequested.is_set():
+                # A target outside the axis's travel is refused or clipped and
+                # the readback stays at the end stop: a fit through that is a
+                # slope of the wrong axis, not a calibration of this one.
+                requested = abs(self.toVal - self.fromVal)
+                reached = float(np.ptp(positionData))
+                if reached < 0.5 * requested:
+                    raise ValueError(
+                        f'the focus axis moved only {reached:.3g} µm of the requested '
+                        f'{requested:.3g} µm (at the end of its travel?); '
+                        'calibrate over a range it can reach')
                 poly = np.polyfit(positionData, signalData, 1)
                 if poly[0] == 0:
                     raise ValueError('focus calibration slope is zero')
