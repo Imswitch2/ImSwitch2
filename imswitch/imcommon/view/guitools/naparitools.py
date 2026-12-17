@@ -162,9 +162,25 @@ def _addNapariCustomColormaps():
             pass  # same reasons as for grayclip below
 
 
+def _addNapariNanColormaps():
+    """Register the maps that are another map with a colour for NaN."""
+    from imswitch.imcommon.model.colormaps import NAN_COLORMAPS, NOT_SCANNED_COLOR
+    for name, base in NAN_COLORMAPS.items():
+        if name in napari.utils.colormaps.AVAILABLE_COLORMAPS:
+            continue
+        try:
+            baseMap = napari.utils.colormaps.ensure_colormap(base)
+            napari.utils.colormaps.AVAILABLE_COLORMAPS[name] = napari.utils.Colormap(
+                name=name, colors=baseMap.colors, controls=baseMap.controls,
+                interpolation=baseMap.interpolation, nan_color=NOT_SCANNED_COLOR)
+        except (AttributeError, TypeError, KeyError, ValueError):
+            pass  # a napari without nan_color: the map is then simply missing
+
+
 def addNapariGrayclipColormap():
     """Register ``grayclip`` and ImSwitch's other colormaps with napari."""
     _addNapariCustomColormaps()
+    _addNapariNanColormaps()
     if 'grayclip' in napari.utils.colormaps.AVAILABLE_COLORMAPS:
         return
     try:
