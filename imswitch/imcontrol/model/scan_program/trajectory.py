@@ -85,6 +85,10 @@ class Pattern:
     #: False for a path that is planned, not typed into a form: it gets no
     #: "Make…" preset (the regions pattern is planned from a mask).
     made_by_form: bool = True
+    #: ``check(trajectory, step_s)``: what is wrong with running this path
+    #: with this program (e.g. a planned path's own dwell and pixel), as a
+    #: list of reasons; refused before anything is realized.
+    check: Optional[Callable[[object, float], List[str]]] = None
 
 
 def _pair(params, name):
@@ -383,6 +387,11 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     policy = resolve_policy(policy if policy is not None else program.timing_policy)
     rate = float(rate_hz)
     refusals = []
+    pattern = PATTERNS[trajectory.pattern]
+    if pattern.check is not None:
+        problems = list(pattern.check(trajectory, float(program.step_s)))
+        if problems:
+            raise ScheduleRefused(problems)
     path_ticks = _ticks(trajectory.duration_s, rate, policy, 'step', 'the path', refusals)
     window = _ticks(program.step_s, rate, policy, 'step', 'the measurement window', refusals)
     approach = _ticks(trajectory.approach_s, rate, policy, 'move', 'the approach', refusals)
@@ -435,7 +444,6 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     for event, start, end in edges:
         line = digital.setdefault(event.device, np.zeros(total, dtype=bool))
         line[approach + start:approach + end] = True
-    pattern = PATTERNS[trajectory.pattern]
     active = None
     if pattern.active is not None:
         active = np.asarray(pattern.active(trajectory.params, centres_t,

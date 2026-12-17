@@ -277,7 +277,8 @@ def _limits_per_axis(limits: Mapping[str, Mapping], devices) -> Tuple[np.ndarray
 
 def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
                  limits: Mapping[str, Mapping], fast_axis: str = 'auto',
-                 min_pixels: int = 1, connectivity: int = 8) -> RegionPlan:
+                 min_pixels: int = 1, connectivity: int = 8,
+                 bounds_um: Optional[Mapping[str, Sequence[float]]] = None) -> RegionPlan:
     """Plan one path over the regions of ``mask``.
 
     ``mask``: a 2-D boolean array, rows along the second device (y), columns
@@ -285,7 +286,9 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
     its connected components (``connectivity`` 4 or 8); a region with fewer
     than ``min_pixels`` pixels is left out. ``fast_axis``: 'auto' (each
     region along its longer side), 'x' or 'y'. ``limits``: per device,
-    ``vel_max`` (µm/µs) and ``acc_max`` (µm/µs²)."""
+    ``vel_max`` (µm/µs) and ``acc_max`` (µm/µs²). ``bounds_um``: per device,
+    the (min, max) the path may reach -- turnarounds overshoot the field by
+    about speed² / acc_max -- refused when it would go beyond."""
     from scipy import ndimage
 
     mask = np.asarray(mask, dtype=bool)
@@ -316,7 +319,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
         raise RegionPlanError('The mask has no region to scan.')
 
     # Per region: its fast axis (the quicker serpentine), then four ways in.
-    variants = []
+    variants, chosen_axis = [], []
     for region, rows, cols in regions:
         axes = ('x', 'y') if fast_axis == 'auto' else (fast_axis,)
         best = None
@@ -326,6 +329,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
             if best is None or total < best[0]:
                 best = (total, fast)
         fast = best[1]
+        chosen_axis.append(fast)
         variants.append([_region_lines(region, rows, cols, fast, first_um, pixel_um, speed,
                                        flip, d) for flip in (False, True) for d in (1, -1)])
 
@@ -335,6 +339,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
     position, velocity = corner, (0.0, 0.0)
     left = list(range(len(variants)))
     route: List[List[_Line]] = []
+    route_axes: List[str] = []
     while left:
         best = None
         for r in left:
@@ -346,6 +351,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
         _, r, lines = best
         left.remove(r)
         route.append(lines)
+        route_axes.append(chosen_axis[r])
         position, velocity = _line_end(lines[-1], dwell_s), lines[-1].velocity
 
     # Segments in whole windows: line, move, line, ...
@@ -369,26 +375,58 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
             previous = line
     kind = np.array(kind, dtype=np.int8)
     windows = np.array(windows, dtype=np.int64)
+    p0a, v0a, p1a, v1a = (np.array(x, dtype=float) for x in (p0, v0, p1, v1))
+    # Every pixel a line measures, once (row spans of a concave region and
+    # touching regions may cover a pixel twice, or pixels outside the mask).
+    scanned_mask = np.zeros(mask.shape, bool)
+    for k in np.nonzero(kind == LINE)[0]:
+        centres = (p0a[k][None, :] + v0a[k][None, :] * dwell_s * (np.arange(windows[k])[:, None] + 0.5)
+                   - np.asarray(first_um, dtype=float)[None, :]) / pixel_um
+        cols, rows_ = np.rint(centres[:, 0]).astype(int), np.rint(centres[:, 1]).astype(int)
+        scanned_mask[rows_, cols] = True
     scanned = int(windows[kind == LINE].sum())
+    # How far the path reaches: lines are straight; moves are sampled.
+    reach = np.vstack([p0a, p1a])
+    moving = np.nonzero(kind == MOVE)[0]
+    if moving.size:
+        coef = np.stack([p0a[moving], (windows[moving] * dwell_s)[:, None] * v0a[moving],
+                         p1a[moving], (windows[moving] * dwell_s)[:, None] * v1a[moving]])
+        positions = np.einsum('bs,bma->sma', _POS, coef)          # (samples, moves, axes)
+        reach = np.vstack([reach, positions.min(axis=0), positions.max(axis=0)])
+    extent = {d: [float(reach[:, i].min()), float(reach[:, i].max())] for i, d in enumerate(devices)}
+    if bounds_um:
+        beyond = []
+        for i, device in enumerate(devices):
+            if device not in bounds_um:
+                continue
+            lo, hi = (float(v) for v in bounds_um[device])
+            if extent[device][0] < lo or extent[device][1] > hi:
+                beyond.append(f'{device} would reach {extent[device][0]:.3g} to '
+                              f'{extent[device][1]:.3g} µm, beyond its {lo:g} to {hi:g} µm')
+        if beyond:
+            raise RegionPlanError(
+                'The path turns around beyond what the scanners may reach: ' + '; '.join(beyond)
+                + '. Each turnaround overshoots a line end by about speed² / acc_max: move the '
+                'field away from the edge, scan a smaller field, or lengthen the dwell.')
     summary = {
         'regions': len(route),
         'lines': lines_total,
         'pixels_in_mask': int(mask.sum()),
-        'pixels_scanned': scanned,
+        'pixels_scanned': int(scanned_mask.sum()),
+        'line_windows': scanned,
         'field_pixels': int(mask.size),
-        'scan_fraction': scanned / mask.size,
+        'scan_fraction': int(scanned_mask.sum()) / mask.size,
         'measured_fraction_of_time': scanned / max(at, 1),
         'duration_s': at * dwell_s,
-        'raster_estimate_s': None,
-        'fast_axis': fast_axis,
+        'path_extent_um': extent,
+        'fast_axis_requested': fast_axis,
+        'fast_axes': list(route_axes),
         'dwell_s': dwell_s,
         'pixel_um': pixel_um,
         'limits': {d: {'vel_max': float(v_max[i] / US_PER_S), 'acc_max': float(a_max[i] / US_PER_S ** 2)}
                    for i, d in enumerate(devices)},
     }
-    return RegionPlan(kind, np.array(first, dtype=np.int64), windows,
-                      np.array(p0, dtype=float), np.array(v0, dtype=float),
-                      np.array(p1, dtype=float), np.array(v1, dtype=float),
+    return RegionPlan(kind, np.array(first, dtype=np.int64), windows, p0a, v0a, p1a, v1a,
                       dwell_s, (float(first_um[0]), float(first_um[1])),
                       (int(mask.shape[1]), int(mask.shape[0])), pixel_um, summary)
 
@@ -408,13 +446,25 @@ def _plan_arrays(params):
             np.asarray(seg['v1'], dtype=float), float(params['dwell_s']))
 
 
+def _plan_duration(params):
+    seg = params['segments']
+    return float(int(seg['first_window'][-1]) + int(seg['windows'][-1])) * float(params['dwell_s'])
+
+
+def _duration_problem(params, duration):
+    total = _plan_duration(params)
+    if abs(float(duration) - total) > 1e-9 * max(total, 1e-6):
+        return (f'This regions plan lasts {total:.9g} s; the trajectory\'s time on the path is '
+                f'{float(duration):.9g} s. Plan it again rather than stretch it: the line speed '
+                'sets the dwell.')
+    return None
+
+
 def _segment_at(params, t, duration):
     kind, first, windows, p0, v0, p1, v1, dwell = _plan_arrays(params)
-    total = float(first[-1] + windows[-1]) * dwell
-    if abs(float(duration) - total) > 0.5 * dwell:
-        raise ProgramError(f'This regions plan lasts {total:.6g} s; the trajectory\'s time on '
-                           f'the path is {float(duration):.6g} s. Plan it again rather than '
-                           'stretch it: the line speed sets the dwell.')
+    problem = _duration_problem(params, duration)
+    if problem:
+        raise ProgramError(problem)
     t = np.asarray(t, dtype=float)
     index = np.clip(np.searchsorted(first * dwell, t, side='right') - 1, 0, len(kind) - 1)
     return index, (kind, first, windows, p0, v0, p1, v1, dwell)
@@ -435,8 +485,33 @@ def _regions_path(params, t, duration):
 
 
 def _regions_active(params, t, duration):
-    index, (kind, *_rest) = _segment_at(params, t, duration)
-    return kind[index] == LINE
+    index, (kind, first, windows, *_rest, dwell) = _segment_at(params, t, duration)
+    t = np.asarray(t, dtype=float)
+    # nothing after the plan's last window is measured
+    return (kind[index] == LINE) & (t < (first[-1] + windows[-1]) * dwell)
+
+
+def _regions_check(trajectory, step_s):
+    """A regions plan runs only as planned: its dwell is the measurement
+    window, its pixel the grid's, its duration its own."""
+    params = trajectory.params
+    problems = []
+    try:
+        _plan_arrays(params)
+    except (KeyError, TypeError, ValueError) as error:
+        return [f'The regions plan cannot be read: {error}.']
+    dwell, pixel = float(params['dwell_s']), float(params['pixel_um'])
+    if abs(float(step_s) - dwell) > 1e-9 * dwell:
+        problems.append(f'The measurement window is {float(step_s):.6g} s, but this regions plan '
+                        f'was made for a dwell of {dwell:.6g} s: its lines would not fall on '
+                        'pixels. Plan it again with the new dwell.')
+    if abs(float(trajectory.pixel_um) - pixel) > 1e-9 * pixel:
+        problems.append(f'The grid pixel is {float(trajectory.pixel_um):g} µm, but this regions '
+                        f'plan was made on {pixel:g} µm pixels. Plan it again with the new pixel.')
+    problem = _duration_problem(params, trajectory.duration_s)
+    if problem:
+        problems.append(problem)
+    return problems
 
 
 def _regions_extent(params):
@@ -463,9 +538,9 @@ def region_scan_program(plan: RegionPlan, *, x_device, y_device, approach_s,
 
 def regions_pattern():
     from .trajectory import Pattern
-    return Pattern(PATTERN_ID, 'Regions (from a mask)', 2, (('plan', 'Planned regions', 'plan'),),
-                   _regions_path, active=_regions_active, extent=_regions_extent,
-                   made_by_form=False)
+    return Pattern(PATTERN_ID, 'Regions (from a mask)', 2, (), _regions_path,
+                   active=_regions_active, extent=_regions_extent, made_by_form=False,
+                   check=_regions_check)
 
 
 __all__ = ['LINE', 'MOVE', 'PATTERN_ID', 'RegionPlan', 'RegionPlanError', 'move_positions',

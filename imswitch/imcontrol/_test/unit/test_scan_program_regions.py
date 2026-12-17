@@ -21,7 +21,8 @@ from imswitch.imcontrol.model.scan_program.trajectory import (
 
 RATE = 100_000
 SETUP_FILE = 'imswitch/_data/user_defaults/imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json'
-SETUP_DICT = json.load(open(SETUP_FILE))
+with open(SETUP_FILE) as _file:
+    SETUP_DICT = json.load(_file)
 SETUP = SetupInfo.from_json(json.dumps(SETUP_DICT), infer_missing=True)
 LASER = list(SETUP_DICT['lasers'])[1]
 #: The mock galvos' own limits (µm/µs, µm/µs²).
@@ -125,7 +126,8 @@ def test_a_move_is_as_short_as_the_limits_allow_in_whole_windows():
     from imswitch.imcontrol.model.scan_program.regions import _move_peaks
     _, acc = _move_peaks(*(np.asarray(x, float) for x in (p0, v0, p1, v1)), n * DWELL)
     _, acc_shorter = _move_peaks(*(np.asarray(x, float) for x in (p0, v0, p1, v1)), (n - 1) * DWELL)
-    assert np.all(acc <= a) and np.any(acc_shorter > a * 0.98)
+    # within the limits with the planner's 2 % margin, and one window less is not
+    assert np.all(acc <= a * 0.98 * (1 + 1e-9)) and np.any(acc_shorter > a * 0.98)
     # and never shorter than the time-optimal (bang-bang) reversal, 2v/a
     assert n * DWELL >= 2 * 5e4 / 1e8
 
@@ -204,3 +206,62 @@ def test_tiny_regions_can_be_left_out():
     mask[15, 15] = True
     assert _plan(mask=mask).summary['regions'] == 2
     assert _plan(mask=mask, min_pixels=2).summary['regions'] == 1
+
+
+# ---------------------------------------------------------------------------
+# A regions program runs only as planned (review of M1)
+# ---------------------------------------------------------------------------
+
+def _with(program, **changes):
+    import dataclasses
+    trajectory = dataclasses.replace(program.trajectory, **{k: v for k, v in changes.items()
+                                                            if k != 'step_s'})
+    return dataclasses.replace(program, trajectory=trajectory,
+                               step_s=changes.get('step_s', program.step_s))
+
+
+@pytest.mark.parametrize('change, message', [
+    (dict(step_s=2 * DWELL), 'made for a dwell'),
+    (dict(pixel_um=1.0), 'made on 0.5 µm pixels'),
+    (dict(duration_s='+4us'), 'Plan it again rather than stretch it'),
+])
+def test_a_regions_program_changed_after_planning_is_refused(change, message):
+    from imswitch.imcontrol.model.scan_program.schedule import ScheduleRefused
+    program = _program(_plan())
+    if change.get('duration_s') == '+4us':
+        change = dict(duration_s=program.trajectory.duration_s + 4e-6)
+    with pytest.raises(ScheduleRefused, match=message):
+        realize_trajectory(_with(program, **change), 1_000_000, captured_um={'X': 0.0, 'Y': 0.0})
+
+
+def test_nothing_after_the_plans_last_window_is_measured():
+    from imswitch.imcontrol.model.scan_program.regions import _regions_active
+    plan = _plan()
+    params = plan.as_params()
+    total = plan.duration_s
+    t = np.array([total - 0.5 * DWELL, total + 0.25 * DWELL])
+    assert _regions_active(params, t, total).tolist() == [True, False]
+
+
+def test_the_plan_reports_how_far_turnarounds_reach_and_refuses_beyond_bounds():
+    plan = _plan()
+    extent = plan.summary['path_extent_um']
+    field = (FIRST[0] - PIXEL / 2, FIRST[0] + 40 * PIXEL - PIXEL / 2)
+    assert extent['X'][0] < field[0] or extent['X'][1] > field[1]      # turnarounds overshoot
+    roomy = {d: (v[0] - 1.0, v[1] + 1.0) for d, v in extent.items()}
+    assert _plan(bounds_um=roomy).summary['duration_s'] == plan.summary['duration_s']
+    tight = {'X': (FIRST[0] - 1.0, FIRST[0] + 21.0), 'Y': (FIRST[1] - 1.0, FIRST[1] + 21.0)}
+    with pytest.raises(RegionPlanError, match='turns around beyond what the scanners may reach'):
+        _plan(bounds_um=tight)
+
+
+def test_scanned_pixels_are_counted_once_and_the_chosen_axes_are_named():
+    yy, xx = np.mgrid[0:30, 0:30]
+    r2 = (yy - 15) ** 2 + (xx - 15) ** 2
+    mask = (r2 <= 100) & (r2 >= 36)                 # an annulus ...
+    mask |= r2 <= 1                                  # ... with a dot in its hole
+    plan = _plan(mask=mask)
+    assert plan.summary['pixels_scanned'] <= plan.summary['line_windows']
+    assert plan.summary['pixels_scanned'] == plan.summary['line_windows'] - 5   # the dot, scanned twice
+    assert len(plan.summary['fast_axes']) == plan.summary['regions']
+    assert set(plan.summary['fast_axes']) <= {'x', 'y'}

@@ -448,6 +448,53 @@ pattern's source with its id (``measurement:reduction``: ``pattern_source``,
 the file's name and SHA-256). The files run as Python, unsandboxed: keep only
 code you trust.
 
+.. _scanning-only-regions:
+
+Scanning only regions
+---------------------
+
+A **regions** trajectory scans only the regions of a mask -- the cells of a
+coarse overview, a segmentation, drawn ROIs -- with one smooth path, and
+grids onto the whole field: pixels outside the regions are **NaN** (not
+scanned), the coverage says which pixels were measured and for how long, and
+nothing is stored as ``-1`` or ``0`` where nothing was measured.
+
+The path is planned from the mask (``scan_program.regions.plan_regions``):
+
+- each connected region is scanned as a serpentine of straight lines at a
+  constant speed of one pixel per dwell, its fast axis along the region's
+  longer side (or the axis you ask for); a line spans the region's pixels
+  in its row, so in a concave region it also crosses the pixels between,
+  which are measured and counted;
+- the regions are visited nearest-next;
+- between lines and between regions the scanners make a smooth move (a
+  quintic per axis: position, velocity and acceleration continuous), lasting
+  the fewest whole measurement windows that keep it within each scanner's
+  ``vel_max`` and ``acc_max``.
+
+Every line and move lasts a whole number of measurement windows and lines
+start half a pixel before their first pixel, so each window of a line is
+centred on its pixel. Windows during moves are read but binned nowhere; a
+recording with **Record every measurement** keeps them, at their commanded
+positions, and the image's ``measurement:reduction`` lists which windows were
+binned (``active_windows``). A laser given to the program is on for each line
+only and off during every move.
+
+A turnaround overshoots a line's end by about speed² / ``acc_max``; the plan
+reports how far the path reaches (``path_extent_um``) and, given the
+scanners' range, refuses a field too close to its edge. A regions program
+runs only as planned: a different measurement window, grid pixel or time on
+the path is refused with the reason -- plan it again. Regions paths are made
+by their planner (from a script or the Smart Pipeline), not from a
+**Trajectory** form.
+
+How much faster it is depends on the scanners: the gain approaches 1 / the
+fraction scanned only when a line is long compared with a turnaround. At
+short dwells and on slow galvos the turnarounds dominate and a plain raster
+can be faster; measure ``acc_max`` on the rig before relying on a gain. The
+approach follows Draelos et al., *Optica* 9, 1276 (2022),
+`doi:10.1364/optica.472562 <https://doi.org/10.1364/optica.472562>`_.
+
 
 The report
 ==========
