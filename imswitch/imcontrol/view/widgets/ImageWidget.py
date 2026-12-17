@@ -626,6 +626,11 @@ class ImageWidget(QtWidgets.QWidget):
             layer.affine = entry[1]
         self._updateTransformRegistrationOverlay()
 
+    def hasTransformRegistration(self, target):
+        """True if the layer ``target`` names carries a registration of ours."""
+        layer = self._findLayerForRegistrationTarget(target)
+        return layer is not None and id(layer) in self._layerRegistrationBaselines
+
     def _transformRegistrationTextOverlay(self):
         """Return napari's viewer-anchored text overlay when available.
 
@@ -894,12 +899,19 @@ class ImageWidget(QtWidgets.QWidget):
         replaced = {}
         before = {(job, name): layer for job, layers in self.resultLayers.items()
                   for name, layer in layers.items()}
-        with self._selectionKept(replaced):
-            self._padResultLayersToNdisplayImpl(ndisplay)
-            for job, layers in self.resultLayers.items():
-                for name, layer in layers.items():
-                    if (job, name) in before:
-                        replaced[id(before[(job, name)])] = layer
+        # The rebuild removes and adds layers: the registration panel hears of
+        # the result once, when the baselines follow the new layers.
+        self._suspendRegistrationTargetSignals += 1
+        try:
+            with self._selectionKept(replaced):
+                self._padResultLayersToNdisplayImpl(ndisplay)
+                for job, layers in self.resultLayers.items():
+                    for name, layer in layers.items():
+                        if (job, name) in before:
+                            replaced[id(before[(job, name)])] = layer
+        finally:
+            self._suspendRegistrationTargetSignals -= 1
+        self._registrationTargetsChanged()
 
     def _padResultLayersToNdisplayImpl(self, ndisplay):
         """Recreate image-like result layers with fewer than ``ndisplay`` dims.
@@ -965,12 +977,19 @@ class ImageWidget(QtWidgets.QWidget):
         replaced = {}
         before = {(job, name): layer for job, layers in self.resultLayers.items()
                   for name, layer in layers.items()}
-        with self._selectionKept(replaced):
-            self._unpadResultLayersImpl()
-            for job, layers in self.resultLayers.items():
-                for name, layer in layers.items():
-                    if (job, name) in before:
-                        replaced[id(before[(job, name)])] = layer
+        # The rebuild removes and adds layers: the registration panel hears of
+        # the result once, when the baselines follow the new layers.
+        self._suspendRegistrationTargetSignals += 1
+        try:
+            with self._selectionKept(replaced):
+                self._unpadResultLayersImpl()
+                for job, layers in self.resultLayers.items():
+                    for name, layer in layers.items():
+                        if (job, name) in before:
+                            replaced[id(before[(job, name)])] = layer
+        finally:
+            self._suspendRegistrationTargetSignals -= 1
+        self._registrationTargetsChanged()
 
     def _unpadResultLayersImpl(self):
         for (jobName, name), extra in list(self._paddedResultLayers.items()):

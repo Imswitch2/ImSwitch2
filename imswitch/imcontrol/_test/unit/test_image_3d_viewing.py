@@ -224,3 +224,74 @@ def test_a_plain_frame_in_3d_is_padded_and_keeps_natural_order(rig):
     rig.viewer.dims.ndisplay = 3
     assert rig.widget.imgLayers['Camera'].ndim == 3
     assert tuple(rig.viewer.dims.order) == (0, 1, 2)
+
+
+# -- the Transform Calibration panel follows a rebuilt result layer ------------
+
+def _panel_on(widget, tmp_path):
+    from types import SimpleNamespace
+    from imswitch.imcommon.algorithms.transforms import AffineTransform, SpatialTransform
+    from imswitch.imcontrol.controller.controllers.TransformCalibrationController import (
+        TransformCalibrationController)
+    from imswitch.imcontrol.view.widgets.TransformCalibrationWidget import TransformCalibrationWidget
+
+    panel = TransformCalibrationWidget()
+    setupInfo = SimpleNamespace(to_dict=lambda: {}, positioners={}, detectors={}, calibrations=None)
+    controller = TransformCalibrationController(
+        setupInfo, SimpleNamespace(), SimpleNamespace(), widget=panel, factory=None,
+        moduleCommChannel=None, imageWidget=widget, calibrationsFolder=tmp_path / 'cal')
+    transform = SpatialTransform(
+        model=AffineTransform.translation([2.0, 5.0]), source_frame='cam', target_frame='scan')
+    return panel, controller, transform
+
+
+def test_the_calibration_panel_still_owns_a_result_layer_rebuilt_for_3d(widget, tmp_path, qtbot):
+    widget.setResultLayers('job', [
+        (np.arange(24, dtype=np.float32).reshape(4, 6), {'name': 'res'}, 'image')])
+    panel, controller, transform = _panel_on(widget, tmp_path)
+    qtbot.addWidget(panel)
+    panel.setTransform(transform)
+    target = {'kind': 'layer', 'name': 'res'}
+    panel.setApplyTargets(
+        [(l, t) for l, t in widget.getTransformRegistrationTargets() if t['name'] == 'res'])
+    panel.setApplyChecked(True)
+    controller.setApplyEnabled(True)
+    old = widget.resultLayers['job']['res']
+    applied = np.array(old.affine.affine_matrix)
+    assert not np.allclose(applied, np.eye(3))
+    assert controller._appliedTarget['layer_id'] == id(old)
+
+    widget.napariViewer.dims.ndisplay = 3                       # the layer is rebuilt
+    padded = widget.resultLayers['job']['res']
+    assert padded is not old
+    assert controller._appliedTarget['layer_id'] == id(padded)
+    assert panel.applyCheck.isChecked()                         # still shown as applied
+    assert panel.selectedApplyTarget()['layer_id'] == id(padded)
+
+    widget.napariViewer.dims.ndisplay = 2                       # and rebuilt again
+    flat = widget.resultLayers['job']['res']
+    assert controller._appliedTarget['layer_id'] == id(flat)
+    assert panel.applyCheck.isChecked()
+    assert np.allclose(flat.affine.affine_matrix, applied)
+
+    widget.napariViewer.dims.ndisplay = 3
+    controller._clearAppliedTarget()                            # Clear, in 3D
+    assert np.allclose(widget.resultLayers['job']['res'].affine.affine_matrix, np.eye(4))
+    assert not getattr(widget, "hasTransformRegistration", lambda t: False)(
+        {'kind': 'layer', 'name': 'res'})
+
+
+def test_clear_after_returning_to_2d_removes_the_affine(widget, tmp_path, qtbot):
+    widget.setResultLayers('job', [
+        (np.ones((4, 6), np.float32), {'name': 'res'}, 'image')])
+    panel, controller, transform = _panel_on(widget, tmp_path)
+    qtbot.addWidget(panel)
+    panel.setTransform(transform)
+    panel.setApplyTargets(
+        [(l, t) for l, t in widget.getTransformRegistrationTargets() if t['name'] == 'res'])
+    panel.setApplyChecked(True)
+    controller.setApplyEnabled(True)
+    widget.napariViewer.dims.ndisplay = 3
+    widget.napariViewer.dims.ndisplay = 2
+    controller._clearAppliedTarget()
+    assert np.allclose(widget.resultLayers['job']['res'].affine.affine_matrix, np.eye(3))

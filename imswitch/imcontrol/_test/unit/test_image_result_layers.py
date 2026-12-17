@@ -83,6 +83,10 @@ class _WidgetStub:
     _fitScale = staticmethod(ImageWidget._fitScale)
     _RESULT_LAYER_ADDERS = ImageWidget._RESULT_LAYER_ADDERS
     _PADDED_RESULT_LAYER_TYPES = ImageWidget._PADDED_RESULT_LAYER_TYPES
+    _suspendRegistrationTargetSignals = 0
+    _registrationTargetsChanged = ImageWidget._registrationTargetsChanged
+    _updateTransformRegistrationOverlay = lambda self: None          # noqa: E731
+    sigTransformRegistrationTargetsChanged = SimpleNamespace(emit=lambda: None)
 
     def __init__(self):
         self.napariViewer = _FakeViewer()
