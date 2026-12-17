@@ -431,6 +431,23 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
                       (int(mask.shape[1]), int(mask.shape[0])), pixel_um, summary)
 
 
+def plan_raster(shape, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
+                limits: Mapping[str, Mapping], fast_axis: str = 'x',
+                bounds_um: Optional[Mapping[str, Sequence[float]]] = None) -> RegionPlan:
+    """A bidirectional raster of the whole field ``shape`` (rows, columns):
+    the regions plan of a full mask -- lines in alternate directions, each
+    window on its pixel, smooth turnarounds within the scanners' limits and
+    no flyback."""
+    rows, cols = (int(n) for n in shape)
+    if rows < 1 or cols < 1:
+        raise RegionPlanError(f'A raster needs at least one row and one column, not {shape}.')
+    if fast_axis not in ('x', 'y'):
+        raise RegionPlanError(f"A raster's fast axis is 'x' or 'y', not {fast_axis!r}.")
+    return plan_regions(np.ones((rows, cols), bool), first_um=first_um, pixel_um=pixel_um,
+                        dwell_s=dwell_s, devices=devices, limits=limits, fast_axis=fast_axis,
+                        bounds_um=bounds_um)
+
+
 # ---------------------------------------------------------------------------
 # The pattern
 # ---------------------------------------------------------------------------
@@ -544,7 +561,7 @@ def regions_pattern():
 
 
 __all__ = ['LINE', 'MOVE', 'PATTERN_ID', 'RegionPlan', 'RegionPlanError', 'move_positions',
-           'move_windows', 'plan_regions', 'region_scan_program', 'regions_pattern']
+           'move_windows', 'plan_raster', 'plan_regions', 'region_scan_program', 'regions_pattern']
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

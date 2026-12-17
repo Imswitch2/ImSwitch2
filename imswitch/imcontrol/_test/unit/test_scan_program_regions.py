@@ -265,3 +265,26 @@ def test_scanned_pixels_are_counted_once_and_the_chosen_axes_are_named():
     assert plan.summary['pixels_scanned'] == plan.summary['line_windows'] - 5   # the dot, scanned twice
     assert len(plan.summary['fast_axes']) == plan.summary['regions']
     assert set(plan.summary['fast_axes']) <= {'x', 'y'}
+
+
+def test_a_full_field_raster_is_bidirectional_without_flyback_and_on_pixels():
+    from imswitch.imcontrol.model.scan_program.regions import plan_raster
+    plan = plan_raster((20, 30), first_um=FIRST, pixel_um=PIXEL, dwell_s=DWELL, devices=('X', 'Y'),
+                       limits=LIMITS)
+    lines = plan.kind == LINE
+    assert plan.summary['lines'] == 20 and plan.summary['pixels_scanned'] == 600
+    vx = plan.v0[lines][:, 0]
+    assert np.all(vx[::2] > 0) and np.all(vx[1::2] < 0)          # alternate directions
+    realized = _realize(_program(plan))
+    assert limits_refusals(realized, LIMITS) == []
+    counts = np.bincount(realized.window_bins()[realized.active], minlength=40 * 40)
+    assert counts.max() == 1 and counts.sum() == 600
+    # every move is a turnaround onto the next row: it ends where the line
+    # before it ended, one pixel down, so there is no flyback across the field
+    moves = plan.kind == MOVE
+    assert np.allclose(plan.p1[moves][:, 0], plan.p0[moves][:, 0])
+    assert np.allclose(plan.p1[moves][:, 1] - plan.p0[moves][:, 1], PIXEL)
+    # and none takes more than twice the time-optimal reversal 2 v / a
+    v = PIXEL / DWELL
+    a = LIMITS['X']['acc_max'] * 1e12
+    assert plan.windows[moves].max() * DWELL <= 2 * (2 * v / a)
