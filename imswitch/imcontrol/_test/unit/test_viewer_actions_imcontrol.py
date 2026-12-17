@@ -527,7 +527,8 @@ def test_another_detector_is_refused_naming_the_reference_and_can_become_it():
     assert not ok
     entries = {a.actionId: a for a, _ok, _r in rig.registry.actionsFor(point)}
     assert offered(rig, point)['scan.useReference'][0] is True
-    assert entries['scan.useReference'].label == 'Use Other as the scan reference'
+    assert entries['scan.useReference'].labelIn(point) == 'Use Other as the scan reference'
+    assert entries['scan.useReference'].label == 'Use this detector as the scan reference'   # shared object not changed
     rig.registry.run(entries['scan.useReference'], point)
     assert rig.calls.reference == ['Other']
 

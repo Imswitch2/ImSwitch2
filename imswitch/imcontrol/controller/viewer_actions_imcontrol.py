@@ -268,6 +268,7 @@ class ImControlViewerActions:
             actionId='scan.useReference', label='Use this detector as the scan reference',
             gestures=(POINT, RECT), run=self._guarded(self._useAsReference, 'Use as scan reference'),
             enabled=self._canUseAsReference, group='Scan', owner=self,
+            labelFor=self._referenceLabel,
             tooltip='Draw and map scan regions on this detector\'s image.')
         self._registry.register(self._useReference)
         self._add('measure.lineProfile', 'Line profile along this line', (LINE,),
@@ -716,10 +717,15 @@ class ImControlViewerActions:
             self._logger.info('Right-click acquire: the scan did not start (see the Scan panel)')
 
     # Reference detector
+    def _referenceLabel(self, context):
+        try:
+            return f'Use {self._scanDetector(context)} as the scan reference'
+        except ActionRefused:
+            return 'Use this detector as the scan reference'
+
     def _referenceChoice(self, context):
         controller = self._scanController()
         detector = self._scanDetector(context)
-        self._useReference.label = f'Use {detector} as the scan reference'
         if detector not in controller._pointDetectorNames():
             raise ActionRefused(f'{detector!r} is not a scanned point detector')
         if controller._simple()['reference'] == detector:
