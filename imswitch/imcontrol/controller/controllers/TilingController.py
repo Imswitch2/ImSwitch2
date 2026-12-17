@@ -553,6 +553,12 @@ class _TriggeredTileSource:
 class TilingController(ImConWidgetController):
     """Controls spiral tiling scans with live stitching and click-to-navigate."""
 
+    # Class default: a controller whose run was not started through
+    # startTiling (a test shell, a direct _runScan) saves its tiles with the
+    # per-save checks. getattr() cannot supply this default on a QObject whose
+    # __init__ never ran: sip raises RuntimeError, not AttributeError.
+    _tileStartChecked = False
+
     sigOverviewUpdated = QtCore.Signal(object)   # np.ndarray
     sigProgressUpdated = QtCore.Signal(int, int)  # current, total
     sigRunningChanged = QtCore.Signal(bool)       # routes setRunning across threads
@@ -1118,7 +1124,7 @@ class TilingController(ImConWidgetController):
         """``startChecked`` for a save of this run once its start was checked
         (:meth:`_checkTilesWritable`): the metadata template is asked once per
         run, not per tile."""
-        return {'startChecked': True} if getattr(self, '_tileStartChecked', False) else {}
+        return {'startChecked': True} if self._tileStartChecked else {}
 
     def _checkTilesWritable(self) -> None:
         """Refuse the run, with the reason, when the tiles cannot be written
