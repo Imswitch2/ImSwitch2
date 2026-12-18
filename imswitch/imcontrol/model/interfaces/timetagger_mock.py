@@ -682,6 +682,15 @@ class MockTimeTagger:
         self._scan_started_at = time.monotonic()
         self._scan_active = True
 
+    def scan_progress(self) -> Optional[float]:
+        """How much of the scan's clocks have run, 0 to 1, as the card's
+        markers arrive in real time; None when the scan's start or length is
+        not known (every pixel's markers then count as there)."""
+        started, duration = self._scan_started_at, self._scan_duration_s
+        if started is None or not duration or duration <= 0:
+            return None
+        return min(1.0, max(0.0, (time.monotonic() - started) / duration))
+
     def end_scan(self) -> None:
         """The scan is over: its clocks stop (count rates drop to 0), while
         the edges stay for a ``Flim`` frame that is read afterwards."""
@@ -1276,7 +1285,8 @@ class Flim(_Measurement):
     def getCurrentFrame(self):
         if self._frame is None:
             self._frame = self._render()
-        return self._frame.copy()
+        return _filled_so_far(self._frame, self._tagger.scan_progress(),
+                              self._markers_suffice())
 
     def getReadyFrame(self):
         return self.getCurrentFrame()
@@ -1299,6 +1309,12 @@ class Flim(_Measurement):
         self._polls += 1
         if not self._markers_suffice():
             return self._completed
+        progress = self._tagger.scan_progress()
+        if progress is not None and progress < 1.0:
+            # The frame closes with its last pixel marker, at the scan's end:
+            # it used to count as acquired at the first poll, half-way
+            # through the scan (audit 2026-12-18).
+            return self._completed
         return self._completed + (1 if self._polls > self.complete_after_polls else 0)
 
     def _on_scan_loaded(self):
@@ -1308,6 +1324,17 @@ class Flim(_Measurement):
             self._completed += 1
         self._frame = None
         self._polls = 0
+
+
+def _filled_so_far(frame: np.ndarray, progress: Optional[float], markers: bool) -> np.ndarray:
+    """``frame`` (pixels in the order their markers come) as far as the scan
+    has got: the pixels whose markers have not arrived yet read 0, as the
+    card's do. A frame whose scan's progress is unknown is all there."""
+    out = frame.copy()
+    if progress is None or progress >= 1.0 or not markers:
+        return out
+    out[int(progress * out.shape[0]):] = 0
+    return out
 
 
 class CountBetweenMarkers(_Measurement):
@@ -1364,8 +1391,10 @@ class CountBetweenMarkers(_Measurement):
 
     def ready(self):
         self._polls += 1
+        progress = self._tagger.scan_progress()
         if not self._filled and self._markers_suffice() \
-                and self._polls > self.complete_after_polls:
+                and self._polls > self.complete_after_polls \
+                and (progress is None or progress >= 1.0):
             self._filled = True
         return self._filled
 
@@ -1400,7 +1429,10 @@ class CountBetweenMarkers(_Measurement):
     def getData(self):
         if self._frame is None:
             self._frame = self._render()
-        return self._frame.copy()
+        if self._filled:
+            return self._frame.copy()
+        return _filled_so_far(self._frame, self._tagger.scan_progress(),
+                              self._markers_suffice())
 
     def getBinWidths(self):
         _ny, _nx, _dwell, _offset, width_ps = self._geometry()

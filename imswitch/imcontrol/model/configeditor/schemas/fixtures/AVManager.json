@@ -4,7 +4,11 @@
     "managerName": "AVManager",
     "managerProperties": {
       "cameraPixelSizeUm": 1.5,
-      "cameraSettings": {},
+      "cameraSettings": {
+        "blacklevel": 1.5,
+        "exposure": 1.5,
+        "gain": 1.5
+      },
       "index": 1,
       "mockRandomSeed": 1,
       "mockSample": {}

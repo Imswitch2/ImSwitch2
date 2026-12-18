@@ -213,6 +213,39 @@ def test_the_next_frame_in_the_same_place_overwrites_in_place(manager, qtbot):
     assert frame_geometry_of(received[0]) == second
 
 
+def test_a_new_run_over_the_same_field_starts_blank(manager, qtbot):
+    """Start pressed again over the same field: the first frame the new run
+    publishes holds none of the last run's pixels -- a scan that reused them
+    showed the whole previous image the moment it started, then overwrote it
+    unseen (reported 2026-12-18). The last run's published frame keeps its
+    pixels."""
+    first = _geometry(0)
+    _prepare(manager, first)
+    manager._image[...] = 7
+    storage = manager._image
+
+    again = FrameGeometry(axes=first.axes, run=2, iteration=0)
+    _prepare(manager, again)
+    assert manager._image is not storage
+    assert np.all(storage == 7)                       # the last run's frame stays
+    received = []
+    manager.sigImageUpdated.connect(lambda im, init, scale: received.append(im))
+    manager._publishLivePreview(force=True)          # the empty frame at build
+    assert received and not np.any(np.asarray(received[-1]))
+    assert frame_geometry_of(received[-1]) == again
+
+
+def test_without_a_run_the_same_placement_still_overwrites_in_place():
+    plain = FrameGeometry(axes=_geometry(0).axes)
+    holder = SimpleNamespace()
+    publication.commit_frame_storage(holder, plain)
+    assert publication.repeats_placement(holder, plain)
+    assert publication.repeats_placement(holder, _geometry(3))
+    publication.commit_frame_storage(holder, _geometry(0))
+    assert not publication.repeats_placement(
+        holder, FrameGeometry(axes=plain.axes, run=2, iteration=0))
+
+
 def test_a_scan_that_never_gets_storage_changes_nothing(manager):
     """A build that fails or is refused before its detectors allocate leaves
     the shown frame and its geometry exactly as they were."""

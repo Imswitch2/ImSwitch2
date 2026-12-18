@@ -826,6 +826,10 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
                 return
             self._widget.setScanMode()
             self._widget.setRepeatEnabled(False)
+            # Its own run, though its caller emitted the starting signal: the
+            # detectors start a blank image (ScanControllerAdvanced
+            # ._stampRunOnGeometry), not the last scan's.
+            self.__dict__['_geometryNewRun'] = True
             self.runScanAdvanced(
                 recalculateSignals=recalculateSignals,
                 isNonFinalPartOfSequence=isNonFinalPartOfSequence,
