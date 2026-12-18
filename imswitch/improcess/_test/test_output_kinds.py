@@ -168,6 +168,10 @@ def _fixture(pid, processor, tmp_path, monkeypatch, request=None):
         napari_function.clear_function_cache()
         request.addfinalizer(napari_function.clear_function_cache)
         return [_image_2d()], {**params, "command": "fake.binarize", "kwargs": {"threshold": 0.2}}
+    if pid == "dynamic-contrast":
+        # Spectra need a few frames; the two-frame stack of the matrix is too short.
+        noise = np.random.default_rng(0).normal(100.0, 5.0, (16, 6, 8))
+        return [ArrayProcessingResult("series", noise, ["T", "Y", "X"])], params
     if pid == "channel-merge":
         return [_image_2d(), ArrayProcessingResult("b", _gaussian(center=(4.0, 6.0)), ["Y", "X"])], params
     if pid == "placement-overlay":
