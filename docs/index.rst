@@ -195,6 +195,7 @@ start-up, managers, signal buses, the recording path — see
     adding-device-support
     mock-infrastructure
     virtual-microscope
+    adaptive-optics
     no-hardware-validation
     packaging
     agent-task-templates
