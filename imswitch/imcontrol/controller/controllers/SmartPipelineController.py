@@ -718,7 +718,10 @@ class SmartPipelineController(ImConWidgetController):
             else:
                 table = rois.table()
                 drawn = sum(1 for row in table if row['source'] == 'drawn')
-                summary = (f'{len(table)} ROIs ({len(table) - drawn} segmented, {drawn} drawn) on '
+                auto = sum(1 for row in table if row['source'] == 'auto')
+                kinds = f'{len(table) - drawn - auto} segmented, {drawn} drawn' + (
+                    f', {auto} from Auto ROI' if auto else '')
+                summary = (f'{len(table)} ROIs ({kinds}) on '
                            f'{rois.shape[1]}x{rois.shape[0]} px of {rois.detector or "?"}')
                 problems = rois.grid_problems(self._cameraIdentity(rois.detector)) if rois.detector else []
                 if problems:
