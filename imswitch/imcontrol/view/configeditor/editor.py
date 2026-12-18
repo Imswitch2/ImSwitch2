@@ -367,6 +367,7 @@ IMPROCESS_RECONSTRUCTOR_FALLBACK = [
     "snouty-projections",
     "tiling-mosaic",
     "time-lapse",
+    "trajectory-regrid",
     "view-only",
     "widefield-starss",
 ]

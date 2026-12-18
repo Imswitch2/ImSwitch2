@@ -941,6 +941,7 @@ beadrec                 Reconstructor  Raster bead reconstruction from a camera 
 tiling-mosaic           Reconstructor  Offline assembly and refinement of saved tiling datasets
 time-lapse              Reconstructor  A saved camera or scan time lapse as one lazy T-stack
 linestep-sum            Reconstructor  Advanced Scan line steps summed per laser combination (e.g. two-colour STED)
+trajectory-regrid       Reconstructor  Free-trajectory point scan re-binned from its recorded windows, with a galvo lag and a gap fill
 drift-correct           Processor      FFT cross-correlation drift correction with drift trace plots
 dynamic-contrast        Processor      Temporal-fluctuation maps and the D-FFOCT colour map from a T stack
 projection              Processor      Generic max/mean/sum/median/std axis projections
@@ -2973,6 +2974,55 @@ under ``fit_sections`` with the plane each was cut at.
 For saved tiling folders, use the separate ``tiling-mosaic`` reconstructor
 described in :doc:`tiling`.
 
+.. _improcess-trajectory-regrid:
+
+Re-grid trajectory
+==================
+
+A trajectory scan (circle, spiral, Lissajous, serpentine, a list of points)
+is gridded by the recorder at the commanded centre of every measurement
+window. A galvo follows its command some tens of microseconds late, so a
+window was really measured where the path was a little earlier, and passes
+in opposite directions land shifted against each other (a ghosted, doubled
+image). The ``trajectory-regrid`` reconstructor bins the recorded windows
+again:
+
+* **Galvo lag** -- *None* bins at the commanded centre, as recorded (the
+  recording keeps the command even where the setup's ``trajectoryLagUs``
+  shifted the live image; ``position_lag_s`` in its reduction says by how
+  much, the value to give *Fixed*). *Fixed*
+  places each window at the commanded path ``lag`` earlier, per axis (the
+  first and second device of the trajectory; µs). *Fit* finds the lag per
+  axis from the recording: the image of the windows moving in the ``+``
+  direction along an axis must equal the image of those moving in the ``-``
+  direction, and the lag that makes them agree is the galvo's (windows slower
+  than half the top speed are left out; the search runs over *Largest lag to
+  try* in both signs). It needs bidirectional motion that revisits its
+  pixels, and is refused with the reason otherwise (a serpentine with
+  separate rows, a spiral without return): for a trajectory that cannot be
+  fitted on one axis, that axis keeps lag 0 and the reason is shown; if no axis
+  can be fitted the run is refused and nothing is silently set to zero.
+* **Fill holes up to** (0-3 px) -- closes NaN holes at most that thick in a
+  row or column that are enclosed by measured pixels, by normalized
+  convolution (neighbours weighted by their integration time). It never
+  reaches into unscanned areas or past an edge. Filled pixels are
+  **interpolated, not measured**: they are kept in a separate *interpolated*
+  layer and counted in the result.
+* **Frame** -- one recorded frame, or the mean of all.
+
+The recording must have *Record measurements* on in the trajectory settings
+(then ``measurements``, ``measurement_seconds`` and ``measurement_centre_um``
+are stored beside the image); without them the reconstructor says so and
+does nothing. Windows outside the recording's ``active_windows`` (turnarounds
+and jumps) are never binned. The output is the image in the recorder's units
+(counts/s or V), NaN where no window was binned, the coverage (seconds per
+pixel) and the mask of filled pixels as further layers, and a Results row
+with the lag used (fitted lag, pixels compared and residual) and the counts
+of measured and filled pixels. Only the image is written when the result is
+saved; the Results row carries the rest. The lag is a rigid time shift of the
+commanded path, a first-order model of the galvo: it does not correct a
+frequency-dependent amplitude loss. Simulated only: not yet tried on a rig.
+
 .. _improcess-time-lapse:
 
 Time lapses
@@ -4523,6 +4573,9 @@ The built-ins:
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``polarisation-map``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``trajectory-regrid``
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``widefield-starss``
