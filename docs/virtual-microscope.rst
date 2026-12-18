@@ -647,7 +647,8 @@ Shipped setups and demos
 * The other mock setups under ``imcontrol_setups/mock`` give their detectors a specimen too: ``cells`` for the
   point-scan, step-board and no-laser camera setups, the Time Tagger setups' APD the card's own beads, the MoNaLISA
   Hamamatsu setup the ``omp25`` lattice. Where a setup has lasers, the sample is dark with them off; where it has none,
-  it is always lit.
+  it is always lit. The camera of ``simple_mock_setup.json`` keeps random frames: its smart-pipeline demo
+  triggers on their fluctuations.
 * The default no-hardware setup: its mock camera sees the ``cells`` its APD
   scans, both lit by the ``Mock 488 laser`` (dark with it off). ``Mock X``
   and ``Mock Y`` move the camera's view; the APD's image is placed by the
