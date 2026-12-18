@@ -2009,8 +2009,9 @@ its header switches between the two, on the same scan.
   the rectangle and its layer off the viewer; going back to Overview does
   the same.
 - Live overview frames overwrite the previous frame line by line, as a
-  repeated Advanced scan does; the image starts blank only when the field
-  changes.
+  repeated Advanced scan does. Each Start (and each scan a recording or
+  script starts) begins on a blank image, also over the same field, so a
+  scan still running is never mistaken for a finished one.
 - **Lasers and channels:** drag a laser from the palette onto a channel,
   onto *Drop a laser here for a new channel*, or between channels; the ×
   or a drag back to the palette removes it. Lasers in one channel fire
