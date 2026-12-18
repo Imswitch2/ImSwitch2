@@ -111,13 +111,13 @@ def test_improcess_opens_the_timelapse_as_one_t_stack_with_the_interval_as_its_s
     assert len(r['results']) == 1
     stack = r['results'][0]
     assert stack['type'] == 'TimeLapseResult' and stack['kind'] == 'image'
-    assert stack['shape'] == [TIMEPOINTS, 800, 800] == r['shape']
+    assert stack['shape'] == [TIMEPOINTS, 1024, 1024] == r['shape']
     assert stack['axes'] == ['T', 'Y', 'X']
     assert stack['scales'] == pytest.approx([INTERVAL_S, 0.03, 0.03])
     assert stack['dtype'] == 'uint16'
     assert r['sameAsFile']
     # The viewer shows that stack at that scale.
-    assert [layer['shape'] for layer in r['layers'] if layer['type'] == 'Image'] == [[TIMEPOINTS, 800, 800]]
+    assert [layer['shape'] for layer in r['layers'] if layer['type'] == 'Image'] == [[TIMEPOINTS, 1024, 1024]]
     assert r['layers'][0]['scale'] == pytest.approx([INTERVAL_S, 0.03, 0.03])
 
 

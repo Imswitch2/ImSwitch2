@@ -8,6 +8,7 @@
       "managerProperties": {
         "cameraListIndex": "mock",
         "cameraPixelSizeUm": 0.03,
+        "mockSensorSize": [1024, 1024],
         "avcam": {
           "exposure": 100,
           "gain": 1
@@ -83,8 +84,8 @@
     "camera": "Camera",
     "positioner": "Focus Z",
     "updateFreq": 10,
-    "frameCropx": 0,
-    "frameCropy": 0,
+    "frameCropx": 256,
+    "frameCropy": 256,
     "frameCropw": 512,
     "frameCroph": 512
   },

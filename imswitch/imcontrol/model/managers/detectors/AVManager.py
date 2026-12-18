@@ -31,12 +31,16 @@ class AVManager(DetectorManager):
       ``docs/virtual-microscope.rst``. Default: null (synthetic noise).
     - ``mockRandomSeed`` -- seed of the ``mockSample`` camera noise and
       blinking. Default: null (a fresh seed each run).
+    - ``mockSensorSize`` -- the mock camera's full chip in pixels, ``[width,
+      height]``. Default: ``[800, 800]``.
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
         cameraId = detectorInfo.managerProperties['cameraListIndex']
+        self._mockSensorSize = self._parseMockSensorSize(
+            detectorInfo.managerProperties.get('mockSensorSize', [800, 800]), name)
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
@@ -245,9 +249,22 @@ class AVManager(DetectorManager):
     _camera = backend_attribute()
 
     @staticmethod
-    def _getMockAVObj():
+    def _parseMockSensorSize(value, name):
+        """``mockSensorSize`` as (width, height); (800, 800) when unset."""
+        if value is None:
+            return (800, 800)
+        try:
+            width, height = (int(v) for v in value)
+        except (TypeError, ValueError):
+            raise ValueError(f'{name}: mockSensorSize must be [width, height] in pixels, not {value!r}') from None
+        if width < 1 or height < 1:
+            raise ValueError(f'{name}: mockSensorSize must be positive, not {value!r}')
+        return (width, height)
+
+    def _getMockAVObj(self):
         from imswitch.imcontrol.model.interfaces.tiscamera_mock import MockCameraTIS
-        return MockCameraTIS()
+        width, height = getattr(self, '_mockSensorSize', (800, 800))
+        return MockCameraTIS(width=width, height=height)
 
     def _getAVObj(self, cameraId):
         """Open the real camera (or the mock for ``cameraListIndex: mock``);

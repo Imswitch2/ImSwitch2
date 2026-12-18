@@ -5,18 +5,21 @@ import time
 
 
 class MockCameraTIS:
-    def __init__(self):
+    def __init__(self, width: int = 800, height: int = 800):
+        width, height = int(width), int(height)
+        if width < 1 or height < 1:
+            raise ValueError(f'the mock camera needs a positive size, not {width} x {height}')
         self.properties = {
-            'image_height': 800,
-            'image_width': 800,
+            'image_height': height,
+            'image_width': width,
             'subarray_vpos': 0,
             'subarray_hpos': 0,
             'exposure_time': 0.1,
             'exposure': 100,
             'gain': 1,
             'brightness': 1,
-            'subarray_vsize': 800,
-            'subarray_hsize': 800,
+            'subarray_vsize': height,
+            'subarray_hsize': width,
             'SensorHeight': 1024,
             'SensorWidth': 1280,
             # Settable like the real CameraTIS (exposure in ms).
