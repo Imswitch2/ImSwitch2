@@ -250,9 +250,11 @@ names the pip package for managers that were moved out
 plugin; a plugin that shares a name with an in-tree manager found only through
 the legacy path shadows it and a warning is logged.  The registry is built once
 per process on first use.  Plugin authors import only from
-``imswitch.pluginapi`` (the device info dataclasses and the abstract
+``imswitch.pluginapi`` (the device info dataclasses, the abstract
 ``DetectorManager``, ``LaserManager``, ``PositionerManager`` and
-``RotatorManager``).  The user guide is :doc:`devices/plugins`.
+``RotatorManager``, and the device status and descriptor types a manager
+reports through: ``DeviceManagerStatusMixin``, ``DeviceConnectionState``,
+``DeviceNotConnectedError``, ``DeviceRole`` and friends).  The user guide is :doc:`devices/plugins`.
 
 This is a separate system from ImProcess' registry of reconstructors and
 processors (see `ImProcess`_).
