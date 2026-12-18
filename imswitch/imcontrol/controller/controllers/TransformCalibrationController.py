@@ -190,11 +190,35 @@ class TransformCalibrationController(ImConWidgetController):
             return
         targets = self._imageWidget.getTransformRegistrationTargets()
         descriptors = [target for _label, target in targets]
-        if self._appliedTarget is not None and self._appliedTarget not in descriptors:
-            self._clearAppliedTarget()
-            self._widget.setApplyChecked(False)
         current = preferred if preferred is not None else self._widget.selectedApplyTarget()
+        if self._appliedTarget is not None and self._appliedTarget not in descriptors:
+            moved = self._rebuiltTarget(descriptors)
+            if moved is not None:
+                # The layer was rebuilt (padded or unpadded for 3D/2D) under a
+                # new id and still carries the registration: follow it.
+                if current == self._appliedTarget:
+                    current = moved
+                self._appliedTarget = dict(moved)
+            else:
+                self._clearAppliedTarget()
+                self._widget.setApplyChecked(False)
         self._widget.setApplyTargets(targets, preferred=current)
+
+    def _rebuiltTarget(self, descriptors):
+        """The descriptor of the layer that replaced the applied one, if the
+        image panel says it still holds the registration; else None."""
+        applied = self._appliedTarget
+        if applied.get("kind") != "layer":
+            return None
+        check = getattr(self._imageWidget, "hasTransformRegistration", None)
+        if check is None:
+            return None
+        for descriptor in descriptors:
+            if (descriptor.get("kind") == "layer"
+                    and descriptor.get("name") == applied.get("name")
+                    and check(descriptor)):
+                return descriptor
+        return None
 
     def setApplyEnabled(self, enabled):
         if not enabled:
