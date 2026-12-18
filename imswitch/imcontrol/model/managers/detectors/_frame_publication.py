@@ -66,10 +66,20 @@ def pending_scan_geometry(manager: Any) -> Optional[FrameGeometry]:
 
 def repeats_placement(manager: Any, geometry: Optional[FrameGeometry]) -> bool:
     """Whether ``geometry`` puts its pixels where the storage in place has its
-    own: the same scan again, which may overwrite that storage."""
+    own, in the same run: the next frame of a Live (repeated) scan, which
+    overwrites that storage line by line. A new run -- Start pressed again,
+    a recording's next scan -- starts on a blank image even over the same
+    field, as a scanning microscope's does: reusing the last image showed the
+    whole previous scan the moment the new one started, then overwrote it
+    unseen (reported 2026-12-18, "image displayed instantly although scan
+    still runs"). Geometries without a run (older callers) compare by
+    placement alone."""
     current = current_frame_geometry(manager)
-    return (geometry is not None and current is not None
-            and geometry.axes == current.axes)
+    if geometry is None or current is None or geometry.axes != current.axes:
+        return False
+    if geometry.run is not None and current.run is not None:
+        return geometry.run == current.run
+    return True
 
 
 def begin_frame_storage(manager: Any) -> None:

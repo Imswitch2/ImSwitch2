@@ -219,6 +219,46 @@ def test_the_overview_runs_live_until_stop_and_ends_once(rig):
     assert frames and all(frame_geometry_of(f) is not None for f in frames)
 
 
+
+def test_start_again_shows_a_blank_image_and_live_frames_overwrite_the_last(rig):
+    """A second Start over the same field: its first frame holds none of the
+    first run's pixels (it showed the whole last image at once and seemed
+    done; reported 2026-12-18). Within a Live run each frame is drawn over
+    the one before, line by line, as before. Simulated NI-DAQ."""
+    apd = rig.master.detectorsManager['APD']
+    frames = []
+    apd.sigImageUpdated.connect(lambda im, init, scale: frames.append(
+        (frame_geometry_of(im), np.array(im, copy=True))))
+
+    rig.scan.setSimpleScanMode('acquisition')
+    for run in range(2):
+        frames.clear()
+        rig.events.clear()
+        rig.widget.startButton.click()
+        assert rig.waitForEnd()
+        assert frames
+        if run == 1:
+            geometry, first = frames[0]
+            assert not np.any(first), 'the new run started on the last image'
+            assert geometry.run is not None and geometry.iteration == 0
+
+    rig.scan.setSimpleScanMode('overview')            # Live: frames repeat
+    frames.clear()
+    rig.events.clear()
+    rig.widget.startButton.click()
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not any(
+            g is not None and g.iteration and g.iteration >= 1 for g, _ in frames):
+        QtTest.QTest.qWait(50)
+    rig.widget.stopButton.click()
+    assert rig.waitForEnd()
+    second = [(g, f) for g, f in frames if g is not None and g.iteration == 1]
+    assert second, 'no second Live frame'
+    runs = {g.run for g, _ in frames if g is not None}
+    assert len(runs) == 1                              # one run, its iterations
+    assert np.any(second[0][1]), 'a Live frame started blank'
+
+
 def test_stop_between_live_frames_ends_the_run_as_done(rig, caplog, monkeypatch):
     """The rig logged 'Scan failed' for a Stop that landed in the re-arm gap
     between two Live frames: the abort failed the held run."""

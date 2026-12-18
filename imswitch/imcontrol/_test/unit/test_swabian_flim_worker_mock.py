@@ -365,3 +365,29 @@ def test_an_early_line_clock_takes_a_positive_delay_through_the_pattern():
     # The positive delay went into the marker pattern, not onto the card.
     assert card.tagger.getInputDelay(3) == 0
     assert det._scan["pattern_offset_ps"] == 10_000 + early_ps
+
+
+def test_a_mock_flim_frame_fills_as_the_scan_runs_and_closes_at_its_end():
+    """The card's frame closes with its last pixel marker: a mock FLIM image
+    used to arrive complete at the first look, half-way through the scan
+    (audit 2026-12-18). Until the scan's clocks have run their length, the
+    pixels whose markers have not come read 0 and no frame is acquired."""
+    nidaq, card, det = _rig(sample="uniform")
+    nidaq.sigScanBuilt.emit(_scan_info(det.name), {"TTLCycleSignalsDict": _ttl_dict()}, [])
+    tagger = card.tagger
+    flims = [m for m in list(tagger.measurements) if type(m).__name__ == "Flim"]
+    assert flims
+    flim = flims[0]
+    progress = {"value": 0.5}
+    tagger.scan_progress = lambda: progress["value"]
+    before = flim.getFramesAcquired()
+    for _ in range(3):
+        assert flim.getFramesAcquired() == before          # not closed half-way
+    counts = flim.getCurrentFrame().sum(axis=1)
+    half = counts.size // 2
+    assert counts[:half].sum() > 0 and counts[half:].sum() == 0
+    progress["value"] = 1.0
+    assert flim.getFramesAcquired() == before + 1
+    assert flim.getCurrentFrame().sum(axis=1)[half:].sum() > 0
+    progress["value"] = None                                  # start unknown: all there
+    assert flim.getCurrentFrame().sum(axis=1)[half:].sum() > 0

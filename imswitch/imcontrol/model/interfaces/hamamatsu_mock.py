@@ -151,6 +151,35 @@ class MockHamamatsu:
     #: Full-chip readout time, s (ORCA-Flash 4.0, standard scan: 2048 rows).
     MOCK_FULL_READOUT_S = 0.01
 
+    #: The most frames a second this mock free-runs at: a frame of the virtual
+    #: microscope takes a good part of 0.1 s to render at full chip, so it
+    #: keeps the 10 fps it always had where a real camera would run faster.
+    MOCK_MAX_FRAME_RATE = 10.0
+
+    def _updateMockFrameRate(self):
+        """Free-running, a frame comes every exposure (or readout, if
+        longer), at most ``MOCK_MAX_FRAME_RATE`` a second: a 500 ms exposure
+        frames twice a second, not ten times (audit 2026-12-18). The frame
+        clock is rebased so the frames counted so far stay counted."""
+        try:
+            exposure = float(self.properties.get('exposure_time', 0.0))
+            readout = float(self.properties.get('timing_readout_time', 0.0))
+        except (TypeError, ValueError):
+            return
+        # The readout (10 ms at full chip) never exceeds the cap's period.
+        period = max(exposure, readout, 1.0 / self.MOCK_MAX_FRAME_RATE)
+        rate = 1.0 / period
+        old = float(self.properties.get('internal_frame_rate', rate) or rate)
+        if abs(rate - old) < 1e-12:
+            return
+        start = getattr(self, 'mock_start_time', None)
+        if start is not None:
+            elapsed_s = (time.time_ns() - start) / 1e9
+            # The same frame number now, at the new rate.
+            self.mock_start_time = time.time_ns() - int(elapsed_s * old / rate * 1e9)
+        self.properties['internal_frame_rate'] = rate
+        self.properties['internal_frame_interval'] = period
+
     def _updateMockReadoutTime(self):
         """Readout scales with the rows read out, as on a CMOS camera."""
         try:
@@ -607,6 +636,8 @@ class MockHamamatsu:
         self.properties[property_name] = property_value
         if property_name in ('subarray_vsize', 'subarray_mode', 'image_height'):
             self._updateMockReadoutTime()
+        elif property_name == 'exposure_time':
+            self._updateMockFrameRate()
         # self.__logger.debug(f'{property_name} set to: {self.properties[property_name]}')
         #     if (property_value in text_values):
         #         property_value = float(text_values[property_value])
