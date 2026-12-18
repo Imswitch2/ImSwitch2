@@ -85,6 +85,10 @@ class _TiltStartDeclined(Exception):
     """The user answered No to starting outside the calibrated tilt area."""
 
 
+class _TileStorageRefused(RuntimeError):
+    """The tiles cannot be written with the computer's storage profile."""
+
+
 @dataclass(frozen=True)
 class TilingRunSettings:
     """Everything one tiling run reads from the Tiling widget, taken at once.
@@ -551,6 +555,12 @@ class _TriggeredTileSource:
 
 class TilingController(ImConWidgetController):
     """Controls spiral tiling scans with live stitching and click-to-navigate."""
+
+    # Class default: a controller whose run was not started through
+    # startTiling (a test shell, a direct _runScan) saves its tiles with the
+    # per-save checks. getattr() cannot supply this default on a QObject whose
+    # __init__ never ran: sip raises RuntimeError, not AttributeError.
+    _tileStartChecked = False
 
     sigOverviewUpdated = QtCore.Signal(object)   # np.ndarray
     sigProgressUpdated = QtCore.Signal(int, int)  # current, total
@@ -1046,6 +1056,11 @@ class TilingController(ImConWidgetController):
                 raise RuntimeError(
                     'Nothing would be kept: turn on "Build mosaic preview" or "Save tiles" '
                     '(or record a calibration only).')
+            self._tileStartChecked = False
+            if settings.save_tiles and not settings.tilt_calibration_only:
+                # Once, before the stage moves: a refusal per tile would move
+                # the whole grid and save nothing.
+                self._checkTilesWritable()
             self._resetRunState(settings)
 
             self._widget.setRunning(True)
@@ -1105,8 +1120,31 @@ class TilingController(ImConWidgetController):
             )
             if bool(getattr(self._widget, 'getApplyTiltCalibration', lambda: False)()):
                 self._showTiltCompensationError(str(e))
-            elif 'Nothing would be kept' in str(e):
+            elif 'Nothing would be kept' in str(e) or isinstance(e, _TileStorageRefused):
                 QtWidgets.QMessageBox.warning(self._widget, 'Tiling not started', str(e))
+
+    def _startCheckedKwargs(self) -> dict:
+        """``startChecked`` for a save of this run once its start was checked
+        (:meth:`_checkTilesWritable`): the metadata template is asked once per
+        run, not per tile."""
+        return {'startChecked': True} if self._tileStartChecked else {}
+
+    def _checkTilesWritable(self) -> None:
+        """Refuse the run, with the reason, when the tiles cannot be written
+        in the tiling format with the storage profile (a codec this format or
+        installation lacks, a metadata template that is not filled in)."""
+        from imswitch.imcontrol.model import SaveMode
+        resolve = getattr(getattr(self._master, 'recordingManager', None),
+                          'resolveStorageProfile', None)
+        if not callable(resolve):
+            return
+        self._tileStartChecked = False
+        try:
+            resolve(self._saveFormat, SaveMode.Disk)
+            self._tileStartChecked = True   # the tiles' saves ask nothing more
+        except RuntimeError as error:
+            raise _TileStorageRefused(
+                f'Tiles cannot be saved, so nothing is started: {error}') from error
 
     def _confirmTiltOutsideArea(self, settings: TilingRunSettings) -> TilingRunSettings:
         """Ask before a run that leaves the calibrated tilt area (GUI thread).
@@ -2768,6 +2806,7 @@ class TilingController(ImConWidgetController):
                 images, savename, self._saveFormat, attrs,
                 stagePositionUm=(stage_xy[0], stage_xy[1], 0.0),
                 zStepUm=dataset.z_step_um or None,
+                **self._startCheckedKwargs(),
             )
         except Exception as e:
             self._logger.error(f'Tiling: failed to save tile {name}: {e}',
@@ -2832,6 +2871,7 @@ class TilingController(ImConWidgetController):
                         alignmentArray,
                         {alignmentDetector: attrs[alignmentDetector]},
                         stagePositionUm=(stage_xy[0], stage_xy[1], 0.0),
+                        **self._startCheckedKwargs(),
                     )
                 )
                 if alignmentWritten:
@@ -3112,6 +3152,7 @@ class TilingController(ImConWidgetController):
                 stagePositionUm=(
                     canvasOriginStage[0], canvasOriginStage[1], 0.0
                 ) if canvasOriginStage else None,
+                **self._startCheckedKwargs(),
             )
         except Exception as e:
             self._logger.error(f'Tiling: failed to save mosaic: {e}',

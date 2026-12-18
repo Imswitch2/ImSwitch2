@@ -653,6 +653,20 @@ class CommunicationChannel(SignalInterface):
         """ Return the free-text note attached to new recordings ('' if none). """
         return self.__sharedAttrs.getSessionNote()
 
+    @APIExport(runOnUIThread=True)
+    def setSessionField(self, key: str, value: str) -> None:
+        """ Set a field of the metadata template (File -> Session notes...),
+        written as ``notes:<key>`` into recordings made from now on. Pass ''
+        to clear. A required field left empty refuses recordings that write
+        a file. """
+        self.__sharedAttrs[('notes', str(key))] = '' if value is None else str(value)
+
+    @APIExport()
+    def getSessionField(self, key: str) -> str:
+        """ Return a metadata template field's current value ('' if unset). """
+        value = self.__sharedAttrs.snapshot().get(('notes', str(key)), '')
+        return '' if value is None else str(value)
+
     @APIExport()
     def signals(self) -> Mapping[str, Signal]:
         """ Returns signals that can be used with e.g. the getWaitForSignal

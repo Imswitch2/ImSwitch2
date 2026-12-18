@@ -594,10 +594,19 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         if not callable(saveImage):
             return   # nothing to save with: the display snap, as before
         saveFormat = self._snapSaveFormat()
+        from imswitch.imcontrol.model import SaveMode
+        resolve = getattr(manager, 'resolveStorageProfile', None)
+        if callable(resolve):
+            # Once, at arming: every triggered scan would otherwise be refused
+            # by the storage profile after the stage and lasers had run.
+            resolve(saveFormat, SaveMode.Disk)
+        # armed with the start checks answered: each triggered scan's save
+        # applies that outcome instead of asking again
+        checked = {'startChecked': True} if callable(resolve) else {}
         saver = EtSTEDEventSaver(
             self._logsDir,
             lambda detector, base, frame, attrs: saveImage(
-                detector, base, saveFormat, frame, attrs),
+                detector, base, saveFormat, frame, attrs, **checked),
             self._logger,
         )
         sessionId = _now_utc_fileus()
@@ -2661,6 +2670,8 @@ class EventTriggeredCoordTransformHelper:
         img_filename = self.openFolder()
         if not img_filename:
             return
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(img_filename, 'r') as f:
             img_key = list(f.keys())[0]
             pixelsize = f[img_key].attrs['element_size_um'][1]
