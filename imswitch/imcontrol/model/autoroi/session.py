@@ -13,7 +13,7 @@ States of a proposal as the user sees it:
 - ``unsure``: neither. One proposal at a time carries a "?" (``asked``):
   the open question stays until it is answered, its object leaves, or
   ``QUESTION_FRAMES`` frames passed; a proposal is never asked twice;
-- ``unlikely``: the model thinks no (score <= 0.2) (not drawn by default).
+- ``unlikely``: the model thinks no (score <= 0.2); drawn thin and grey.
 
 Before the model has answers of both kinds, every proposal is ``unsure``.
 """
@@ -54,6 +54,8 @@ class FrameResult:
     seconds: float
     newly_auto_accepted: tuple = ()
     message: str | None = None
+    frame: np.ndarray | None = None      # the frame these proposals were made on
+    timestamp: float = 0.0               # time.monotonic() when it was processed
 
 
 class AutoRoiSession:
@@ -70,7 +72,9 @@ class AutoRoiSession:
         self.profile = profile or TargetProfile(name="unsaved", settings=self.settings)
         self._model = None
         self._learner_name = make_learner(learner).name
-        self._history: list[tuple[int, Answer]] = []     # (track id, answer) for undo
+        self._history: list[tuple] = []                  # (track id, answer, replaced answer, counted) for undo
+        self._answer_of: dict[int, Answer] = {}           # track id -> its current answer
+        self._frozen = None                               # the scaling the model was fitted with
         self._scores: dict[int, float] = {}
         self._asked_at: dict[int, int] = {}              # track id -> frame its question was put
         self._frames = 0
@@ -89,6 +93,7 @@ class AutoRoiSession:
             self.profile.settings = settings
             self.tracker.reset()
             self._scores.clear()
+            self._answer_of.clear()
 
     @property
     def learner_name(self) -> str:
@@ -109,7 +114,8 @@ class AutoRoiSession:
             if len(X):
                 self.scaler.update(X)
             Z = self.scaler(X) if len(X) else X
-            scores = self._model.predict(Z) if (self._model is not None and len(Z)) else None
+            scores = (self._model.predict(self._frozen(X)) if (self._model is not None and len(X))
+                      else None)
             for i, track in enumerate(tracks):
                 if scores is not None:
                     self._scores[track.id] = float(scores[i])
@@ -138,7 +144,8 @@ class AutoRoiSession:
                         newly_auto.append(track.id)
             views = tuple(self._view(t, scores[i] if scores is not None else None, t.id in open_ids)
                           for i, t in enumerate(tracks))
-        return FrameResult(views, self._shape, time.perf_counter() - start, tuple(newly_auto))
+        return FrameResult(views, self._shape, time.perf_counter() - start, tuple(newly_auto),
+                           frame=frame, timestamp=time.monotonic())
 
     def _view(self, track, score, asking: bool) -> ProposalView:
         if track.answer is True:
@@ -169,11 +176,14 @@ class AutoRoiSession:
             if track.candidate is None:
                 raise KeyError(track_id)
             features = np.array(track.candidate.features, dtype=np.float64)
-            self.meter.record(self._scores.get(track.id), bool(accepted))
+            replaced = self._answer_of.get(track.id)
+            # a changed mind replaces the earlier answer: it is not scored again
+            counted = replaced is None and self.meter.record(self._scores.get(track.id), bool(accepted))
             track.answer, track.auto = bool(accepted), False
             entry = Answer(features, bool(accepted))
-            self.profile.answers.append(entry)
-            self._history.append((track.id, entry))
+            self.profile.answers = [a for a in self.profile.answers if a is not replaced] + [entry]
+            self._answer_of[track.id] = entry
+            self._history.append((track.id, entry, replaced, counted))
             self._refit()
             return self.gate.update(self.meter)
 
@@ -182,11 +192,19 @@ class AutoRoiSession:
         with self._lock:
             if not self._history:
                 return None
-            track_id, entry = self._history.pop()
+            track_id, entry, replaced, counted = self._history.pop()
             self.profile.answers = [a for a in self.profile.answers if a is not entry]
+            if replaced is not None:
+                self.profile.answers.append(replaced)
+                self._answer_of[track_id] = replaced
+            else:
+                self._answer_of.pop(track_id, None)
+            if counted:
+                self.meter.take_back()
             track = self.tracker.tracks.get(track_id)
             if track is not None:
-                track.answer, track.auto = None, False
+                track.answer = None if replaced is None else replaced.accepted
+                track.auto = False
             self._refit()
             return track_id
 
@@ -195,7 +213,8 @@ class AutoRoiSession:
         if len(y) < 2 or y.all() or not y.any():
             self._model = None
             return
-        self._model = make_learner(self.learner_kind).fit(self.scaler(X), y.astype(float))
+        self._frozen = self.scaler.frozen()
+        self._model = make_learner(self.learner_kind).fit(self._frozen(X), y.astype(float))
 
     # -- auto-accept and what was accepted ------------------------------------------
 
@@ -227,6 +246,7 @@ class AutoRoiSession:
         with self._lock:
             self.tracker.reset()
             self._scores.clear()
+            self._answer_of.clear()
 
     def new_sample(self) -> None:
         """A new sample or field: tracks and the agreement meter restart,
@@ -236,11 +256,13 @@ class AutoRoiSession:
             self.meter.reset()
             self.gate.open = False
             self._scores.clear()
+            self._answer_of.clear()
 
     def forget_answers(self) -> None:
         with self._lock:
             self.profile.answers = []
             self._history.clear()
+            self._answer_of.clear()
             self._model = None
             self.meter.reset()
             self.gate.open = False

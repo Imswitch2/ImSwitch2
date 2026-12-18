@@ -50,12 +50,26 @@ class Scaler:
         self._sum2 += (X * X).sum(axis=0)
 
     def __call__(self, X: np.ndarray) -> np.ndarray:
-        X = np.asarray(X, dtype=np.float64)
+        return self.frozen()(X)
+
+    def frozen(self) -> "FrozenScaler":
+        """This scaling as it is now. A model is fitted and applied with the
+        same frozen scaling, so its scores do not drift as new frames are
+        seen."""
         if self.n == 0:
-            return X
+            return FrozenScaler(None, None)
         mean = self._sum / self.n
         spread = np.sqrt(np.maximum(self._sum2 / self.n - mean * mean, 1e-12))
-        return (X - mean) / spread
+        return FrozenScaler(mean, spread)
+
+
+class FrozenScaler:
+    def __init__(self, mean, spread):
+        self.mean, self.spread = mean, spread
+
+    def __call__(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        return X if self.mean is None else (X - self.mean) / self.spread
 
 
 def _balanced_weights(y: np.ndarray) -> np.ndarray:

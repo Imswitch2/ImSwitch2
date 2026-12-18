@@ -39,12 +39,18 @@ class AgreementMeter:
         self.window = int(window)
         self._record: deque = deque(maxlen=self.window)
 
-    def record(self, predicted: float | None, answer: bool) -> None:
+    def record(self, predicted: float | None, answer: bool) -> bool:
         """``predicted`` is the model's score before the answer (None: no
-        model yet, not counted)."""
+        model yet, not counted). Returns whether it was counted."""
         if predicted is None:
-            return
+            return False
         self._record.append(bool(predicted >= 0.5) == bool(answer))
+        return True
+
+    def take_back(self) -> None:
+        """Remove the last counted answer (it was undone)."""
+        if self._record:
+            self._record.pop()
 
     def reset(self) -> None:
         self._record.clear()
@@ -109,7 +115,9 @@ def pick_questions(scores: np.ndarray | None, features: np.ndarray, eligible: np
         return [int(i) for i in order[:per_frame]]
     if scores is not None:
         s = np.asarray(scores)[candidates]
-        candidates = candidates[(s > 1 - sure) & (s < sure)] if np.any((s > 1 - sure) & (s < sure)) else candidates
+        candidates = candidates[(s > 1 - sure) & (s < sure)]       # a proposal the model is sure about is not asked
+        if candidates.size == 0:
+            return []
     X = np.asarray(features, dtype=np.float64)
     if len(X) < 2:
         return [int(i) for i in candidates[:per_frame]]
