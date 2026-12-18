@@ -61,6 +61,7 @@ _PANEL_SYMBOLS.update({
     'Pick point': 'crosshair', 'Points in cell mask': 'mask', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
     'etSTED analysis pipeline': 'donut', 'Dynamic contrast (temporal fluctuations)': 'improcess/overlay-curves',
     'Annotations': 'annotations',
+    'Auto ROI': 'crosshair',
 })
 
 
