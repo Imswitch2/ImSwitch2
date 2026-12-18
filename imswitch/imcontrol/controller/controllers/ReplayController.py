@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcommon.model.zarr_compat import data_group_names
 from imswitch.imcontrol.model import replay
 from imswitch.imcontrol.model import replay_inventory
 from imswitch.imcontrol.model.calibrations import laser_value_scale
@@ -59,7 +60,7 @@ def readZarrAttributes(folderPath: str, dataset: Optional[str] = None):
     import zarr
     from imswitch.imcommon.model import SharedAttributes
     root = zarr.open(folderPath, mode='r')
-    datasets = list(root.keys())
+    datasets = data_group_names(root)
     if dataset is None:
         if len(datasets) != 1:
             raise ValueError(

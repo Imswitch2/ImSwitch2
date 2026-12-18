@@ -200,6 +200,17 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             labelKwargs = {}
             if isCurrentDetector and len(axisLabels) == np.ndim(display_im):
                 labelKwargs['axisLabels'] = axisLabels   # the viewer has one set of labels
+            setTrajectory = getattr(self._widget, 'setTrajectoryImage', None)
+            if setTrajectory is not None:
+                # Only a gridded trajectory image shows unscanned pixels gray.
+                # Through __dict__: a controller built without QObject.__init__
+                # (tests) raises RuntimeError on a missing attribute.
+                master = self.__dict__.get('_master')
+                try:
+                    manager = master.detectorsManager[detectorName]
+                except Exception:
+                    manager = None
+                setTrajectory(detectorName, bool(getattr(manager, '_trajectoryMode', False)))
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
                 **labelKwargs,

@@ -1465,6 +1465,8 @@ class ScanWidgetExpert(SuperScanWidget):
     def setProgramDict(self, data: Optional[Dict]):
         """Show a program's JSON form (``program_to_dict``), or an empty one."""
         data = dict(data or {})
+        # kept for the Path card only: the tables do not hold a trajectory
+        self._trajectoryDict = dict(data.get('trajectory') or {})
         blockers = [QtCore.QSignalBlocker(w) for w in (
             self.loops, self.drives, self.timeline, self.waits, self.bindings,
             self.stepPar, self.policyPar)]
@@ -1984,6 +1986,16 @@ class ScanWidgetExpert(SuperScanWidget):
 
     # -- what the controller shows ----------------------------------------------
 
+    def _regionsSummary(self):
+        """The plan's summary when the shown program's path is a planned
+        ``regions`` path (``{}`` if it kept none), else None. Such a path has
+        no form: the Path card shows this and offers no edit."""
+        trajectory = getattr(self, '_trajectoryDict', None) or {}
+        if trajectory.get('pattern') != 'regions':
+            return None
+        summary = (trajectory.get('params') or {}).get('summary')
+        return dict(summary) if isinstance(summary, dict) else {}
+
     def _mode(self) -> str:
         if self._check.get('trajectory'):
             return 'trajectory'
@@ -2007,7 +2019,7 @@ class ScanWidgetExpert(SuperScanWidget):
         # the scan's own values
         self.parameters.setVisible(simple and self.parameters.shows())
         if mode == 'trajectory':
-            self.trajectoryCard.setTrajectory(self._check['trajectory'])
+            self.trajectoryCard.setTrajectory(self._check['trajectory'], self._regionsSummary())
         if simple:
             # what adds, removes or restructures is not there; the drawing is
             # a view, the values are in Parameters (plan D3)

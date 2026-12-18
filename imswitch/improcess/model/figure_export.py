@@ -55,6 +55,7 @@ from xml.sax.saxutils import escape
 
 import numpy as np
 
+from imswitch.imcommon.model.colormaps import NAN_COLORMAPS
 from imswitch.improcess.model.annotations import (
     ARROW,
     ELLIPSE,
@@ -234,6 +235,7 @@ def colormap_from_name(name: str) -> ColormapSpec:
     maps) and, without napari, of matplotlib.
     """
     key = str(name or "gray").lower()
+    key = NAN_COLORMAPS.get(key, key)  # the same map; NaN is not drawn in a figure
     if key == "grayclip":
         return _grayclip()
     if key in _SIMPLE_COLORMAPS:

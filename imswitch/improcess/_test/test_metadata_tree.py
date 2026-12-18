@@ -271,3 +271,55 @@ def test_the_provenance_group_lists_readable_labels_including_fiji_steps():
     assert "Fiji: Gaussian Blur... (sigma=2)" in shown_text and "Imported from Fiji" in shown_text
     assert "external-import: " not in shown_text
     assert steps is not None
+
+
+# -- values ImSwitch's new recording keys use ----------------------------------------
+
+
+def test_hdf5_attribute_with_the_imswitch_json_prefix_opens_into_a_tree(tmp_path):
+    path = tmp_path / "prefixed.h5"
+    with h5py.File(path, "w") as file:
+        file.attrs["SLM:SLM 1:Patterns"] = '__imswitch_json__:{"main": {"cgh": {"active": false, "target": null}}}'
+        file.attrs["SLM:SLM 1:ConfigName"] = "__imswitch_json__:null"
+    tree = read_metadata_tree(path)
+    assert _node(tree, "SLM:SLM 1:Patterns/main/cgh/active").value is False
+    assert _node(tree, "SLM:SLM 1:Patterns/main/cgh/target").value is None
+    assert _node(tree, "SLM:SLM 1:ConfigName").children == ()          # null: a leaf, not an error
+
+
+def test_zarr_collection_shows_its_ome_xml_file_as_a_parsed_tree(tmp_path):
+    path = tmp_path / "collection.zarr"
+    root = zarr.open_group(str(path), mode="w")
+    root.attrs["ome"] = {"version": "0.5", "bioformats2raw.layout": 3}
+    root.create_group("APD")
+    ome = root.create_group("OME")
+    ome.attrs["ome"] = {"version": "0.5", "series": ["APD"]}
+    (path / "OME" / "METADATA.ome.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06">'
+        '<Image ID="Image:0" Name="APD"><Pixels ID="Pixels:0" SizeX="20"/></Image></OME>', encoding="utf-8")
+    tree = read_metadata_tree(path)
+    assert _node(tree, "OME/ome/series").value == ["APD"]
+    assert _node(tree, "OME/METADATA.ome.xml").value.lstrip().startswith("<?xml")
+    assert _node(tree, "OME/METADATA.ome.xml/OME/Image/Name").value == "APD"
+    assert "zarr.json" not in {node.name for node in _node(tree, "OME").children}
+
+
+def test_a_large_zarr_text_file_is_reported_not_read(tmp_path):
+    path = tmp_path / "big.zarr"
+    root = zarr.open_group(str(path), mode="w")
+    root.create_group("OME")
+    (path / "OME" / "METADATA.ome.xml").write_text("<OME>" + "x" * (5 * 1024 * 1024) + "</OME>")
+    tree = read_metadata_tree(path)
+    assert _node(tree, "OME/METADATA.ome.xml").kind == KIND_ERROR
+
+
+def test_an_ome_tiff_recording_shows_its_map_annotation_keys(tmp_path):
+    from imswitch.improcess._test import _summary_recordings as R
+
+    attrs = R.participants_attrs()
+    path = R.record(tmp_path / "t.ome.tiff", {"APD": attrs}, fmt="tiff")
+    tree = read_metadata_tree(path)
+    keys = {node.value for node in tree.iter_nodes() if node.name == "K"}
+    assert {"Participants:json", "Laser:405 (ON):Value"} <= keys
+    assert _node(tree, "ome_metadata/OME/Image/Name").value == "APD"

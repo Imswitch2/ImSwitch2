@@ -97,13 +97,18 @@ CAMERA_PIXEL_SIZE_KEY = 'cameraPixelSizeUm'
 #:
 #: The literal is the default; ``memory.perDetectorQueueMB`` in
 #: ``imcontrol_options.json`` overrides it per machine (see
-#: :func:`_queueBudgetBytes`).
+#: :func:`queueBudgetBytes`).
 MAX_QUEUED_CONSUMER_BYTES = 256 * 1024 * 1024
 
 
-def _queueBudgetBytes() -> int:
-    """The per-queue budget in force: the configured setting, else the literal."""
+def queueBudgetBytes() -> int:
+    """The per-queue budget in force: the configured setting, else the literal (public: plugins read it
+    through ``imswitch.pluginapi``)."""
     return memory_limits.effectiveBytes('perDetectorQueueBytes', MAX_QUEUED_CONSUMER_BYTES)
+
+
+#: The old private name, kept for the internal callers (recording, PMT and APD managers).
+_queueBudgetBytes = queueBudgetBytes
 
 
 def _queueBudgetSetting() -> str:

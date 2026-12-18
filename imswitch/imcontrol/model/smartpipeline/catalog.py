@@ -70,6 +70,27 @@ RUN_SCAN = ActionSpec(
                 "event with the trigger's metadata; a scan that cannot be saved stops the pipeline.",
 )
 
+SCAN_REGIONS = ActionSpec(
+    "scan-regions", label="Scan regions", accepts=("any",),
+    params={"source": "Scan", "transform": "", "frame": "", "axes": ["Y", "X"], "dwell_s": 1e-5, "pixel_um": 0.0,
+            "fast_axis": "auto", "min_region_px": 1, "margin_px": 1, "laser": "", "approach_s": 5e-3,
+            "record_measurements": False, "restore": True, "save": True},
+    frame_param=None, hardware=True, category="Scan",
+    description="Scan only the regions of an overview's segmentation, as ONE smooth Regions trajectory on the "
+                "Expert scan panel (not one raster per object). The input is the segmentation (a labels result, "
+                "or a boolean mask) of the overview; 'transform' is the calibration that maps its pixels to the "
+                "scanner's micrometres (the one a transform step would apply to points; its direction is picked "
+                "for the mask's frame and 'frame', the scanner frame), 'axes' the positioners of its rows and "
+                "columns. The mask is resampled (nearest neighbour) to 'pixel_um' (0 = the overview's own pixel), "
+                "grown by 'margin_px' scan pixels, regions under 'min_region_px' are left out; lines run along "
+                "'fast_axis' (auto = each region's longer side) at pixel_um / dwell_s; 'laser' (optional) is on "
+                "during lines only; 'record_measurements' keeps every window. vel_max/acc_max and the reachable "
+                "range come from the positioners' managerProperties as the scan engine reads them. Not scanned "
+                "pixels of the image are NaN. Refused, with the reason, when the panel is not the Expert panel, the "
+                "mask has no region, the planner or the engine refuses the path. The panel's program is put back "
+                "afterwards (restore); the result records the plan's summary and the mapping used.",
+)
+
 WAIT = ActionSpec(
     "wait", label="Wait", accepts=("any",), params={"seconds": 1.0}, hardware=False,
     description="Do nothing for 'seconds' (the chain goes on afterwards; the pipeline is busy meanwhile).",
@@ -112,7 +133,7 @@ SETUP_MODE = ActionSpec(
                 "configuration etSNOUTY switches to on an event; fails when a component does not apply.",
 )
 
-ACTION_SPECS = (MOVE_TO, SNAP, LOG, RUN_SCAN, WAIT)
+ACTION_SPECS = (MOVE_TO, SNAP, LOG, RUN_SCAN, SCAN_REGIONS, WAIT)
 #: The actions that need a device of the setup; :func:`catalog` adds each when it is there.
 DEVICE_ACTION_SPECS = (ROTATE, FLIP_MIRROR, LASER, SETUP_MODE)
 
@@ -203,7 +224,7 @@ def axis_targets(params: dict) -> list[tuple[str, str]]:
     return targets
 
 
-__all__ = ["ACTION_SPECS", "DEVICE_ACTION_SPECS", "FLIP_MIRROR", "LASER", "LOG", "MOVE_TO", "ROTATE", "RUN_SCAN", "SETUP_MODE",
+__all__ = ["ACTION_SPECS", "DEVICE_ACTION_SPECS", "FLIP_MIRROR", "LASER", "LOG", "MOVE_TO", "ROTATE", "RUN_SCAN", "SCAN_REGIONS", "SETUP_MODE",
            "SNAP", "SetupDevices", "WAIT", "axis_targets", "catalog"]
 
 

@@ -145,7 +145,7 @@ class ViewerGestureHandler(QtCore.QObject):
             if action.children is not None:
                 self._addSubmenu(menu, action, context, ok, tip)
                 continue
-            entry = menu.addAction(action.label)
+            entry = menu.addAction(action.labelIn(context))
             entry.setEnabled(ok)
             if tip:
                 entry.setToolTip(tip)
@@ -161,7 +161,7 @@ class ViewerGestureHandler(QtCore.QObject):
         except Exception as err:  # a faulty child list must not break the menu
             self._logger.warning(f'{action.actionId}: children failed: {err}')
             children = []
-        sub = menu.addMenu(action.label)
+        sub = menu.addMenu(action.labelIn(context))
         sub.setToolTipsVisible(True)
         sub.menuAction().setEnabled(ok and bool(children))
         if tip:
