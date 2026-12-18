@@ -75,3 +75,8 @@ def test_detector_label_refresh_preserves_recording_selection(widget):
     assert combo.getCheckedItems() == ['B']
     assert widget.detectorModeList.currentData() == -3
     assert changes == []
+
+
+def test_detector_mode_defaults_to_auto(widget):
+    widget.setDetectorList({'A': 'MOCK', 'B': 'C15440'})
+    assert widget.getDetectorMode() == -4
