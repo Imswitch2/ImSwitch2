@@ -26,6 +26,8 @@ class SessionNotesDialog(QtWidgets.QDialog):
 
     #: (text) -- emitted whenever the note changes.
     sigNotesChanged = QtCore.Signal(str)
+    #: (key, value) -- a metadata template field changed.
+    sigFieldChanged = QtCore.Signal(str, str)
 
     def __init__(self, parent=None, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
@@ -58,8 +60,17 @@ class SessionNotesDialog(QtWidgets.QDialog):
         self.clearButton.clicked.connect(self.notesEdit.clear)
         self.buttons.rejected.connect(self.close)
 
+        # The lab's metadata template (metadata_template.json): one input per
+        # field, above the free text. Empty until setTemplate is called.
+        self._template = None
+        self._fieldInputs = {}
+        self.fieldsBox = QtWidgets.QGroupBox('Fields')
+        self.fieldsLayout = QtWidgets.QFormLayout(self.fieldsBox)
+        self.fieldsBox.setVisible(False)
+
         layout = QtWidgets.QVBoxLayout()
         layout.addWidget(self.informationLabel)
+        layout.addWidget(self.fieldsBox)
         layout.addWidget(self.notesEdit)
         layout.addWidget(self.statusLabel)
         layout.addWidget(self.buttons)
@@ -87,8 +98,63 @@ class SessionNotesDialog(QtWidgets.QDialog):
         self._updateStatus()
         self.sigNotesChanged.emit(self.getNotes())
 
+    def setTemplate(self, template) -> None:
+        """Show one input per field of ``template`` (a MetadataTemplate);
+        required ones are marked and named in the status line while empty."""
+        while self.fieldsLayout.rowCount():
+            self.fieldsLayout.removeRow(0)
+        self._template, self._fieldInputs = template, {}
+        for item in getattr(template, 'fields', ()):
+            if item.choices:
+                widget = QtWidgets.QComboBox()
+                widget.addItems(['', *item.choices])
+                widget.currentTextChanged.connect(lambda text, key=item.key: self._onFieldChanged(key, text))
+            else:
+                widget = QtWidgets.QLineEdit()
+                widget.textChanged.connect(lambda text, key=item.key: self._onFieldChanged(key, text))
+            widget.setToolTip(item.help or ('Required in every recording' if item.required else ''))
+            self.fieldsLayout.addRow(f'{item.label}{" *" if item.required else ""}', widget)
+            self._fieldInputs[item.key] = widget
+        self.fieldsBox.setVisible(bool(self._fieldInputs))
+        self._updateStatus()
+
+    def fieldValues(self) -> dict:
+        return {key: (widget.currentText() if isinstance(widget, QtWidgets.QComboBox) else widget.text())
+                for key, widget in self._fieldInputs.items()}
+
+    def setFieldValues(self, values) -> None:
+        """Show ``values`` ({key: text}) without re-announcing them as edits."""
+        for key, widget in self._fieldInputs.items():
+            text = str((values or {}).get(key) or '')
+            blocked = widget.blockSignals(True)
+            try:
+                if isinstance(widget, QtWidgets.QComboBox):
+                    index = widget.findText(text)
+                    if index < 0 and text:
+                        widget.addItem(text)       # a value the choices no longer offer stays visible
+                        index = widget.findText(text)
+                    widget.setCurrentIndex(max(index, 0))
+                else:
+                    widget.setText(text)
+            finally:
+                widget.blockSignals(blocked)
+        self._updateStatus()
+
+    def _onFieldChanged(self, key: str, value: str) -> None:
+        self._updateStatus()
+        self.sigFieldChanged.emit(key, value)
+
+    def _missingRequired(self) -> list:
+        values = self.fieldValues()
+        return [item.label for item in getattr(self._template, 'fields', ())
+                if item.required and not str(values.get(item.key, '')).strip()]
+
     def _updateStatus(self) -> None:
-        if self.getNotes().strip():
+        missing = self._missingRequired() if self._fieldInputs else []
+        filled = any(str(v).strip() for v in self.fieldValues().values()) if self._fieldInputs else False
+        if missing:
+            self.statusLabel.setText('Recordings are refused until filled in: ' + ', '.join(missing) + '.')
+        elif self.getNotes().strip() or filled:
             self.statusLabel.setText('Attached to new recordings.')
         else:
             self.statusLabel.setText('Empty — nothing is attached.')
