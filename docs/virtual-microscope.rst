@@ -352,6 +352,17 @@ A switchable dye adds:
   narrow and dim, as far as the ON light lets them (it switches back what the
   OFF light switched off; with both on, the OFF dose settles at their
   ratio). A frame the display only looks at again does not switch anything.
+* **the OFF light's own fluorescence in the live view** -- the OFF light is
+  488 nm like the readout, and every emitter it switches off fluoresces on
+  the way (some 20 photons a cycle, whichever light drives it). In the live
+  view the camera exposes all the time, so turning the OFF laser on lights
+  the sample up in its standing-wave pattern (dark at its zeros, where the
+  foci are): a flash as everything on switches off, then the light of the
+  residual it keeps back-switching, and with the ON laser on as well, of
+  what that switches back. At full OFF power this is far brighter than the
+  readout foci; the sample stays switched off when the OFF laser goes off
+  again, until the ON light brings it back. In a scan the camera reads only
+  during the readout and sees none of it.
 
 The shipped ``omp25`` sample is rsEGFP2, so the MoNaLISA demo has all
 three; ``switchingResidual``, ``fatigueCycles`` and ``fatigueOnDose`` in the
