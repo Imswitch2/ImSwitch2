@@ -17,6 +17,7 @@ from .combine import StackCombineProcessor
 from .deconvolution import RichardsonLucyProcessor
 from .denoise import DenoiseProcessor
 from .drift_correct import DriftCorrectProcessor
+from .dynamic_contrast import DynamicContrastProcessor
 from .etsted_pipeline import EtstedPipelineProcessor
 from .fiji_macro import FijiMacroProcessor
 from .filters import FilterProcessor
@@ -64,6 +65,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'colocalization': ColocalizationProcessor,
     'convert-type': ConvertTypeProcessor,
     'drift-correct': DriftCorrectProcessor,
+    'dynamic-contrast': DynamicContrastProcessor,
     'etsted-pipeline': EtstedPipelineProcessor,
     'filter': FilterProcessor,
     'frc': FRCProcessor,
