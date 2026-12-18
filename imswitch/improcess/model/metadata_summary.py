@@ -59,7 +59,8 @@ _JSON_ATTR_PREFIX = "__imswitch_json__:"
 #: these is an ImSwitch recording.
 _IMSWITCH_KEY = re.compile(
     r"^(recording:|acquisition:|AcquisitionLayout:|notes:|"
-    r"(Detector|Laser|Positioner|ScanStage|ScanTTL|Rec|MS-RESOLFT_\w+|LSXYR_\w+):)"
+    r"(Detector|Laser|Positioner|ScanStage|ScanTTL|Rec|Participants|SLM|FocusLock|SetupMode|"
+    r"MS-RESOLFT_\w+|LSXYR_\w+):)"
 )
 
 _UNIT_NAMES = {
@@ -337,6 +338,8 @@ class Attrs:
 
     values: dict[str, Any] = field(default_factory=dict)
     paths: dict[str, str] = field(default_factory=dict)
+    #: The decoded participants block of this recording (set by the reader).
+    participants: dict | None = None
 
     def add(self, key: str, value: Any, path: str = "") -> None:
         self.values[key] = value
@@ -415,7 +418,11 @@ CARD_ICONS = {
     "Acquisition": "acquisition",
     "Image": "image",
     "Scan": "scan",
+    "Took part": "took-part",
     "Lasers": "lasers",
+    "SLM": "slm",
+    "Focus lock": "focus-lock",
+    "Setup mode": "setup-mode",
     "Processing": "processing",
     "Detectors": "detectors",
     "Stage and positioners": "stage",
@@ -511,6 +518,9 @@ class _DataItem:
     own_keys: tuple[str, ...]
     shape: tuple[int, ...] | None
     dtype: str
+    #: Axes and pixel sizes a container states outside the attributes (an
+    #: OME-TIFF's series axes and ``PhysicalSize*``): ``{"labels", "label_keys", "scales"}``.
+    image: dict | None = None
 
 
 def _data_items(tree: _Tree) -> list[_DataItem]:
@@ -554,6 +564,75 @@ def _data_items(tree: _Tree) -> list[_DataItem]:
     return items
 
 
+def _tiff_items(tree: _Tree) -> list[_DataItem]:
+    """The recording an OME-TIFF holds: ImSwitch writes its attributes as one
+    OME map annotation of flat ``Category:key`` entries (``K`` / ``value``)."""
+    if tree.file_format() != "tiff":
+        return []
+    meta = tree.by_path.get("ome_metadata")
+    if meta is None:
+        return []
+    attrs = Attrs()
+    annotations = next((c for c in _descendants(meta, 4) if c.name == "StructuredAnnotations"), None)
+    if annotations is None:
+        return []
+    for node in annotations.children:
+        if node.name != "MapAnnotation":
+            continue
+        maps = node.children
+        # one annotation is a dict node, several are a list of them
+        for annotation in (maps if maps and all(c.name.startswith("[") for c in maps) else [node]):
+            entries = next((c for c in _descendants(annotation, 3) if c.name == "M"), None)
+            for entry in (entries.children if entries is not None else ()):
+                key = next((c for c in entry.children if c.name == "K"), None)
+                value = next((c for c in entry.children if c.name == "value"), None)
+                if key is None or not isinstance(key.value, str):
+                    continue
+                raw = value.value if value is not None else None
+                if isinstance(raw, str) and raw.strip()[:1] in ("[", "{"):
+                    raw = _structured(raw)          # a list or mapping is JSON text in an OME-TIFF
+                attrs.add(key.value, raw, value.path if value is not None else entry.path)
+    keys = tuple(attrs.keys())
+    if not any(_IMSWITCH_KEY.match(key) for key in keys):
+        return []
+    series = tree.by_path.get("Series")
+    first = series.children[0] if series is not None and series.children else None
+    shape, dtype = _parse_array_detail(first.detail) if first is not None else (None, "")
+    name = (first.name if first is not None else "") or tree.root.name
+    image = _tiff_image(first, meta, shape)
+    return [_DataItem(name, first if first is not None else meta, attrs, keys, shape, dtype, image)]
+
+
+def _tiff_image(series: MetadataNode | None, meta: MetadataNode, shape: tuple[int, ...] | None) -> dict | None:
+    """Axis names (the series') and pixel sizes (OME ``Pixels``) of an OME-TIFF."""
+    if shape is None:
+        return None
+    image: dict = {"labels": None, "label_keys": (), "scales": {}}
+    axes = next((c for c in (series.children if series is not None else ()) if c.name == "axes"), None)
+    labels = _axis_labels_of(axes.value, len(shape)) if axes is not None else None
+    if labels is None or "Q" in labels:
+        return None
+    image["labels"], image["label_keys"] = labels, ("axes",)
+    pixels = next((c for c in _descendants(meta, 4) if c.name == "Pixels"), None)
+    sizes = {c.name: c.value for c in (pixels.children if pixels is not None else ())}
+    for index, label in enumerate(labels):
+        if label not in ("X", "Y", "Z"):
+            continue
+        size = _number(sizes.get(f"PhysicalSize{label}"))
+        unit = unit_name(sizes.get(f"PhysicalSize{label}Unit")) or ""
+        if size is not None and unit:
+            image["scales"][index] = (size, unit, (f"PhysicalSize{label}",))
+    return image
+
+
+def _descendants(node: MetadataNode, depth: int) -> Iterable[MetadataNode]:
+    """Nodes below ``node`` down to ``depth`` levels, shallowest first."""
+    level = list(node.children)
+    for _ in range(depth):
+        yield from level
+        level = [child for item in level for child in item.children]
+
+
 def _is_imswitch_item(item: _DataItem) -> bool:
     return any(_IMSWITCH_KEY.match(key) for key in item.own_keys)
 
@@ -572,6 +651,10 @@ class RecordingContext:
     detector: str = ""
     file_format: str = ""
     describe_image: bool = True
+    #: The decoded ``Participants:json`` block, None for a file without one.
+    participants: dict | None = None
+    #: Axes and pixel sizes stated outside the attributes (see ``_DataItem.image``).
+    image: dict | None = None
 
 
 class ImSwitchRecordingReader:
@@ -583,17 +666,23 @@ class ImSwitchRecordingReader:
         attrs = context.attrs
         used: set[str] = set()
         detector = context.detector or _text(attrs.get("recording:detector_name")) or _text(attrs.get("detector_name")) or ""
-        context = RecordingContext(**{**context.__dict__, "detector": detector})
+        context = RecordingContext(**{**context.__dict__, "detector": detector,
+                                      "participants": _participants(attrs)})
+        attrs.participants = context.participants
         builders: list[tuple[str, Callable[[_Card], None]]] = [
             ("Acquisition", lambda card: self._acquisition(card, context)),
         ]
         if context.describe_image:
             builders.append(("Image", lambda card: _image_from_recording(card, context)))
         builders += [
+            ("Took part", lambda card: self._took_part(card, context)),
             ("Scan", lambda card: self._scan(card, context)),
             ("Lasers", self._lasers),
             ("Detectors", lambda card: self._detectors(card, context)),
             ("Stage and positioners", self._positioners),
+            ("SLM", _slm_card),
+            ("Focus lock", _focus_lock_card),
+            ("Setup mode", _setup_mode_card),
             ("Recording", lambda card: self._recording(card, context)),
         ]
         cards = []
@@ -695,6 +784,10 @@ class ImSwitchRecordingReader:
         lasers = _group_by_device(card.attrs, "Laser")
         if not lasers:
             return
+        lasers = _only_participants(card, lasers, "Laser", _participant_names(card.attrs.participants, "lasers"),
+                                    gated=_gated_names(card.attrs.participants))
+        if not lasers:
+            return
         has = lambda attr: any(attr in entries for entries in lasers.values())  # noqa: E731
         columns = ["Laser"]
         specs: list[tuple[str, Callable[[str, dict], SummaryCell]]] = []
@@ -747,6 +840,10 @@ class ImSwitchRecordingReader:
         detectors = _group_by_device(card.attrs, "Detector")
         if not detectors:
             return
+        block = context.participants
+        detectors = _only_participants(card, detectors, "Detector",
+                                       {block["detector"]} if block and block.get("detector") else None,
+                                       keep_all_if_none_match=True)
         params = {name: {attr[len("Param:"):]: key for attr, key in entries.items() if attr.startswith("Param:")}
                   for name, entries in detectors.items()}
         has = lambda attr: any(attr in entries for entries in detectors.values())  # noqa: E731
@@ -1416,6 +1513,24 @@ def _axis_labels_of(value: Any, ndim: int) -> list[str] | None:
     return [label.upper() if len(label) == 1 else label for label in labels]
 
 
+def _time_axis_cells(card: _Card, size: int) -> list[SummaryCell]:
+    """Pixel size and extent of a T axis. The file records no interval for a
+    scan's frame axis (``time_interval_known`` false) and the T of a single
+    scan volume is only the writer's one-frame wrapper; neither is shown as a
+    duration."""
+    key = "time_interval_known"
+    keys = (key,) if key in card.attrs else ()
+    known = _bool(card.attrs.get(key)) if keys else None
+    if size == 1:
+        note = "One frame: the volume is stored with a leading one-frame axis. No time between frames is recorded."
+        cell = card.cell("one frame", keys, note=note)
+    elif known is False:
+        cell = card.cell("no interval", keys, note="The file records no time between frames.")
+    else:
+        cell = card.cell("—", keys)
+    return [cell, card.cell("—", ())]
+
+
 def _image_table(card: _Card, *, shape: Sequence[int] | None, dtype: str, labels: Sequence[str] | None,
                  label_keys: Sequence[str], scales: dict[int, tuple[float, str, tuple[str, ...]]],
                  scale_missing_keys: Sequence[str], note: str = "", note_keys: Sequence[str] = (),
@@ -1444,6 +1559,8 @@ def _image_table(card: _Card, *, shape: Sequence[int] | None, dtype: str, labels
                 status = "warn" if note == "assumed" else ""
             row.append(card.cell(text, keys, scale, status=status, secondary=secondary))
             row.append(card.cell(_with_unit(scale * size, unit), keys, scale * size))
+        elif name.lower() in ("t", "time"):
+            row.extend(_time_axis_cells(card, size))
         elif name in ("T", "C") or name.lower() in ("t", "c", "time", "channel"):
             row.append(card.cell("—", ()))
             row.append(card.cell("—", ()))
@@ -1491,13 +1608,17 @@ def _image_from_recording(card: _Card, context: RecordingContext) -> None:
     scales = _element_size_scales(card, "element_size_um", labels, ndim) if "element_size_um" in attrs else {}
     if scales:
         card.used.add("element_size_um")
+    label_keys = ("axes",) if "axes" in attrs else ()
+    if context.image and labels is None and not scales:
+        labels, label_keys = context.image["labels"], context.image["label_keys"]
+        scales = dict(context.image["scales"])
     note, note_keys = "", ()
     source_key = f"Detector:{context.detector}:Param:Camera pixel size source"
     if context.detector and source_key in attrs:
         note, note_keys = _pixel_size_source(attrs.get(source_key)), (source_key,)
         card.used.add(source_key)
     _image_table(card, shape=shape, dtype=context.dtype, labels=labels,
-                 label_keys=("axes",) if "axes" in attrs else (),
+                 label_keys=label_keys,
                  scales=scales, scale_missing_keys=("element_size_um",), note=note, note_keys=note_keys,
                  show_shape=False)
 
@@ -1515,6 +1636,301 @@ def _other_card(attrs: Attrs, keys: Sequence[str], title: str = "Other") -> Summ
     card.card.tables.append(table)
     card.card.icon = "other"
     return card.card
+
+
+# --- what took part, from the participants block --------------------------------
+
+
+_PARTICIPANTS_SCHEMA = "imswitch.recording-participants/1"
+_PARTICIPANTS_KEYS = ("Participants:json", "Participants:schema")
+
+
+def _structured(value: Any) -> Any:
+    """``value`` as a Python structure: ImSwitch's prefixed JSON and plain JSON
+    text decoded, anything else as :func:`_plain` leaves it."""
+    value = _plain(value)
+    if isinstance(value, str) and value.strip()[:1] in ("{", "["):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _participants(attrs: Attrs) -> dict | None:
+    """The decoded ``Participants:json`` block, None for a file without one
+    (every file written before it) or with one of another schema or unreadable."""
+    if "Participants:json" not in attrs:
+        return None
+    block = _structured(attrs.get("Participants:json"))
+    if not isinstance(block, dict) or block.get("schema") != _PARTICIPANTS_SCHEMA:
+        return None
+    return block
+
+
+def _entries(block: dict | None, field_name: str) -> list[dict]:
+    entries = block.get(field_name) if block else None
+    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+
+
+def _participant_names(block: dict | None, field_name: str) -> set[str] | None:
+    """Names listed under ``field_name`` of the block; None without a block."""
+    if block is None or not isinstance(block.get(field_name), list):
+        return None
+    return {str(entry.get("name")) for entry in _entries(block, field_name) if entry.get("name") is not None}
+
+
+def _gated_names(block: dict | None) -> set[str]:
+    """Lasers the scan gated that emitted no light (``scan.gated_without_power``)."""
+    scan = block.get("scan") if block else None
+    names = scan.get("gated_without_power") if isinstance(scan, dict) else None
+    return {str(name) for name in names} if isinstance(names, list) else set()
+
+
+def _only_participants(card: _Card, devices: dict[str, dict[str, str]], category: str, names: set[str] | None,
+                       *, keep_all_if_none_match: bool = False, gated: set[str] = frozenset()) -> dict[str, dict[str, str]]:
+    """``devices`` reduced to ``names`` (the block's), the rest named in one
+    field with all their raw keys. Without a block, ``devices`` unchanged."""
+    if names is None:
+        return devices
+    kept = {name: entries for name, entries in devices.items() if name in names}
+    if keep_all_if_none_match and not kept:
+        return devices
+    left_out = {name: entries for name, entries in devices.items() if name not in kept}
+    for group, text, note in (
+            ({n: e for n, e in left_out.items() if n in gated}, "Gate driven, no light",
+             "The scan drove these lines, but each laser was off at zero power: no light was emitted."),
+            ({n: e for n, e in left_out.items() if n not in gated}, "Not part of this recording",
+             f"The file's participants block does not list them; their {category}:* keys are kept in the file.")):
+        if group:
+            keys = [key for entries in group.values() for key in entries.values()]
+            card.field(text, card.cell(", ".join(group), keys, note=note))
+    return kept
+
+
+def _laser_line(card: _Card, entry: dict, attrs: Attrs) -> tuple[str, list[str]]:
+    name = str(entry.get("name"))
+    wl_key = f"Laser:{name}:Wavelength"
+    nm, _note = laser_wavelength(name, attrs.get(wl_key) if wl_key in attrs else None)
+    unit = unit_name(entry.get("units")) if entry.get("units") else ""
+    parts = []
+    enabled = entry.get("enabled")
+    how = []
+    if enabled is True:
+        how.append("on")
+    elif enabled is False:
+        how.append("off")
+    fired = entry.get("fired_by_scan")
+    if fired is True:
+        how.append("fired by the scan")
+    elif fired is None and enabled is not True:
+        how.append("scan use unknown")
+    if entry.get("power_for"):
+        how.append("sets the power of " + ", ".join(str(n) for n in entry["power_for"]))
+    if how:
+        parts.append(", ".join(how))
+    if nm is not None:
+        parts.append(f"{format_number(nm)} nm")
+    value, scan_value = _number(entry.get("value")), _number(entry.get("scan_value"))
+    control = entry.get("scan_power_control")
+    follows = entry.get("scan_value_follows_live")
+    if fired and control == "ao":
+        parts.append("power set per line step by analog output")
+    elif fired and scan_value is not None and follows is not True:
+        parts.append(f"scan power {_with_unit(scan_value, unit)}"
+                     + (f", live {_with_unit(value, unit)}" if value is not None else ""))
+    elif value is not None:
+        parts.append(f"power {_with_unit(value, unit)}")
+    if control and control != "ao":
+        parts.append(f"{control} control")
+    keys = [wl_key] if wl_key in attrs else []
+    return "; ".join(parts) or "no details", keys
+
+
+def _took_part(self, card: _Card, context: RecordingContext) -> None:
+    block = context.participants
+    if block is None:
+        return
+    attrs = card.attrs
+    used_keys = tuple(key for key in _PARTICIPANTS_KEYS if key in attrs)
+    for key in used_keys:
+        card.used.add(key)
+
+    def cell(text: str, *extra: str, **kwargs) -> SummaryCell:
+        return card.cell(text, (*used_keys[:1], *extra), **kwargs)
+
+    if block.get("detector"):
+        card.field("Detector", cell(str(block["detector"])))
+    scan = block.get("scan") if isinstance(block.get("scan"), dict) else {}
+    if scan.get("took_part") is True:
+        fired = scan.get("fired_devices")
+        text = "ran" if not fired else f"ran, fired {', '.join(str(d) for d in fired)}"
+        card.field("Scan", cell(text))
+    elif scan.get("took_part") is False:
+        card.field("Scan", cell("did not take part"))
+    lasers = _entries(block, "lasers")
+    if isinstance(block.get("lasers"), list):
+        if not lasers:
+            gated_names = scan.get("gated_without_power") or []
+            card.field("Lasers", cell(
+                "none emitted light" if gated_names else "none took part"))
+        for entry in lasers:
+            text, keys = _laser_line(card, entry, attrs)
+            card.field(f"Laser {entry.get('name')}", cell(text, *keys))
+    gated = scan.get("gated_without_power") or []
+    if gated:
+        card.field("Gate driven, no light", cell(
+            ", ".join(str(n) for n in gated),
+            note="The scan drove these gate lines, but each laser was off at zero power: no light was emitted, so they are not counted as fired."))
+    positioners = _entries(block, "positioners")
+    if positioners:
+        def label(entry):
+            name, axis = str(entry.get("name")), str(entry.get("axis"))
+            return name if axis == name else f"{name} {axis}"
+        scanned = [label(e) for e in positioners if e.get("scanned") is True]
+        unknown = [label(e) for e in positioners if e.get("scanned") is None]
+        still = [label(e) for e in positioners if e.get("scanned") is False]
+        if scanned:
+            card.field("Scanned", cell(", ".join(dict.fromkeys(scanned))))
+        if still:
+            card.field("Positioned only", cell(", ".join(dict.fromkeys(still)),
+                                               note="Their position at the start is recorded; the scan did not move them."))
+        if unknown:
+            card.field("Scan use unknown", cell(", ".join(dict.fromkeys(unknown))))
+
+
+ImSwitchRecordingReader._took_part = _took_part
+
+
+# --- SLM, focus lock, setup mode ------------------------------------------------
+
+
+def _keys_of(attrs: Attrs, prefix: str) -> list[str]:
+    return [key for key in attrs.keys() if key.startswith(prefix)]
+
+
+def _flat_text(value: Any) -> str:
+    return "none" if value is None else str(value)
+
+
+def _focal_lengths(raw: Any) -> str | None:
+    value = _structured(raw)
+    if value is None:
+        return "none exposed"
+    if not isinstance(value, Mapping):
+        return None
+    if not value:
+        return "none exposed"
+    parts = []
+    for section, focal in value.items():
+        number = _number(focal)
+        parts.append(f"{section} {_with_unit(number, 'mm')}" if number is not None else f"{section} {raw_text(focal)}")
+    return ", ".join(parts)
+
+
+def _section_pattern_text(record: Any) -> str:
+    """One SLM section's displayed state in a few words."""
+    if not isinstance(record, Mapping):
+        return raw_text(record)
+    parts = []
+    patterns = record.get("patterns")
+    if isinstance(patterns, Mapping):
+        items = patterns.get("items") if isinstance(patterns.get("items"), Mapping) else {}
+        if items:
+            parts.append(("patterns " if patterns.get("active") else "patterns off (not shown): ") + ", ".join(map(str, items)))
+    cgh = record.get("cgh")
+    if isinstance(cgh, Mapping) and cgh.get("active"):
+        parts.append(f"hologram {cgh.get('target')}" if cgh.get("target") else "hologram on")
+    aberrations = record.get("aberrations")
+    if isinstance(aberrations, Mapping) and aberrations.get("active"):
+        terms = aberrations.get("items") if isinstance(aberrations.get("items"), Mapping) else {}
+        parts.append(f"aberrations ({len(terms)} term{'' if len(terms) == 1 else 's'})" if terms else "aberrations on")
+    corrections = record.get("corrections")
+    if isinstance(corrections, Mapping):
+        on = [str(name) for name, value in corrections.items() if value is True]
+        if on:
+            parts.append("corrections " + ", ".join(on))
+    return "; ".join(parts) or "nothing displayed"
+
+
+def _patterns_text(raw: Any) -> str | None:
+    value = _structured(raw)
+    if value is None:
+        return "not recorded for this mode (see the configuration)"
+    if not isinstance(value, Mapping):
+        return None
+    if not value:
+        return "no sections"
+    return " | ".join(f"{section}: {_section_pattern_text(record)}" for section, record in value.items())
+
+
+def _slm_card(card: _Card) -> None:
+    attrs = card.attrs
+    names: dict[str, dict[str, str]] = {}
+    for key in _keys_of(attrs, "SLM:"):
+        parts = key.split(":")
+        if len(parts) == 3:
+            names.setdefault(parts[1], {})[parts[2]] = key
+    if not names:
+        return
+    known = (("ControlMode", "Control mode", None), ("ConfigName", "Configuration", _flat_text),
+             ("FocalLengths", "Focal lengths", _focal_lengths), ("ObservationPlane", "Observation plane", _flat_text),
+             ("Patterns", "Patterns", _patterns_text))
+    several = len(names) > 1
+    if not several:
+        card.field("SLM", card.cell(next(iter(names)), ()))
+    for name, entries in sorted(names.items()):
+        for attr, label, formatter in known:
+            if attr not in entries:
+                continue
+            key = entries[attr]
+            cell = card.value(key, (lambda raw: _flat_text(_plain(raw))) if formatter is None else formatter)
+            if attr == "ConfigName" and "ConfigPath" in entries:
+                path = _plain(attrs.get(entries["ConfigPath"]))
+                cell = card.cell(cell.text, (key, entries["ConfigPath"]), cell.raw,
+                                 note=f"File: {path}" if path else "No configuration file is loaded.")
+            card.field(f"{name}: {label}" if several else label, cell)
+        if "ConfigPath" in entries and "ConfigName" not in entries:
+            card.field(f"{name}: Configuration file" if several else "Configuration file",
+                       card.value(entries["ConfigPath"], lambda raw: _flat_text(_plain(raw))))
+
+
+def _focus_lock_card(card: _Card) -> None:
+    attrs = card.attrs
+    if not any(key in attrs for key in ("FocusLock:State", "FocusLock:Locked", "FocusLock:SetPoint")):
+        return
+    card.field_if("State", "FocusLock:State")
+    card.field_if("Locked", "FocusLock:Locked", _yes_no)
+    if "FocusLock:SetPoint" in attrs:
+        unit = unit_name(_plain(attrs.get("FocusLock:SetPointUnit"))) if "FocusLock:SetPointUnit" in attrs else ""
+
+        def point(raw):
+            value = _plain(raw)
+            if value is None:
+                return "none held"
+            number = _number(value)
+            return _with_unit(number, unit) if number is not None else None
+        cell = card.value("FocusLock:SetPoint", point)
+        if "FocusLock:SetPointUnit" in attrs:
+            cell = _with_keys(card, cell, "FocusLock:SetPointUnit")
+        card.field("Set point", cell)
+
+
+def _setup_mode_card(card: _Card) -> None:
+    attrs = card.attrs
+    if "SetupMode:LastApplied" not in attrs:
+        return
+    value = _structured(attrs.get("SetupMode:LastApplied"))
+    if isinstance(value, Mapping):
+        if not value:
+            card.field("Last applied", card.cell("no mode applied", ("SetupMode:LastApplied",), value))
+        for group, mode in value.items():
+            card.field(str(group), card.cell(_flat_text(mode), ("SetupMode:LastApplied",), mode))
+        card.card.notes.append("The mode last applied cleanly in each group; a control changed by hand afterwards "
+                               "does not clear it.")
+    else:
+        card.field("Last applied", card.value("SetupMode:LastApplied"))
+
 
 
 # --- reading an ImProcess result ------------------------------------------------
@@ -1971,7 +2387,7 @@ class _RecordingFileReader:
 
     def recognise(self, tree: _Tree, context: dict) -> Any:
         items = [item for item in _data_items(tree) if _is_imswitch_item(item)]
-        return items or None
+        return items or _tiff_items(tree) or None
 
     def summarise(self, tree: _Tree, items: list[_DataItem], context: dict) -> MetadataSummary:
         summary = MetadataSummary(reader=self.name, title=tree.file_name())
@@ -1980,7 +2396,7 @@ class _RecordingFileReader:
             name = item.label.strip("/").split("/")[-1]
             detector = name if any(key.startswith(f"Detector:{name}:") for key in item.attrs.keys()) else ""
             recording = RecordingContext(attrs=item.attrs, label=item.label, shape=item.shape, dtype=item.dtype,
-                                         file_format=tree.file_format(), detector=detector)
+                                         file_format=tree.file_format(), detector=detector, image=item.image)
             summary.sections.append(self.reader.section(recording))
         hint = str(context.get("dataset") or "")
         if hint:

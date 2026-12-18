@@ -65,9 +65,13 @@ def acquisition_description(
     # Imported lazily so this module stays importable in contexts that do not
     # pull in the recording stack.
     from imswitch.imcontrol.model.managers.recording_metadata import (
+        AXES_SOURCE_FRAME_COUNT,
+        AXES_SOURCE_LAYOUT,
+        AXES_SOURCE_UNRESOLVED,
         build_ome_image_meta,
         build_ome_xml,
     )
+    from imswitch.imcommon.model.ome_from_layout import axes_from_layout
 
     array = np.asarray(data)
     entries: dict[str, Any] = dict(annotations or {})
@@ -77,12 +81,25 @@ def acquisition_description(
             entries["AcquisitionLayout:json"] = encode_acquisition_layout(layout)
         if not entries:
             return None
+        n_frames = int(array.shape[0]) if array.ndim >= 3 else 1
+        # The layout this file embeds names its axes; the frame count only
+        # does for a file with no layout, and the file says which decided.
+        layout_axes = axes_from_layout(layout, n_frames, array.ndim)
+        if layout is None:
+            axes_source = AXES_SOURCE_FRAME_COUNT
+        elif layout_axes is not None:
+            axes_source = AXES_SOURCE_LAYOUT
+        else:
+            axes_source = AXES_SOURCE_UNRESOLVED
         meta = build_ome_image_meta(
             name=name,
             mode="frames",
-            n_frames=int(array.shape[0]) if array.ndim >= 3 else 1,
+            n_frames=n_frames,
             dtype=array.dtype,
             annotations=entries,
+            layout_axes=layout_axes,
+            axes_source=axes_source,
+            xy_source='unknown',
         )
         return build_ome_xml(meta, array.shape)
     except Exception as error:

@@ -28,12 +28,14 @@ from imswitch.imcontrol.model.simple_scan import (
     log_value,
     snap_length_um,
 )
+from ._frozen_overview import FrozenOverview
 from .ScanCloakPanel import ScanCloakPanel, ScanCloakView
 from .ScanWidgetAdvanced import ScanWidgetAdvanced
 
 _SLIDER_TICKS = 1000
 _MAX_DIMS = 3
 _LASER_MIME = 'application/x-imswitch-laser'
+_FROZEN_POLL_MS = 250
 
 
 def _formatLength(um: float) -> str:
@@ -52,6 +54,12 @@ def _formatTime(seconds) -> str:
     if seconds < 3600.0:
         return f'{seconds / 60:.1f} min'
     return f'{seconds / 3600:.1f} h'
+
+
+def _channelText(channels, index):
+    """``Channel 2: 405 + 488``: a channel with the lasers it fires."""
+    lasers = channels[index] if index < len(channels) else ()
+    return f'Channel {index + 1}: {" + ".join(lasers)}' if lasers else f'Channel {index + 1}'
 
 
 def _laserMime(laser, lane):
@@ -326,6 +334,16 @@ class PointScanView(ScanCloakView):
             ScanRegionOverlay(napariViewer, self.sigRegionDrawn.emit)
             if napariViewer is not None else None
         )
+        # The last overview frame, kept as a layer while the acquisition shows.
+        self._frozen = FrozenOverview(napariViewer) if napariViewer is not None else None
+        self._mode = None
+        self._overviewRan = False
+        self._frozenTimer = None
+        if self._frozen is not None:
+            self._frozenTimer = QtCore.QTimer(self)
+            self._frozenTimer.setInterval(_FROZEN_POLL_MS)
+            self._frozenTimer.timeout.connect(self._pollFrozen)
+            self._frozenTimer.start()
         self._axes = []            # (name, label, smooth)
         self._gates = []           # (name, wavelength_nm, power_capable)
         self._overviewAxes = ()
@@ -407,9 +425,10 @@ class PointScanView(ScanCloakView):
         self.drawButton.setToolTip('Draw the acquisition region on the live image.')
         self.drawButton.setEnabled(False)
         self.drawButton.clicked.connect(self._startDrawing)
-        self.acceptRegionButton = QtWidgets.QPushButton('Accept as ROI', icon=instrumentIcon('roi'))
+        self.acceptRegionButton = QtWidgets.QPushButton('Hide rectangle', icon=instrumentIcon('roi'))
         self.acceptRegionButton.setToolTip(
-            'Keep this rectangle as the acquisition region and remove it from the viewer.')
+            'Take the rectangle off the viewer. The acquisition region stays as it is: '
+            'every edit of the rectangle already set it.')
         self.acceptRegionButton.setVisible(False)
         self.acceptRegionButton.clicked.connect(self.sigRegionAccepted.emit)
         self.referenceLabel = QtWidgets.QLabel('on')
@@ -513,11 +532,68 @@ class PointScanView(ScanCloakView):
         layout.addWidget(self.detectorNote, 3, 0, 1, 3)
         self.content.addWidget(box)
 
+    # -- the frozen overview -------------------------------------------------
+    def _reference(self):
+        return self.referenceCombo.currentData()
+
+    def _modeShown(self, mode):
+        """Overview -> Acquisition keeps the overview's last frame in the
+        viewer (once the acquisition shows other pixels; see :meth:`_pollFrozen`)."""
+        previous, self._mode = self._mode, mode
+        if (self._frozen is not None and previous == 'overview' and mode == 'acquisition'
+                and self._overviewRan and self._reference()):
+            self._overviewRan = False
+            self._frozen.capture(self._reference())
+
+    def _pollFrozen(self):
+        if self._frozen is None or not self._reference():
+            return
+        message = self._frozen.update(self._reference())
+        if message and not self.messageLabel.text():
+            self.showMessage(message)
+
+    def frozenOverview(self):
+        """The frozen-overview helper (None without a viewer)."""
+        return self._frozen
+
+    _MODE_RUNNING_REASON = 'The mode cannot change while a scan runs: press Stop first.'
+
     def _runningChanged(self, running):
         for button in (self.overviewButton, self.acquisitionButton):
             button.setEnabled(not running)
-        if not running:
+        self._showReasons()
+        if running and self._mode == 'overview' and self._frozen is not None:
+            # A new overview replaces the kept one.
+            self._overviewRan = True
+            self._frozen.discard()
+        if running:
+            # Only into an empty line: whatever the controller said is more
+            # specific (a refusal, "Region set. Stop the overview ...").
+            if not self.messageLabel.text():
+                self.showMessage(self._MODE_RUNNING_REASON)
+                self._ownMessage = self._MODE_RUNNING_REASON
+        else:
             self.measuredLabel.setText('')
+            if self.messageLabel.text() == self.__dict__.get('_ownMessage'):
+                self.showMessage('')
+            self._ownMessage = None
+
+    def _showReasons(self):
+        """The reason on every control that is greyed out, as its tooltip."""
+        running = self.isRunning()
+        modeTips = {
+            self.overviewButton: 'Look around: the whole field, live, big pixels, fastest safe dwell.',
+            self.acquisitionButton: 'Take the image: the chosen region, pixel size and dwell.',
+        }
+        for button, tip in modeTips.items():
+            button.setToolTip(f'{tip} {self._MODE_RUNNING_REASON}' if running else tip)
+        if running:
+            live = 'Live cannot change while a scan runs: press Stop first.'
+        elif self.overviewButton.isChecked():
+            live = ('The overview always repeats until Stop; Live applies to the Acquisition.')
+        else:
+            live = 'Repeat the scan until Stop.'
+        self.liveBox.setToolTip(live)
 
     # ------------------------------------------------------------------
     # From the controller
@@ -592,6 +668,7 @@ class PointScanView(ScanCloakView):
 
     def setSimpleScanState(self, *, mode, overview, overviewChannel, overviewSize, acquisition,
                            pixelRange, dwellRange):
+        self._modeShown(mode)
         self._updating = True
         try:
             self._plan = acquisition
@@ -600,12 +677,13 @@ class PointScanView(ScanCloakView):
             self.overviewButton.setChecked(mode == 'overview')
             self.acquisitionButton.setChecked(mode == 'acquisition')
             self.liveBox.setEnabled(mode == 'acquisition' and not self.isRunning())
+            self._showReasons()
             self._showModeControls(mode)
             self._showOverviewSize(*overviewSize)
             self._showOverview(overview)
             self.overviewChannelCombo.clear()
             for index in range(max(1, len(acquisition.channels))):
-                self.overviewChannelCombo.addItem(f'Channel {index + 1}')
+                self.overviewChannelCombo.addItem(_channelText(acquisition.channels, index))
             self.overviewChannelCombo.setCurrentIndex(
                 min(overviewChannel, self.overviewChannelCombo.count() - 1))
             self._showAcquisition(acquisition)
@@ -688,7 +766,11 @@ class PointScanView(ScanCloakView):
             centre.setValue(region.center_um)
             size.setValue(region.length_um)
             step.setValue(region.step_um)
-            step.setEnabled(name not in self._overviewAxes)
+            bySlider = name in self._overviewAxes
+            step.setEnabled(not bySlider)
+            step.setToolTip('Set by Pixel size (the slider under Sampling): both lateral '
+                            'axes share one pixel size.' if bySlider
+                            else 'The step between pixels along this axis.')
             pixels.setText(str(region.pixels))
         xy = [plan.regions[d].step_um for d in dims if d in self._overviewAxes]
         coarse, fine = self._pixelRange
