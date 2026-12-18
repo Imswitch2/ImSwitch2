@@ -12,7 +12,12 @@ by :func:`imcommon.model.view_focus.focus_weight` of its distance from the
 centre, on the GPU. Nothing in the layer's data changes: saving, exports and
 measurements see the data as it is. The weight pulls a value towards the low
 contrast limit, so in MIP, attenuated MIP, average and translucent rendering
-the structures outside the region dim towards the background.
+the structures outside the region dim towards the background. Values are
+scaled, so what is seen also depends on gamma and the colormap (with gamma 2
+an outside opacity of 15 % reads as about 2 %). Iso rendering removes what
+falls below its threshold instead of fading it. Minimum projection and
+additive rendering are left unfaded: a scaled value inverts the first and
+the second sums the dimmed values back up.
 
 Distances are in world units. The data-to-world map of the displayed axes
 goes to the shader as a metric, so an anisotropic z step or an affine
@@ -22,6 +27,7 @@ What is not faded, by design or for now:
 
 * label layers: their colours are looked up by value, so a faded value would
   be another label's colour;
+* image layers drawn as a minimum projection or additively (see above);
 * point, shape, vector and track layers;
 * napari-storm's layers, which have storm's own focus mode;
 * the 2D view.
@@ -56,8 +62,9 @@ MARKER_LINGER_MS = 700
 FOCUS_SAMPLER = """
 vec4 focus_sample(vec3 loc) {
     vec4 color = $inner(loc);
-    // Voxel index of this sample, (x, y, z), at full resolution.
-    vec3 offset = loc * $data_shape - 0.5 - $center;
+    // Data index of this sample, (x, y, z), at full resolution: the texture
+    // voxel, times the level's downsampling (napari's tile2data: i -> i * f).
+    vec3 offset = (loc * $data_shape - 0.5) * $level - $center;
     float distance = sqrt(max(dot(offset, $metric * offset), 0.0));
     float over = (distance - $radius) / $edge;
     float weight = mix(1.0, $floor, smoothstep(0.0, 1.0, clamp(over, 0.0, 1.0)));
@@ -67,9 +74,21 @@ vec4 focus_sample(vec3 loc) {
 """
 
 
+#: Renderings in which a scaled value does not read as faded.
+UNFADED_RENDERINGS = ('minip', 'additive')
+
+try:
+    from napari.components._viewer_mouse_bindings import double_click_to_zoom as _NAPARI_ZOOM
+except ImportError:         # an older or newer napari: nothing to take over
+    _NAPARI_ZOOM = None
+
+
 def is_focusable(layer) -> bool:
-    """A layer focus mode fades: an image volume, not RGB, not napari-storm's."""
+    """A layer focus mode fades: an image volume, not RGB, not napari-storm's,
+    not drawn as a minimum projection or additively."""
     if type(layer).__name__ != 'Image' or getattr(layer, 'rgb', False):
+        return False
+    if str(getattr(layer, 'rendering', '')) in UNFADED_RENDERINGS:
         return False
     if getattr(layer, 'ndim', 0) < 3:
         return False
@@ -108,17 +127,39 @@ def center_world_full(viewer) -> Optional[np.ndarray]:
 
 
 class _LayerGeometry:
-    """What the shader needs of one layer: the displayed axes, their full
-    resolution shape, and the world metric of a data offset."""
+    """What the shader needs of one layer: the displayed axes, the shape of
+    the texture drawn, the downsampling from that texture to full-resolution
+    data indices, and the world metric of a data offset."""
 
-    def __init__(self, layer):
+    def __init__(self, layer, node=None):
         displayed = [int(a) for a in layer._slice_input.displayed]
         if len(displayed) != 3:
             raise ValueError('focus mode needs three displayed axes')
-        shapes = getattr(layer, 'level_shapes', None)
-        shape = np.asarray(shapes[0] if shapes is not None else layer.data.shape, dtype=float)
         self.displayed = displayed
-        self.shape_zyx = shape[displayed]
+        # The level shown (a multiscale volume shows a coarse level in 3D).
+        level = np.ones(3)
+        factors = getattr(layer, 'downsample_factors', None)
+        if factors is not None and getattr(layer, 'multiscale', False):
+            level = np.asarray(factors[int(layer.data_level)], dtype=float)[displayed]
+        raw_shape = None
+        try:
+            raw_shape = np.asarray(np.shape(layer._slice.image.raw), dtype=float)
+        except AttributeError:
+            raw_shape = None
+        texture_shape = None
+        last = getattr(node, '_last_data', None) if node is not None else None
+        if last is not None and np.ndim(last) >= 3:
+            texture_shape = np.asarray(np.shape(last)[:3], dtype=float)
+        if texture_shape is None:
+            shapes = getattr(layer, 'level_shapes', None)
+            full = np.asarray(shapes[0] if shapes is not None else layer.data.shape, dtype=float)
+            texture_shape = full[displayed] / level
+        # A texture smaller than the level (too large for the card) is a
+        # strided copy of it: one more factor.
+        if raw_shape is not None and len(raw_shape) == 3:
+            level = level * np.maximum(np.round(raw_shape / texture_shape), 1.0)
+        self.texture_shape_zyx = texture_shape
+        self.level_zyx = level
         linear = np.asarray(layer._data_to_world.linear_matrix, dtype=float)[:, displayed]
         # dist^2 = v^T (M^T M) v for an offset v of the displayed data axes.
         self.metric_xyz = world_offset_matrix(linear.T @ linear)
@@ -143,6 +184,9 @@ class ViewFocus:
         self._effectiveRadius: Optional[float] = None
         #: Layer -> its focus sampler (a vispy Function); the layers faded now.
         self._samplers = weakref.WeakKeyDictionary()
+        #: Layer -> the volume node its sampler was put on (to take it off).
+        self._nodes = weakref.WeakKeyDictionary()
+        self._pickWarned = False
         self._layerEvents = weakref.WeakSet()
         self._marker = None
         self._zoomRemoved = False
@@ -183,8 +227,6 @@ class ViewFocus:
             if not 0.0 <= float(outside_opacity) <= 1.0:
                 raise ValueError('the outside opacity must lie between 0 and 1')
             self.outside_opacity = float(outside_opacity)
-        if self.enabled and not self.radius:
-            self._effectiveRadius = default_radius(self._extent_world())
         self.apply()
         for callback in list(self.onChanged):
             callback(self)
@@ -217,6 +259,10 @@ class ViewFocus:
 
     def apply(self) -> None:
         """Fade the focusable layers now (focus on, in 3D), or stop."""
+        if self.enabled and not self.radius:
+            # From the data in view, again each time: a first layer may come
+            # after focus was switched on, or a much larger one replace it.
+            self._effectiveRadius = default_radius(self._extent_world())
         want = self.enabled and self.in3d and bool(self.effective_radius)
         if not want:
             for layer in list(self._samplers.keys()):
@@ -247,7 +293,8 @@ class ViewFocus:
         from vispy.visuals.shaders import Function, Variable
 
         sampler = Function(FOCUS_SAMPLER)
-        for name, glsl in (('data_shape', 'vec3'), ('center', 'vec3'), ('metric', 'mat3'),
+        for name, glsl in (('data_shape', 'vec3'), ('level', 'vec3'), ('center', 'vec3'),
+                           ('metric', 'mat3'),
                            ('radius', 'float'), ('edge', 'float'), ('floor', 'float'),
                            ('low', 'float')):
             sampler[name] = Variable(f'uniform {glsl} u_focus_{name}')
@@ -268,12 +315,16 @@ class ViewFocus:
         node.unfreeze()
         node._build_interpolation = types.MethodType(_build_interpolation, node)
         node.freeze()
+        self._nodes[layer] = weakref.ref(node)
         node._need_interpolation_update = True
         node.update()
 
     def _uninstall(self, layer) -> None:
         self._samplers.pop(layer, None)
-        node = _volume_node(self.viewer, layer)
+        ref = self._nodes.pop(layer, None)
+        # The node the sampler was put on: napari may have swapped the
+        # layer's visual (2D) or dropped the layer since.
+        node = ref() if ref is not None else _volume_node(self.viewer, layer)
         if node is None:
             return
         if '_build_interpolation' in getattr(node, '__dict__', {}):
@@ -288,14 +339,15 @@ class ViewFocus:
         node = _volume_node(self.viewer, layer)
         if sampler is None or node is None or center_world is None:
             return
-        geometry = _LayerGeometry(layer)
+        geometry = _LayerGeometry(layer, node)
         radius = float(self.effective_radius)
         center_xyz = geometry.center_data_zyx(layer, center_world)[::-1]
         try:
             low = float(node._texture.clim_normalized[0])
         except (AttributeError, IndexError, TypeError):
             low = 0.0
-        sampler['data_shape'].value = tuple(float(v) for v in geometry.shape_zyx[::-1])
+        sampler['data_shape'].value = tuple(float(v) for v in geometry.texture_shape_zyx[::-1])
+        sampler['level'].value = tuple(float(v) for v in geometry.level_zyx[::-1])
         sampler['center'].value = tuple(float(v) for v in center_xyz)
         sampler['metric'].value = geometry.metric_xyz.astype(np.float32)
         sampler['radius'].value = radius
@@ -355,7 +407,10 @@ class ViewFocus:
             try:
                 hit = self._pick_in_layer(layer, position_world, view_direction_world)
             except Exception:
-                _log.debug('picking in %r failed', getattr(layer, 'name', layer), exc_info=True)
+                if not self._pickWarned:
+                    self._pickWarned = True
+                    _log.warning('Focus mode cannot pick in %r; double-click does nothing there',
+                                 getattr(layer, 'name', layer), exc_info=True)
                 continue
             if hit is not None and hit[1] > best_value:
                 best, best_value = hit[0], hit[1]
@@ -404,12 +459,8 @@ class ViewFocus:
             return
         if self._double_click not in callbacks:
             callbacks.append(self._double_click)
-        try:
-            from napari.components._viewer_mouse_bindings import double_click_to_zoom
-        except ImportError:
-            return
-        if double_click_to_zoom in callbacks:
-            callbacks.remove(double_click_to_zoom)
+        if _NAPARI_ZOOM is not None and _NAPARI_ZOOM in callbacks:
+            callbacks.remove(_NAPARI_ZOOM)
             self._zoomRemoved = True
 
     def _restore_zoom(self) -> None:
@@ -419,12 +470,8 @@ class ViewFocus:
         if self._double_click in callbacks:
             callbacks.remove(self._double_click)
         if self._zoomRemoved:
-            try:
-                from napari.components._viewer_mouse_bindings import double_click_to_zoom
-            except ImportError:
-                return
-            if double_click_to_zoom not in callbacks:
-                callbacks.append(double_click_to_zoom)
+            if _NAPARI_ZOOM is not None and _NAPARI_ZOOM not in callbacks:
+                callbacks.append(_NAPARI_ZOOM)
             self._zoomRemoved = False
 
     # -- the centre's dot ----------------------------------------------------
@@ -461,7 +508,7 @@ class CenterMarker:
         self.node.set_gl_state('translucent', depth_test=False)
         self.node.order = 1_000_000
         self.node.visible = False
-        self._timer = QTimer()
+        self._timer = QTimer(viewer.window._qt_viewer)
         self._timer.setSingleShot(True)
         self._timer.setInterval(MARKER_LINGER_MS)
         self._timer.timeout.connect(self.hide)

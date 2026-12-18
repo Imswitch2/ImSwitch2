@@ -13,8 +13,9 @@ documented without a display:
   down to the outside opacity across an edge a quarter of the radius wide.
   The 3D view draws the same smoothstep on the GPU
   (``imcommon.view.guitools.napari_focus``).
-* :func:`brightest_along_ray` and :func:`point_under_ray`: the structure
-  under a double-click, in a volume or among points.
+* :func:`brightest_along_ray`: the structure under a double-click in a
+  volume. :func:`point_under_ray` does the same among points (napari-storm's
+  rule); the viewer does not fade or pick point layers yet.
 * :func:`default_radius`: a radius that suits the data in view.
 
 Points and directions are in napari's order, ``(z, y, x)`` for the displayed

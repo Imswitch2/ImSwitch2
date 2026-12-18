@@ -281,7 +281,7 @@ jobs:
           import sys, xml.etree.ElementTree as ET
           s = ET.parse('gl-junit.xml').getroot().find('testsuite')
           print(dict(s.attrib))
-          sys.exit(0 if int(s.get('tests')) >= 1 and int(s.get('failures')) == 0 and int(s.get('errors')) == 0 else 1)
+          sys.exit(0 if int(s.get('tests')) >= 4 and int(s.get('skipped')) == 0 and int(s.get('failures')) == 0 and int(s.get('errors')) == 0 else 1)
           PYCODE
           gl=$?
           exit $((ui || gl))

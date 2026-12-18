@@ -81,3 +81,17 @@ def test_a_new_rendering_keeps_the_fade_and_switching_off_restores_the_picture(s
     layer.rendering = 'mip'
     focus.set_focus(enabled=False)
     assert _blobs(viewer) == before
+
+
+def test_focus_chosen_in_2d_fades_on_entering_3d(scene):
+    from imswitch.imcommon.view.guitools.napari_camera import Preset3D, Viewer3D
+
+    viewer, layer, focus = scene
+    viewer.dims.ndisplay = 2
+    rule = Viewer3D(viewer)
+    rule.set_preset(Preset3D(rendering='mip', focus=True, focus_radius=20.0))
+    viewer.dims.ndisplay = 3
+    viewer.camera.angles = (0, 0, 90)
+    viewer.camera.center = (20.0, 50.0, 50.0)
+    centre, right = _blobs(viewer)
+    assert centre == 255.0 and right < 0.3 * 255

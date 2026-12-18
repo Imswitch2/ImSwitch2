@@ -38,6 +38,8 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
+from imswitch.imcommon.model.view_focus import DEFAULT_OUTSIDE_OPACITY
+
 #: How the camera looks down z: depth towards the viewer, which with napari's
 #: default in-plane orientation (y down, x right) is the 2D image orientation.
 DEPTH_TOWARDS = 'towards'
@@ -184,10 +186,13 @@ RENDERINGS = (
 PERSPECTIVE_ON = 45.0
 
 #: What focus mode leaves of a structure far outside its radius (napari-storm's).
-FOCUS_OUTSIDE_DEFAULT = 0.15
+FOCUS_OUTSIDE_DEFAULT = DEFAULT_OUTSIDE_OPACITY
 
 
 _OVERLAYS = ('axes', 'scale_bar')
+
+#: The preset fields that are not focus mode's.
+_NOT_FOCUS = ('rendering', 'slice_plane', 'perspective', 'axes', 'scale_bar')
 
 
 @dataclass(frozen=True)
@@ -365,6 +370,9 @@ class Viewer3D:
             from .napari_focus import ViewFocus
             self.focus = ViewFocus(viewer)
         except Exception:           # a stub viewer, or no vispy
+            import logging
+            logging.getLogger(__name__).warning('Focus mode is not available in this viewer',
+                                                exc_info=True)
             self.focus = None
         viewer.dims.events.ndisplay.connect(self._onNdisplay)
         try:
@@ -421,9 +429,15 @@ class Viewer3D:
             return
         changed = {name for name in _OVERLAYS
                    if getattr(preset, name) != getattr(self._preset, name)}
+        onlyFocus = all(getattr(preset, name) == getattr(self._preset, name)
+                        for name in _NOT_FOCUS)
         self._chosenOverlays |= changed
         self._preset = preset
-        if self.in3d:
+        if self.in3d and onlyFocus:
+            # Focus alone changed: the layers keep what the user set on them
+            # (a dragged slice plane, a rendering picked in napari).
+            self._apply_focus()
+        elif self.in3d:
             self.apply_preset()
             self._apply_overlays(changed)
         for callback in list(self.onPresetChanged):

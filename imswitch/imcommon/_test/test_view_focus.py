@@ -71,9 +71,10 @@ def test_the_metric_is_reordered_for_the_texture():
 
 # -- the shader's formula, in numpy ------------------------------------------
 
-def _shader_weight(loc_xyz, data_shape_xyz, center_xyz, metric_xyz, radius, floor):
+def _shader_weight(loc_xyz, data_shape_xyz, center_xyz, metric_xyz, radius, floor,
+                   level_xyz=(1.0, 1.0, 1.0)):
     """FOCUS_SAMPLER's arithmetic, line by line."""
-    offset = loc_xyz * data_shape_xyz - 0.5 - center_xyz
+    offset = (loc_xyz * data_shape_xyz - 0.5) * np.asarray(level_xyz) - center_xyz
     distance = np.sqrt(np.maximum(np.einsum('ni,ij,nj->n', offset, metric_xyz, offset), 0))
     over = (distance - radius) / (radius * FOCUS_EDGE_FRACTION)
     t = np.clip(over, 0.0, 1.0)
@@ -81,7 +82,12 @@ def _shader_weight(loc_xyz, data_shape_xyz, center_xyz, metric_xyz, radius, floo
 
 
 def test_the_shader_weights_a_voxel_as_the_geometry_does_in_world_units():
-    assert 'smoothstep' in FOCUS_SAMPLER and 'loc * $data_shape - 0.5' in FOCUS_SAMPLER
+    for line in ('vec3 offset = (loc * $data_shape - 0.5) * $level - $center;',
+                 'float distance = sqrt(max(dot(offset, $metric * offset), 0.0));',
+                 'float over = (distance - $radius) / $edge;',
+                 'mix(1.0, $floor, smoothstep(0.0, 1.0, clamp(over, 0.0, 1.0)))',
+                 'color.r = $low + (color.r - $low) * weight;'):
+        assert line in FOCUS_SAMPLER, line
     shape_zyx = np.array([10, 40, 60])
     scale_zyx = np.array([2.5, 0.5, 0.5])           # anisotropic: z step 5x xy
     rng = np.random.default_rng(1)
@@ -192,3 +198,68 @@ def test_the_3d_controls_carry_focus_mode_both_ways(qtbot):
     assert (rule.preset.focus_radius, rule.preset.focus_outside) == (5.0, 0.4)
     rule.set_preset(Preset3D())
     assert not controls.focusBox.isChecked() and controls.focusOutsideSpin.value() == 15
+
+
+def test_the_metric_measures_world_distance_under_a_rotated_sheared_affine():
+    from imswitch.imcommon.view.guitools.napari_focus import _LayerGeometry
+
+    viewer = ViewerModel()
+    affine = np.array([[1.0, 0.2, 0.0, 3.0], [0.0, 0.8, -0.6, 1.0],
+                       [0.1, 0.6, 0.8, -2.0], [0.0, 0.0, 0.0, 1.0]])
+    layer = viewer.add_image(np.zeros((10, 20, 30), np.float32), scale=(3.0, 1.0, 0.5),
+                             affine=affine)
+    viewer.dims.ndisplay = 3
+    geometry = _LayerGeometry(layer)
+    rng = np.random.default_rng(2)
+    a, b = rng.uniform(0, 9, (50, 3)), rng.uniform(0, 9, (50, 3))
+    world = np.array([np.linalg.norm(np.subtract(layer.data_to_world(p), layer.data_to_world(q)))
+                      for p, q in zip(a, b)])
+    v = (a - b)[:, ::-1]                      # x, y, z
+    shader = np.sqrt(np.einsum('ni,ij,nj->n', v, geometry.metric_xyz, v))
+    np.testing.assert_allclose(shader, world, rtol=1e-12)
+
+
+def test_a_multiscale_level_maps_texture_voxels_to_data_indices_as_napari_does():
+    shape = np.array([8, 16, 16])                     # the level texture, z y x
+    level = np.array([4.0, 4.0, 4.0])
+    index = np.array([[3, 5, 7], [0, 0, 0], [7, 15, 15]], float)
+    loc = (index[:, ::-1] + 0.5) / shape[::-1]
+    data = (loc * shape[::-1] - 0.5) * level[::-1]   # the shader's line
+    np.testing.assert_allclose(data, (index * level)[:, ::-1])   # napari: i -> i * f
+
+
+def test_changing_focus_leaves_the_users_slice_plane_and_rendering_alone():
+    viewer = _viewer()
+    rule = Viewer3D(viewer)
+    viewer.dims.ndisplay = 3
+    layer = viewer.layers['stack']
+    rule.set_preset(Preset3D(slice_plane=True))
+    layer.plane.position = (3.0, 10.0, 10.0)
+    layer.rendering = 'iso'
+    rule.set_preset(Preset3D(slice_plane=True, focus=True))
+    rule.set_preset(Preset3D(slice_plane=True, focus=True, focus_radius=4.0))
+    assert tuple(layer.plane.position) == (3.0, 10.0, 10.0)
+    assert layer.rendering == 'iso'
+    assert rule.focus.enabled and rule.focus.effective_radius == 4.0
+
+
+def test_the_auto_radius_follows_the_data_in_view():
+    viewer = ViewerModel()
+    viewer.dims.ndisplay = 3
+    focus = ViewFocus(viewer)
+    focus.set_focus(enabled=True)
+    assert focus.effective_radius is None             # nothing in view yet
+    viewer.add_image(np.zeros((10, 20, 41), np.float32))
+    assert focus.effective_radius == pytest.approx(0.15 * 40)
+    viewer.layers.clear()
+    viewer.add_image(np.zeros((10, 20, 401), np.float32))
+    assert focus.effective_radius == pytest.approx(0.15 * 400)
+
+
+def test_minimum_projection_and_additive_are_not_faded():
+    viewer = _viewer()
+    layer = viewer.layers['stack']
+    for rendering, faded in (('mip', True), ('attenuated_mip', True), ('iso', True),
+                             ('minip', False), ('additive', False)):
+        layer.rendering = rendering
+        assert is_focusable(layer) is faded, rendering

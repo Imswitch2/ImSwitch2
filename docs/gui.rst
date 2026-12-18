@@ -1038,10 +1038,14 @@ everything, angles included.
 
   Focus is drawn on the graphics card: nothing in the data changes, and
   saving, exports and measurements see the data as it is.  It fades image
-  volumes (in every rendering: the values outside are pulled towards the lower
-  contrast limit); label, point, shape and track layers and the 2-D view are
-  not faded, and napari-storm's localization layers keep storm's own focus
-  mode.  The idea and the falloff follow napari-storm's focus mode.
+  volumes by pulling the values outside towards the lower contrast limit, so
+  what you see depends on the rendering, gamma and colormap: in MIP,
+  Attenuated MIP, Average and Translucent the outside dims to about the
+  percentage set (with gamma 2, to about its square); *Iso* removes what falls
+  below its threshold instead of dimming it; a minimum projection and additive
+  rendering are not faded.  Label, point, shape and track layers and the 2-D
+  view are not faded, and napari-storm's localization layers keep storm's own
+  focus mode.  The idea and the falloff follow napari-storm's focus mode.
 
 These apply to image layers in the 3D view only: 2-D is unchanged, and the
 overlays and perspective are put back when you return to it.  A layer gets the
