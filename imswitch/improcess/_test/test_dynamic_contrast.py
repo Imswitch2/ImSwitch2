@@ -152,3 +152,47 @@ def test_processor_gate_wants_a_stack_in_time():
     assert proc.accepts(_result())
     flat = ArrayProcessingResult(name="f", data=np.zeros((8, 8)), axis_labels=["Y", "X"])
     assert not proc.accepts(flat)
+
+
+def test_a_z_stack_is_not_a_time_series_and_an_unlabelled_axis_is_not_seconds():
+    proc = DynamicContrastProcessor()
+    z_stack = ArrayProcessingResult(name="z", data=_stack()[:, :8, :8], axis_labels=["Z", "Y", "X"],
+                                    axis_scales=[0.5, 0.1, 0.1])
+    assert not proc.accepts(z_stack)
+    fs, origin = proc.resolve_frame_rate(z_stack, ["dim0", "Y", "X"], [0.5, 0.1, 0.1], 0,
+                                         {"frame_rate_hz": 100.0})
+    assert (fs, origin) == (100.0, "parameter")
+
+
+def test_the_parameter_can_override_the_recording():
+    proc = DynamicContrastProcessor()
+    result = _result(scales=(0.01, 1.0, 1.0), metadata={"frame_interval_s": 0.02})
+    fs, origin = proc.resolve_frame_rate(result, ["T", "Y", "X"], [0.01, 1.0, 1.0], 0,
+                                         {"frame_rate_hz": 30.0, "frame_rate_from": "parameter"})
+    assert (fs, origin) == (30.0, "parameter")
+
+
+def test_the_colour_map_records_its_frame_rate_and_resolution():
+    out = DynamicContrastProcessor().apply(_result(metadata={"frame_interval_s": 0.01}), {})
+    assert out.params["frame_rate_hz"] == pytest.approx(100.0)
+    assert out.params["frame_rate_source"] == "frame_interval_s"
+    assert out.params["frequency_resolution_hz"] == pytest.approx(100.0 / 64)
+
+
+def test_a_lazy_stack_is_read_one_block_at_a_time():
+    stack = _stack()
+
+    class Lazy:
+        shape, dtype, ndim = stack.shape, stack.dtype, 3
+        rows = []
+
+        def __getitem__(self, key):
+            part = stack[key]
+            self.rows.append(part.shape[1])
+            return part
+
+    lazy = Lazy()
+    whole = dynamic_contrast_maps(stack, FS, chunk_rows=16)
+    parts = dynamic_contrast_maps(lazy, FS, chunk_rows=16)
+    assert max(lazy.rows) == 16 and len(lazy.rows) == stack.shape[1] // 16
+    np.testing.assert_allclose(parts.std, whole.std)

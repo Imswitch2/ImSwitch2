@@ -35,6 +35,11 @@ _OUTPUT_LABELS = {
     "sofi2": "SOFI2 (lag 1)",
     "speckle_contrast": "Speckle contrast (std/mean)",
 }
+_RATE_FROM = ("auto", "parameter")
+_RATE_FROM_LABELS = {"auto": "The recording, else the parameter", "parameter": "The parameter"}
+_RATE_FROM_HELP = ("Auto: the stack's frame interval or rate, else its T axis scale in seconds, "
+                   "else the Frame rate below; Parameter: always the Frame rate below")
+_NOT_TIME = ("z", "c", "channel", "y", "x")
 _INTERVAL_KEYS = ("frame_interval_s", "time_interval_s", "exposure_interval_s")
 _RATE_KEYS = ("frame_rate_hz", "fps")
 
@@ -45,15 +50,14 @@ class DynamicContrastProcessor(Processor):
     name = "Dynamic contrast (temporal fluctuations)"
     id = "dynamic-contrast"
     category = "Visualization"
-    # Output is pixel-for-pixel aligned with the input stack's Y, X.
-    preserves_grid = True
     kinds = ("image",)
     output_kind = "rgb"
 
     @classmethod
     def default_params(cls) -> dict:
         return {
-            'output': 'rgb', 'frame_rate_hz': 10.0, 'segment': 64, 'detrend': 'linear',
+            'output': 'rgb', 'frame_rate_from': 'auto', 'frame_rate_hz': 10.0,
+            'segment': 64, 'detrend': 'linear',
             'f_low': 0.0, 'f_high': 0.0, 'value_percentile': 99.5,
         }
 
@@ -64,6 +68,11 @@ class DynamicContrastProcessor(Processor):
                 'output', 'select', 'rgb', label='Output',
                 help='The D-FFOCT colour map, or one of the maps behind it',
                 options=_OUTPUTS, option_labels=tuple(_OUTPUT_LABELS[o] for o in _OUTPUTS),
+            ),
+            ParamField(
+                'frame_rate_from', 'select', 'auto', label='Frame rate from',
+                help=_RATE_FROM_HELP, options=_RATE_FROM,
+                option_labels=tuple(_RATE_FROM_LABELS[o] for o in _RATE_FROM),
             ),
             ParamField(
                 'frame_rate_hz', 'float', 10.0, label='Frame rate',
@@ -123,6 +132,12 @@ class DynamicContrastProcessor(Processor):
             box.setToolTip(tip)
             return box
 
+        rate_from_combo = QtWidgets.QComboBox()
+        for option in _RATE_FROM:
+            rate_from_combo.addItem(_RATE_FROM_LABELS[option], option)
+        rate_from_combo.setToolTip(_RATE_FROM_HELP)
+        layout.addRow("Frame rate from:", rate_from_combo)
+
         rate_spin = spin(0.001, 100000.0, 10.0, 3, " Hz",
                          "Used when the stack records no frame interval or time scale")
         layout.addRow("Frame rate:", rate_spin)
@@ -153,6 +168,7 @@ class DynamicContrastProcessor(Processor):
         def get_values():
             return {
                 "output": output_combo.currentData(),
+                "frame_rate_from": rate_from_combo.currentData(),
                 "frame_rate_hz": float(rate_spin.value()),
                 "segment": int(segment_spin.value()),
                 "detrend": detrend_combo.currentText(),
@@ -171,7 +187,9 @@ class DynamicContrastProcessor(Processor):
         labels = axis_labels_for_result(result)
         scales = axis_scales_for_result(result)
         t_axis = self._time_axis(labels, len(labels))
-        stack = np.moveaxis(np.asarray(result.data), t_axis, 0)
+        data = result.data
+        # Time first; a lazy stack already in that order is read block by block.
+        stack = data if t_axis == 0 else np.moveaxis(np.asarray(data), t_axis, 0)
         fs, fs_source = self.resolve_frame_rate(result, labels, scales, t_axis, params)
 
         maps = dynamic_contrast_maps(
@@ -188,7 +206,8 @@ class DynamicContrastProcessor(Processor):
             "frequency_resolution_hz": maps.frequency_resolution_hz,
             "segment": maps.nperseg, "detrend": params["detrend"],
         }
-        recorded = dict(params, frame_rate_hz=fs)
+        recorded = dict(params, frame_rate_hz=fs, frame_rate_source=fs_source,
+                        frequency_resolution_hz=maps.frequency_resolution_hz)
 
         if output == "rgb":
             f_high = float(params["f_high"])
@@ -221,10 +240,15 @@ class DynamicContrastProcessor(Processor):
     def resolve_frame_rate(result, labels, scales, t_axis, params) -> tuple[float, str]:
         """Frame rate in Hz and where it came from.
 
-        In order: a frame interval (s) or rate (Hz) in the result's metadata;
-        the T axis scale (seconds per frame) unless it is exactly 1, which is
-        a plain frame index; the ``frame_rate_hz`` parameter.
+        With ``frame_rate_from`` = ``parameter``, the ``frame_rate_hz``
+        parameter. With ``auto``, in order: a frame interval (s) or rate (Hz)
+        in the result's metadata; the scale of an axis labelled T (seconds
+        per frame) unless it is exactly 1, which is a plain frame index; the
+        parameter. An unlabelled first axis is never read as seconds: its
+        scale may be a z step.
         """
+        if str(params.get("frame_rate_from", "auto")) == "parameter":
+            return float(params["frame_rate_hz"]), "parameter"
         metadata = getattr(result, "metadata", None) or {}
         for key in _INTERVAL_KEYS:
             try:
@@ -240,9 +264,11 @@ class DynamicContrastProcessor(Processor):
                 continue
             if rate > 0 and np.isfinite(rate):
                 return rate, key
-        from_axis = frame_rate_from_axis(scales[t_axis] if t_axis < len(scales) else None)
-        if from_axis is not None:
-            return from_axis, "T axis scale"
+        labelled_t = t_axis < len(labels) and str(labels[t_axis]).lower() == "t"
+        if labelled_t:
+            from_axis = frame_rate_from_axis(scales[t_axis] if t_axis < len(scales) else None)
+            if from_axis is not None:
+                return from_axis, "T axis scale"
         return float(params["frame_rate_hz"]), "parameter"
 
     @staticmethod
@@ -252,10 +278,14 @@ class DynamicContrastProcessor(Processor):
 
     @classmethod
     def _is_time_stack(cls, result: ProcessingResult) -> bool:
+        """A 3-D stack with an axis labelled T, or an unlabelled first axis
+        (not one labelled Z, C, Y or X: a Z stack is not a time series)."""
         shape = shape_for_result(result)
         if len(shape) != 3:
             return False
-        labels = axis_labels_for_result(result)
-        if "t" in [str(label).lower() for label in labels]:
-            return shape[labels.index(next(l for l in labels if str(l).lower() == "t"))] >= 4
+        lowered = [str(label).lower() for label in axis_labels_for_result(result)]
+        if "t" in lowered:
+            return shape[lowered.index("t")] >= 4
+        if lowered and lowered[0] in _NOT_TIME:
+            return False
         return shape[0] >= 4

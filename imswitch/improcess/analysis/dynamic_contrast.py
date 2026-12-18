@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy import signal
 
+from imswitch.imcommon.model.cancellation import checkpoint
+
 DETREND_MODES = ("none", "linear")
 
 #: Hue of the lowest frequency (blue) in HSV; the highest frequency is hue 0 (red).
@@ -91,7 +93,8 @@ def dynamic_contrast_maps(
     The temporal mean is removed per pixel, optionally a linear trend too
     (``detrend="linear"``: slow bleaching is not dynamics). The Welch power
     spectral density is taken along time (Hann window, ``nperseg =
-    min(T, segment)``, 50 % overlap), the DC bin is dropped, and with
+    min(T, segment)``, 50 % overlap, each segment's mean removed), the DC
+    bin is dropped, and with
     ``f`` the remaining bins and ``P`` the PSD:
 
     - mean frequency ``f_mean = sum(f P) / sum(P)``;
@@ -101,13 +104,15 @@ def dynamic_contrast_maps(
     - ``std`` the temporal standard deviation of the detrended signal;
     - ``sofi2`` the second-order SOFI auto-cumulant at lag 1,
       ``mean_t(dI(t) dI(t+1))``;
-    - ``speckle_contrast`` ``std / mean`` of the raw signal.
+    - ``speckle_contrast`` ``std / mean``: the std of the detrended signal
+      over the mean of the raw one.
 
     ``chunk_rows`` limits how many rows are processed at once (default: as
     many as fit a block of about 190 MB). The result does not depend on it.
     """
-    data = np.asarray(stack)
-    if data.ndim != 3:
+    # An array-like (a lazy recording) is read one block of rows at a time.
+    data = stack if hasattr(stack, "shape") and hasattr(stack, "__getitem__") else np.asarray(stack)
+    if len(data.shape) != 3:
         raise ValueError(f"expected a (T, Y, X) stack, got shape {data.shape}")
     if detrend not in DETREND_MODES:
         raise ValueError(f"detrend must be one of {DETREND_MODES}, got {detrend!r}")
@@ -128,6 +133,7 @@ def dynamic_contrast_maps(
 
     out = {name: np.zeros((n_y, n_x), np.float32) for name in (*MAP_NAMES, "saturation")}
     for y0 in range(0, n_y, chunk_rows):
+        checkpoint()
         y1 = min(n_y, y0 + chunk_rows)
         block = np.asarray(data[:, y0:y1, :], dtype=np.float64)
         block = np.moveaxis(block, 0, -1).reshape(-1, n_t)  # (pixels, T)
@@ -141,7 +147,7 @@ def dynamic_contrast_maps(
             contrast = np.where(raw_mean > 0, std / raw_mean, 0.0)
 
         freqs, psd = signal.welch(
-            centered, fs=fs, window="hann", nperseg=nperseg, detrend=False,
+            centered, fs=fs, window="hann", nperseg=nperseg, detrend="constant",
             scaling="density", axis=-1,
         )
         freqs, psd = freqs[1:], psd[:, 1:]  # drop DC

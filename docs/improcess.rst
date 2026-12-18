@@ -1367,20 +1367,28 @@ signal); *Mean frequency (Hz)*; *Bandwidth (Hz)*; *SOFI2 (lag 1)*, the
 second-order SOFI auto-cumulant ``mean_t(dI(t) dI(t+1))`` (Dertinger et al.,
 PNAS 106, 22287 (2009), doi:10.1073/pnas.0907866106), signed, which
 suppresses shot and read noise because they are uncorrelated from frame to
-frame; and *Speckle contrast*, ``std / mean`` of the raw signal (speckle
+frame; and *Speckle contrast*, the standard deviation of the detrended
+signal over the mean of the raw one (speckle
 variance, Mariampillai et al., Opt. Lett. 33, 1530 (2008),
 doi:10.1364/OL.33.001530). A processor returns one result per run, so these
 are chosen one at a time.
 
-**Frame rate and length.** The frame rate is taken from the stack's metadata
-(``frame_interval_s`` or ``frame_rate_hz``), else from a T axis scale in
-seconds (a scale of exactly 1 is taken as a plain frame index), else from the
-*Frame rate* parameter; the run records which. Frequencies up to ``fs/2``
+**Frame rate and length.** With *Frame rate from* set to *The recording,
+else the parameter* (the default), the frame rate is taken from the stack's
+metadata (``frame_interval_s`` or ``frame_rate_hz``), else from the scale of
+an axis labelled T, in seconds (a scale of exactly 1 is taken as a plain
+frame index), else from the *Frame rate* parameter; *The parameter* always
+uses the parameter. An unlabelled first axis is taken as time but its scale
+is never read as seconds, and a stack whose axes are labelled Z, Y, X is
+not offered (a Z stack is not a time series). The result records the frame
+rate, where it came from and the frequency resolution. Frequencies up to ``fs/2``
 (Nyquist) can be seen, and the resolution is ``fs / Segment length``: at
 100 Hz with 64-frame segments, 1.6 Hz. Slower dynamics than that need a
 longer segment and a stack to match; a few segments (a stack of a few times
 the segment length) are needed for a steady estimate. The stack is processed
-in blocks of rows, so a 512 x 512 x 512 stack needs well under 2 GB. Stacks
+in blocks of rows, so a 512 x 512 x 512 stack needs well under 2 GB on top
+of the stack; a lazy recording with time first is read one block at a time
+and can be cancelled between blocks. Stacks
 with more than three axes are not taken: project or split them first.
 
 Tracks
