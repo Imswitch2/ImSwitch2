@@ -69,6 +69,11 @@ class _WidgetStub:
     _on_ndisplay_changed = ImageWidget._on_ndisplay_changed
     _padResultLayersToNdisplay = ImageWidget._padResultLayersToNdisplay
     _padResultLayersToNdisplayImpl = ImageWidget._padResultLayersToNdisplayImpl
+    _unpadResultLayers = ImageWidget._unpadResultLayers
+    _unpadResultLayersImpl = ImageWidget._unpadResultLayersImpl
+    _notePadding = ImageWidget._notePadding
+    _layerTranslate = staticmethod(ImageWidget._layerTranslate)
+    _layerAffineMatrix = staticmethod(ImageWidget._layerAffineMatrix)
     _carriedLayerProperties = staticmethod(ImageWidget._carriedLayerProperties)
     _padToNdisplay = staticmethod(ImageWidget._padToNdisplay)
     _ndisplay = ImageWidget._ndisplay
@@ -78,12 +83,18 @@ class _WidgetStub:
     _fitScale = staticmethod(ImageWidget._fitScale)
     _RESULT_LAYER_ADDERS = ImageWidget._RESULT_LAYER_ADDERS
     _PADDED_RESULT_LAYER_TYPES = ImageWidget._PADDED_RESULT_LAYER_TYPES
+    _suspendRegistrationTargetSignals = 0
+    _registrationTargetsChanged = ImageWidget._registrationTargetsChanged
+    _updateTransformRegistrationOverlay = lambda self: None          # noqa: E731
+    sigTransformRegistrationTargetsChanged = SimpleNamespace(emit=lambda: None)
 
     def __init__(self):
         self.napariViewer = _FakeViewer()
         self.imgLayers = {}
         self.resultLayers = {}
         self.resultLayerTypes = {}
+        self._paddedResultLayers = {}
+        self._layerRegistrationBaselines = {}
 
 
 def _image(value, shape=(4, 5)):
