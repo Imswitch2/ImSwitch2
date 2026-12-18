@@ -2751,8 +2751,9 @@ Before pressing **Initiate etSTED**:
 * The scan each event gets: set it up in the Scan widget and press **Load
   scan parameters**, or press **Load scan file…** for a saved scan (a STED
   close-up, say) while the Scan widget keeps its own (an overview).  The
-  setup's ``etSTED.triggeredScan`` loads one at start.  The box below
-  summarises it.  The event becomes the centre of the scan's first two axes,
+  setup's ``etSTED.triggeredScan`` loads one at start; an axis such a file
+  does not scan (a Z at length 1) stays where it is rather than moving to the
+  value saved in the file.  The box below summarises it.  The event becomes the centre of the scan's first two axes,
   so the scan needs at least two.  *RecordingWidget* records the Scan
   widget's own scan, so it is refused with a scan from a file.
 * Choose the **Transform coefficients**: a camera → scan calibration saved by
@@ -2763,8 +2764,10 @@ Before pressing **Initiate etSTED**:
   or a coefficient file with its **Transform pipeline** (see
   :ref:`below <et-transform-calibration>`).  A saved calibration must connect
   the camera to the scanner in µm (made against a scan recording or a live
-  snap of the scan detector); the panel's flip/swap flags apply to
-  coefficient files only.
+  snap of the scan detector) on the camera's raw pixels at its present ROI
+  and binning -- one measured on a rotated or flipped display, or at another
+  ROI or binning, is refused with the reason, as it would scan elsewhere;
+  the panel's flip/swap flags apply to coefficient files only.
 * **Scan type** — *ScanWidget* runs the loaded scan itself, greying out the
   Scan widget while armed, and, in *Experiment* mode, saves every triggered
   scan itself (see below).  *RecordingWidget* re-centres the Scan widget and starts a
