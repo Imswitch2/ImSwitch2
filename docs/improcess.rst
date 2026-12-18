@@ -193,6 +193,40 @@ active result is displayed:
   result changes. *Off* restores the single slice and the camera. It replaces
   napari's grid button (which puts layers, not slices, side by side) and is
   not available with separate image windows or in a 3-D or transposed view.
+  The gallery goes away when the viewer turns to 3D (the setting stays) and is
+  drawn again, fitted, when it returns to 2D.
+
+**The 3D view.**  napari's 3D button shows the result as a volume.  The viewer
+follows the rules of the live view's 3D view (see "The 3D view" in
+:doc:`gui`):
+
+* The three displayed axes are always z, y, x (found by the axis labels), in that
+  order.  A view mode that transposes the data for 2D (*Bottom side*,
+  ``(y, z, x)``; *Left side*, ``(x, z, y)``) would otherwise draw a mirrored or
+  turned volume; in 3D it instead **aims the camera**: *Standard* looks along z,
+  *Bottom* along y (the z-x plane in front) and *Left* along x (the z-y plane in
+  front), with the handedness of the default view.  Rotate freely afterwards;
+  the camera is aimed again only when the plane changes (a result without
+  spatial labels, or ``Y`` for ``y``, does not turn it).  The remembered
+  per-result axis order is for 2D only and is put back when the viewer returns
+  to 2D.
+* Entering 3D looks down z; rotations are kept while in 3D, and re-fitting the
+  view (a new result, *Reset view*) re-centres and zooms without turning the
+  volume.  napari's own reset button resets the angles too.
+* The **3D rendering** box under *Choose view* sets how volumes are drawn in
+  3D: *Attenuated MIP* (the default), *MIP*, *Iso*, *Translucent*, *Average*,
+  plus a movable *Slice plane*, *Perspective*, *Axes*, *Scale bar* and **Focus**
+  (fade what lies further than a radius from the view's centre; double-click a
+  structure to centre on it; see "The 3D view" in :doc:`gui`).  It applies
+  in 3D only and is kept for the session (not saved with the setup).  *Axes* and
+  *Scale bar* are set only when you change them there; entering 3D leaves the
+  overlays as you had them.
+* A result that is 3D geometry (a localization cloud in 3D, the Poincaré
+  sphere of a polarisation map) takes the 3D canvas and gives it back when the
+  next result is not one; a viewer you turned to 3D yourself stays 3D.
+* For orthogonal slices the napari plugin
+  `napari-orthogonal-views <https://github.com/andy-sweet/napari-orthogonal-views>`_
+  can be installed next to ImSwitch2 (not bundled or tested with it).
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
@@ -943,6 +977,7 @@ time-lapse              Reconstructor  A saved camera or scan time lapse as one 
 linestep-sum            Reconstructor  Advanced Scan line steps summed per laser combination (e.g. two-colour STED)
 trajectory-regrid       Reconstructor  Free-trajectory point scan re-binned from its recorded windows, with a galvo lag and a gap fill
 drift-correct           Processor      FFT cross-correlation drift correction with drift trace plots
+dynamic-contrast        Processor      Temporal-fluctuation maps and the D-FFOCT colour map from a T stack
 projection              Processor      Generic max/mean/sum/median/std axis projections
 stack-subset            Processor      Crop/substack by labeled axis ranges
 axis-swap               Processor      Swap or reorder axes, and rename them
@@ -1107,6 +1142,11 @@ its second input), and ``pick`` accepts only ``points``.
        channels require explicit channel selection.
      - ``RGBResult`` with channel-last ``uint8`` RGB visualization data.  This
        is a display/export product, not a quantitative intensity result.
+   * - ``dynamic-contrast``
+     - Visualization
+     - A ``T, Y, X`` stack of at least 4 frames.
+     - ``RGBResult`` (the colour map) or, with *Output*, one ``ArrayProcessingResult``
+       map; see :ref:`improcess-dynamic-contrast`.
    * - ``resize``
      - Transform
      - Any rank >= 2 image-like result.
@@ -1318,6 +1358,73 @@ its second input), and ``pick`` accepts only ``points``.
      - ``LocalizationResult`` in nanometres, per-axis converted (``px``:
        lateral pixel size and Z step; ``table``: the table's own per-axis
        scale and unit). The only path from a points table to emitters.
+
+.. _improcess-dynamic-contrast:
+
+Dynamic contrast (temporal fluctuations)
+----------------------------------------
+
+The ``dynamic-contrast`` processor turns a ``T, Y, X`` stack into maps of how
+each pixel fluctuates in time. Its colour map follows the convention of
+dynamic full-field OCT (D-FFOCT; Scholler et al., Light Sci. Appl. 9, 140
+(2020), doi:10.1038/s41377-020-00375-8; Apelian et al., Biomed. Opt. Express
+7, 1511 (2016), doi:10.1364/BOE.7.001511): hue is the mean frequency of the
+fluctuations (blue slow, red fast), saturation how narrow their spectrum is,
+brightness how strong they are.
+
+**What it is, and what it is not.** On fluorescence, brightfield or DPC frames
+this is a map of *intensity fluctuations* (blinking, motion, transport,
+flicker). It is not full-field OCT's interferometric signal and must not be
+read as tissue metabolism or any other OCT-specific contrast; only the way
+the result is displayed is borrowed.
+
+**Method.** Per pixel the temporal mean is removed, and with *Detrend* =
+``linear`` (default) a straight line too, so slow bleaching does not read as
+dynamics. The power spectral density along time is Welch's (Hann window,
+segments of ``min(T, Segment length)`` frames, 50 % overlap); the zero
+frequency bin is dropped. With ``f`` the frequencies and ``P`` the spectrum:
+
+- *mean frequency* ``f_mean = sum(f P) / sum(P)``, in Hz;
+- *bandwidth* ``sigma = sqrt(sum(P (f - f_mean)^2) / sum(P))``, in Hz;
+- *saturation* ``1 - sigma / (fs/2 / sqrt(12))``, clipped to 0..1: a flat
+  (white noise) spectrum has ``sigma = fs/2 / sqrt(12)`` and gives 0, a single
+  tone gives close to 1;
+- *value*: the standard deviation, divided by its *Brightness percentile*
+  (99.5 by default) and clipped;
+- *hue*: ``0.66 (1 - (f_mean - f_low) / (f_high - f_low))`` clipped, so
+  *Hue: lowest frequency* (default 0) is blue and *Hue: highest frequency*
+  (default 0 = half the frame rate) is red.
+
+**Output.** *Colour map (D-FFOCT)* is a display product (``RGBResult``, uint8),
+not a quantitative result. The maps behind it are separate runs of the same
+processor with *Output* set to: *Standard deviation* (of the detrended
+signal); *Mean frequency (Hz)*; *Bandwidth (Hz)*; *SOFI2 (lag 1)*, the
+second-order SOFI auto-cumulant ``mean_t(dI(t) dI(t+1))`` (Dertinger et al.,
+PNAS 106, 22287 (2009), doi:10.1073/pnas.0907866106), signed, which
+suppresses shot and read noise because they are uncorrelated from frame to
+frame; and *Speckle contrast*, the standard deviation of the detrended
+signal over the mean of the raw one (speckle
+variance, Mariampillai et al., Opt. Lett. 33, 1530 (2008),
+doi:10.1364/OL.33.001530). A processor returns one result per run, so these
+are chosen one at a time.
+
+**Frame rate and length.** With *Frame rate from* set to *The recording,
+else the parameter* (the default), the frame rate is taken from the stack's
+metadata (``frame_interval_s`` or ``frame_rate_hz``), else from the scale of
+an axis labelled T, in seconds (a scale of exactly 1 is taken as a plain
+frame index), else from the *Frame rate* parameter; *The parameter* always
+uses the parameter. An unlabelled first axis is taken as time but its scale
+is never read as seconds, and a stack whose axes are labelled Z, Y, X is
+not offered (a Z stack is not a time series). The result records the frame
+rate, where it came from and the frequency resolution. Frequencies up to ``fs/2``
+(Nyquist) can be seen, and the resolution is ``fs / Segment length``: at
+100 Hz with 64-frame segments, 1.6 Hz. Slower dynamics than that need a
+longer segment and a stack to match; a few segments (a stack of a few times
+the segment length) are needed for a steady estimate. The stack is processed
+in blocks of rows, so a 512 x 512 x 512 stack needs well under 2 GB on top
+of the stack; a lazy recording with time first is read one block at a time
+and can be cancelled between blocks. Stacks
+with more than three axes are not taken: project or split them first.
 
 Tracks
 ------

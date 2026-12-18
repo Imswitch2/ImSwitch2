@@ -1,7 +1,7 @@
 {
   "title": "Microtubules of a whole cell (STED)",
-  "description": "A spread COS-7-like interphase cell: microtubules from a displaced perinuclear organising region to the cell edge, with crossings, short fragments and edge-parallel runs; the nucleus free of them. One 2-D section through the nucleus.",
-  "source": "Procedural phantom, qualitatively guided by the COS-7 tubulin images of Molecular Expressions (M. W. Davidson, Florida State University) and of D. Malide, NIH (Wellcome Collection, CC BY-NC 4.0), and by Descloux, Grussmayer and Radenovic, Nat. Methods 16, 918 (2019), doi:10.1038/s41592-019-0515-7 (COS-7 tubulin STED). No experimental pixels or traces were used.",
+  "description": "A spread, polarised interphase cell: a radial microtubule array from a centrosome beside the nucleus to the cell edge -- dense at the centrosome, thinning outwards, gently curved, with Golgi-derived and free segments, deflected around the nucleus, and runs along the edge where they meet it. One 2-D section through the nucleus.",
+  "source": "Procedural (imswitch.imcontrol.model.virtual_microscope.cytoskeleton): microtubules grown as worm-like chains (persistence ~20 um in the cell) from a centrosome, stopping or turning at the cell edge, qualitatively guided by COS-7 and U2OS tubulin images (Molecular Expressions, M. W. Davidson; D. Malide, NIH) and Descloux, Grussmayer and Radenovic, Nat. Methods 16, 918 (2019), doi:10.1038/s41592-019-0515-7. No experimental pixels or traces were used.",
   "fieldUm": [
     44.4,
     35.2
@@ -36,13 +36,13 @@
     "psfFwhmNm": 55,
     "pixelSizeUm": 0.02,
     "apparentWidthNmQuartiles": [
-      69.0,
-      71.6,
-      75.2
+      67.0,
+      69.4,
+      72.6
     ],
     "lengthDensityPerUm": {
-      "within2umOfNucleus": 11.96,
-      "elsewhere": 6.35
+      "within2umOfNucleus": 13.89,
+      "elsewhere": 9.78
     }
   }
 }

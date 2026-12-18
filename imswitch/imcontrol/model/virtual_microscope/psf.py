@@ -126,7 +126,76 @@ def radial_kernel(profile: Callable[[np.ndarray], np.ndarray], texel_um: float,
     return np.asarray(profile(radius), dtype=np.float64)
 
 
-__all__ = ['AIRY_UNIT', 'confocal_sigma', 'detection_sigma', 'focus_profiles', 'fwhm',
+def diffraction_extent_um(coeffs_nm, wavelength_um: float, na: float) -> float:
+    """Half-width that holds an aberrated diffraction PSF: three Airy radii,
+    plus four for each wave RMS of aberration (the light it scatters)."""
+    rms_waves = math.sqrt(sum(float(c) ** 2 for _, c in coeffs_nm)) / (wavelength_um * 1e3)
+    return (3.0 + 4.0 * rms_waves) * wavelength_um / na
+
+
+def aberrated_kernel(coeffs_nm, wavelength_um: float, na: float, texel_um: float,
+                     sigma_um: float, extra_sigma_um: float = 0.0,
+                     extent_um: float = 0.0) -> np.ndarray:
+    """A widefield detection PSF with a pupil aberration, for :class:`.specimen.Kernel`.
+
+    Scalar Fourier optics: a uniform pupil of radius NA / lambda carrying the
+    phase ``2 pi / lambda * sum(c_j Z_j)`` (``coeffs_nm``: ``(noll, nm RMS)``
+    pairs, the Noll-normalised basis), its intensity point spread function,
+    then a Gaussian of ``extra_sigma_um`` (what the camera adds to the
+    diffraction PSF: a wider configured PSF, the pixel, defocus). Scaled to
+    the flux of a peak-normalised Gaussian of ``sigma_um`` (what the camera's
+    Gaussian path gives), so an aberration spreads the light and lowers the
+    peak without losing photons. An approximation at high NA, as every scalar
+    model is; what it is for is the change with the aberration.
+
+    The pupil transform spans only the diffraction PSF
+    (:func:`diffraction_extent_um`), on sub-texels fine enough for its
+    highest frequency (2 NA / lambda), whatever the texel: a wide defocus
+    blur on a coarse grid costs a small transform and a Gaussian, not a
+    transform as wide as the blur.
+    """
+    from scipy.ndimage import gaussian_filter
+
+    from imswitch.imcommon.model.zernike import zernike
+
+    wavelength_nm = wavelength_um * 1e3
+    extent = max(extent_um, 6.0 * sigma_um, 3.0 * wavelength_um / na)
+    half = max(2, int(math.ceil(extent / texel_um)))
+    kmax = na / wavelength_um
+    # The diffraction part, on an odd number of sub-texels per texel.
+    half_d = min(half, max(2, int(math.ceil(diffraction_extent_um(coeffs_nm, wavelength_um, na)
+                                            / texel_um))))
+    sub = max(1, int(math.ceil(texel_um * 4.0 * kmax)))
+    sub += 1 - sub % 2
+    fine = texel_um / sub
+    side = (2 * half_d + 1) * sub
+    size = 2 * side
+    f = np.fft.fftfreq(size, d=fine)
+    fy, fx = np.meshgrid(f, f, indexing='ij')
+    rho = np.hypot(fx, fy) / kmax
+    inside = rho <= 1.0
+    theta = np.arctan2(fy, fx)
+    phase = np.zeros(rho.shape)
+    for j, c in coeffs_nm:
+        if c:
+            phase += (2.0 * math.pi * float(c) / wavelength_nm) * np.where(
+                inside, zernike(int(j), np.where(inside, rho, 0.0), theta), 0.0)
+    pupil = inside * np.exp(1j * phase)
+    intensity = np.abs(np.fft.fftshift(np.fft.ifft2(pupil))) ** 2
+    total = intensity.sum()
+    c0 = size // 2 - side // 2
+    core = intensity[c0:c0 + side, c0:c0 + side]
+    if sub > 1:
+        n_d = 2 * half_d + 1
+        core = core.reshape(n_d, sub, n_d, sub).sum(axis=(1, 3))
+    kernel = np.zeros((2 * half + 1, 2 * half + 1))
+    o = half - half_d
+    kernel[o:o + 2 * half_d + 1, o:o + 2 * half_d + 1] = core
+    if extra_sigma_um > 0:
+        kernel = gaussian_filter(kernel, extra_sigma_um / texel_um, mode='constant')
+    return kernel * (2.0 * math.pi * (sigma_um / texel_um) ** 2 / total)
+
+__all__ = ['AIRY_UNIT', 'aberrated_kernel', 'confocal_sigma', 'diffraction_extent_um', 'detection_sigma', 'focus_profiles', 'fwhm',
            'geometric_defocus', 'radial_kernel', 'widefield_sigma']
 
 
