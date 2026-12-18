@@ -153,7 +153,9 @@ def read_recording(path, detector: str | None = None) -> Recording:
     suffix = path.suffix.lower()
     if suffix in (".h5", ".hdf5"):
         import h5py
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
 
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(str(path), "r") as handle:
             name = _pick(list(handle.keys()), detector, path)
             node = handle[name]
@@ -633,7 +635,9 @@ def list_detectors(path) -> list[str]:
     path = Path(path)
     if path.suffix.lower() in (".h5", ".hdf5"):
         import h5py
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
 
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(str(path), "r") as handle:
             return [str(k) for k in handle.keys()]
     if path.suffix.lower() == ".zarr" or path.is_dir():
