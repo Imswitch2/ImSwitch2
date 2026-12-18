@@ -98,9 +98,11 @@ with no PSF baked in:
      - Terriac et al., *Cells* 6, 2 (2017); Helfand et al., *Mol. Biol.
        Cell* 22, 1274 (2011).
    * - ``tubulin``
-     - A COS-7-like cell's microtubules: 365 tracks from a perinuclear
-       organising region, labelled on a 23 nm shell; the nucleus free of
-       them. 44.4 x 35.2 µm, 20 nm texels, ATTO 647N.
+     - A spread, polarised cell's microtubules, grown by the cell
+       generator (below): about 400, radiating from a centrosome beside the
+       nucleus to the edge, bending round the nucleus, some running along
+       the edge; labelled on a 23 nm shell; the nucleus free of them. 44.4 x
+       35.2 µm, 20 nm texels, ATTO 647N.
      - COS-7 tubulin images (Molecular Expressions; D. Malide, NIH);
        Descloux et al., *Nat. Methods* 16, 918 (2019).
    * - ``omp25``
@@ -115,8 +117,27 @@ No experimental pixels or traces were used. Each sample's folder in
 manifest records the measurements of the sample's own reference rendering,
 which the tests reproduce: under the reference's Gaussian PSF (82 nm for
 vimentin, 55 nm for tubulin) isolated filaments have its apparent widths
-(about 87 and 72 nm). ``tools/build_virtual_samples.py`` rebuilds them from
-the archives in ``examples/virtual_samples``.
+(about 87 and 70 nm). ``tools/build_virtual_samples.py`` rebuilds them:
+``tubulin`` with the cell generator, the others from the archives in
+``examples/virtual_samples``.
+
+The cell generator
+------------------
+
+``virtual_microscope.cytoskeleton`` draws a cell the way its parts are
+built, not traced: an irregular spread outline (low Fourier modes of a circle
+and one to three lamellar lobes), a nucleus displaced away from the widest
+lobe, and filaments grown as worm-like chains with the nucleus and the cell
+edge as obstacles. **Microtubules** start over the pericentriolar material of
+a centrosome beside the nucleus (and the Golgi around it, plus free
+segments), have a persistence length of about 20 µm in the cell, are
+deflected around the nucleus, and at the edge either stop or turn and run
+along it: the radial array of a spread cell. **Vimentin** grows softer and
+wavier (about 8 µm), wrapping the nucleus and thinning towards the edge. The
+same seed gives the same cell. It draws the shipped ``tubulin`` sample and
+the ``cells`` preset; the shipped ``vimentin`` sample stays the archive's,
+whose long perinuclear arcs read more like vimentin than the generator's
+meshwork.
 
 Your own samples
 ----------------
@@ -343,15 +364,29 @@ A switchable dye adds:
   as in the live view, and a frame the camera takes in the live view (free
   running, recorded) fatigues the sample too -- a look by the display does
   not.
-* **switching in the live view** -- over each exposure the readout switches
-  emitters off and the ON lasers, if they are on, switch them back, from
-  where the last live frame left them: with the 488 nm readout alone the
+* **switching in the live view** -- the lasers are continuous, so between
+  two live frames (the camera free-runs at its frame rate, looked at or
+  not) the sample is lit all the time, not only while a frame exposes: the
+  readout switches emitters off and the ON lasers, if they are on, switch
+  them back, from where the last live frame left them (a gap of more than
+  a second counts as one second): with the 488 nm readout alone the
   sample goes dark within a few frames (down to the residual); with the
   405 nm laser on as well it settles where the two balance. The OFF lasers
   switch off all but the zeros of their pattern, at the foci: the spots
   narrow and dim, as far as the ON light lets them (it switches back what the
   OFF light switched off; with both on, the OFF dose settles at their
   ratio). A frame the display only looks at again does not switch anything.
+* **the OFF light's own fluorescence in the live view** -- the OFF light is
+  488 nm like the readout, and every emitter it switches off fluoresces on
+  the way (some 20 photons a cycle, whichever light drives it). In the live
+  view the camera exposes all the time, so turning the OFF laser on lights
+  the sample up in its standing-wave pattern (dark at its zeros, where the
+  foci are): a flash as everything on switches off, then the light of the
+  residual it keeps back-switching, and with the ON laser on as well, of
+  what that switches back. At full OFF power this is far brighter than the
+  readout foci; the sample stays switched off when the OFF laser goes off
+  again, until the ON light brings it back. In a scan the camera reads only
+  during the readout and sees none of it.
 
 The shipped ``omp25`` sample is rsEGFP2, so the MoNaLISA demo has all
 three; ``switchingResidual``, ``fatigueCycles`` and ``fatigueOnDose`` in the
@@ -630,8 +665,15 @@ Shipped setups and demos
   cell (:ref:`virtual-storm`).
 * ``python -m imswitch.demo widefield`` -- the ``tubulin`` cell on a camera
   whose field follows the XY stage.
+* The other mock setups under ``imcontrol_setups/mock`` give their detectors a specimen too: ``cells`` for the
+  point-scan, step-board and no-laser camera setups, the Time Tagger setups' APD the card's own beads, the MoNaLISA
+  Hamamatsu setup the ``omp25`` lattice. Where a setup has lasers, the sample is dark with them off; where it has none,
+  it is always lit. The camera of ``simple_mock_setup.json`` keeps random frames: its smart-pipeline demo
+  triggers on their fluctuations.
 * The default no-hardware setup: its mock camera sees the ``cells`` its APD
-  scans, moved by ``Mock X`` and ``Mock Y``.
+  scans, both lit by the ``Mock 488 laser`` (dark with it off). ``Mock X``
+  and ``Mock Y`` move the camera's view; the APD's image is placed by the
+  galvos alone (a point-scan sample has no stage).
 
 From a script
 =============

@@ -253,6 +253,146 @@ def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back()
     assert last.zeta < 0.01
 
 
+
+def _demo_source(**fractions):
+    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
+    lattice = MockLattice.from_property(
+        shipped['detectors']['Camera']['managerProperties']['mockSample'])
+    lasers, states = _demo_lasers(**fractions)
+    source = MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+    source._clock = _Clock()            # frames back to back: lit only while exposed
+    return lattice, lasers, source
+
+
+class _Clock:
+    """A monotonic clock that moves on by ``step`` seconds per reading."""
+
+    def __init__(self, step=0.0):
+        self.now, self.step = 0.0, step
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
+
+
+def _off_photons(source, shape=(512, 512), exposure_s=0.01, advance=True):
+    source._live(FrameConditions(), exposure_s, advance, shape=shape)
+    extra = source._liveOffPhotons
+    return 0.0 if extra is None else float(extra.sum())
+
+
+def test_the_off_light_fluoresces_in_the_live_view_a_flash_then_the_residual():
+    """The OFF light is 488 nm like the readout: in the live view (the camera
+    exposing all the time) every emitter it switches off fluoresces on the
+    way. Turned on, it flashes -- everything on between the foci switches
+    off -- and then keeps lighting the residual it back-switches itself,
+    far brighter than the readout foci at the demo's settings; turned off,
+    it adds nothing (reported 2026-12-18: "in live view the 488 OFF has no
+    effect"). At the published 15 % and a 2 ms exposure the flash is four
+    times the residual's light; at full power and 10 ms the residual
+    cycling (~1 cycle per ms) all but hides it, as it does at the instrument."""
+    lattice, lasers, source = _demo_source(**{'488 (EXC)': 0.1, '405 (ON)': 0.0,
+                                              '488 (OFF)': 0.0})
+    assert _off_photons(source) == 0.0                   # OFF off: nothing of its own
+    readoutImage = lattice.expected_photons((512, 512), 0.075, source._live(
+        FrameConditions(), 0.01, False))
+    readout = float((readoutImage - readoutImage.min()).max())   # brightest focus
+    lasers.levels['488 (OFF)']['value'] = 0.75          # the published 15 %
+    flash = _off_photons(source, exposure_s=0.002)
+    steady = [_off_photons(source, exposure_s=0.002) for _ in range(4)]
+    assert flash > 3 * steady[-1] > 0                   # the flash, then the residual
+    assert steady[-1] == pytest.approx(steady[-2], rel=0.01)
+    lasers.levels['488 (OFF)']['value'] = 5.0           # full power, 10 ms
+    _off_photons(source)
+    assert float(source._liveOffPhotons.max()) > 5 * readout    # the sample lights up
+    lasers.levels['488 (OFF)']['value'] = 0.0
+    assert _off_photons(source) == 0.0
+
+
+def test_the_off_lights_fluorescence_grows_with_the_on_light_and_is_dark_at_the_foci():
+    """With the ON light on as well, the OFF light keeps cycling what it
+    switches back on, so the sample stays brighter; the striped pattern has
+    its zeros at the foci, where the readout reads."""
+    from imswitch.imcontrol.model.virtual_microscope.lattice import off_pattern
+
+    lattice, lasers, source = _demo_source(**{'488 (EXC)': 0.1, '405 (ON)': 0.0,
+                                              '488 (OFF)': 1.0})
+    for _ in range(4):
+        alone = _off_photons(source)
+    lasers.levels['405 (ON)']['value'] = 5.0
+    for _ in range(4):
+        withOn = _off_photons(source)
+    assert withOn > 1.5 * alone
+    g = off_pattern((64, 64), 0.075, lattice.off_period, lattice.angle_deg)
+    fx, fy = lattice.foci_um((64, 64), 0.075)
+    cols = np.rint(fx / 0.075 + 31.5).astype(int)
+    rows = np.rint(fy / 0.075 + 31.5).astype(int)
+    # Within half a pixel of a zero: at most sin^2(pi 0.0375 / 0.36) ~ 0.1.
+    assert g[rows, cols].max() < 0.11 and g.max() > 0.99
+
+
+def test_a_dark_sample_does_not_flash_again_until_the_on_light_brings_it_back():
+    lattice, lasers, source = _demo_source(**{'488 (EXC)': 0.0, '405 (ON)': 0.0,
+                                              '488 (OFF)': 0.15})
+
+    def frame():
+        return _off_photons(source, exposure_s=0.002)
+
+    first = frame()
+    for _ in range(3):
+        steady = frame()
+    assert first > 3 * steady
+    lasers.levels['488 (OFF)']['value'] = 0.0           # off: it stays switched off
+    for _ in range(3):
+        frame()
+    lasers.levels['488 (OFF)']['value'] = 0.75
+    assert frame() == pytest.approx(steady, rel=0.05)    # no flash
+    lasers.levels['488 (OFF)']['value'] = 0.0
+    lasers.levels['405 (ON)']['value'] = 5.0            # ON alone switches it back on
+    for _ in range(10):
+        frame()
+    lasers.levels['405 (ON)']['value'] = 0.0
+    lasers.levels['488 (OFF)']['value'] = 0.75
+    assert frame() > 0.8 * first                         # the flash again
+
+
+def test_a_look_at_the_live_view_does_not_switch_and_a_scan_frame_has_no_off_light():
+    lattice, lasers, source = _demo_source(**{'488 (EXC)': 0.1, '405 (ON)': 0.0,
+                                              '488 (OFF)': 1.0})
+    looked = [_off_photons(source, advance=False) for _ in range(3)]
+    assert looked[0] == looked[1] == looked[2] > 0     # a look switches nothing
+    source.setScan([(0.0, 0.0)], pixel_um=0.075)
+    frame = source.nextFrames(1, (64, 64))[0]           # a scan frame: the camera
+    assert source._liveOffPhotons is None or frame.dtype == np.uint16   # reads the readout only
+
+
+
+def test_the_live_view_switches_under_the_readout_between_frames_too():
+    """The lasers are continuous: the live view's frames are the mock
+    camera's free-running ones (taken every frame period), and the sample
+    is lit all the time between them, not only while a frame exposes -- a
+    10 ms frame every 100 ms switches off what 100 ms of readout does. The
+    live view used to show a sample the 488 nm readout never switched off
+    (audit 2026-12-18)."""
+    assert MockLatticeFrames.free_running
+    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
+    lattice = MockLattice.from_property(
+        shipped['detectors']['Camera']['managerProperties']['mockSample'])
+
+    def faded(step):
+        lasers, states = _demo_lasers(**{'488 (EXC)': 0.002, '405 (ON)': 0.0,
+                                         '488 (OFF)': 0.0})
+        source = MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+        source._clock = _Clock(step)
+        for _ in range(3):
+            last = source._live(FrameConditions(), 0.01, True)
+        return last.on_fraction
+
+    backToBack, everyTenth = faded(0.01), faded(0.1)
+    assert everyTenth < backToBack
+    assert everyTenth == pytest.approx(lattice.residual, abs=0.01)
+
+
 # Copyright (C) 2020-2026 ImSwitch developers
 # This file is part of ImSwitch.
 #
