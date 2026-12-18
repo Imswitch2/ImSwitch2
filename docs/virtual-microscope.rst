@@ -494,6 +494,13 @@ place a camera as it is mounted and give it something to watch:
   structure, fading over ``durationFrames`` (6) frames; lit by the
   excitation like the stains, repeatable with ``seed``. The activity an
   event-triggered experiment waits for.
+* ``aberrationsNm`` -- a pupil aberration in the detection path of a
+  widefield camera, ``{"<Noll index>": <nm RMS>}`` (for example
+  ``{"6": 80, "8": -40}``: astigmatism and coma). The image is blurred with
+  a scalar pupil-FFT point spread function; the peak drops by about the
+  Maréchal Strehl ratio and no light is lost. ``set_wavefront_correction``
+  on the camera model puts a corrector's phase in front of it, so a
+  sensorless adaptive-optics search can be tested on it (:doc:`adaptive-optics`).
 
 The etSTED demo (``etsted_advanced_mock_setup.json``) has both: its camera,
 lit at 488 nm, sees the beads of ``vimentin_beads`` and the events; its APD,
