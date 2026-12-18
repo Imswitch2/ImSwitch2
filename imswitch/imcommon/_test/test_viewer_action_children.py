@@ -60,3 +60,25 @@ def test_a_disabled_or_empty_submenu_is_greyed(qapp):
     assert not subs['Nothing'].isEnabled()
     assert not subs['Off'].isEnabled() and subs['Off'].toolTip() == 'why'
     handler.detach()
+
+
+def test_a_label_for_the_gesture_is_the_menu_text_and_the_shared_label_stays(qapp):
+    registry = ViewerActionRegistry(configLoader=ViewerActionConfig)
+    action = ViewerAction(
+        'x.named', 'Use this thing', (POINT,), run=lambda c: None,
+        labelFor=lambda c: f'Use {c.extra["name"]}')
+    broken = ViewerAction(
+        'x.broken', 'Static name', (POINT,), run=lambda c: None,
+        labelFor=lambda c: 1 / 0)
+    registry.register(action)
+    registry.register(broken)
+    handler = _handler(registry)
+    first = GestureContext(POINT, [(0.0, 0.0)], extra={'name': 'APD'})
+    second = GestureContext(POINT, [(0.0, 0.0)], extra={'name': 'PMT'})
+    menuFirst, menuSecond = handler.buildMenu(first), handler.buildMenu(second)
+    textsFirst = [a.text() for a in menuFirst.actions()]
+    assert 'Use APD' in textsFirst and 'Use PMT' in [a.text() for a in menuSecond.actions()]
+    assert 'Use PMT' not in textsFirst
+    assert 'Static name' in textsFirst                   # a failing labelFor falls back to the label
+    assert action.label == 'Use this thing' and action.labelIn(first) == 'Use APD'
+    handler.detach()

@@ -6,7 +6,9 @@
 * Stage: move the stage so the clicked point is centred (only with a known
   pixel size and stage axes), copy the position.
 * Camera: set the camera ROI to a dragged rectangle, back to the full frame.
-* Scan: set the simple point scan's region to a dragged rectangle.
+* Scan: set the simple point scan's region to a dragged rectangle, centre it
+  on a clicked point, zoom to a rectangle keeping the pixel count, acquire a
+  rectangle (idle panel only), use the clicked detector as the scan reference.
 * Measure: line profile along a Shift-dragged line, distance of the line.
 * Regions: add a smart-pipeline ROI.
 * View: reset the view.
@@ -32,6 +34,7 @@ Frames and units, pinned by ``test_viewer_actions_imcontrol.py``:
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -41,6 +44,12 @@ from qtpy import QtWidgets
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.viewer_actions import (
     LINE, POINT, RECT, GestureContext, ViewerAction, ViewerActionRegistry, worldToData,
+)
+from imswitch.imcontrol.model.simple_scan import AxisRegion, snap_length_um
+from .scan_region_mapping import (
+    covering_pixels,
+    FROZEN_OVERVIEW_OF_KEY, centred_extents, extents_to_rectangle, rectangle_to_extents, world_to_scanner,
+    zoomed_step_um,
 )
 from .display_transform import (
     DisplayTransform, display_rect_to_raw_rect, display_to_raw_point,
@@ -216,18 +225,21 @@ class ImControlViewerActions:
         self._registerAll()
 
     # -- registration --------------------------------------------------------
-    def _add(self, actionId, label, gestures, run, enabled, group, tooltip=''):
-        def guarded(context, _run=run, _label=label):
+    def _guarded(self, run, label):
+        def guarded(context):
             try:
-                _run(context)
+                run(context)
             except ActionRefused as refusal:
                 # A refusal is an answer, not a failure: say why, move nothing.
-                self._logger.warning(f'{_label}: refused: {refusal}')
-                self._notify(f'{_label}: not done, {refusal}')
+                self._logger.warning(f'{label}: refused: {refusal}')
+                self._notify(f'{label}: not done, {refusal}')
+        return guarded
 
+    def _add(self, actionId, label, gestures, run, enabled, group, tooltip=''):
         self._registry.register(ViewerAction(
-            actionId=actionId, label=label, gestures=tuple(gestures), run=guarded,
-            enabled=enabled, group=group, owner=self, tooltip=tooltip))
+            actionId=actionId, label=label, gestures=tuple(gestures),
+            run=self._guarded(run, label), enabled=enabled, group=group, owner=self,
+            tooltip=tooltip))
 
     def _registerAll(self):
         self._add('stage.moveHere', 'Move stage here (centre this point)', (POINT,),
@@ -241,6 +253,24 @@ class ImControlViewerActions:
                   self._resetCameraRoi, self._canResetCameraRoi, 'Camera')
         self._add('scan.regionFromRect', 'Set scan region to this rectangle', (RECT,),
                   self._setScanRegion, self._canSetScanRegion, 'Scan')
+        self._add('scan.centreHere', 'Centre scan region here', (POINT,),
+                  self._centreScanRegion, self._canCentreScanRegion, 'Scan',
+                  'Moves the acquisition region, keeping its size, so the clicked point is its centre.')
+        self._add('scan.zoomToRect', 'Zoom scan region to this rectangle', (RECT,),
+                  self._zoomScanRegion, self._canZoomScanRegion, 'Scan',
+                  'Sets the region to the rectangle and keeps the number of pixels: '
+                  'the pixel size follows the rectangle.')
+        self._add('scan.acquireRect', 'Acquire this rectangle', (RECT,),
+                  self._acquireRect, self._canAcquireRect, 'Scan',
+                  'Sets the region to the rectangle and starts the acquisition now '
+                  '(lasers and scanners run). Only while the Scan panel is idle.')
+        self._useReference = ViewerAction(
+            actionId='scan.useReference', label='Use this detector as the scan reference',
+            gestures=(POINT, RECT), run=self._guarded(self._useAsReference, 'Use as scan reference'),
+            enabled=self._canUseAsReference, group='Scan', owner=self,
+            labelFor=self._referenceLabel,
+            tooltip='Draw and map scan regions on this detector\'s image.')
+        self._registry.register(self._useReference)
         self._add('measure.lineProfile', 'Line profile along this line', (LINE,),
                   self._lineProfile, self._canLineProfile, 'Measure')
         self._add('measure.distance', 'Measure distance', (LINE,),
@@ -501,20 +531,47 @@ class ImControlViewerActions:
         self._reportRoi(detector, settings.applyDetectorFrame(detector, (0, 0), (full[0], full[1])))
 
     # -- scan region --------------------------------------------------------------
-    def _scanPlan(self, context):
+    def _scanController(self):
         controller = self._controller('Scan')
         if controller is None or not hasattr(controller, '_onRegionDrawn'):
             raise ActionRefused('this setup has no simple point scan panel')
-        detector = self._liveDetector(context)
+        # An event-triggered run blocks the whole Scan panel while the scan
+        # controller is idle, and a recorded timelapse runs without being
+        # busy: no scan action may change the region under either.
+        panel = controller.__dict__.get('_panel')
+        if panel is not None and not panel.isEnabled():
+            raise ActionRefused('the Scan panel is blocked by another run')
+        if controller.__dict__.get('_recordedSeriesActive', False):
+            raise ActionRefused('a recorded timelapse runs: press Stop first')
+        return controller
+
+    def _scanDetector(self, context: GestureContext) -> str:
+        """The detector whose scan the image under the pointer shows: its live
+        layer, or the frozen overview kept from it (placed in the same world)."""
+        name = self._image.detectorOfLayer(context.layer)
+        if name is None:
+            metadata = getattr(context.layer, 'metadata', None)
+            name = metadata.get(FROZEN_OVERVIEW_OF_KEY) if isinstance(metadata, Mapping) else None
+        if name is None:
+            raise ActionRefused('this needs a live camera image under the pointer')
+        return name
+
+    def _scanPlan(self, context):
+        """The panel, if the live image under the pointer is the one its
+        regions are drawn on (the reference detector) and shows a scan."""
+        controller = self._scanController()
+        detector = self._scanDetector(context)
         reference = controller._simple()['reference']
         if detector != reference:
-            raise ActionRefused(f'the scan region is drawn on the image of {reference!r}')
+            raise ActionRefused(
+                f'the scan reference is {reference!r}, not {detector!r}; '
+                f'choose "Use {detector} as the scan reference" in this menu first')
         if controller._shownReference() is None:
             raise ActionRefused('the live image has no scan geometry: start the overview first')
         return controller
 
     def _canSetScanRegion(self, context):
-        return self._checked(self._scanPlan)(context)
+        return self._checked(self._rectPlan)(context)
 
     @staticmethod
     def _rectVertices(context) -> List[List[float]]:
@@ -525,9 +582,163 @@ class ImControlViewerActions:
         (r0, c0), (r1, c1) = ((float(p[0]), float(p[1])) for p in context.points[:2])
         return [[r0, c0], [r0, c1], [r1, c1], [r1, c0]]
 
-    def _setScanRegion(self, context):
+    def _rectPlan(self, context):
+        """(panel, vertices) of a dragged rectangle on the reference image."""
         controller = self._scanPlan(context)
-        controller._onRegionDrawn(self._rectVertices(context))
+        first, second = (context.toData(p) for p in context.points[:2])
+        sizePx = max(abs(first[0] - second[0]), abs(first[1] - second[1]))
+        if sizePx < MIN_REGION_PX:
+            raise ActionRefused('the rectangle is too small to be a region')
+        return controller, self._rectVertices(context)
+
+    def _setScanRegion(self, context):
+        controller, vertices = self._rectPlan(context)
+        controller._onRegionDrawn(vertices)
+
+    @staticmethod
+    def _reachRefusal(controller, extents) -> Optional[str]:
+        """Why a region with these scanner extents must not be used as it is
+        (it would be cut at the scanners' reach), or None."""
+        limits = controller._simple()['limits']
+        for device, (low, high) in extents.items():
+            if device not in limits.axis_names:
+                continue
+            reach = limits.axis(device).range_um
+            if reach is not None and (low < reach[0] - 1e-6 or high > reach[1] + 1e-6):
+                return (f'{device} would span {low:.1f} to {high:.1f} um, outside the '
+                        f'scanners\' reach {reach[0]:.1f} to {reach[1]:.1f} um')
+        return None
+
+    # Centre here
+    def _centrePlan(self, context):
+        controller = self._scanPlan(context)
+        shown = controller._shownReference()
+        extents = controller._regionExtents(shown)
+        if extents is None:
+            raise ActionRefused('the region has axes this image does not show')
+        moved = centred_extents(extents, world_to_scanner(context.points[0], shown))
+        reason = self._reachRefusal(controller, moved)
+        if reason:
+            raise ActionRefused(reason)
+        return controller, extents_to_rectangle(moved, shown)
+
+    def _canCentreScanRegion(self, context):
+        return self._checked(self._centrePlan)(context)
+
+    def _centreScanRegion(self, context):
+        controller, vertices = self._centrePlan(context)
+        controller._onRegionDrawn(vertices)
+
+    # Zoom
+    def _zoomPlan(self, context):
+        controller, vertices = self._rectPlan(context)
+        shown = controller._shownReference()
+        state = controller._simple()
+        plan, limits = state['acquisition'], state['limits']
+        lateral = [d for d in plan.dims if d in limits.overview_axes]
+        if not lateral:
+            raise ActionRefused('the acquisition scans no lateral axis: there is no pixel size to keep')
+        longest = max(lateral, key=lambda d: plan.regions[d].length_um)
+        extents = rectangle_to_extents(vertices, shown)
+        lengths = {}
+        for device in lateral:
+            if device in extents:
+                low, high = extents[device]
+                reach = limits.axis(device).range_um
+                if reach is not None:
+                    low, high = (min(max(v, reach[0]), reach[1]) for v in (low, high))
+                lengths[device] = high - low
+        if not lengths or max(lengths.values()) <= 0:
+            raise ActionRefused('the rectangle does not cover a lateral axis of the acquisition')
+        pixels = plan.regions[longest].pixels
+        # No finer than the panel's finest useful pixel (Nyquist): a tiny
+        # rectangle would otherwise ask for a pixel the optics cannot resolve.
+        finest = controller._pixelRange(plan.channels)[1]
+        wanted = zoomed_step_um(list(lengths.values()), pixels)
+        step = zoomed_step_um(list(lengths.values()), pixels, finest_um=finest)
+        # The step is on the 1 nm grid, so a side is not always a whole number
+        # of steps: each axis takes the whole pixels that cover its side, so
+        # the region always contains the drawn rectangle (at most one step more).
+        lengths = {device: covering_pixels(length, step) * step for device, length in lengths.items()}
+        return controller, vertices, lengths, step, step > wanted
+
+    def _canZoomScanRegion(self, context):
+        return self._checked(self._zoomPlan)(context)
+
+    def _zoomScanRegion(self, context):
+        controller, vertices, lengths, step, limited = self._zoomPlan(context)
+        # The region first, through the path every drawn rectangle takes (the
+        # mode, the message); then the pixel size, through the panel's own edit.
+        controller._onRegionDrawn(vertices)
+        plan = controller._simple()['acquisition']
+        regions = dict(plan.regions)
+        for device, length in lengths.items():
+            regions[device] = AxisRegion(
+                regions[device].center_um, snap_length_um(length, step), step)
+        controller._onAcquisitionEdited(dataclasses.replace(plan, regions=regions))
+        text = (f'Scan region set, pixel size {step * 1000:.0f} nm '
+                f'({max(r.pixels for d, r in regions.items() if d in lengths)} px)')
+        if limited:
+            text += '; limited to Nyquist, the finest useful pixel'
+        self._notify(text)
+
+    # Acquire
+    def _acquirePlan(self, context):
+        controller, vertices = self._rectPlan(context)
+        state = controller._simple()
+        if controller._isBusy():
+            raise ActionRefused('stop the overview first' if state['mode'] == 'overview'
+                                else 'stop the running scan first')
+        if controller.scanPage() != 'simple':
+            raise ActionRefused('the Scan panel is on its Advanced page: go back to Simple')
+        if not controller.cloakOwnsBackend():
+            raise ActionRefused('select a simple profile in the Scan panel first')
+        extents = rectangle_to_extents(vertices, controller._shownReference())
+        reason = self._reachRefusal(controller, extents)
+        if reason:
+            raise ActionRefused(reason)
+        return controller, vertices
+
+    def _canAcquireRect(self, context):
+        return self._checked(self._acquirePlan)(context)
+
+    def _acquireRect(self, context):
+        controller, vertices = self._acquirePlan(context)
+        controller._onRegionDrawn(vertices)
+        if controller._simple()['mode'] != 'acquisition':
+            raise ActionRefused('the panel did not switch to Acquisition')
+        self._logger.info('Right-click acquire: starting the acquisition of the drawn rectangle')
+        controller.runScan()
+        # runScan may refuse (a laser not ready, a bad plan): it then says why in
+        # the panel's own message line, which this must not overwrite.
+        if controller._isBusy():
+            self._notify('Acquiring the rectangle (see the Scan panel)')
+        else:
+            self._logger.info('Right-click acquire: the scan did not start (see the Scan panel)')
+
+    # Reference detector
+    def _referenceLabel(self, context):
+        try:
+            return f'Use {self._scanDetector(context)} as the scan reference'
+        except ActionRefused:
+            return 'Use this detector as the scan reference'
+
+    def _referenceChoice(self, context):
+        controller = self._scanController()
+        detector = self._scanDetector(context)
+        if detector not in controller._pointDetectorNames():
+            raise ActionRefused(f'{detector!r} is not a scanned point detector')
+        if controller._simple()['reference'] == detector:
+            raise ActionRefused(f'{detector!r} already is the scan reference')
+        return controller, detector
+
+    def _canUseAsReference(self, context):
+        return self._checked(self._referenceChoice)(context)
+
+    def _useAsReference(self, context):
+        controller, detector = self._referenceChoice(context)
+        controller.setReferenceDetector(detector)
+        self._notify(f'Scan reference: {detector}')
 
     # -- measure --------------------------------------------------------------------
     def _profileWidget(self):
