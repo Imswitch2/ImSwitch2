@@ -193,6 +193,40 @@ active result is displayed:
   result changes. *Off* restores the single slice and the camera. It replaces
   napari's grid button (which puts layers, not slices, side by side) and is
   not available with separate image windows or in a 3-D or transposed view.
+  The gallery goes away when the viewer turns to 3D (the setting stays) and is
+  drawn again, fitted, when it returns to 2D.
+
+**The 3D view.**  napari's 3D button shows the result as a volume.  The viewer
+follows the rules of the live view's 3D view (see "The 3D view" in
+:doc:`gui`):
+
+* The three displayed axes are always z, y, x (found by the axis labels), in that
+  order.  A view mode that transposes the data for 2D (*Bottom side*,
+  ``(y, z, x)``; *Left side*, ``(x, z, y)``) would otherwise draw a mirrored or
+  turned volume; in 3D it instead **aims the camera**: *Standard* looks along z,
+  *Bottom* along y (the z-x plane in front) and *Left* along x (the z-y plane in
+  front), with the handedness of the default view.  Rotate freely afterwards;
+  the camera is aimed again only when the plane changes (a result without
+  spatial labels, or ``Y`` for ``y``, does not turn it).  The remembered
+  per-result axis order is for 2D only and is put back when the viewer returns
+  to 2D.
+* Entering 3D looks down z; rotations are kept while in 3D, and re-fitting the
+  view (a new result, *Reset view*) re-centres and zooms without turning the
+  volume.  napari's own reset button resets the angles too.
+* The **3D rendering** box under *Choose view* sets how volumes are drawn in
+  3D: *Attenuated MIP* (the default), *MIP*, *Iso*, *Translucent*, *Average*,
+  plus a movable *Slice plane*, *Perspective*, *Axes*, *Scale bar* and **Focus**
+  (fade what lies further than a radius from the view's centre; double-click a
+  structure to centre on it; see "The 3D view" in :doc:`gui`).  It applies
+  in 3D only and is kept for the session (not saved with the setup).  *Axes* and
+  *Scale bar* are set only when you change them there; entering 3D leaves the
+  overlays as you had them.
+* A result that is 3D geometry (a localization cloud in 3D, the Poincaré
+  sphere of a polarisation map) takes the 3D canvas and gives it back when the
+  next result is not one; a viewer you turned to 3D yourself stays 3D.
+* For orthogonal slices the napari plugin
+  `napari-orthogonal-views <https://github.com/andy-sweet/napari-orthogonal-views>`_
+  can be installed next to ImSwitch2 (not bundled or tested with it).
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
