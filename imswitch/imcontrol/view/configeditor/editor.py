@@ -382,6 +382,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "deconvolve-rl",
     "denoise",
     "drift-correct",
+    "dynamic-contrast",
     "etsted-pipeline",
     "fiji-macro",
     "filter",
