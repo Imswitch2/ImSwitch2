@@ -17,10 +17,12 @@ In the simulation behind the design, ROIs starting at SNR 4.5 or more
 landed at 9.6 to 10.4 after advice for SNR 10; at SNR around 3 one frame is
 optimistic (8.2 reached), so the panel re-measures after a change.
 
-**Order of suggestions.** Averaging frames, then dwell or exposure, then
-laser power last: near saturation power gains less (4x power gave SNR 11.8
-where 4x dwell gave 12.9 in the simulation) and bleaches more per detected
-photon. Every suggestion that adds light says by how much (the dose
+**Order of suggestions.** Dwell or exposure first (the least light for
+the SNR: the camera is read once), then averaging frames (the same exposure
+per frame, but every frame adds read noise, so it needs as much light or
+more), then laser power last: near saturation power gains less (4x power
+gave SNR 11.8 where 4x dwell gave 12.9 in the simulation) and bleaches more
+per detected photon. Every suggestion that adds light says by how much (the dose
 factor); phototoxicity starts before bleaching shows (Icha 2017,
 doi:10.1002/bies.201700003; Laissue 2017, doi:10.1038/nmeth.4344).
 
@@ -72,6 +74,15 @@ class SnrEstimate:
             return 0.0
         return k * self.signal_e * math.sqrt(self.n_pixels) / math.sqrt(var)
 
+    def snr_averaged(self, frames: int) -> float:
+        """SNR of the ROI's mean over ``frames`` averaged frames: the camera
+        is read once per frame, so the read noise counts ``frames`` times."""
+        return math.sqrt(max(int(frames), 1)) * self.snr(1.0)
+
+    def frames_for(self, target: float) -> float:
+        now = self.snr(1.0)
+        return math.inf if now <= 0 else (float(target) / now) ** 2
+
     def factor_for(self, target: float) -> float:
         """The dwell/averaging factor that predicts ``target`` (inf when the
         ROI has no signal)."""
@@ -115,7 +126,7 @@ class Suggestion:
 
 def suggest(estimate: SnrEstimate, target_snr: float = DEFAULT_TARGET_SNR,
             max_factor: float = DEFAULT_MAX_FACTOR) -> list[Suggestion]:
-    """What would bring the ROI to ``target_snr``, cheapest in light first."""
+    """What would bring the ROI to ``target_snr``: dwell, averaging, power."""
     now = estimate.snr()
     if estimate.saturated_fraction > 0:
         return [Suggestion("saturated", 1.0, now, 1.0,
@@ -129,14 +140,15 @@ def suggest(estimate: SnrEstimate, target_snr: float = DEFAULT_TARGET_SNR,
         return [Suggestion("unreachable", max_factor, best, max_factor,
                            f"SNR {now:.1f}: even {max_factor:g}x the light reaches only {best:.1f}. Consider binning "
                            "2x2, a larger ROI, or accept a lower SNR")]
-    frames = int(math.ceil(k))
-    out = [Suggestion("average", float(frames), estimate.snr(frames), float(frames),
-                      f"SNR {now:.1f}: average {frames} frames (SNR {estimate.snr(frames):.1f}, light x{frames})"),
-           Suggestion("dwell", k, target_snr, k,
-                      f"SNR {now:.1f}: dwell or exposure x{k:.1f} (light x{k:.1f})"),
-           Suggestion("power", k, target_snr, k,
-                      f"SNR {now:.1f}: laser power x{k:.1f} (light x{k:.1f}; gains less near saturation and "
-                      "bleaches more per photon)")]
+    frames = int(math.ceil(estimate.frames_for(target_snr) - 1e-9))
+    out = [Suggestion("dwell", k, target_snr, k, f"SNR {now:.1f}: dwell or exposure x{k:.1f} (light x{k:.1f})")]
+    if frames <= max_factor:
+        out.append(Suggestion("average", float(frames), estimate.snr_averaged(frames), float(frames),
+                              f"SNR {now:.1f}: average {frames} frames (SNR {estimate.snr_averaged(frames):.1f}, "
+                              f"light x{frames}; each frame adds read noise)"))
+    out.append(Suggestion("power", k, target_snr, k,
+                          f"SNR {now:.1f}: laser power x{k:.1f} (light x{k:.1f}; gains less near saturation and "
+                          "bleaches more per photon)"))
     return out
 
 
@@ -146,12 +158,15 @@ class BleachFit:
     frames_used: int
 
 
-def fit_bleaching(signals, doses) -> BleachFit | None:
+def fit_bleaching(signals, doses, light_before=None) -> BleachFit | None:
     """``signals``: the ROI's background-subtracted signal per frame (e-);
-    ``doses``: each frame's light in units of the first frame's. Fits
-    log(signal per dose) against the light received before each frame,
-    weighted by the counts (Poisson). None when it cannot be fitted or the
-    signal does not fall."""
+    ``doses``: each measured frame's light, in units of one starting frame;
+    ``light_before``: the light the sample received before each measured
+    frame, in the same unit (default: the sum of the earlier ``doses``;
+    give it when frames were exposed but not measured, e.g. skipped live
+    frames or continuous illumination). Fits log(signal per dose) against
+    it, weighted by the counts (Poisson). None when it cannot be fitted or
+    the signal does not fall."""
     s = np.asarray(signals, dtype=np.float64)
     d = np.asarray(doses, dtype=np.float64)
     if s.size != d.size or s.size < 3 or np.any(d <= 0):
@@ -159,7 +174,10 @@ def fit_bleaching(signals, doses) -> BleachFit | None:
     ok = s > 0
     if ok.sum() < 3:
         return None
-    before = np.concatenate([[0.0], np.cumsum(d)[:-1]])
+    before = (np.concatenate([[0.0], np.cumsum(d)[:-1]]) if light_before is None
+              else np.asarray(light_before, dtype=np.float64))
+    if before.size != s.size:
+        return None
     x, y, w = before[ok], np.log(s[ok] / d[ok]), s[ok]
     W = w.sum()
     xm, ym = (w * x).sum() / W, (w * y).sum() / W
@@ -192,8 +210,10 @@ def plan_budget(estimate: SnrEstimate, fit: BleachFit, n_frames: int, *, target_
     """Frames above ``target_snr`` without and with compensation, from the
     first frame's SNR estimate and the fitted bleaching rate."""
     cap = float(cap)
-    if cap < 1.0:
+    if not cap >= 1.0:          # also refuses NaN
         raise ValueError(f"the compensation cap is a multiple of the starting dose and must be >= 1, not {cap}")
+    if int(n_frames) < 1:
+        raise ValueError(f"a time-lapse needs at least one frame, not {n_frames}")
 
     def run(compensate: bool):
         alive, total, frames = 1.0, 0.0, 0

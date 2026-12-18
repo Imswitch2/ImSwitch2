@@ -53,11 +53,23 @@ def test_the_factor_is_the_root_of_the_snr_formula():
     assert est.snr(k) == pytest.approx(10.0, rel=1e-9)
 
 
-def test_suggestions_come_cheapest_first_and_say_the_extra_light():
-    est = SnrEstimate(1.0, 2.0, 1.6, 50, 0.0, False)
+def test_suggestions_come_dwell_first_and_say_the_extra_light():
+    est = SnrEstimate(2.0, 2.0, 1.6, 50, 0.0, False)
     actions = [s.action for s in suggest(est)]
-    assert actions == ["average", "dwell", "power"]
+    assert actions == ["dwell", "average", "power"]
     assert all(s.dose_factor > 1 and "light x" in s.text for s in suggest(est))
+
+
+def test_averaging_counts_the_read_noise_of_every_frame():
+    """Review: S=1, B=2, r=3, 4 frames is SNR 2.58, not the 3.90 of a 4x dwell."""
+    est = SnrEstimate(1.0, 2.0, 3.0, 1, 0.0, False)
+    assert est.snr_averaged(4) == pytest.approx(2 * 1.0 / math.sqrt(1 + 2 + 9) * 1, rel=1e-9)
+    assert est.snr(4) > est.snr_averaged(4)
+    rng = np.random.default_rng(9)
+    reads = [np.mean([rng.poisson(3.0) + rng.normal(0, 3.0) - 2.0 for _ in range(4)]) for _ in range(20000)]
+    assert est.snr_averaged(4) == pytest.approx(np.mean(reads) / np.std(reads), rel=0.05)
+    out = {s.action: s for s in suggest(SnrEstimate(1.0, 2.0, 3.0, 400, 0.0, False))}
+    assert out["average"].dose_factor >= out["dwell"].dose_factor
 
 
 def test_a_roi_already_good_needs_nothing_and_a_hopeless_one_is_called_unreachable():
@@ -97,6 +109,17 @@ def test_the_bleaching_rate_is_recovered_from_the_roi_signal():
     assert np.median(fits) == pytest.approx(40.0, rel=0.15)
 
 
+def test_light_received_between_measured_frames_counts_in_the_fit():
+    """Review: with every second frame skipped, the light axis must count the
+    skipped exposures, or the rate per frame comes out doubled."""
+    rng = np.random.default_rng(5)
+    series = _bleaching_series(rng, frames=60)[::2]                 # measured every 2nd frame
+    fit = fit_bleaching(series, np.ones(series.size), light_before=np.arange(series.size) * 2.0)
+    assert fit.dose_per_e_fold == pytest.approx(40.0, rel=0.2)
+    naive = fit_bleaching(series, np.ones(series.size))
+    assert naive.dose_per_e_fold == pytest.approx(20.0, rel=0.2)
+
+
 def test_no_fit_without_a_decay():
     assert fit_bleaching([5.0, 5.0, 5.0, 5.0], [1, 1, 1, 1]) is None
     assert fit_bleaching([5.0, 4.0], [1, 1]) is None
@@ -118,5 +141,9 @@ def test_the_budget_planner_reproduces_the_simulation():
 
 def test_a_cap_below_one_is_refused():
     est = SnrEstimate(6.0, 2.0, READ, N, 0.0, False)
-    with pytest.raises(ValueError, match=">= 1"):
-        plan_budget(est, type("Fit", (), {"dose_per_e_fold": 40.0})(), 10, cap=0.5)
+    fit = type("Fit", (), {"dose_per_e_fold": 40.0})()
+    for cap in (0.5, float("nan")):
+        with pytest.raises(ValueError, match=">= 1"):
+            plan_budget(est, fit, 10, cap=cap)
+    with pytest.raises(ValueError, match="at least one frame"):
+        plan_budget(est, fit, 0)
