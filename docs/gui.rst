@@ -3033,6 +3033,14 @@ window fits:
    :width: 600px
 
 
+Auto ROI widget
+---------------
+
+The **Auto ROI** panel (``availableWidgets: ["AutoRoi"]``) proposes ROIs on
+the live view and learns from your accept/reject clicks which ones you want;
+an optional advisor suggests how to record them. See :doc:`auto-roi`.
+
+
 .. _imcontrol-smart-pipeline:
 
 Smart pipeline widget

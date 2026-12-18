@@ -137,3 +137,20 @@ def test_preflight_classifies_each_roi_scan_before_the_experiment():
     assert '1 scan whole, 1 clipped to the scan range, 1 would be skipped' in checks[0].text
     assert any('ROI 5' == c.topic and 'SKIPPED' in c.text for c in checks)
     assert errors(checks + [Check(ERROR, 'x', 'y')])[0].topic == 'x' and not errors(checks)
+
+
+def test_an_accepted_auto_roi_is_kept_like_a_drawn_one_when_the_set_is_resegmented():
+    from imswitch.imcontrol.model.smartpipeline.roi_set import RoiSet
+
+    rois = RoiSet.empty((20, 20), detector='Camera')
+    mask = np.zeros((20, 20), bool)
+    mask[2:6, 2:6] = True
+    auto = rois.add_mask(mask, proposal=7, by='user')
+    assert rois.info[auto] == {'source': 'auto', 'proposal': 7, 'by': 'user'}
+    segmented = np.zeros((20, 20), np.int32)
+    segmented[10:15, 10:15] = 1
+    rois.replace_segmented(segmented)
+    assert auto in rois.info and (rois.labels == auto).sum() == 16 and len(rois) == 2
+    assert rois.add_mask(np.zeros((20, 20), bool)) is None
+    with pytest.raises(ValueError, match='shape'):
+        rois.add_mask(np.ones((5, 5), bool))
