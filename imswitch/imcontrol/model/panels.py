@@ -232,6 +232,11 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # (PanelService._inject).
     _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _L,
           stack='acquisition', tabRank=3),
+    # Proposes ROIs on a camera's live frames and learns from the user's
+    # answers; its advisor only suggests. Building it lists the detectors
+    # and draws nothing until its switch is on; it commands no device.
+    _spec('AutoRoi', 'Auto ROI', 'Advanced', _L, requiresPanels=('Image',),
+          stack='tools'),
     # Runs a script file through the Scripting module: loadable as it is.
     _spec('ScriptRunner', 'Script Runner', 'Advanced', _L,
           stack='tools'),
