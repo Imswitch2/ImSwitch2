@@ -52,6 +52,16 @@
             "digitalLine": "Dev1/port0/line7",
             "managerName": "HamamatsuManager",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "excitation": {
+                        "405 (ON)": 0.4,
+                        "488 (EXC)": 1.0,
+                        "561 (EXC)": 0.7
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "hamamatsu": {

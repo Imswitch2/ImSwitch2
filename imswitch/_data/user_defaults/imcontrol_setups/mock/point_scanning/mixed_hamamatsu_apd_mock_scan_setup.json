@@ -6,6 +6,20 @@
             "digitalLine": "Dev1/port0/line0",
             "managerName": "HamamatsuManager",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "x": [
+                            "X",
+                            "X"
+                        ],
+                        "y": [
+                            "Y",
+                            "Y"
+                        ]
+                    }
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "hamamatsu": {
@@ -27,9 +41,16 @@
             "digitalLine": null,
             "managerName": "APDManager",
             "managerProperties": {
+                "mockSample": {
+                    "axes": {
+                        "X": 1.0,
+                        "Y": 1.0
+                    },
+                    "preset": "cells"
+                },
                 "ctrInputLine": "Dev1/ctr0",
                 "terminal": "PFI0",
-                "mockPhotonCountMean": 800,
+                "mockPhotonCountMean": 5,
                 "mockPhotonCountMax": 5000
             },
             "forAcquisition": true,
