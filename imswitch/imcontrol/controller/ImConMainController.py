@@ -86,6 +86,9 @@ class ImConMainController(MainController):
         self.__mainView.afterRecordingDialog.sigSaveRequested.connect(self.saveAfterRecording)
         self.__mainView.afterRecordingDialog.sigDiscardHeldRequested.connect(self.discardHeldScripts)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
+        self.__mainView.sigOpenStorageProfiles.connect(self.openStorageProfiles)
+        self.__mainView.storageProfilesDialog.sigProfilesChanged.connect(
+            self.storageProfilesChanged)
         self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
         self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
         self.__mainView.sessionNotesDialog.sigNotesChanged.connect(self.setSessionNote)
@@ -105,6 +108,24 @@ class ImConMainController(MainController):
         self.__factory = None
         self.__masterController = MasterController(self.__setupInfo, self.__commChannel,
                                                    self._moduleCommChannel)
+        # The storage profile is a property of this computer (Options.recording),
+        # adopted by the recorder; it is resolved, and refused if unusable, when
+        # a recording or snap starts.
+        recordingManager = getattr(self.__masterController, 'recordingManager', None)
+        if hasattr(recordingManager, 'setStorageProfile'):
+            recordingManager.setStorageProfile(
+                getattr(getattr(options, 'recording', None), 'storageProfile', None))
+        # The lab's metadata template (user folder): its fields are filled in
+        # under Session notes, and a required one left empty refuses a file.
+        from imswitch.imcontrol.model import metadata_template as _template
+        self.__metadataTemplate = _template.load_template()
+        for problem in self.__metadataTemplate.problems:
+            self.__logger.warning(f'Metadata template: {problem}')
+        if hasattr(recordingManager, 'addStartCheck') and self.__metadataTemplate.required:
+            recordingManager.addStartCheck(
+                lambda: _template.refusal(self.__metadataTemplate, self.__commChannel.sharedAttrs.snapshot()))
+        self.__mainView.sessionNotesDialog.setTemplate(self.__metadataTemplate)
+        self.__mainView.sessionNotesDialog.sigFieldChanged.connect(self.__commChannel.setSessionField)
         self.__commChannel.placement = self._createPlacementService()
 
         # List of Controllers for the GUI Widgets
@@ -878,6 +899,8 @@ class ImConMainController(MainController):
         """
         dialog = self.__mainView.sessionNotesDialog
         dialog.setNotes(self.__commChannel.getSessionNote())
+        dialog.setFieldValues({item.key: self.__commChannel.getSessionField(item.key)
+                               for item in self.__metadataTemplate.fields})
         self.__mainView.showSessionNotesDialog()
 
     def openMemoryLimits(self):
@@ -928,6 +951,26 @@ class ImConMainController(MainController):
         dialog.setValues(getattr(options, 'recording', None))
         self.__mainView.showRecordingFolderDialog()
 
+    def openStorageProfiles(self):
+        """Show the storage-profile editor, seeded from the profiles file."""
+        self.__mainView.storageProfilesDialog.reload()
+        self.__mainView.showStorageProfilesDialog()
+
+    def storageProfilesChanged(self):
+        """The profiles file was saved: the Recording panel lists the new set."""
+        recordingController = self.controllers.get('Recording')
+        # A renamed profile that was the chosen one stays the chosen one.
+        renames = getattr(self.__mainView.storageProfilesDialog, 'lastRenames', None) or {}
+        manager = getattr(self.__masterController, 'recordingManager', None)
+        chosen = getattr(manager, 'storageProfileName', None)
+        choose = getattr(recordingController, 'storageProfileChosen', None)
+        if chosen in renames and callable(choose):
+            choose(renames[chosen])
+            return
+        refresh = getattr(recordingController, 'refreshStorageProfiles', None)
+        if callable(refresh):
+            refresh()
+
     def saveRecordingFolder(self, values):
         """Save the default recordings folder and point the Recording widget at it.
 
@@ -946,12 +989,15 @@ class ImConMainController(MainController):
             dialog.setStatus(str(e))
             return
 
-        recording = RecordingOptions(
-            outputFolder=folder,
-            includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
-        )
         try:
             options, _ = configfiletools.loadOptions()
+            # Replace the two fields this dialog owns; the others (the storage
+            # profile) are the computer's choice and stay as they are.
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                outputFolder=folder,
+                includeDateInOutputFolder=bool(values.get('includeDateInOutputFolder', True)),
+            )
             configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
         except Exception as e:
             self.__logger.error(f'Could not save the recordings folder: {e}', exc_info=True)

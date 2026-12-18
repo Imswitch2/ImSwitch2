@@ -89,6 +89,8 @@ class RecordingWidget(Widget):
 
     sigsaveFormatChanged = QtCore.Signal()
     sigsaveSnapFormatChanged = QtCore.Signal()
+    #: (profile name) the operator picked a storage profile in the combo.
+    sigStorageProfileChanged = QtCore.Signal(str)
     sigSnapSaveModeChanged = QtCore.Signal()
     sigRecSaveModeChanged = QtCore.Signal()
 
@@ -196,6 +198,12 @@ class RecordingWidget(Widget):
         self.saveFormatList = QtWidgets.QComboBox()
         self.saveFormatList.addItems(['HDF5', 'TIFF', 'ZARR'])
 
+        self.storageProfileLabel = QtWidgets.QLabel('<strong>Storage:</strong>')
+        self.storageProfileList = QtWidgets.QComboBox()
+        self.storageProfileList.setToolTip(
+            'How the image data is compressed and chunked. Edit the list with'
+            ' Preferences > Storage profiles…')
+
         self.saveSnapFormatLabel = QtWidgets.QLabel('<strong>Snap format:</strong>')
         self.saveSnapFormatList = QtWidgets.QComboBox()
         self.saveSnapFormatList.addItems(['HDF5', 'TIFF', 'ZARR'])
@@ -297,6 +305,10 @@ class RecordingWidget(Widget):
         recGrid.addWidget(self.saveFormatList, gridRow, 1, 1, -1)
         gridRow += 1
 
+        recGrid.addWidget(self.storageProfileLabel, gridRow, 0)
+        recGrid.addWidget(self.storageProfileList, gridRow, 1, 1, -1)
+        gridRow += 1
+
         recGrid.addWidget(self.saveSnapFormatLabel, gridRow, 0)
         recGrid.addWidget(self.saveSnapFormatList, gridRow, 1, 1, -1)
         gridRow += 1
@@ -364,6 +376,8 @@ class RecordingWidget(Widget):
 
         self.saveFormatList.currentIndexChanged.connect(self.sigsaveFormatChanged)
         self.saveSnapFormatList.currentIndexChanged.connect(self.sigsaveSnapFormatChanged)
+        # activated: only the operator's choice, not setStorageProfiles().
+        self.storageProfileList.activated.connect(self._storageProfileActivated)
         self.snapSaveModeList.currentIndexChanged.connect(self.sigSnapSaveModeChanged)
         self.recSaveModeList.currentIndexChanged.connect(self.sigRecSaveModeChanged)
 
@@ -392,6 +406,35 @@ class RecordingWidget(Widget):
 
     def getMultiDetectorSingleFile(self):
         return self.singleFileMultiDetectorBox.isChecked()
+
+    def setStorageProfiles(self, choices, current):
+        """Fill the Storage combo from ``choices`` (objects with ``name``,
+        ``enabled`` and ``tooltip``) and show ``current``. A choice that is not
+        enabled stays listed, greyed, with its reason as tooltip; if it is the
+        current one it stays selected (the recording is refused at start)."""
+        combo = self.storageProfileList
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            for index, choice in enumerate(choices):
+                combo.addItem(choice.name, choice.name)
+                combo.setItemData(index, choice.tooltip, QtCore.Qt.ToolTipRole)
+                combo.model().item(index).setEnabled(bool(choice.enabled))
+            index = combo.findData(current)
+            combo.setCurrentIndex(index)
+        finally:
+            combo.blockSignals(False)
+        selected = [c for c in choices if c.name == current]
+        combo.setToolTip(selected[0].tooltip if selected else '')
+
+    def getStorageProfile(self):
+        """The name shown in the Storage combo ('' when it is empty)."""
+        return self.storageProfileList.currentData() or ''
+
+    def _storageProfileActivated(self, index):
+        name = self.storageProfileList.itemData(index)
+        if name:
+            self.sigStorageProfileChanged.emit(str(name))
 
     def getSaveFormat(self):
         return self.saveFormatList.currentIndex() + 1
