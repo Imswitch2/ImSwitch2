@@ -338,7 +338,7 @@ def test_setup_template_declares_a_flip_mirror_that_matches_its_schema():
     setup = json.loads((package / "setup_templates/demo_scope.json").read_text(encoding="utf-8"))
     mirror = setup["flipMirrors"]["WhiteLight"]
     assert mirror["managerName"] == "micromanager.flip-mirror"
-    assert mirror["state_names"] == {"0": "Closed", "1": "Open"}
+    assert mirror["stateNames"] == {"0": "Closed", "1": "Open"}
     assert mirror["managerProperties"] == {"rs232device": "MMCore", "label": "White Light Shutter"}
     jsonschema.Draft202012Validator.check_schema(_flip_schema())
     jsonschema.Draft202012Validator(_flip_schema()).validate(mirror["managerProperties"])
@@ -373,8 +373,8 @@ def test_flip_mirror_schema_accepts_valid_properties(properties):
     {"rs232device": "MMCore", "label": "S", "states": ["", "b"]},
     {"rs232device": "MMCore", "label": "S", "states": "ab"},
     {"rs232device": "MMCore", "label": "S", "invert": True},                 # a FlipMirrorInfo field
-    {"rs232device": "MMCore", "label": "S", "initial_state": 0},             # a FlipMirrorInfo field
-    {"rs232device": "MMCore", "label": "S", "state_names": {"0": "a"}},      # a FlipMirrorInfo field
+    {"rs232device": "MMCore", "label": "S", "initialState": 0},             # a FlipMirrorInfo field
+    {"rs232device": "MMCore", "label": "S", "stateNames": {"0": "a"}},      # a FlipMirrorInfo field
     {"rs232device": "MMCore", "label": "S", "adapter": "A"},                 # adapter without device
     {"rs232device": "MMCore", "label": "S", "device": "D"},                  # device without adapter
     {"rs232device": "MMCore", "label": "S", "parent": "H"},                  # inline-only without adapter

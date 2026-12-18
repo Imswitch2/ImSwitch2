@@ -39,8 +39,8 @@ def make_hub(adapter_dir, **properties):
 
 def flip_info(label=SHUTTER, invert=False, initial_state=None, state_names=None, **properties):
     return FlipMirrorInfo(
-        managerName="micromanager.flip-mirror", invert=invert, initial_state=initial_state,
-        state_names=state_names or {}, managerProperties={"rs232device": "MMCore", "label": label, **properties})
+        managerName="micromanager.flip-mirror", invert=invert, initialState=initial_state,
+        stateNames=state_names or {}, managerProperties={"rs232device": "MMCore", "label": label, **properties})
 
 
 def make_flip(hub, name="Mirror", invert=False, initial_state=None, state_names=None, **properties):
@@ -153,7 +153,7 @@ def test_setup_state_names_win_per_state_and_the_other_keeps_micro_managers_word
 
 
 def test_state_names_with_a_key_beyond_the_positions_are_refused(hub):
-    with pytest.raises(ValueError, match=r"state_names has the key '2'; 'White Light Shutter' has 2 positions, "
+    with pytest.raises(ValueError, match=r"stateNames has the key '2'; 'White Light Shutter' has 2 positions, "
                                          r"the states \['0', '1'\]"):
         make_flip(hub, state_names={"0": "a", "2": "b"})
 
@@ -380,10 +380,16 @@ def test_no_initial_state_leaves_the_mirror_closed_after_adoption(hub):
     assert not shutter_open(hub)
 
 
-@pytest.mark.parametrize("value", [-1, 1.5, "1", True])
+@pytest.mark.parametrize("value", [-1, 1.5, True])
 def test_an_initial_state_that_is_not_a_state_number_is_refused(hub, value):
-    with pytest.raises(ValueError, match=r"initial_state must be a state number \(0, 1, ...\) or null"):
+    with pytest.raises(ValueError, match=r"initialState must be a state number \(0, 1, ...\) or null"):
         make_flip(hub, initial_state=value)
+
+
+def test_an_initial_state_written_as_text_is_read_as_the_number(hub):
+    # Setup format 2 reads a number written as a string ("1") as the number.
+    mirror = make_flip(hub, initial_state="1")
+    assert mirror.initial_state == 1
 
 
 def test_a_failed_initial_move_is_a_connection_error_not_a_crash(hub, monkeypatch):
@@ -391,7 +397,7 @@ def test_a_failed_initial_move_is_a_connection_error_not_a_crash(hub, monkeypatc
     mirror = make_flip(hub, initial_state=1)
     try:
         assert mirror.connectionState is DeviceConnectionState.ERROR and not mirror.is_connected()
-        assert "initial_state 1 could not be applied" in mirror.connectionStatusSummary
+        assert "initialState 1 could not be applied" in mirror.connectionStatusSummary
         assert "shows state 0" in mirror.get_last_error()
     finally:
         mirror.finalize()
@@ -608,7 +614,7 @@ def strict_hub(adapter_dir, tmp_path):
 
 @pytest.mark.parametrize("initial_state, invert", [(1, False), (0, True)])
 def test_an_initial_state_that_opens_a_shutter_is_refused_without_allow_startup_motion(strict_hub, initial_state, invert):
-    with pytest.raises(ValueError, match=r"initial_state \d would open the Shutter 'White Light Shutter'.*Remove initial_state"):
+    with pytest.raises(ValueError, match=r"initialState \d would open the Shutter 'White Light Shutter'.*Remove initialState"):
         make_flip(strict_hub, initial_state=initial_state, invert=invert)
     assert not shutter_open(strict_hub)
 
