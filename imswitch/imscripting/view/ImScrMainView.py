@@ -1,4 +1,4 @@
-from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.guitools.dockarea import StableDockArea
 from imswitch.imcommon.view.guitools.docks import titledDock
 from qtpy import QtCore, QtWidgets
 
@@ -59,7 +59,7 @@ class ImScrMainView(QtWidgets.QMainWindow):
         file.addAction(self.saveAsFileAction)
 
         # Main layout
-        self.dockArea = DockArea()
+        self.dockArea = StableDockArea()
         self.setCentralWidget(self.dockArea)
 
         self.editor = EditorView()

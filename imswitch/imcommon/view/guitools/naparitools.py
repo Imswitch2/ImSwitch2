@@ -289,6 +289,186 @@ class ProtectedLayersMixin:
         return result
 
 
+class _ShrinkableDockContent(QtWidgets.QScrollArea):
+    """What a dock of the embedded viewer holds: its widget, scrolled when
+    the dock is given less height than the widget needs.
+
+    napari's docks (layer controls, layer list, the tools ImSwitch adds) each
+    insist on their full height, and the viewer window adds them up: about
+    740 px with an image layer selected. A viewer that cannot be made
+    smaller than that pushes the panels under it off a laptop screen, and
+    where the window is forced smaller the docks are drawn over each other.
+    """
+
+    #: The least height a dock keeps (a row of controls); the rest scrolls.
+    MIN_HEIGHT = 36
+
+    def __init__(self, content, parent=None):
+        super().__init__(parent)
+        self.setObjectName('imswitchShrinkableDockContent')
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.viewport().setAutoFillBackground(False)
+        self.setStyleSheet('#imswitchShrinkableDockContent { background: transparent; }')
+        self.setWidget(content)
+        content.setAutoFillBackground(False)
+
+    def eventFilter(self, watched, event):
+        # What the content needs changed (the layer controls gained rows):
+        # the dock has to hear of it, or it keeps the old height.
+        if event.type() == QtCore.QEvent.LayoutRequest and watched is self.widget():
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+    def sizeHint(self):
+        content = self.widget()
+        return content.sizeHint() if content is not None else super().sizeHint()
+
+    def minimumSizeHint(self):
+        content = self.widget()
+        width = content.minimumSizeHint().width() if content is not None else 0
+        return QtCore.QSize(max(width, 0), self.MIN_HEIGHT)
+
+
+class _DockHeightBalancer(QtCore.QObject):
+    """Shares the viewer's height between the docks beside its canvas by
+    what each needs, whenever one of them would otherwise scroll.
+
+    Qt keeps the proportions the docks happened to get in a smaller window
+    and takes a squeeze from the first docks until they are at their
+    minimum: the layer controls end up one row high, scrolling, while the
+    layer list keeps room for a dozen layers. Here the controls get what
+    they need first and the layer list the rest, down to ``LIST_HEIGHT``;
+    with less than that, all share the squeeze. While nothing scrolls, Qt's
+    layout (and whatever the user dragged) is left alone.
+    """
+
+    #: Enough of the layer list for its buttons and three layers.
+    LIST_HEIGHT = 150
+    LIST_NAME = 'layer list'
+
+    def __init__(self, qtWindow):
+        super().__init__(qtWindow)
+        self._window = qtWindow
+        self._pending = False
+        self._resized = False
+        self._balancedFor = {}
+        qtWindow.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        # LayoutRequest: a dock's content may have changed what it needs (a
+        # layer was selected, so the layer controls have rows now).
+        if watched is self._window and event.type() in (
+                QtCore.QEvent.Resize, QtCore.QEvent.LayoutRequest):
+            self._resized = self._resized or event.type() == QtCore.QEvent.Resize
+            if not self._pending:
+                self._pending = True
+                QtCore.QTimer.singleShot(0, self.balance)
+        return False
+
+    def balance(self):
+        self._pending = False
+        resized, self._resized = self._resized, False
+        try:
+            window = self._window
+            for side in (QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea):
+                docks = [dock for dock in window.findChildren(QtWidgets.QDockWidget)
+                         if not dock.isHidden() and not dock.isFloating()
+                         and window.dockWidgetArea(dock) == side
+                         and not window.tabifiedDockWidgets(dock)]
+                # One column only (docks can also sit side by side).
+                if len(docks) < 2 or len({dock.x() for dock in docks}) != 1:
+                    continue
+                docks.sort(key=lambda dock: dock.y())
+                current = [dock.height() for dock in docks]
+                needed = [max(dock.sizeHint().height(), 1) for dock in docks]
+                # Only when the window changed size or a dock needs another
+                # height than last time: a separator the user dragged since
+                # stays where they put it.
+                reason = (tuple(dock.objectName() for dock in docks), tuple(needed))
+                if not resized and self._balancedFor.get(side) == reason:
+                    continue
+                self._balancedFor[side] = reason
+                if sum(current) <= 0 or all(h >= n for h, n in zip(current, needed)):
+                    continue
+                heights = self.heightsFor(
+                    sum(current), needed,
+                    [dock.minimumSizeHint().height() for dock in docks],
+                    [dock.objectName() == self.LIST_NAME for dock in docks])
+                if any(abs(h - c) > 2 for h, c in zip(heights, current)):
+                    window.resizeDocks(docks, heights, QtCore.Qt.Vertical)
+        except Exception:  # noqa: BLE001 -- cosmetic; Qt's own division stays
+            pass
+
+    @classmethod
+    def heightsFor(cls, available, needed, minimums, isList) -> list:
+        """Heights for the docks of one column, top to bottom."""
+        needed = list(needed)
+        if True not in isList:
+            isList = [False] * (len(needed) - 1) + [True]
+        index = isList.index(True)
+        listNeed = min(needed[index], cls.LIST_HEIGHT)
+        others = sum(needed) - needed[index]
+        if available >= others + listNeed:
+            heights = list(needed)
+            heights[index] = available - others
+            return heights
+        needed[index] = listNeed
+        return dividedHeights(available, needed, minimums)
+
+
+def dividedHeights(available: int, needed, minimums) -> list:
+    """``available`` pixels shared between panes in proportion to what each
+    needs (``needed``), none below its minimum where that can be had."""
+    count = len(needed)
+    minimums = [max(0, int(m)) for m in minimums]
+    if sum(minimums) >= available:
+        return [max(1, available * m // max(1, sum(minimums))) for m in minimums]
+    spare = available - sum(minimums)
+    wants = [max(0, n - m) for n, m in zip(needed, minimums)]
+    total = sum(wants) or 1
+    heights = [m + spare * w // total for m, w in zip(minimums, wants)]
+    heights[max(range(count), key=lambda i: wants[i])] += available - sum(heights)
+    return heights
+
+
+def makeViewerDocksShrinkable(qtWindow) -> int:
+    """Let every dock of the embedded napari window ``qtWindow`` be squeezed
+    vertically (its content scrolls); returns how many were changed. Safe to
+    call again after a dock is added. Never raises: on a napari that builds
+    its docks differently the viewer stays as napari made it."""
+    changed = 0
+    try:
+        docks = qtWindow.findChildren(QtWidgets.QDockWidget)
+    except Exception:  # noqa: BLE001
+        return 0
+    for dock in docks:
+        try:
+            content = dock.widget()
+            if content is None or isinstance(content, _ShrinkableDockContent):
+                continue
+            area = qtWindow.dockWidgetArea(dock)
+            if area not in (QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea):
+                # A dock above or under the canvas (the console) is a row:
+                # it is the width that is short there, not the height.
+                continue
+            # QDockWidget.setWidget, not napari's override: that one makes
+            # the new widget the dock's focus proxy and its `_parent`.
+            QtWidgets.QDockWidget.setWidget(dock, _ShrinkableDockContent(content))
+            dock.setMinimumHeight(0)
+            changed += 1
+        except Exception:  # noqa: BLE001 -- cosmetic; leave this dock as it is
+            continue
+    try:
+        if changed and qtWindow.findChild(_DockHeightBalancer) is None:
+            _DockHeightBalancer(qtWindow)
+    except Exception:  # noqa: BLE001
+        pass
+    return changed
+
+
 class EmbeddedNapari(ProtectedLayersMixin, napari.Viewer):
     """ Napari viewer to be embedded in non-napari windows. Also includes a
     feature to protect certain layers from being removed when added using
@@ -326,6 +506,14 @@ class EmbeddedNapari(ProtectedLayersMixin, napari.Viewer):
         
         self.scale_bar.visible = True
         self.scale_bar.unit = 'µm'
+
+        self.makeDocksShrinkable()
+
+    def makeDocksShrinkable(self):
+        """ Let the viewer be squeezed vertically: the docks beside its
+        canvas scroll instead of insisting on their full height. Called
+        again whenever a dock is added (``NapariBaseWidget.addToViewer``). """
+        return makeViewerDocksShrinkable(self.window._qt_window)
 
     def setStartupMessages(self, rows, onOpen=None):
         """Show ``rows`` (``(level, title, text, detail)``) under the setup
@@ -374,6 +562,9 @@ class NapariBaseWidget(QtWidgets.QWidget):
                 dock_layer_list.show()
         except AttributeError:
             pass
+        shrink = getattr(napariViewer, 'makeDocksShrinkable', None)
+        if callable(shrink):
+            shrink()
         return widget
 
     def addItemToViewer(self, item):
