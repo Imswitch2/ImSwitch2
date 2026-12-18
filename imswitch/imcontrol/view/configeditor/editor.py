@@ -4125,6 +4125,7 @@ def _load_widget_registry() -> dict:
         # Advanced
         "SLMs": "Advanced",
         "SmartPipeline": "Advanced",
+        "AutoRoi": "Advanced",
         "EtSTED": "Advanced",
         "EtMonalisa": "Advanced",
         "Tiling": "Advanced",
@@ -4171,6 +4172,7 @@ def _load_widget_registry() -> dict:
         ],
         "Advanced": [
             ("SmartPipeline", "Arm and run a smart-microscopy pipeline"),
+            ("AutoRoi",     "Live ROI proposals that learn from your accept/reject clicks"),
             ("SLMs",       "SLM control (multi)"),
             ("EtSTED",     "EtSTED widget"),
             ("EtMonalisa", "EtMonalisa widget"),
