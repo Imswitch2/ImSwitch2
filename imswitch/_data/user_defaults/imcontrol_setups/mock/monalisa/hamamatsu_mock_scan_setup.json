@@ -6,6 +6,18 @@
             "digitalLine": "Dev1/port0/line0",
             "managerName": "HamamatsuManager",
             "managerProperties": {
+                "mockSample": {
+                    "axes": {
+                        "X": 1.0,
+                        "Y": 1.0
+                    },
+                    "latticePeriodUm": 0.72,
+                    "image": "omp25",
+                    "peakCounts": 6500,
+                    "scatterBackground": 0.02,
+                    "electronsPerCount": 0.46,
+                    "readNoiseCounts": 3.5
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "hamamatsu": {
