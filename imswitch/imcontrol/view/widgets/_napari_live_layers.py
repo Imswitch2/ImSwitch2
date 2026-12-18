@@ -23,7 +23,7 @@ import numpy as np
 from qtpy import QtCore
 
 from imswitch.imcommon.model import initLogger
-from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
+from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP, NAN_COLORMAPS
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.model.scan_frame import SCAN_GEOMETRY_METADATA_KEY
 
@@ -33,6 +33,9 @@ _logger = initLogger('NapariLiveLayers')
 LOCK_METADATA_KEY = 'imswitch_lock'
 #: Layer metadata a stale live layer keeps its own opacity under.
 STALE_METADATA_KEY = 'imswitch_stale_opacity'
+#: Layer metadata of a live layer that was switched to a not-scanned-gray map
+#: because its image has NaN: the colormap it had before.
+NOT_SCANNED_METADATA_KEY = 'imswitch_not_scanned_from'
 #: How much of its opacity a stale live layer keeps.
 STALE_OPACITY_FACTOR = 0.5
 #: Display properties carried across a rebuild, and remembered across a
@@ -203,6 +206,54 @@ class NapariLiveLayers(QtCore.QObject):
         host._registrationTargetsChanged()
         return layer
 
+    def setTrajectoryImage(self, name, isTrajectory):
+        """Whether ``name``'s frames are gridded trajectory images (the
+        detector says so): only those switch to the not-scanned-gray map."""
+        names = self.__dict__.setdefault('trajectoryNames', set())
+        if isTrajectory:
+            names.add(name)
+        else:
+            names.discard(name)
+
+    def followNotScanned(self, name, im):
+        """Show pixels nothing was measured in (NaN, as in a trajectory image
+        gridded onto a whole field) gray: a trajectory image's live layer on its
+        default colormap (or ``hot``) whose image has NaN is switched to the map
+        that is the same with NaN gray, and back when a frame without NaN, or
+        one that is no trajectory's, arrives. Other images (a TTL-gated raster
+        has NaN too) keep their map. A colormap the user chose is left alone,
+        and the data never changes."""
+        layer = self.layers.get(name)
+        if not _present(self.viewer, layer) or not isinstance(im, np.ndarray) \
+                or im.dtype.kind != 'f':
+            return
+        current = getattr(getattr(layer, 'colormap', None), 'name', None)
+        metadata = getattr(layer, 'metadata', None)
+        if metadata is None:
+            return
+        previous = metadata.get(NOT_SCANNED_METADATA_KEY)
+        hasNan = (name in self.__dict__.get('trajectoryNames', ())
+                  and bool(np.isnan(im).any()))
+        try:
+            if hasNan and current in self._plainColormaps(name):
+                target = next((n for n, base in NAN_COLORMAPS.items() if base == 'hot'), None)
+                if target:
+                    metadata[NOT_SCANNED_METADATA_KEY] = current
+                    with self.programmatic():
+                        layer.colormap = target
+            elif not hasNan and previous is not None:
+                metadata.pop(NOT_SCANNED_METADATA_KEY, None)
+                if current in NAN_COLORMAPS:
+                    with self.programmatic():
+                        layer.colormap = previous
+        except (KeyError, ValueError):
+            metadata.pop(NOT_SCANNED_METADATA_KEY, None)  # map unknown here: keep what is shown
+
+    def _plainColormaps(self, name):
+        configured = self.defaultColormaps.get(name)
+        configured = configured.strip() if isinstance(configured, str) else ''
+        return {DEFAULT_LIVE_COLORMAP, 'hot', configured} - {''}
+
     def rebuild(self, name, im, scale):
         """Replace ``name``'s layer by one of ``im``'s dimensionality.
 
@@ -228,6 +279,7 @@ class NapariLiveLayers(QtCore.QObject):
         if getattr(old, 'opacity', None) is not None:
             kwargs['opacity'] = old.opacity
         stale = (getattr(old, 'metadata', None) or {}).get(STALE_METADATA_KEY)
+        notScannedFrom = (getattr(old, 'metadata', None) or {}).get(NOT_SCANNED_METADATA_KEY)
         host = self._host
         host._suspendRegistrationTargetSignals += 1
         replaced = {}
@@ -243,6 +295,8 @@ class NapariLiveLayers(QtCore.QObject):
                     pass
                 if stale is not None:
                     new.metadata[STALE_METADATA_KEY] = stale
+                if notScannedFrom is not None:
+                    new.metadata[NOT_SCANNED_METADATA_KEY] = notScannedFrom
                 if index is not None:
                     self._moveTo(new, index)
                 self.layers[name] = new

@@ -980,6 +980,15 @@ a 2-D scan, napari's 3D view, a Sum box).  It keeps its colours, levels,
 gamma, opacity and visibility, and the layer you had selected -- a markers
 layer in add mode, say -- stays selected.
 
+**Pixels that were not scanned** (NaN: a trajectory image of a *regions* scan,
+gridded onto the whole field) are drawn gray.  A live layer on its default
+colormap (or ``hot``) whose image has NaN switches to the colormap **Hot, not
+scanned gray** (``hotgray``: the signal in ``hot``, NaN in gray) and goes back
+when a frame without NaN arrives; a colormap you chose is left alone.  Choose
+``hotgray`` yourself in napari's colormap list (also in a detector's
+``colormap`` setting and in ImProcess's LUT list) to get it on any image; any
+other colormap draws NaN transparent.  The image values are never changed.
+
 
 Viewer tools
 ------------
@@ -3167,6 +3176,36 @@ only noted in the action's result. An action
 with *Run on arm* set runs once before any frame -- the first overview. The
 shipped ``apd_scan_cells_demo.json`` does overview → segment → fine scan at
 the largest cell → overview on ``galvo_apd_simple_mock_scan_setup.json``.
+
+
+.. _gui-smart-pipeline-scan-regions:
+
+**Scan only the cells' regions in one path (``scan-regions``, Expert scan panel).**
+Where ``run-scan`` runs one raster per object box, ``scan-regions`` turns the
+segmentation of an overview into ONE Regions trajectory
+(:ref:`Scanning only regions <expert-scanning-regions>`): lines over the mask's
+regions only, smooth moves between them, the image the whole field with
+unscanned pixels NaN. Wire the overview's labels result (or a boolean mask)
+into it and name ``transform``, the calibration that maps the overview's pixels
+to scanner micrometres -- the same calibration object a ``transform`` step
+applies to points; its direction is picked for the mask's frame and the action's
+``frame``, and it must be affine over the overview (a scale, flip, swap, offset
+or rotation; anything else is refused). ``axes`` names the positioners of the
+mask's rows and columns. The mask is resampled to ``pixel_um`` (nearest
+neighbour; 0 = the overview's own pixel), grown by ``margin_px`` scan pixels,
+regions under ``min_region_px`` pixels are dropped, lines run along
+``fast_axis`` (``auto``: each region's longer side) at ``pixel_um / dwell_s``;
+``laser`` fires during lines only, ``record_measurements`` keeps every window.
+The scanners' ``vel_max`` / ``acc_max`` and reachable range are read from the
+positioners' ``managerProperties`` as the scan engine reads them (range =
+``minVolt`` / ``maxVolt`` times ``conversionFactor``). The action is refused,
+with the reason, when the scan panel is not the Expert panel, the mask has no
+region, the planner finds the line too fast or the turnarounds beyond the
+scanner range, or the engine refuses the program. The panel's own program is
+put back afterwards (``restore``), the dry run says what it would scan, and the
+result records the plan's summary (regions, lines, pixels scanned, scan
+fraction, duration, path extent) and the pixel-to-micrometre mapping used.
+Simulated only: not yet run on a rig.
 
 **Scan a cell when it lights up (ROI dF/F, Advanced scan panel).** The shipped
 ``roi_dff_triggered_apd_scan.json`` reacts to a change of signal on a camera
