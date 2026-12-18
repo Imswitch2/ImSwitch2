@@ -37,7 +37,7 @@ Measured read counts in ImProcess (excluding tests):
 | **A. Acquisition semantics** | `ScanStage:axis_length` (25), `axis_startpos` (22), `axis_step_size` (21), `axis_step_size_unit` (8), `positive_direction` (6), `target_device` (4); `ScanTTL:Nx` (9), `Ny` (8), `linestep_enable` (6), `n_linesteps` (4), `sequence_time` (2); `MS-RESOLFT_Scan:cycleSteps` (7), `roSteps` (4), `cycleStepSizeUm` (4); `recording:num_timepoints` (25), `frames_per_stack` (18), `expected_frames` (11); `Rec:LapseTime` (12) | **Yes** — the layout expresses all of it |
 | **B. Writer lifecycle** | `writing`, `stream_complete`, `recording:frames_committed`, `completion_outcome`, `planned_frames`, `actual_frames`, `planned_partitions`, `actual_partitions` | **No** — a different question (is the file finished), already normalized in PR 2 |
 | **C. Source identity** | `recording:detector_name`, `dataset_path`, `source_format`, `scan_source`, `lapse_interval_s`, `planned_start_time` | **No** — provenance, not axis meaning |
-| **D. Interoperability** | OME axes, `ome:PhysicalSizeX/Y`, `ome:DimensionOrder`, `element_size_um` | **Never** — these exist for Fiji/OMERO, not for ImSwitch |
+| **D. Interoperability** | OME axes (derived from the acquisition layout when the recording has one, else guessed from the frame count; `Axes:source` says which), `ome:PhysicalSizeX/Y`, `ome:DimensionOrder`, `element_size_um` | **Never** — these exist for Fiji/OMERO, not for ImSwitch |
 
 `recording:single_lapse_file` and `lapse_index` straddle A and C: the layout's
 `AcquisitionPartition` carries both the storage mode and the index, so they
