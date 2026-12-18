@@ -11,6 +11,9 @@ sys.path.insert(0, os.path.abspath('..'))
 # myst_parser only so docs/tutorials.rst can include the tutorial index that
 # ships as Markdown inside the package (one source for the app and the site).
 extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon', 'myst_parser']
+# Markdown headings get GitHub-style anchors, so ACKNOWLEDGMENTS.md's own
+# section links work both on GitHub and in docs/acknowledgments.rst.
+myst_heading_anchors = 2
 
 # The Markdown files under docs/ are working notes and plans, not pages.
 source_suffix = {'.rst': 'restructuredtext'}
