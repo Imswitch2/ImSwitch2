@@ -1850,6 +1850,8 @@ Hardware-free scan setups (simulated NI-DAQ, see :doc:`mock-infrastructure`):
 * ``mock_scan_setup.json`` — mock camera, Base scan panel, for the
   record-and-reconstruct loop
 * ``galvo_apd_mock_scan_setup.json`` — APD with an Advanced galvo scan
+* ``confocal_mock_setup.json`` — the confocal demo: one APD, 405 and 488 nm,
+  SimplePointScan panel, Z from -10 to +10 µm around the focus
 * ``galvo_flim_mock_scan_setup.json`` — the same plus a simulated Swabian
   Time Tagger and a FLIM detector (see `timeTagger`_)
 * ``hamamatsu_mock_scan_setup.json`` — mock Hamamatsu camera triggered by a

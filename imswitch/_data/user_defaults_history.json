@@ -266,6 +266,9 @@
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
    "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
   ],
+  "imcontrol_setups/mock/point_scanning/confocal_mock_setup.json": [
+   "b8741b5074a8232941edc31fbcc229a80066338bb40e698dac8fe82e84f8cf7d"
+  ],
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",
    "54bc2bd33cf827086790595dafa9bf6bd78ac04b9b591419b2997a15c4e58b3a",
