@@ -449,6 +449,28 @@ class ScanWorkflowService(SignalInterface):
             return None
         return controller.getScanParametersSnapshot()
 
+    def scan_parameters_from_file(self, path):
+        """The ``(analog, digital, positioners)`` a saved scan file gives,
+        as the scan panel would hold them, without leaving the panel on it:
+        the panel loads the file, the parameters are read, and the panel's
+        own scan is put back. Raises ``ValueError`` (or the panel's error)
+        when the file cannot be loaded; ``None`` without a scan panel."""
+        import copy
+
+        controller = self._scan_parameter_source()
+        if controller is None:
+            return None
+        if not all(callable(getattr(controller, name, None))
+                   for name in ('getScanParameters', 'setScanParameters', 'loadScanParamsFromFile')):
+            raise ValueError('the scan panel cannot load a scan file')
+        kept = controller.getScanParameters()
+        try:
+            controller.loadScanParamsFromFile(str(path))
+            analog, digital, positioners = controller.getScanParametersSnapshot()
+            return copy.deepcopy(analog), copy.deepcopy(digital), list(positioners)
+        finally:
+            controller.setScanParameters(kept)
+
     def _scan_parameter_source(self):
         def answers(controller):
             return callable(getattr(controller, 'getScanParametersSnapshot', None))

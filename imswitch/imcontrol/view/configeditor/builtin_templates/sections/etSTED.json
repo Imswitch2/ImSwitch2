@@ -3,11 +3,12 @@
   "key": "etSTED",
   "group": "system",
   "display": "etSTED",
-  "summary": "Event-triggered STED coordinate-transform flags. Required for the EtSTED widget.",
+  "summary": "Event-triggered STED: coordinate-transform flags and the scan each event gets. Required for the EtSTED widget.",
   "requires_widget": "EtSTED",
   "fields": [
     {"key": "swapXY",  "label": "Swap X/Y", "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "Swap X and Y axes before transforming detected-event coordinates into scanner space.", "opts": []},
     {"key": "invertX", "label": "Invert X", "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "Invert X before transforming detected-event coordinates.", "opts": []},
-    {"key": "invertY", "label": "Invert Y", "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "Invert Y before transforming detected-event coordinates.", "opts": []}
+    {"key": "invertY", "label": "Invert Y", "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "Invert Y before transforming detected-event coordinates.", "opts": []},
+    {"key": "triggeredScan", "label": "Triggered scan", "type": "text", "default": "null", "req": false, "grp": "Basic", "tip": "A saved scan file the EtSTED panel starts with as the scan each event gets (e.g. a STED close-up), so the Scan panel keeps its own (e.g. an overview): a file name in imcontrol_scans (the user's, then the shipped one) or a path. null: none until Load scan parameters or Load scan file.", "opts": []}
   ]
 }

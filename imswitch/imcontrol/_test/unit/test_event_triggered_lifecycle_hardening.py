@@ -145,7 +145,7 @@ def test_event_run_reserves_before_scan_preparation():
         calls.append('reserve') or True
     )
     controller._transformService = SimpleNamespace(
-        apply=lambda coords, _extra: (
+        apply=lambda coords, _extra, **_kwargs: (
             calls.append('transform') or coords
         )
     )

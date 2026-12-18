@@ -1010,14 +1010,21 @@ etSTED
 
 Optional :class:`EtSTEDInfo` object for the EtSTED widget (event-triggered
 STED, see :doc:`gui`): it flips or swaps the coordinates of a detected event
-before they are transformed into scan coordinates.  Without it, no flip or
-swap is applied; the fast detector and laser are chosen in the widget.
+before a coefficient file transforms them into scan coordinates (a saved
+calibration is applied as fitted), and can name the scan each event gets.
+Without it, no flip or swap is applied and the panel has no scan until one
+is loaded; the fast detector and laser are chosen in the widget.
 
 Key fields:
 
 * ``swapXY`` (bool): Swap X and Y axes before transforming coordinates of a detected event (default ``false``)
 * ``invertX`` (bool): Invert X value before transforming coordinates (default ``false``)
 * ``invertY`` (bool): Invert Y value before transforming coordinates (default ``false``)
+* ``triggeredScan`` (str): A saved scan file the EtSTED panel starts with as
+  the scan each event gets (a STED close-up, say), so the Scan panel keeps its
+  own (an overview): a file name in the user's ``imcontrol_scans`` folder (then
+  the shipped one), or a path (default ``null``: none until **Load scan
+  parameters** or **Load scan file…**)
 
 **Example**:
 
