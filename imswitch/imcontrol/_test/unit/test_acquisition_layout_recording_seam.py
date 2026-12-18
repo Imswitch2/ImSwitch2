@@ -151,11 +151,11 @@ def _galvo_setup(detectors_json):
     )
 
 
-def _galvo_scan(setup, *, linesteps):
-    """Ask the real designer for a 3x2 X/Y scan (Z listed but inactive)."""
+def _galvo_scan(setup, *, linesteps, planes=0):
+    """Ask the real designer for a 3x2 X/Y scan (Z inactive unless ``planes``)."""
     parameters = {
         'target_device': ['X', 'Y', 'Z'],
-        'axis_length': [COLS, ROWS, 0],
+        'axis_length': [COLS, ROWS, planes],
         'axis_step_size': [1, 1, 1],
         'axis_centerpos': [0, 0, 0],
         'axis_startpos': [[0], [0], [0]],
@@ -165,7 +165,7 @@ def _galvo_scan(setup, *, linesteps):
         'n_linesteps': linesteps,
     }
     sig_dict, _, scan_info = GalvoScanDesigner().make_signal(parameters, setup)
-    assert list(scan_info['img_dims']) == [COLS, ROWS]
+    assert list(scan_info['img_dims']) == [COLS, ROWS] + ([planes] if planes else [])
     return parameters, sig_dict, scan_info
 
 
@@ -304,6 +304,10 @@ def test_camera_point_scan_layout_survives_producer_gate_worker_storer_resolver(
             assert dataset.attrs['recording:expected_frames'] == POSITIONS
             assert _text(dataset.attrs['recording:completion_outcome']) == 'complete'
             assert int(dataset.attrs.get('recording:discarded_frames', 0)) == 0
+            # The raster's frames are a sequence the layout declares: the
+            # file's axes come from it, and says so.
+            assert [_text(axis) for axis in dataset.attrs['axes']] == ['T', 'Y', 'X']
+            assert _text(h5file['Camera/metadata/Axes'].attrs['source']) == 'layout'
 
             resolved = _resolve(dataset, 'Camera')
             assert resolved.is_usable, [issue.code for issue in resolved.issues]
@@ -314,6 +318,58 @@ def test_camera_point_scan_layout_survives_producer_gate_worker_storer_resolver(
             assert recorded_frame_coordinates(resolved.layout, POSITIONS - 1) == {
                 'scan_y': ROWS - 1, 'scan_x': COLS - 1
             }
+        finally:
+            h5file.close()
+            mem_file.close()
+    finally:
+        recording.endRecording(emitSignal=False, wait=True)
+        nidaq.finalize()
+
+
+def test_camera_triggered_at_every_position_of_a_3d_scan_is_declared_a_sequence_by_its_layout(qt_app, tmp_path):
+    """Its frame axis unfolds three loops: not Z, no spacing, no seconds."""
+    planes = 2
+    setup = _galvo_setup({'Camera': CAMERA_JSON})
+    nidaq = NidaqManager(setup)
+    camera = HamamatsuManager(setup.detectors['Camera'], 'Camera', nidaqManager=nidaq)
+    detectors = _ManualDetectorsManager({'Camera': camera})
+    recording = RecordingManager(detectors)
+    memory_recordings = _collect_memory_recordings(recording)
+
+    parameters, sig_dict, scan_info = _galvo_scan(setup, linesteps=1, planes=planes)
+    signals = _camera_ttl(setup, scan_info, linesteps=1)
+    controller = _PointScanController(
+        setup, detectors, parameters, sig_dict, scan_info, pulses={'Camera': 1}
+    )
+    layouts = build_controller_point_scan_layouts(controller, ('Camera',))
+    frames = POSITIONS * planes
+    assert [loop.kind for loop in layouts['Camera'].event_loops] == ['scan_z', 'scan_y', 'scan_x']
+
+    recording.startRecording(
+        detectorNames=['Camera'],
+        recMode=RecMode.ScanOnce,
+        savename=str(tmp_path / 'camera_3d_scan'),
+        saveMode=SaveMode.RAM,
+        saveFormat=SaveFormat.HDF5,
+        attrs={'Camera': {}},
+        recFrames=frames,
+        numCamTTL=controller.getNumCamTTL(),
+        stallTimeout=1.0,
+        acquisitionLayouts=layouts,
+    )
+    assert recording.waitForAcquisitionStarted(2.0)
+    try:
+        nidaq.runScan(
+            {'scanSignalsDict': sig_dict, 'TTLCycleSignalsDict': signals},
+            scan_info,
+        )
+        assert _wait_for(lambda: len(memory_recordings) == 1, timeout=3.0)
+        mem_file, h5file, dataset = _recorded_dataset(memory_recordings, 'Camera')
+        try:
+            assert dataset.shape == (frames, CAMERA_SIZE, CAMERA_SIZE)
+            assert [_text(axis) for axis in dataset.attrs['axes']] == ['T', 'Y', 'X']
+            assert _text(h5file['Camera/metadata/Axes'].attrs['source']) == 'layout'
+            assert 'TimeIncrement' not in _text(h5file['Camera'].attrs['ome_xml'])
         finally:
             h5file.close()
             mem_file.close()

@@ -21,10 +21,10 @@ from pathlib import Path
 import numpy as np
 
 from imswitch.imcommon.model.acquisition_layout import ACQUISITION_LAYOUT_SCHEMA, encode_acquisition_layout
-from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer, SaveMode, ZarrStorer
+from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer, SaveMode, TiffStorer, ZarrStorer
 from imswitch.imcontrol.model.managers.recording_metadata import MODE_SCAN, MODE_TIMELAPSE, build_ome_image_meta
 
-STORERS = {"hdf5": HDF5Storer, "zarr": ZarrStorer}
+STORERS = {"hdf5": HDF5Storer, "zarr": ZarrStorer, "tiff": TiffStorer}
 SCAN_SHAPE = (15, 20)          # y, x: a 2 x 1.5 um field at 0.1 um
 
 
@@ -170,3 +170,49 @@ def camera_recording(path, *, fmt="hdf5", frames=5, written=None, assumed=True) 
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def participants_block(detector: str = "APD") -> dict:
+    """A participants block as ``select_participants`` builds it for
+    ``scan_attrs``: 405 on and fired at a scan power, 488 on with analog
+    power; 561 off and not fired (so it is not listed); a gated 640 that
+    emitted nothing; X and Y scanned, Z only positioned."""
+    return {
+        "schema": "imswitch.recording-participants/1", "detector": detector, "rec_mode": "ScanOnce",
+        "lasers": [
+            {"name": "405 (ON)", "enabled": True, "fired_by_scan": True, "value": 12.5, "scan_value": 30.0,
+             "units": "mW", "scan_power_control": "ao", "scan_value_follows_live": False},
+            {"name": "488 (EXC)", "enabled": True, "fired_by_scan": False, "value": 13.5, "scan_value": 31.0,
+             "units": "mW", "scan_power_control": "direct", "scan_value_follows_live": True},
+        ],
+        "positioners": [
+            {"name": "X", "axis": "X", "position": 0.0, "unit": "um", "scanned": True},
+            {"name": "Y", "axis": "Y", "position": 0.0, "unit": "um", "scanned": True},
+            {"name": "Z", "axis": "Z", "position": 1.5, "unit": "um", "scanned": False},
+        ],
+        "scan": {"took_part": True, "fired_devices": ["405 (ON)"],
+                 "gated_without_power": ["640 (EXC)"], "scanned_positioners": ["X", "Y"]},
+        "state": {},
+    }
+
+
+def participants_attrs(detector: str = "APD", block: dict | None = None) -> dict:
+    """``scan_attrs`` plus the participants block, as the recorder copies it."""
+    attrs = scan_attrs(detector)
+    attrs["Participants:schema"] = "imswitch.recording-participants/1"
+    attrs["Participants:json"] = json.dumps(block or participants_block(detector), separators=(",", ":"))
+    return attrs
+
+
+def device_state_attrs() -> dict:
+    """``SLM:*``, ``FocusLock:*`` and ``SetupMode:*`` as the panels publish them."""
+    return {
+        "SLM:SLM 1:ControlMode": "editor", "SLM:SLM 1:ConfigName": "lattice", "SLM:SLM 1:ConfigPath": "/cfg/lattice.json",
+        "SLM:SLM 1:FocalLengths": {"main": 200.0}, "SLM:SLM 1:ObservationPlane": "image",
+        "SLM:SLM 1:Patterns": {"main": {"patterns": {"active": True, "items": {"grating": {"period": 8}}},
+                                        "cgh": {"active": False, "target": None},
+                                        "aberrations": {"active": True, "items": {"defocus": {"value": 0.1}}},
+                                        "corrections": {"flat": True, "tilt": False}}},
+        "FocusLock:State": "locked", "FocusLock:Locked": True, "FocusLock:SetPoint": 412.5, "FocusLock:SetPointUnit": "px",
+        "SetupMode:LastApplied": {"illumination": "widefield", "detection": "camera"},
+    }
