@@ -4,10 +4,17 @@ import napari
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.algorithms.transforms.conventions import pixel_matrix_to_world
+from imswitch.imcommon.algorithms.transforms.conventions import (
+    embed_affine_leading_axes,
+    pad_leading,
+    pixel_matrix_to_world,
+    strip_affine_leading_axes,
+)
 from imswitch.imcommon.model import initLogger, shortcut
 from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_3d_controls import Napari3DControls
+from imswitch.imcommon.view.guitools.napari_camera import Viewer3D
 from imswitch.imcontrol.model.scan_frame import (
     SCAN_GEOMETRY_METADATA_KEY,
     ScanFrame,
@@ -47,6 +54,8 @@ class ImageWidget(QtWidgets.QWidget):
         self.sumAxesWidget = naparitools.NapariSumAxesWidget.addToViewer(self.napariViewer)
         # Lock image and Remove stale.
         self.liveLayerControls = NapariLiveLayerControls.addToViewer(self.napariViewer)
+        # Rendering, slice plane, perspective, axes, scale bar: 3D view only.
+        self.view3dControls = Napari3DControls.addToViewer(self.napariViewer)
         #LR: The next to widgets are etSTED specific and i.m.o. not needed --> at least for now commented
         #self.NapariResetViewWidget = naparitools.NapariResetViewWidget.addToViewer(self.napariViewer, 'right')
         #self.NapariSumImageWidget = naparitools.NapariSumImageWidget.addToViewer(self.napariViewer, 'right')
@@ -96,6 +105,10 @@ class ImageWidget(QtWidgets.QWidget):
         # it is padded when the viewer enters 3D mode.
         self.resultLayers = {}
         self.resultLayerTypes = {}
+        #: {(jobName, layerName): n} -- result layers that carry ``n`` leading
+        #: axes only because they were padded for the 3D view; the padding is
+        #: taken off again when the viewer returns to 2D.
+        self._paddedResultLayers = {}
         self._liveSourceRegistrations = {}
         self._layerRegistrationBaselines = {}
         self._transformRegistrationOverlayConfigured = False
@@ -117,6 +130,11 @@ class ImageWidget(QtWidgets.QWidget):
         # computation (extent.data[:, displayed_axes]) raises IndexError for
         # 2D layers while the user slides through a 3D scan result.
         self.napariViewer.dims.events.ndisplay.connect(self._on_ndisplay_changed)
+        #: The camera rule of the 3D view (guitools.napari_camera).
+        self.viewer3d = Viewer3D(self.napariViewer)
+        view3dControls = self.__dict__.get('view3dControls')
+        if view3dControls is not None:          # not in the headless tests
+            view3dControls.bind(self.viewer3d)
         try:
             self.napariViewer.layers.events.inserted.connect(
                 self._registrationTargetsChanged
@@ -309,6 +327,8 @@ class ImageWidget(QtWidgets.QWidget):
         failed the way the live view once did.
         """
         ndisplay = self.napariViewer.dims.ndisplay
+        if ndisplay < 3:
+            self._unpadResultLayers()
         for name, layer in list(self.imgLayers.items()):
             if layer.data.ndim >= ndisplay:
                 continue
@@ -606,6 +626,11 @@ class ImageWidget(QtWidgets.QWidget):
             layer.affine = entry[1]
         self._updateTransformRegistrationOverlay()
 
+    def hasTransformRegistration(self, target):
+        """True if the layer ``target`` names carries a registration of ours."""
+        layer = self._findLayerForRegistrationTarget(target)
+        return layer is not None and id(layer) in self._layerRegistrationBaselines
+
     def _transformRegistrationTextOverlay(self):
         """Return napari's viewer-anchored text overlay when available.
 
@@ -719,6 +744,13 @@ class ImageWidget(QtWidgets.QWidget):
         return result
 
     @staticmethod
+    def _layerTranslate(layer):
+        translate = getattr(layer, 'translate', None)
+        if translate is None:
+            return (0.0,) * int(layer.ndim)
+        return tuple(float(v) for v in translate)
+
+    @staticmethod
     def _layerAffineMatrix(layer):
         affine = getattr(layer, 'affine', None)
         if affine is None:
@@ -813,8 +845,11 @@ class ImageWidget(QtWidgets.QWidget):
             name = str(kwargs.get('name') or jobName)
             kwargs['name'] = name
             seen.add(name)
+            padded = 0
             if layerType in self._PADDED_RESULT_LAYER_TYPES:
+                before = int(getattr(data, 'ndim', np.ndim(data)))
                 data, scale = self._padToNdisplay(data, kwargs.get('scale'), ndisplay)
+                padded = int(getattr(data, 'ndim', np.ndim(data))) - before
                 if scale is not None:
                     kwargs['scale'] = scale
             layer = existing.get(name)
@@ -827,21 +862,32 @@ class ImageWidget(QtWidgets.QWidget):
                 layer.data = data
                 existing[name] = layer
                 types[name] = layerType
+                self._notePadding(jobName, name, padded)
                 continue
             if layer is not None:
                 self._removeResultLayer(layer)
             existing[name] = self._addResultLayer(data, kwargs, layerType)
             types[name] = layerType
+            self._notePadding(jobName, name, padded)
             created = True
         for name in list(existing):
             if name not in seen:
                 self._removeResultLayer(existing.pop(name))
                 types.pop(name, None)
+                self._paddedResultLayers.pop((jobName, name), None)
         return created
+
+    def _notePadding(self, jobName, name, extra):
+        if extra > 0:
+            self._paddedResultLayers[(jobName, name)] = int(extra)
+        else:
+            self._paddedResultLayers.pop((jobName, name), None)
 
     def removeResultLayers(self, jobName):
         """Remove every layer :meth:`setResultLayers` created for ``jobName``."""
         self.resultLayerTypes.pop(jobName, None)
+        for key in [key for key in self._paddedResultLayers if key[0] == jobName]:
+            del self._paddedResultLayers[key]
         for layer in self.resultLayers.pop(jobName, {}).values():
             self._removeResultLayer(layer)
 
@@ -853,12 +899,19 @@ class ImageWidget(QtWidgets.QWidget):
         replaced = {}
         before = {(job, name): layer for job, layers in self.resultLayers.items()
                   for name, layer in layers.items()}
-        with self._selectionKept(replaced):
-            self._padResultLayersToNdisplayImpl(ndisplay)
-            for job, layers in self.resultLayers.items():
-                for name, layer in layers.items():
-                    if (job, name) in before:
-                        replaced[id(before[(job, name)])] = layer
+        # The rebuild removes and adds layers: the registration panel hears of
+        # the result once, when the baselines follow the new layers.
+        self._suspendRegistrationTargetSignals += 1
+        try:
+            with self._selectionKept(replaced):
+                self._padResultLayersToNdisplayImpl(ndisplay)
+                for job, layers in self.resultLayers.items():
+                    for name, layer in layers.items():
+                        if (job, name) in before:
+                            replaced[id(before[(job, name)])] = layer
+        finally:
+            self._suspendRegistrationTargetSignals -= 1
+        self._registrationTargetsChanged()
 
     def _padResultLayersToNdisplayImpl(self, ndisplay):
         """Recreate image-like result layers with fewer than ``ndisplay`` dims.
@@ -879,9 +932,17 @@ class ImageWidget(QtWidgets.QWidget):
                 data = layer.data
                 if int(getattr(data, 'ndim', np.ndim(data))) >= int(ndisplay):
                     continue
+                before = int(getattr(data, 'ndim', np.ndim(data)))
                 data, scale = self._padToNdisplay(data, tuple(layer.scale), ndisplay)
+                extra = int(data.ndim) - before
                 kwargs = self._carriedLayerProperties(layer, layerType)
                 kwargs['scale'] = scale
+                # The new leading axes get a zero translation and an identity
+                # in the affine: the layer keeps its place and its registration.
+                kwargs['translate'] = pad_leading(ImageWidget._layerTranslate(layer), extra, 0.0)
+                kwargs['affine'] = embed_affine_leading_axes(
+                    self._layerAffineMatrix(layer), extra)
+                baseline = self._layerRegistrationBaselines.pop(id(layer), None)
                 viewerLayers = self.napariViewer.layers
                 try:
                     index = viewerLayers.index(layer)
@@ -889,6 +950,11 @@ class ImageWidget(QtWidgets.QWidget):
                     index = None
                 self._removeResultLayer(layer)
                 new = self._addResultLayer(data, kwargs, layerType)
+                if baseline is not None:
+                    self._layerRegistrationBaselines[id(new)] = (
+                        weakref.ref(new),
+                        embed_affine_leading_axes(baseline[1], extra),
+                    )
                 if index is not None:
                     try:
                         newIndex = viewerLayers.index(new)
@@ -897,11 +963,92 @@ class ImageWidget(QtWidgets.QWidget):
                     except (AttributeError, ValueError, IndexError):
                         pass
                 layers[name] = new
+                self._paddedResultLayers[(jobName, name)] = (
+                    self._paddedResultLayers.get((jobName, name), 0) + extra)
+
+    def _unpadResultLayers(self):
+        """Take the padding off the result layers that got it for the 3D view.
+
+        A layer of ``n`` extra leading axes is rebuilt without them, with its
+        translate, scale and affine (and a registration baseline) cut back to
+        the axes it had. Layers that no longer have singleton leading axes
+        (a real stack arrived meanwhile) are left alone.
+        """
+        replaced = {}
+        before = {(job, name): layer for job, layers in self.resultLayers.items()
+                  for name, layer in layers.items()}
+        # The rebuild removes and adds layers: the registration panel hears of
+        # the result once, when the baselines follow the new layers.
+        self._suspendRegistrationTargetSignals += 1
+        try:
+            with self._selectionKept(replaced):
+                self._unpadResultLayersImpl()
+                for job, layers in self.resultLayers.items():
+                    for name, layer in layers.items():
+                        if (job, name) in before:
+                            replaced[id(before[(job, name)])] = layer
+        finally:
+            self._suspendRegistrationTargetSignals -= 1
+        self._registrationTargetsChanged()
+
+    def _unpadResultLayersImpl(self):
+        for (jobName, name), extra in list(self._paddedResultLayers.items()):
+            layers = self.resultLayers.get(jobName, {})
+            layer = layers.get(name)
+            if layer is None or layer not in self.napariViewer.layers:
+                del self._paddedResultLayers[(jobName, name)]
+                continue
+            data = layer.data
+            shape = tuple(getattr(data, 'shape', np.shape(data)))
+            if len(shape) <= extra or any(n != 1 for n in shape[:extra]):
+                del self._paddedResultLayers[(jobName, name)]
+                continue
+            layerType = self.resultLayerTypes.get(jobName, {}).get(name, 'image')
+            kwargs = self._carriedLayerProperties(layer, layerType)
+            kwargs['scale'] = tuple(layer.scale)[extra:]
+            kwargs['translate'] = tuple(self._layerTranslate(layer))[extra:]
+            matrix = self._layerAffineMatrix(layer)
+            baseline = self._layerRegistrationBaselines.pop(id(layer), None)
+            try:
+                kwargs['affine'] = strip_affine_leading_axes(matrix, extra)
+            except ValueError:
+                kwargs['affine'] = np.eye(int(layer.ndim) - extra + 1)
+            viewerLayers = self.napariViewer.layers
+            try:
+                index = viewerLayers.index(layer)
+            except ValueError:
+                index = None
+            flat = data[(0,) * extra]
+            self._removeResultLayer(layer)
+            new = self._addResultLayer(flat, kwargs, layerType)
+            if baseline is not None:
+                try:
+                    self._layerRegistrationBaselines[id(new)] = (
+                        weakref.ref(new), strip_affine_leading_axes(baseline[1], extra))
+                except ValueError:
+                    pass
+            if index is not None:
+                try:
+                    newIndex = viewerLayers.index(new)
+                    if newIndex != index:
+                        viewerLayers.move(newIndex, index)
+                except (AttributeError, ValueError, IndexError):
+                    pass
+            layers[name] = new
+            del self._paddedResultLayers[(jobName, name)]
 
     @staticmethod
     def _carriedLayerProperties(layer, layerType):
-        """The display properties a rebuilt result layer keeps."""
+        """The display properties and the transform a rebuilt result layer keeps:
+        translate, scale and affine are the layer's own, in its own number of
+        axes (a rebuild that changes the axes embeds or cuts them, see
+        ``_padResultLayersToNdisplayImpl``)."""
         props = {'name': layer.name}
+        for key in ('translate', 'scale'):
+            value = getattr(layer, key, None)
+            if value is not None:
+                props[key] = tuple(float(v) for v in value)
+        props['affine'] = ImageWidget._layerAffineMatrix(layer)
         for key in ('blending', 'opacity', 'visible'):
             value = getattr(layer, key, None)
             if value is not None:
@@ -979,20 +1126,42 @@ class ImageWidget(QtWidgets.QWidget):
         else:
             metadata[SCAN_GEOMETRY_METADATA_KEY] = scanGeometry
 
-    def setImage(self, name, im, scale, scanGeometry=None):
+    def setImage(self, name, im, scale, scanGeometry=None, axisLabels=None):
         """Show ``im`` in ``name``'s live layer, created if it has none yet.
         napari moving the sliders while it takes the frame (a rebuild, a new
-        range) is not the user moving them."""
+        range) is not the user moving them. ``axisLabels``: what the frame's
+        axes are called (one per axis of ``im``), for the viewer's sliders and
+        for finding z, y and x in 3D."""
         liveLayers = self.__dict__.get('liveLayers')
         if liveLayers is None:            # a bare widget (tests): no adapter
-            self._setImage(name, im, scale, scanGeometry)
+            self._setImage(name, im, scale, scanGeometry, axisLabels)
             return
         if name not in self.imgLayers:
             liveLayers.ensure(name)
         with liveLayers.programmatic():
-            self._setImage(name, im, scale, scanGeometry)
+            self._setImage(name, im, scale, scanGeometry, axisLabels)
 
-    def _setImage(self, name, im, scale, scanGeometry=None):
+    def _applyAxisLabels(self, axisLabels):
+        """The viewer's axis labels, the last ones ours; leading ones other
+        layers have (a padded 3D frame) keep what they are. Set only on a
+        change: napari redraws its sliders for each."""
+        if not axisLabels:
+            return
+        dims = self.napariViewer.dims
+        if getattr(dims, 'ndim', None) is None:
+            return                      # a stub viewer without named axes
+        ndim = int(dims.ndim)
+        labels = tuple(str(label) for label in axisLabels)[-ndim:]
+        current = tuple(str(label) for label in dims.axis_labels)
+        wanted = current[:ndim - len(labels)] + labels
+        if wanted != current:
+            dims.axis_labels = wanted
+        # In 3D z, y, x are drawn whatever order the viewer had.
+        viewer3d = self.__dict__.get('viewer3d')
+        if viewer3d is not None:
+            viewer3d.refresh()
+
+    def _setImage(self, name, im, scale, scanGeometry=None, axisLabels=None):
         layer = self.imgLayers[name]
         scale = tuple(scale)
         if isinstance(im, ScanFrame):
@@ -1032,6 +1201,7 @@ class ImageWidget(QtWidgets.QWidget):
         if layer.data.ndim != im.ndim:
             self._recreateLiveLayer(name, im, scale)
             self._setScanGeometry(name, scanGeometry)
+            self._applyAxisLabels(axisLabels)
             self._followNotScanned(name, im)
             return
 
@@ -1043,6 +1213,7 @@ class ImageWidget(QtWidgets.QWidget):
         layer.data = im
         self._setScanGeometry(name, scanGeometry)
         self._applyLiveSourceRegistration(name)
+        self._applyAxisLabels(axisLabels)
         self._followNotScanned(name, im)
 
     def setTrajectoryImage(self, name, isTrajectory):
@@ -1100,8 +1271,23 @@ class ImageWidget(QtWidgets.QWidget):
             if setter is not None:
                 setter((sx, sy))
 
+    def getViewPreset(self):
+        """The 3D presets (rendering, slice plane, perspective, axes, scale
+        bar) as a :class:`Preset3D`."""
+        return self.viewer3d.preset
+
+    def setViewPreset(self, preset):
+        """Take a :class:`Preset3D`; it applies in the 3D view."""
+        self.viewer3d.set_preset(preset)
+
     def resetView(self):
-        self.napariViewer.reset_view()
+        """Fit the view to the layers. In 3D the camera angles are kept: this
+        runs on every new frame size, and must not snap a rotated volume back."""
+        viewer3d = self.__dict__.get('viewer3d')
+        if viewer3d is None:
+            self.napariViewer.reset_view()
+        else:
+            viewer3d.reset_view()
 
     def addItem(self, item):
         try:
