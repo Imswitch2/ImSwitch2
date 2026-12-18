@@ -38,56 +38,11 @@ import numpy as np
 from scipy import ndimage, optimize
 
 from imswitch.imcommon.model.cancellation import checkpoint
+from imswitch.imcommon.model.zernike import MODE_NAMES, noll_to_nm, zernike  # noqa: F401 (re-exported)
 
 from .bead_psf import BeadAnalysis, average_psf, bead_sigma_nm, expected_fwhm_nm
 
 DEFAULT_MODES = (5, 6, 7, 8, 9, 10, 11)
-MODE_NAMES = {
-    4: "defocus",
-    5: "astigmatism (oblique)",
-    6: "astigmatism (vertical)",
-    7: "coma (vertical)",
-    8: "coma (horizontal)",
-    9: "trefoil (vertical)",
-    10: "trefoil (oblique)",
-    11: "spherical (primary)",
-    12: "secondary astigmatism (vertical)",
-    13: "secondary astigmatism (oblique)",
-    22: "spherical (secondary)",
-}
-
-
-# --------------------------------------------------------------------------- #
-# Zernike polynomials (Noll)
-# --------------------------------------------------------------------------- #
-def noll_to_nm(j: int) -> tuple[int, int]:
-    """Noll index to ``(n, m)``; ``m > 0`` is the cosine, ``m < 0`` the sine term."""
-    if j < 1:
-        raise ValueError("Noll indices start at 1")
-    n, j1 = 0, j - 1
-    while j1 > n:
-        n += 1
-        j1 -= n
-    m = (-1) ** j * ((n % 2) + 2 * int((j1 + ((n + 1) % 2)) / 2))
-    return n, m
-
-
-def zernike(j: int, rho: np.ndarray, theta: np.ndarray) -> np.ndarray:
-    """Noll-normalised Zernike polynomial (unit RMS over the unit disk)."""
-    n, m = noll_to_nm(j)
-    am = abs(m)
-    radial = np.zeros_like(rho, dtype=np.float64)
-    for k in range((n - am) // 2 + 1):
-        coefficient = (-1) ** k * math.factorial(n - k) / (
-            math.factorial(k)
-            * math.factorial((n + am) // 2 - k)
-            * math.factorial((n - am) // 2 - k)
-        )
-        radial += coefficient * rho ** (n - 2 * k)
-    if m == 0:
-        return math.sqrt(n + 1) * radial
-    angular = np.cos(am * theta) if m > 0 else np.sin(am * theta)
-    return math.sqrt(2 * (n + 1)) * radial * angular
 
 
 # --------------------------------------------------------------------------- #
