@@ -8,6 +8,20 @@
             "managerName": "HamamatsuManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "x": [
+                            "X",
+                            "X"
+                        ],
+                        "y": [
+                            "Y",
+                            "Y"
+                        ]
+                    }
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "exposure_time": 0.01,
@@ -29,9 +43,19 @@
             "digitalLine": null,
             "managerName": "APDManager",
             "managerProperties": {
+                "mockSample": {
+                    "axes": {
+                        "X": 1.0,
+                        "Y": 1.0
+                    },
+                    "zAxis": {
+                      "Z": 1.0
+                    },
+                    "preset": "cells"
+                },
                 "ctrInputLine": "Dev1/ctr0",
                 "terminal": "PFI0",
-                "mockPhotonCountMean": 800,
+                "mockPhotonCountMean": 5,
                 "mockPhotonCountMax": 5000
             },
             "forAcquisition": true,

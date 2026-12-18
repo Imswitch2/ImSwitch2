@@ -8,6 +8,21 @@
             "managerName": "AVManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "x": [
+                            "X",
+                            "X"
+                        ],
+                        "y": [
+                            "Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "exposure": 100,

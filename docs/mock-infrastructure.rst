@@ -200,9 +200,12 @@ it.
 **The specimen** is a map of fluorophores in µm (60 µm across, 25 nm texels),
 drawn from a ``preset`` (or a realistic ``image`` sample, :doc:`virtual-microscope`):
 
-* ``cells`` (default) -- cells with membrane, cytoplasm, nucleus and nuclear
-  envelope, microtubules from a centrosome, stress fibres, vesicles below
-  and above the resolution limit; 40, 100 and 200 nm beads between them.
+* ``cells`` (default) -- up to nine spread cells (one over the centre of
+  the field) from the cell generator (:doc:`virtual-microscope`): an
+  irregular outline with its membrane, cytoplasm, a nucleus with its
+  envelope, a radial microtubule array from a centrosome to the edge, stress
+  fibres, vesicles below and above the resolution limit; 40, 100 and 200 nm
+  beads between them.
 * ``filaments`` -- microtubule asters, long stiff and short floppy
   filaments crossing at all angles.
 * ``beads`` -- rows of 40 nm, 100 nm, 200 nm, 500 nm and 1 µm beads, pairs

@@ -12,6 +12,9 @@
             "X": 5.0,
             "Y": 5.0
           },
+          "zAxis": {
+            "Z": 1.0
+          },
           "image": "vimentin",
           "modality": "sted",
           "excitation": [

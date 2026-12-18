@@ -12,6 +12,9 @@
             "X": 1.75,
             "Y": 1.75
           },
+          "zAxis": {
+            "Z": 1.0
+          },
           "timeTaggerSample": "beads_two_lifetimes"
         }
       },

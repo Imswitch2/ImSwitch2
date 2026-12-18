@@ -114,8 +114,11 @@ def test_widefield_bleaches_where_it_lights():
     first = camera.expected((64, 64), FrameState(exposure_s=0.5), advance=True)
     second = camera.expected((64, 64), FrameState(exposure_s=0.5))
     background = 2000 * 5 * 0.03
-    assert (second - background).sum() == pytest.approx(0.5 * (first - background).sum(),
-                                                        rel=0.05)
+    # Away from the frame's edge: there the blur brings in light from the
+    # unlit, unbleached sample just outside the field.
+    inner = (slice(6, -6), slice(6, -6))
+    assert (second - background)[inner].sum() == pytest.approx(
+        0.5 * (first - background)[inner].sum(), rel=0.05)
 
 
 def test_a_free_running_mock_camera_shows_its_events_live(monkeypatch):

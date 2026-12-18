@@ -8,6 +8,21 @@
             "managerName": "AVManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "x": [
+                            "Mock X",
+                            "X"
+                        ],
+                        "y": [
+                            "Mock Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "exposure": 100,
@@ -23,6 +38,21 @@
             "managerName": "AVManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "lightsheet",
+                    "stage": {
+                        "x": [
+                            "Mock X",
+                            "X"
+                        ],
+                        "y": [
+                            "Mock Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "exposure": 100,

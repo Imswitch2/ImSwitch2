@@ -8,6 +8,20 @@
             "managerName": "HamamatsuManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "z": [
+                            "Z",
+                            "Z"
+                        ]
+                    },
+                    "excitation": [
+                        "561 (EXC)"
+                    ],
+                    "peakCounts": 1500
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "trigger_source": 2,

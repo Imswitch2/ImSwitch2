@@ -11,6 +11,9 @@
                     "axes": {
                         "X": 5.0,
                         "Y": 5.0
+                    },
+                    "zAxis": {
+                      "Z": 1.0
                     }
                 }
             },
@@ -31,6 +34,9 @@
                     "axes": {
                         "X": 5.0,
                         "Y": 5.0
+                    },
+                    "zAxis": {
+                      "Z": 1.0
                     }
                 }
             },
@@ -48,6 +54,16 @@
             "managerName": "HamamatsuManager",
             "simulate": "always",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "excitation": {
+                        "405 (ON)": 0.4,
+                        "488 (EXC)": 1.0,
+                        "561 (EXC)": 0.7
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraPixelSizeUm": 0.15,
                 "cameraSettings": {
                     "trigger_source": 2,

@@ -57,10 +57,12 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from dataclasses import dataclass, field, replace
 from typing import Mapping, Optional, Tuple
 
 import numpy as np
+from scipy import ndimage
 
 from .illumination import (
     Laser, LaserStates, axis_um, laser_light, laser_wavelength, parse_lasers,
@@ -705,6 +707,12 @@ class MockLatticeFrames:
     #: Exposure of a live frame when the camera does not say, s.
     LIVE_EXPOSURE_S = REFERENCE_READOUT_S
 
+    #: The mock camera takes a frame every frame period, looked at or not
+    #: (``hamamatsu_mock``): the live view's frames are taken, so their light
+    #: switches the sample. Before, a live look never did, and the RSFP did
+    #: not switch off under the readout in the live view (audit 2026-12-18).
+    free_running = True
+
     def __init__(self, lattice: MockLattice, pixel_um: float, seed=None,
                  states: Optional[LaserStates] = None):
         self.lattice = lattice
@@ -725,6 +733,18 @@ class MockLatticeFrames:
         self._liveOn = 1.0
         #: OFF dose at the OFF maxima the live light has left (0: none).
         self._liveZeta = 0.0
+        #: Share of the emitters on at each camera pixel, where the OFF light
+        #: falls (between the foci the readout leaves them alone): None until
+        #: the OFF light first falls in the live view; with the stage and the
+        #: frame it was for.
+        self._liveOffOn = None
+        self._liveOffKey = None
+        #: The OFF light's own fluorescence of the last live frame, photons.
+        self._liveOffPhotons = None
+        #: When the last live frame was taken (``_clock``), for the light
+        #: between frames.
+        self._liveClock = None
+        self._clock = time.monotonic
         #: Frames of this scan the camera was triggered for, and how many of
         #: them have let their light act (a frame taken does as it is
         #: rendered; the others in the background, as the scan runs).
@@ -827,12 +847,14 @@ class MockLatticeFrames:
             threading.Thread(target=lambda: [self.lattice.sample.view(s, w) for s, w in views],
                              daemon=True, name='mock-sample').start()
 
-    def _render(self, shape, conditions, bleach=False) -> np.ndarray:
+    def _render(self, shape, conditions, bleach=False, extra=None) -> np.ndarray:
         lattice = self.lattice
         self._shape = tuple(int(v) for v in shape)
         survival = (self.bleaching if self.fatigue is None
                     else _Survival(self.bleaching, self.fatigue))
         photons = lattice.expected_photons(shape, self.pixelUm, conditions, survival)
+        if extra is not None and extra.shape == photons.shape:
+            photons = photons + extra
         frame = self._rng.poisson(photons).astype(np.float32)
         if lattice.electrons_per_count != 1.0:
             frame *= np.float32(1.0 / lattice.electrons_per_count)
@@ -867,10 +889,12 @@ class MockLatticeFrames:
                     self._lit = max(self._lit, self._cursor)
                     self._rest = FrameConditions(stage_um=conditions.stage_um,
                                                  z_um=conditions.z_um)
+                    extra = None
                 else:
-                    conditions = self._live(self._rest, advance=True)
+                    conditions = self._live(self._rest, advance=True, shape=shape)
+                    extra = self._liveOffPhotons
             # A frame the camera took: its light acted (a live one too).
-            frames.append(self._render(shape, conditions, bleach=acts))
+            frames.append(self._render(shape, conditions, bleach=acts, extra=extra))
         return frames
 
     def latestFrame(self, shape, pending: int = 0) -> Optional[np.ndarray]:
@@ -889,13 +913,106 @@ class MockLatticeFrames:
         """A live frame; ``advance`` lets its light switch the emitters (a
         frame the camera took, not a look at the last one)."""
         with self._lock:
-            conditions = self._live(self._rest, exposure_s, advance)
-        return self._render(shape, conditions, bleach=advance)
+            conditions = self._live(self._rest, exposure_s, advance, shape=shape)
+            extra = self._liveOffPhotons
+        return self._render(shape, conditions, bleach=advance, extra=extra)
+
+    def _off_light_photons(self, shape, rest: FrameConditions, switching, k_on,
+                           k_pattern, exposure_ms, advance, before_ms=0.0):
+        """The fluorescence the OFF light excites in a live frame, photons per
+        pixel; None when it has none.
+
+        The OFF light is 488 nm like the readout: every emitter it switches
+        off fluoresces on the way, as one the readout switches off does (an
+        rsEGFP2 gives some 20 photons a cycle, whichever light drives it).
+        Over the OFF maxima everything on switches off within the frame --
+        a flash -- and then the light keeps cycling what comes back: the
+        residual it back-switches itself, and what the ON light switches on.
+        So turning the OFF laser on in the live view lights the sample up
+        in its striped pattern, with the foci dark at its zeros, as at the
+        instrument (in a scan the camera reads only during the readout and
+        sees none of it). In readout units: the switch-off events of a
+        frame over ``readoutPerMs``, as a readout focus's photons are."""
+        lattice = self.lattice
+        rows, cols = (int(v) for v in shape)
+        width = lattice.detection_sigma_um
+        _, _, weights = lattice.view_of(rest)
+        view = lattice.sample.view(width, weights)
+        # Only where the specimen is (a cell in a much larger chip): the rows
+        # and columns its view covers, with the stage, and a margin of blur.
+        pixel = self.pixelUm
+        if getattr(view, 'wrap', False):
+            r0, r1, c0, c1 = 0, rows, 0, cols
+        else:
+            x0, x1, y0, y1 = view.extent_um
+            margin = 4.0 * width
+            def span(low, high, stage, n):
+                first = int(np.floor((low - margin + stage) / pixel + 0.5 * (n - 1)))
+                last = int(np.ceil((high + margin + stage) / pixel + 0.5 * (n - 1))) + 1
+                return max(0, first), min(n, last)
+            c0, c1 = span(x0, x1, rest.stage_um[0], cols)
+            r0, r1 = span(y0, y1, rest.stage_um[1], rows)
+        if r1 <= r0 or c1 <= c0:
+            return None
+        key = (rows, cols, float(pixel), tuple(rest.stage_um), float(rest.z_um), r0, r1, c0, c1)
+        if self._liveOffOn is None or self._liveOffKey != key:
+            if k_pattern <= 0:
+                return None
+            # Dark-adapted between the foci: on.
+            self._liveOffOn = np.ones((r1 - r0, c1 - c0), dtype=np.float32)
+            self._liveOffKey = key
+        patternKey = (rows, cols, float(pixel), lattice.off_period, lattice.angle_deg)
+        if getattr(self, '_offPatternKey', None) != patternKey:
+            self._offPattern = off_pattern(shape, pixel, lattice.off_period, lattice.angle_deg)
+            self._offPatternKey = patternKey
+        g = self._offPattern[r0:r1, c0:c1]
+        residual = lattice.residual
+        back = residual / (1.0 - residual) if residual < 1 else 0.0
+        b = np.float32(k_pattern) * g               # switching off, /ms
+        a = np.float32(k_on) + np.float32(back) * b  # switching back on, /ms
+        rate = a + b
+        start = self._liveOffOn
+        steady = np.where(rate > 0, a / np.maximum(rate, 1e-12), start)
+        if before_ms > 0:
+            start = steady + (start - steady) * np.exp(-rate * np.float32(before_ms))
+        x = rate * np.float32(exposure_ms)
+        decay = np.exp(-x)
+        mean = np.where(x > 1e-6, steady + (start - steady) * (1.0 - decay)
+                        / np.maximum(x, 1e-12), start)
+        if advance:
+            self._liveOffOn = (steady + (start - steady) * decay).astype(np.float32)
+        if k_pattern <= 0 or switching.readout_per_ms <= 0:
+            return None
+        # A readout focus gives peakCounts x (its emission x ON share) per
+        # reference readout, and switches off readoutPerMs x that per ms:
+        # photons are switch-off events / readoutPerMs / the reference, ms.
+        events = b * mean * np.float32(exposure_ms) / np.float32(switching.readout_per_ms)
+        emission = events / np.float32(1e3 * REFERENCE_READOUT_S)
+        emission = ndimage.gaussian_filter(emission, width / pixel, mode='nearest')
+        # The sample under the detection PSF at each pixel (the stage moves
+        # it under the camera-fixed pattern), as photons of a lit sheet.
+        x_um = (np.arange(c0, c1) - 0.5 * (cols - 1)) * pixel - rest.stage_um[0]
+        y_um = (np.arange(r0, r1) - 0.5 * (rows - 1)) * pixel - rest.stage_um[1]
+        density = view.sample(x_um[None, :], y_um[:, None]).astype(np.float32)
+        survival = (self.bleaching if self.fatigue is None
+                    else _Survival(self.bleaching, self.fatigue))
+        if survival is not None:
+            xs, ys = np.broadcast_arrays(x_um[None, :], y_um[:, None])
+            alive = np.asarray(survival.survival(xs.ravel(), ys.ravel()), dtype=np.float32)
+            density *= (alive.reshape(density.shape) if alive.size == density.size
+                        else alive.reshape(()))
+        reference = math.hypot(lattice.detection_sigma_um, lattice.excitation_sigma_um)
+        photons = np.zeros((rows, cols), dtype=np.float64)
+        photons[r0:r1, c0:c1] = (lattice.peak_counts * (reference / width) ** 2) * density * emission
+        return photons
 
     def _live(self, rest: FrameConditions, exposure_s=None,
-              advance: bool = False) -> FrameConditions:
+              advance: bool = False, shape=None) -> FrameConditions:
         """The frame at rest: lit by the readout lasers as they are set, and
-        with switching, the emitters the light leaves on."""
+        with switching, the emitters the light leaves on. With ``shape``, the
+        fluorescence the OFF light itself excites is left in
+        ``_liveOffPhotons`` (None without OFF light)."""
+        self._liveOffPhotons = None
         exposure = float(exposure_s or self.LIVE_EXPOSURE_S)
         light = laser_light({}, self.lattice.excitation, 1, states=self.states)
         if light is None:
@@ -917,14 +1034,23 @@ class MockLatticeFrames:
         # two-state balance k_on / (k_on + k_pattern g) is exp(-zeta g) to
         # first order). The focus itself sits at a zero.
         k_pattern = switching.off_per_ms * float(off[0]) if off is not None else 0.0
-        zeta0 = self._liveZeta
-        if k_on * exposure_ms > 1e-9:
-            settled = k_pattern / k_on
-            zeta = settled + (zeta0 - settled) * math.exp(-k_on * exposure_ms)
-        else:
-            zeta = zeta0 + k_pattern * exposure_ms
-        start = self._liveOn
+        # The lasers are continuous: a frame the camera takes comes after the
+        # light of the time since the last one, not of its exposure alone
+        # (a 10 ms frame every 100 ms lights the sample all 100 ms).
+        before_ms = self._lit_before_ms(exposure_ms) if advance else 0.0
+
+        def zeta_after(zeta, ms):
+            if k_on * ms > 1e-9:
+                settled = k_pattern / k_on
+                return settled + (zeta - settled) * math.exp(-k_on * ms)
+            return zeta + k_pattern * ms
+
+        zeta0 = zeta_after(self._liveZeta, before_ms)
+        zeta = zeta_after(zeta0, exposure_ms)
         k = k_on + k_off
+        start = self._liveOn
+        if k * before_ms > 1e-9:
+            start = k_on / k + (start - k_on / k) * math.exp(-k * before_ms)
         if k * exposure_ms > 1e-9:
             steady = k_on / k
             decay = math.exp(-k * exposure_ms)
@@ -935,14 +1061,46 @@ class MockLatticeFrames:
         if advance:
             self._liveOn = end
             self._liveZeta = zeta
+        if shape is not None:
+            self._liveOffPhotons = self._off_light_photons(
+                shape, rest, switching, k_on, k_pattern, exposure_ms, advance, before_ms)
         residual = self.lattice.residual
+        lit_ms = exposure_ms + before_ms
         # What the light did all through the frame, for fatigue: the readout
         # switched off (and the ON light back on) what was on at a focus, the
         # ON light dosed it, the OFF light back-switched what it lit.
         return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean,
                        zeta=0.5 * (zeta0 + zeta), exposure_s=exposure,
-                       cycles=k_off * mean * exposure_ms, on_dose=k_on * exposure_ms,
-                       off_dose=k_pattern * exposure_ms, continuous=True)
+                       cycles=k_off * mean * lit_ms, on_dose=k_on * lit_ms,
+                       off_dose=k_pattern * lit_ms, continuous=True)
+
+    #: The longest gap between two live frames counted as lit, ms: a live
+    #: view stopped for minutes says nothing of the lasers meanwhile, and
+    #: switching has long settled after a second.
+    MAX_LIT_GAP_MS = 1000.0
+
+    def _lit_before_ms(self, exposure_ms) -> float:
+        """How long the lasers lit the sample before this frame's exposure,
+        since the last frame taken (0 for the first)."""
+        now = self._clock()
+        last, self._liveClock = self._liveClock, now
+        if last is None:
+            return 0.0
+        return min(max(0.0, 1e3 * (now - last) - exposure_ms), self.MAX_LIT_GAP_MS)
+
+
+def off_pattern(shape, pixel_um, period_um, angle_deg) -> np.ndarray:
+    """The OFF standing waves' intensity on a ``(rows, cols)`` frame, 1 at
+    their maxima: ``(sin^2(pi u / p) + sin^2(pi v / p)) / 2`` in the lattice's
+    axes, with its zeros at the foci (:meth:`MockLattice.foci_um`)."""
+    rows, cols = (int(v) for v in shape)
+    x = (np.arange(cols, dtype=np.float64) - 0.5 * (cols - 1)) * float(pixel_um)
+    y = (np.arange(rows, dtype=np.float64) - 0.5 * (rows - 1)) * float(pixel_um)
+    angle = math.radians(angle_deg)
+    u = x[None, :] * math.cos(angle) + y[:, None] * math.sin(angle)
+    v = -x[None, :] * math.sin(angle) + y[:, None] * math.cos(angle)
+    k = math.pi / float(period_um)
+    return (0.5 * (np.sin(k * u) ** 2 + np.sin(k * v) ** 2)).astype(np.float32)
 
 
 def _edges(ttl):

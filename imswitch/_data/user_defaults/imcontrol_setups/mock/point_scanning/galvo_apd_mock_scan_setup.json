@@ -5,6 +5,19 @@
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
+        "mockSample": {
+          "axes": {
+            "X": 1.75,
+            "Y": 1.75
+          },
+          "zAxis": {
+            "Z": 1.0
+          },
+          "preset": "cells",
+          "excitation": [
+            "488 (EXC)"
+          ]
+        },
         "ctrInputLine": "Dev1/ctr0",
         "terminal": "PFI0"
       },
