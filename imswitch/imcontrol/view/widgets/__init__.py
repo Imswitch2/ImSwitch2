@@ -51,6 +51,7 @@ _WIDGET_MODULES = {
     "SetupStatusWidget": "SetupStatusWidget",
     "SetupModesWidget": "SetupModesWidget",
     "SmartPipelineWidget": "SmartPipelineWidget",
+    "AutoRoiWidget": "AutoRoiWidget",
     "SLMsWidget": "SLMsWidget",
     "TilingWidget": "TilingWidget",
     "TimelapseWidget": "TimelapseWidget",
