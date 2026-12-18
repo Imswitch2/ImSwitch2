@@ -53,6 +53,40 @@ def install_zarr_create_array_compat() -> None:
         setattr(group_cls, "create_array", create_array)
 
 
+#: The group of an OME-Zarr bioformats2raw collection that lists the store's
+#: images (``series``) and holds ``METADATA.ome.xml``. It is not an image.
+OME_COLLECTION_GROUP = "OME"
+_COLLECTION_MARKER = "bioformats2raw.layout"
+
+
+def is_ome_collection_group(parent: Any, name: Any) -> bool:
+    """Whether child ``name`` of ``parent`` is the ``OME`` group of a
+    bioformats2raw collection rather than recorded data.
+
+    ImSwitch lists the image groups of a Zarr store there (the store's root
+    carries the ``bioformats2raw.layout`` marker). A reader that takes every
+    group of a root for a detector must leave this one out. A group that is
+    merely called ``OME`` in a store without the marker is data.
+    """
+    if str(name) != OME_COLLECTION_GROUP:
+        return False
+    try:
+        attrs = parent.attrs
+        ome = attrs.get("ome") if hasattr(attrs, "get") else None
+        if hasattr(ome, "keys") and _COLLECTION_MARKER in ome:
+            return True
+        return _COLLECTION_MARKER in attrs
+    except Exception:
+        return False
+
+
+def data_group_names(parent: Any) -> list[str]:
+    """The names of the children of ``parent`` (a Zarr or HDF5 group) without
+    the ``OME`` group of a bioformats2raw collection, in the container's order."""
+    return [str(name) for name in parent.keys()
+            if not is_ome_collection_group(parent, name)]
+
+
 def write_zarr_json_sidecar(array: Any, dimension_names: Any | None) -> None:
     """Write the dimension_names field expected from zarr 3 metadata.
 
