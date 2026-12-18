@@ -608,6 +608,12 @@ api.imcontrol
 
       Needs *View* in ``availableWidgets``.
 
+   .. method:: getSessionField(key: str) -> str
+
+      Return a metadata template field's current value ('' if unset).
+
+      Always available.
+
    .. method:: getSessionNote() -> str
 
       Return the free-text note attached to new recordings ('' if none).
@@ -1714,6 +1720,15 @@ api.imcontrol
       not fit the setup (a device the setup lacks, say).
 
       Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+
+   .. method:: setSessionField(key: str, value: str) -> None
+
+      Set a field of the metadata template (File -> Session notes...),
+      written as ``notes:<key>`` into recordings made from now on. Pass ''
+      to clear. A required field left empty refuses recordings that write
+      a file.
+
+      Always available.
 
    .. method:: setSessionNote(note: str) -> None
 

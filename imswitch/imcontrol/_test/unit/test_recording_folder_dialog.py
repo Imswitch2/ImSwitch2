@@ -124,6 +124,26 @@ def test_saving_writes_the_options_file_and_moves_the_recording_widget(dialog, t
     assert dialog.result() == QtWidgets.QDialog.Accepted
 
 
+def test_saving_the_folder_keeps_the_storage_profile(dialog, tmp_path, monkeypatch):
+    """The dialog owns two fields of the recording options; the storage profile
+    is another one and must not fall back to Default when the folder is saved."""
+    from imswitch.imcontrol.controller import ImConMainController as module
+    from imswitch.imcontrol.model.Options import Options, RecordingOptions
+
+    options = Options(setupFileName='x.json',
+                      recording=RecordingOptions(storageProfile='Small (zstd)'))
+    saved = []
+    monkeypatch.setattr(module.configfiletools, 'loadOptions', lambda: (options, False))
+    monkeypatch.setattr(module.configfiletools, 'saveOptions', saved.append)
+    save, _module = _controller(dialog, recordingController=None)
+
+    save({'outputFolder': str(tmp_path / 'data'), 'includeDateInOutputFolder': False})
+
+    [written] = saved
+    assert written.recording.outputFolder == str(tmp_path / 'data')
+    assert written.recording.storageProfile == 'Small (zstd)'
+
+
 def test_a_setup_without_a_recording_widget_still_saves(dialog, tmp_path, optionsFile):
     save, _module = _controller(dialog, recordingController=None)
     save({'outputFolder': str(tmp_path), 'includeDateInOutputFolder': False})
@@ -193,8 +213,8 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
     assert menus['&Transforms'] == ['Detector placement…', 'Overlay detectors on the reference',
                                     'Transform calibration panel']
     assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout', 'Layouts']
-    assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…', 'Memory limits…',
-                                      'After recording…']
+    assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…', 'Setup folder…',
+                                      'Memory limits…', 'After recording…']
 
 
 def test_the_transforms_menu_tells_when_the_setup_has_no_calibration_panel(mainView):
@@ -239,8 +259,8 @@ def test_the_application_preferences_join_imcontrols_own(mainView):
         menus = _menus(mainView)
         assert list(menus) == ['&File', '&Hardware', '&Transforms', '&View', '&Shortcuts',
                                '&Preferences', '&Help']
-        assert menus['&Preferences'] == ['Recordings folder…', 'Setup folder…',
-                                         'Memory limits…', 'After recording…',
+        assert menus['&Preferences'] == ['Recordings folder…', 'Storage profiles…',
+                                         'Setup folder…', 'Memory limits…', 'After recording…',
                                          'Set active modules…', 'Open user files folder']
     finally:
         window.deleteLater()
