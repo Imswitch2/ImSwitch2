@@ -1139,6 +1139,12 @@ class ScanControllerAdvanced(SuperScanController):
             if logger is not None:
                 logger.warning('How the phase delay plays is not recorded', exc_info=True)
 
+    def positionerScaleChanged(self, positioner):
+        """A positioner's µm per volt changed (a calibration applied): the
+        cached design holds volts from the old factor under parameters in µm
+        that did not change, so the next scan designs anew."""
+        self.__dict__['_designCache'] = None
+
     def _cachedFullScan(self):
         """Full scan design for the current parameters, built at most once.
 

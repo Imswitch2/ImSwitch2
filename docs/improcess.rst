@@ -1475,7 +1475,10 @@ file simply has fewer cards.
 **Image**
     The data itself: one row per axis with its pixels, pixel size and extent,
     and the field of view.  A pixel size the camera only assumed is marked
-    *assumed* in amber.
+    *assumed* in amber.  A time axis shows no duration unless the file records
+    one: the one-frame ``T`` around a scan volume reads *one frame*, and a
+    frame axis whose interval the file marks unknown (``time_interval_known``
+    false) reads *no interval*.
 **Scan**
     One row per scanned axis (fast or slow, device, length, step, centre,
     pixels; an axis scanned in the negative direction is marked *reversed*),
@@ -1483,17 +1486,39 @@ file simply has fewer cards.
     when they differ), the phase delay and other timing, and the TTL lines the
     scan switched.  A small drawing shows the scanned field to scale, drawn
     from the recorded lengths and pixel counts.
+**Took part**
+    Only for a recording that carries a participants block
+    (``Participants:json``, see :ref:`recording-participants`): the detector,
+    whether a scan ran and which devices it fired, one line per laser that took
+    part (on or off, wavelength, power, how the scan set it), the lasers the
+    scan gated that were off at zero power and so emitted nothing (*Gated, no
+    light*, not a laser row), and the positioners the scan moved against the
+    ones that were only positioned.
 **Lasers**
     One row per laser: on or off, its Live power and, when the file records
     it, its Scan power (*follows Live* when the scan used the Live power), how
     the scan controlled it (``direct`` or ``ao``) and its modulation.  A colour
     dot shows the wavelength when it is recorded or plainly in the laser's name
     (``488``, ``640nm``, ``Cobolt 561 nm``; not ``Laser 2`` or ``405on``); the
-    tooltip says which.
+    tooltip says which.  When the file has a participants block, only the lasers
+    that took part are rows; one field, *Not part of this recording*, names the
+    rest, with their raw keys behind it.  Files without the block list every
+    laser, as before.
 **Detectors**, **Stage and positioners**
     Model, pixel size (``y × x`` in µm), binning, region of interest
     (``x0, y0 · width × height``) and the detector's own parameters; the stage
-    positions at the start of the recording.
+    positions at the start of the recording.  With a participants block the
+    Detectors card shows the file's detector and names the others in *Not part
+    of this recording*.
+**SLM**, **Focus lock**, **Setup mode**
+    Shown only when the recording has the ``SLM:*``, ``FocusLock:*`` or
+    ``SetupMode:*`` keys.  The SLM: control mode, loaded configuration, focal
+    lengths, observation plane and a short line per section of what it
+    displayed (switched-on patterns, hologram target, aberration terms,
+    corrections; *not recorded for this mode* in Fast Config).  The focus lock:
+    state, locked yes or no, set point with its unit.  The setup mode: the mode
+    last applied in each group (a control changed by hand afterwards does not
+    clear it).
 **Recording**
     Recording mode, planned and written frames, time-lapse timepoint and
     interval, file format and the rest of the ``Rec:*`` and ``recording:*``
@@ -1551,6 +1576,10 @@ companion ``.provenance.json``) gets the same Summary.
    :alt: The Summary of a filtered result: its Image and Processing, then the
          original recording's cards
 
+An OME-TIFF recording gets the same Summary: ImSwitch writes its attributes as
+one OME map annotation of flat ``Category:key`` entries, which the Summary reads
+(axes from the series, pixel sizes from the OME ``Pixels``).
+
 A file the Summary does not recognise -- written by another program, or with no
 ImSwitch keys -- gets the raw tree only, exactly as before, without tabs.  The
 Summary is read from the tree the panel already holds (no file is opened
@@ -1571,7 +1600,10 @@ another program entirely -- display without any code change:
   dataset attributes appear as leaves, arrays additionally show shape and
   dtype.
 * **Zarr / OME-NGFF** — the same walk over Zarr groups and arrays, including
-  ``.zattrs`` content such as ``multiscales``.
+  ``.zattrs`` content such as ``multiscales``, and the ``.xml`` / ``.json``
+  files a group holds beside its members (the collection's
+  ``OME/METADATA.ome.xml``, shown as a parsed tree; files over 4 MB are
+  reported, not read).
 * **TIFF / OME-TIFF** — the format flags tifffile detected, every
   ``*_metadata`` block it exposes (OME, ImageJ, ScanImage, and any vendor
   block a newer tifffile learns about), plus per-series axes/shape/dtype and
@@ -1579,7 +1611,9 @@ another program entirely -- display without any code change:
 
 Structured values are opened up rather than shown as one unreadable line:
 nested dicts and lists become subtrees, and string attributes that actually
-carry a JSON document or an XML document (OME-XML, for example) are parsed and
+carry a JSON document (also the ``__imswitch_json__:`` text HDF5 holds a
+mapping as, such as ``Participants:json`` or ``SLM:*:Patterns``) or an XML
+document (OME-XML, for example) are parsed and
 expanded, with the raw string kept on the parent node.  A result made in the
 session (a duplicate, a crop, a processor's output) shows its identity, its
 metadata and its provenance -- every step done to it so far, and the source
