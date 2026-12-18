@@ -151,6 +151,11 @@ class AutoRoiWidget(Widget):
         advisorForm.addRow('Compensation cap', self.capSpin)
         advisorForm.addRow(self.adviceLabel)
 
+        # Wrapped labels must not be squeezed below their text's height.
+        for label in (self.hintLabel, self.learnedLabel, self.learnerLabel, self.roisLabel, self.adviceLabel):
+            label.setWordWrap(True)
+            label.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Minimum)
+
         self.statusLabel = QtWidgets.QLabel('Off')
         self.statusLabel.setStyleSheet(_MUTED)
         self.statusLabel.setWordWrap(True)
