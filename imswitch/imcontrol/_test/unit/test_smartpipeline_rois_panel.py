@@ -127,6 +127,17 @@ def test_the_form_starts_from_the_pipelines_segmentation_and_segment_now_makes_r
     assert (panel.tmp / 'rois' / 'Camera_current.tif').exists()
 
 
+def test_rois_from_auto_roi_are_counted_apart_and_kept_through_a_new_segmentation(panel):
+    _segment(panel)
+    mask = np.zeros(SHAPE, bool)
+    mask[40:46, 2:8] = True
+    panel.controller._rois.add_mask(mask, source='auto', by='user')
+    panel.controller._roisChanged()
+    assert '4 ROIs (3 segmented, 0 drawn, 1 from Auto ROI)' in panel.widget.roiSummaryLabel.text()
+    _segment(panel)
+    assert 'from Auto ROI' in panel.widget.roiSummaryLabel.text()
+
+
 def test_draw_on_the_rotated_view_delete_and_ids_stay(panel):
     controller, widget = panel.controller, panel.widget
     _segment(panel)
