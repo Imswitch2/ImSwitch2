@@ -52,7 +52,7 @@ from .illumination import (
     Laser, LaserStates, PositionerStates, Stage, laser_part, laser_wavelength, parse_lasers,
 )
 from .photophysics import Bleaching, parse_bleach_half_life
-from .psf import aberrated_kernel, geometric_defocus, widefield_sigma
+from .psf import aberrated_kernel, diffraction_extent_um, geometric_defocus, widefield_sigma
 from .sample import MockSample
 from .specimen import BACKGROUND, FWHM_PER_SIGMA, Kernel, Specimen
 
@@ -133,7 +133,8 @@ class CameraOptics:
     ``aberrationsNm`` (``{"<Noll index>": <nm RMS>}``) puts a pupil
     aberration in the detection path of a widefield camera; a corrector
     (:meth:`VirtualCamera.set_wavefront_correction`) adds its own phase, and
-    what remains blurs the image (:func:`.psf.aberrated_kernel`).
+    what remains blurs the image (:func:`.psf.aberrated_kernel`). Widefield
+    only: SIM, light-sheet and SMLM cameras ignore it.
     """
 
     modality: str = 'widefield'
@@ -527,9 +528,12 @@ class VirtualCamera:
         sigma = float(geometric_defocus(sigma0, dz, optics.na, optics.n))
         if optics.modality == 'sim':
             return self._sim(specimen, index, sigma, sigma0, X, Y, state)
-        residual = self.residual_aberration_nm()
-        if residual:
-            view = specimen.view(self._aberrated(residual, dye, sigma), index)
+        if self.optics.aberrations_nm or self._correctionNm:
+            # Once a camera has an aberration or a corrector, every frame
+            # goes through the pupil model, corrected or not: switching
+            # back to the Gaussian at zero residual would make the image
+            # jump by the difference of the two models.
+            view = specimen.view(self._aberrated(self.residual_aberration_nm(), dye, sigma), index)
         else:
             view = specimen.view(sigma, index)
         # Peak-normalised view to photons per pixel: a defocused emitter
@@ -538,19 +542,24 @@ class VirtualCamera:
 
     def _aberrated(self, residual: dict, dye, sigma: float) -> Kernel:
         """The detection PSF with ``residual`` in the pupil, widened to
-        ``sigma`` by the pixel and defocus as the Gaussian path is."""
+        ``sigma`` as the Gaussian path is: by the configured PSF
+        (``psfFwhmUm``) beyond the diffraction limit, the pixel and defocus.
+        ``sigma`` is taken in steps of 2 % (as the SIM envelope is), so a
+        focus sweep reuses views."""
         optics = self.optics
         emission = (optics.emission_nm or dye.emission_nm or 520.0) * 1e-3
-        psf_sigma = optics.psf_sigma_um(dye)
-        extra = math.sqrt(max(sigma * sigma - psf_sigma * psf_sigma, 0.0))
+        q = round(math.log(sigma / 0.1) / math.log(1.02))
+        sigma_q = 0.1 * 1.02 ** q
+        diffraction = widefield_sigma(emission, optics.na, optics.n)
+        extra = math.sqrt(max(sigma_q * sigma_q - diffraction * diffraction, 0.0))
         coeffs = tuple(sorted((j, round(c)) for j, c in residual.items()))
-        extent = 6.0 * sigma + 4.0 * emission * math.sqrt(sum(c * c for _, c in coeffs)) * 1e-3 / optics.na
+        extent = 6.0 * sigma_q + diffraction_extent_um(coeffs, emission, optics.na)
 
         def make(texel):
-            return aberrated_kernel(coeffs, emission, optics.na, texel, sigma, extra,
+            return aberrated_kernel(coeffs, emission, optics.na, texel, sigma_q, extra,
                                     extent_um=extent)
 
-        return Kernel(key=('aberrated', coeffs, round(emission, 4), optics.na, round(sigma, 4)),
+        return Kernel(key=('aberrated', coeffs, round(emission, 4), optics.na, optics.n, q),
                       make=make, extent_um=extent)
 
     # -- SIM ------------------------------------------------------------

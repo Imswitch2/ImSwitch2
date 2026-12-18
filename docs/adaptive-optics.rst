@@ -58,10 +58,13 @@ Metrics
 Choosing the bias
 =================
 
-About a third of a wave RMS of the expected aberration (60 nm at 520 nm
-emission is a reasonable start). Too small, and the noise decides; too
-large, and the three trials span a region where the metric is no longer
-Gaussian. ``repeats`` averages several images per trial.
+About 0.5 to 1 rad of phase at the detection wavelength, that is lambda/12
+to lambda/6 RMS (60 nm at 520 nm is 0.7 rad). Too small, and the noise
+decides; too large, and the three trials span a region where the metric is
+no longer Gaussian. ``repeats`` averages several images per trial. A mode
+moves at most ``max_step_nm`` in one step (default: as far as the trials
+can walk, ``(max_shifts + 1) * bias_nm``), and a metric that scores all
+three trials the same (a dark frame) leaves the mode where it was.
 
 Example
 =======

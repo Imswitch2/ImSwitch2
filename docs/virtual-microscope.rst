@@ -498,7 +498,9 @@ place a camera as it is mounted and give it something to watch:
   widefield camera, ``{"<Noll index>": <nm RMS>}`` (for example
   ``{"6": 80, "8": -40}``: astigmatism and coma). The image is blurred with
   a scalar pupil-FFT point spread function; the peak drops by about the
-  Maréchal Strehl ratio and no light is lost. ``set_wavefront_correction``
+  Maréchal Strehl ratio and no light is lost; a ``psfFwhmUm`` wider than
+  the diffraction limit is kept as an added blur. Widefield only (SIM,
+  light sheet and SMLM ignore it). ``set_wavefront_correction``
   on the camera model puts a corrector's phase in front of it, so a
   sensorless adaptive-optics search can be tested on it (:doc:`adaptive-optics`).
 

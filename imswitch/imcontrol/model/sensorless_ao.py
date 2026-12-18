@@ -104,11 +104,13 @@ METRICS: Dict[str, Callable[..., float]] = {
 class ModalSearch:
     """How to search.
 
-    ``bias_nm`` is the trial amplitude; a good choice is about a third of a
-    wave RMS of the expected aberration (Booth 2002; too small and noise
-    decides, too large and the metric is no longer Gaussian).
-    ``max_step_nm`` caps a single correction step (default ``2 * bias_nm``):
-    a vertex far outside the trials is an extrapolation.
+    ``bias_nm`` is the trial amplitude, about 0.5 to 1 rad of phase at the
+    detection wavelength (lambda/12 to lambda/6 RMS; 60 nm at 520 nm is
+    0.7 rad). Too small and noise decides, too large and the metric is no
+    longer Gaussian over the trials (Booth 2002).
+    ``max_step_nm`` caps how far one mode moves in one step, bracketing
+    included (default ``(max_shifts + 1) * bias_nm``, as far as the trials
+    can walk).
     """
 
     modes: Tuple[int, ...] = DEFAULT_MODES
@@ -131,7 +133,9 @@ class ModalSearch:
 
     @property
     def step_limit_nm(self) -> float:
-        return self.max_step_nm if self.max_step_nm is not None else 2.0 * self.bias_nm
+        if self.max_step_nm is not None:
+            return self.max_step_nm
+        return (self.max_shifts + 1) * self.bias_nm
 
     @property
     def measurements(self) -> int:
@@ -151,7 +155,8 @@ class ModeStep:
     new_nm: float
     #: ``vertex`` (fitted), ``shifted <n>`` (fitted after the trials moved
     #: ``n`` biases to bracket the maximum), ``clamped`` (beyond the step
-    #: limit), ``best`` (no maximum bracketed: the best trial was taken).
+    #: limit), ``best`` (no maximum bracketed: the best trial was taken),
+    #: ``flat`` (all three trials scored the same: the mode is kept).
     #: ``metrics`` are the last three trials, centred on the final bracket.
     how: str
 
@@ -240,18 +245,27 @@ def run_modal_search(apply: Callable[[Mapping[int, float]], None],
                 b, k, shifts = search.bias_nm, 0, 0
                 while True:
                     trials = [at((k - 1) * b), at(k * b), at((k + 1) * b)]
-                    best = int(np.argmax(trials))
+                    # The middle trial wins ties: a flat or saturated metric
+                    # (a dark frame, a shut shutter) must not walk the
+                    # corrector.
+                    if trials[1] >= max(trials):
+                        best = 1
+                    else:
+                        best = 0 if trials[0] > trials[2] else 2
                     if best == 1 or shifts >= search.max_shifts:
                         break
                     k += 1 if best == 2 else -1
                     shifts += 1
                     how = f"shifted {shifts}"
-                offset, fitted = parabola_vertex(b, *trials)
-                if offset is None or best != 1:
-                    offset, how = (best - 1) * b, "best"
-                elif abs(offset) > search.step_limit_nm:
-                    offset, how = math.copysign(search.step_limit_nm, offset), "clamped"
+                if trials[0] == trials[1] == trials[2]:
+                    offset, how = 0.0, "flat"
+                else:
+                    offset, _ = parabola_vertex(b, *trials)
+                    if offset is None or best != 1:
+                        offset, how = (best - 1) * b, "best"
                 offset += k * b
+                if abs(offset) > search.step_limit_nm:
+                    offset, how = math.copysign(search.step_limit_nm, offset), "clamped"
                 centre = correction[j]
                 correction[j] = centre + offset
                 step = ModeStep(round=r, mode=j, centre_nm=centre,

@@ -78,6 +78,23 @@ def test_an_aberration_beyond_the_bias_is_bracketed_not_extrapolated():
     assert all(not step.how.startswith(("clamped", "best")) for step in result.steps)
 
 
+def test_a_flat_metric_leaves_the_corrector_where_it_was():
+    applied = []
+    result = ao.run_modal_search(applied.append, lambda: 0.0,
+                                 ao.ModalSearch(modes=(5, 6), bias_nm=60.0, rounds=2))
+    assert result.correction_nm == {5: 0.0, 6: 0.0}
+    assert all(step.how == "flat" for step in result.steps)
+    assert applied[-1] == {5: 0.0, 6: 0.0}
+
+
+def test_no_mode_moves_further_than_the_step_limit():
+    c = Corrector({6: 400.0}, width_nm=60.0, shape="lorentzian")
+    search = ao.ModalSearch(modes=(6,), bias_nm=50.0, rounds=1, max_step_nm=120.0)
+    result = ao.run_modal_search(c.apply, c.measure, search)
+    assert abs(result.correction_nm[6]) <= 120.0
+    assert result.steps[0].how == "clamped"
+
+
 def test_modes_not_searched_keep_their_start_value():
     c = Corrector({5: 30.0})
     result = ao.run_modal_search(c.apply, c.measure, ao.ModalSearch(modes=(5,), bias_nm=40.0),
@@ -215,9 +232,55 @@ def test_the_opposite_correction_gives_the_unaberrated_image():
     assert blurred.max() < 0.75 * clean.max()
     camera.set_wavefront_correction({6: -70, 8: 40})
     assert camera.residual_aberration_nm() == {}
-    np.testing.assert_allclose(camera.expected((64, 64), FrameState()), clean)
+    corrected = camera.expected((64, 64), FrameState())
+    # The pupil model, not the Gaussian: close to it, same light.
+    assert corrected.max() == pytest.approx(clean.max(), rel=0.1)
+    assert corrected.sum() == pytest.approx(clean.sum(), rel=0.03)
     camera.set_wavefront_correction({6: -70, 8: 30})
     assert camera.residual_aberration_nm() == {8: pytest.approx(-10.0)}
+
+
+def test_a_camera_without_aberration_or_corrector_is_unchanged():
+    plain, _ = _aberrated_camera({})
+    block = {"preset": "beads", "modality": "widefield", "peakCounts": 3000}
+    sample = MockSample.from_property(block, require_axes=False)
+    before = VirtualCamera(sample, CameraOptics.from_property(block, seed=1), 0.1, seed=1)
+    np.testing.assert_array_equal(plain.expected((48, 48), FrameState()),
+                                  before.expected((48, 48), FrameState()))
+
+
+def test_the_image_does_not_jump_as_the_residual_reaches_zero():
+    camera, _ = _aberrated_camera({"6": 40})
+    peaks = []
+    for c in (-39.0, -39.6, -40.0):
+        camera.set_wavefront_correction({6: c})
+        peaks.append(camera.expected((48, 48), FrameState()).max())
+    assert max(peaks) / min(peaks) < 1.01
+
+
+def test_an_aberration_blurs_a_configured_wide_psf_too():
+    block = {"preset": "beads", "modality": "widefield", "psfFwhmUm": 0.6,
+             "aberrationsNm": {"6": 60}, "peakCounts": 3000}
+    sample = MockSample.from_property(block, require_axes=False)
+    camera = VirtualCamera(sample, CameraOptics.from_property(block, seed=1), 0.1, seed=1)
+    blurred = camera.expected((64, 64), FrameState())
+    camera.set_wavefront_correction({6: -60})
+    corrected = camera.expected((64, 64), FrameState())
+    assert corrected.max() > 1.05 * blurred.max()
+    assert ao.fourier_band_metric(corrected) > ao.fourier_band_metric(blurred)
+
+
+def test_far_out_of_focus_an_aberrated_camera_stays_cheap():
+    import time
+
+    block = {"preset": "beads", "modality": "widefield", "aberrationsNm": {"6": 60},
+             "focusUm": 50.0}
+    sample = MockSample.from_property(block, require_axes=False)
+    camera = VirtualCamera(sample, CameraOptics.from_property(block, seed=1), 0.1, seed=1)
+    t = time.perf_counter()
+    frame = camera.expected((64, 64), FrameState())
+    assert time.perf_counter() - t < 10.0
+    assert np.isfinite(frame).all()
 
 
 def test_the_search_corrects_the_virtual_microscope_from_its_noisy_images():
