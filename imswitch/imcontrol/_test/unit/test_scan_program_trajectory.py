@@ -288,7 +288,9 @@ def test_a_scan_that_completes_before_its_live_images_arrive_keeps_its_own():
 
 
 def test_every_pattern_has_a_preset_with_its_parameters():
-    for pattern in PATTERNS:
+    # a planned path (the regions pattern) is made by its planner, not a form
+    assert not PATTERNS['regions'].made_by_form and 'trajectory-regions' not in presets.PRESETS
+    for pattern in [p for p in PATTERNS if PATTERNS[p].made_by_form]:
         preset = presets.PRESETS[f'trajectory-{pattern}']
         names = {field.name for field in preset.fields}
         assert {p[0] for p in PATTERNS[pattern].parameters} <= names

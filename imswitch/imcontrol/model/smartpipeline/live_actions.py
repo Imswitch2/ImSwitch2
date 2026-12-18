@@ -36,6 +36,7 @@ from imswitch.imcontrol.model.smartpipeline.catalog import (
     MOVE_TO,
     ROTATE,
     RUN_SCAN,
+    SCAN_REGIONS,
     SETUP_MODE,
     SNAP,
     WAIT,
@@ -805,6 +806,213 @@ class RunScanAdapter:
             return False
 
 
+class ScanRegionsAdapter(RunScanAdapter):
+    """``scan-regions``: an overview's segmentation as ONE regions trajectory on the Expert scan panel.
+
+    The mask arrives as the action's input (a labels result or a boolean array);
+    :func:`~.regions_input.plan_from_overview` carries it into scanner micrometres through the calibration
+    named by ``transform`` (the pipeline's calibration object, in the direction
+    :func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented` picks) and plans the path with the
+    positioners' limits and range as the scan engine reads them. The program is put in the Expert panel
+    (``setProgram``, on the GUI thread) and run by the same workflow route, completion and abort as
+    ``run-scan``; a run is saved as ``run-scan`` saves its scans. ``transforms`` is the calibration registry
+    (or a callable that returns it)."""
+
+    spec = SCAN_REGIONS
+
+    def __init__(self, controllers, scan_workflow, *, transforms=None, **kwargs):
+        super().__init__(controllers, scan_workflow, **kwargs)
+        self._transforms = transforms
+
+    # -- planning (Qt-free apart from reading the panel's setup info) -----------------------------
+
+    @staticmethod
+    def _panel_kind(controller) -> str:
+        if callable(getattr(controller, "setProgram", None)):
+            return "expert"
+        return "simple" if hasattr(controller, "applyAcquisitionPlan") else "advanced"
+
+    def _registry(self):
+        return self._transforms() if callable(self._transforms) else self._transforms
+
+    def problems(self, params: dict) -> list[str]:
+        name = str(params.get("transform") or "")
+        if not name:
+            return ["scan-regions: set 'transform', the calibration that maps the overview's pixels to the scanner's "
+                    "micrometres"]
+        registry = self._registry()
+        if registry is not None and registry.get(name) is None:
+            return [f"scan-regions: no calibration {name!r} in the calibrations folder"]
+        return []
+
+    def _mask_input(self, request: ActionRequest):
+        from imswitch.imcommon.model.smartpipeline.frames import kind_of
+
+        for value in request.inputs:
+            if kind_of(value) in ("labels", "unknown") and getattr(value, "data", None) is not None:
+                return value
+            if isinstance(value, np.ndarray):
+                return value
+        raise RuntimeError("scan-regions: no mask in its inputs; wire a labels result (the overview's segmentation) into it")
+
+    def _build(self, request: ActionRequest):
+        """``(program, record, plan)`` for this request, or raises with the reason."""
+        from imswitch.imcommon.model.smartpipeline.frames import frame_of
+        from imswitch.imcommon.model.smartpipeline.transforms import oriented
+        from imswitch.imcontrol.model.scan_program.regions import region_scan_program
+        from imswitch.imcontrol.model.smartpipeline.regions_input import ScanRegionsError, plan_from_overview
+
+        params = request.params
+        source = str(params.get("source") or "Scan")
+        controller = self._controller(source)
+        kind = self._panel_kind(controller)
+        if kind != "expert":
+            label = {"simple": "the Simple point-scan panel", "advanced": "the Advanced panel"}[kind]
+            raise ScanRegionsError(f"Scan regions needs the Expert scan panel; this setup's scan panel {source!r} is {label}.")
+        problems = self.problems(params)
+        if problems:
+            raise ScanRegionsError(problems[0].removeprefix("scan-regions: "))
+        mask = self._mask_input(request)
+        registry = self._registry()
+        stored = registry.get(str(params["transform"])) if registry is not None else None
+        if stored is None:
+            raise ScanRegionsError(f"no calibration {params['transform']!r} to map the mask with")
+        orientation = oriented(stored, frame_of(mask), str(params.get("frame") or "") or None)
+        if not orientation.ok:
+            raise ScanRegionsError(orientation.error)
+        axes = [str(a) for a in (params.get("axes") or SCAN_REGIONS.params["axes"])]
+        plan, record = plan_from_overview(
+            mask, orientation.transform, devices=axes[:2], setup_info=getattr(controller, "_setupInfo", None),
+            dwell_s=float(params.get("dwell_s") or 0.0), pixel_um=float(params.get("pixel_um") or 0.0),
+            fast_axis=str(params.get("fast_axis") or "auto"), min_pixels=int(params.get("min_region_px") or 1),
+            margin_px=int(params.get("margin_px") if params.get("margin_px") is not None else 1),
+            context={"params": params})
+        laser = str(params.get("laser") or "") or None
+        program = region_scan_program(plan, x_device=record["x_device"], y_device=record["y_device"],
+                                      approach_s=float(params.get("approach_s", 5e-3)), laser=laser,
+                                      record_measurements=bool(params.get("record_measurements", False)))
+        record["transform_inverted"] = bool(orientation.inverted)
+        record["laser"] = laser
+        return program, record, plan
+
+    def plan(self, request: ActionRequest) -> dict:
+        try:
+            _program, record, _plan = self._build(request)
+        except Exception as exc:  # noqa: BLE001 - the dry run says why
+            return {"message": f"would NOT scan regions: {exc}"}
+        s = record["summary"]
+        return {"regions_plan": record,
+                "message": (f"would scan {s['regions']} region(s), {s['pixels_scanned']} px "
+                            f"({100 * s['scan_fraction']:.1f} % of the field) in {s['duration_s']:.3g} s")}
+
+    # -- running ----------------------------------------------------------------------------------
+
+    def _prepare(self, request: ActionRequest, centre=None, plan=None) -> dict:
+        """On the GUI thread: show this request's program (``plan['program']``) in the Expert panel."""
+        controller = self._controller(str(request.params.get("source") or "Scan"))
+        controller.setProgram((plan or {})["program"])
+        return {"mode": "regions", "panel": "expert"}
+
+    def start(self, request: ActionRequest, token: str | None) -> SimpleCompletion:
+        completion = SimpleCompletion(request.epoch)
+        state: dict = {"current": None, "abort": threading.Event(), "lock": threading.Lock(), "admitting": False,
+                       "completion": completion}
+        source = str(request.params.get("source") or "Scan")
+        try:
+            program, record, _plan = self._build(request)
+        except Exception as exc:  # noqa: BLE001 - reported as the action's refusal
+            completion.fail(f"scan-regions: {exc}")
+            return completion
+        required = self._requires_capture()
+        if required and self._capture is None:
+            completion.fail("scan-regions: the pipeline needs the scan's frame, but there is no way to capture it")
+            return completion
+        restore = bool(request.params.get("restore", True))
+        archive = getattr(self.recorder, "archive", None) if self._records(request) else None
+        state["pre"] = (archive.frames_before((request.context or {}).get("frame_sequence"))
+                        if archive is not None else None)
+
+        def run_all():
+            controller = self._controller(source)
+            previous, have_previous = None, False
+            outcome = ("fail", "scan-regions: ended without a result")
+            try:
+                busy = self._busy_reason(source, BUSY_WAIT_S)
+                if busy:
+                    outcome = ("fail", f"scan-regions: the scan panel {source!r} is busy: {busy}")
+                    return
+                if restore:
+                    previous = self._marshal(lambda: (controller.program(),
+                                                      getattr(controller, "_advancedOrigin", None)))
+                    have_previous = True
+                if state["abort"].is_set():
+                    outcome = ("cancel", None)
+                    return
+                summary, request_completion = self._one_scan(request, None, state, {"program": program}, None)
+                if request_completion is None:
+                    outcome = ("cancel", None)
+                    return
+                request_completion.wait()
+                state["current"] = None
+                recording = request_completion if summary.get("file_base") is not None else None
+                if not request_completion.successful:
+                    what = "the regions scan was not saved" if recording is not None else "the regions scan failed"
+                    if recording is not None:
+                        self.recorder.failed(recording, request_completion.message or "the recording failed")
+                    outcome = ("fail", f"scan-regions: {what}: {request_completion.message or 'no reason given'}")
+                    return
+                if recording is not None:
+                    from imswitch.imcontrol.model.smartpipeline.event_recording import utc_iso
+
+                    end = {"scan_end_wall": recording.ended_wall, "latency_s": dict(state.get("latency") or {}),
+                           "scan_end_time_utc": utc_iso(recording.ended_wall) if recording.ended_wall else None}
+                    warnings = self.recorder.finish(recording, end)
+                    summary["saved"] = list(recording.paths)
+                    if warnings:
+                        summary["save_warnings"] = warnings
+                summary.update(record)
+                captured = self._capture_frame(self._capture, {"mode": "regions", **summary}, required)
+                if required and captured is not True:
+                    outcome = ("fail", f"scan-regions: the scan's frame was not captured ({captured or 'no frame'}); "
+                                       "the pipeline's next decision needs it")
+                    return
+                outcome = ("complete", {"scanned": True, "scans": 1, "mode": "regions", "skipped": [],
+                                        "nothing_done": False, "frame": captured, **summary,
+                                        "latency_s": dict(state.get("latency") or {})})
+            except Exception as exc:  # noqa: BLE001 - the action failed
+                outcome = ("fail", f"scan-regions: {type(exc).__name__}: {exc}")
+            finally:
+                # The panel is put back before the action resolves, so the
+                # pipeline's next action finds the panel as it was.
+                if have_previous:
+                    try:
+                        self._wait_idle(source)
+                        program_before, origin = previous
+                        self._marshal(lambda: controller.setProgram(program_before, advancedOrigin=origin))
+                    except Exception as exc:  # noqa: BLE001 - say that the panel was not put back
+                        if self._logger is not None:
+                            self._logger.warning("scan-regions: the panel's program was not restored: %s", exc)
+                kind, value = outcome
+                if kind == "complete":
+                    completion.complete(value)
+                elif kind == "cancel":
+                    completion.cancel()
+                else:
+                    completion.fail(value)
+
+        def abort():
+            with state["lock"]:
+                state["abort"].set()
+                if state["admitting"]:
+                    return False
+                current = state.get("current")
+            return self._abort_current(current) if current else True
+
+        completion.abort_hook = abort
+        threading.Thread(target=run_all, name="scan-regions", daemon=True).start()
+        return completion
+
+
 def _registry_of(controllers) -> dict:
     registry = controllers() if callable(controllers) else controllers
     return registry or {}
@@ -1249,7 +1457,7 @@ class LiveActionBackend:
 
 
 def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, logger=None, scan=None,
-                 devices: SetupDevices | None = None, controllers=None, apply_mode=None,
+                 transforms=None, devices: SetupDevices | None = None, controllers=None, apply_mode=None,
                  setup_modes=None, rotators=None, notify_rotator=None, detectors=None) -> LiveActionBackend:
     """The backend: move-to, snap, log, wait, -- with ``scan`` (a dict of
     ``controllers``, ``workflow``, ``capture``) -- run-scan, and the device
@@ -1269,6 +1477,10 @@ def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, 
                                        capture=scan.get("capture"), logger=logger,
                                        recorder=scan.get("recorder"),
                                        capture_required=scan.get("capture_required", False)))
+        adapters.append(ScanRegionsAdapter(scan.get("controllers"), scan.get("workflow"), marshal=marshal,
+                                           capture=scan.get("capture"), logger=logger,
+                                           recorder=scan.get("recorder"), transforms=transforms,
+                                           capture_required=scan.get("capture_required", False)))
     if devices is not None:
         if devices.rotators and rotators is not None:
             adapters.append(RotateAdapter(rotators, devices.rotators, executor=executor, notify=notify_rotator))
@@ -1286,7 +1498,7 @@ def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, 
 
 
 __all__ = ["BUSY_WAIT_S", "CAPTURE_ATTEMPTS", "ActionAdapter", "FlipMirrorAdapter", "LaserAdapter", "LiveActionBackend", "LogAdapter",
-           "MoveToAdapter", "RotateAdapter", "RunScanAdapter", "SetupModeAdapter", "SnapAdapter", "WaitAdapter", "live_backend",
+           "MoveToAdapter", "RotateAdapter", "RunScanAdapter", "ScanRegionsAdapter", "SetupModeAdapter", "SnapAdapter", "WaitAdapter", "live_backend",
            "scan_panel_busy"]
 
 

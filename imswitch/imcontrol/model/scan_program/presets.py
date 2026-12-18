@@ -305,7 +305,8 @@ PRESETS: Dict[str, Preset] = {
                absent='smooth', group='Motion')),
         raster,
         'A pulse sequence at every pixel; APDs and PMTs assemble it as an image.'),
-    **{f'trajectory-{pattern}': trajectory_preset(pattern) for pattern in PATTERNS},
+    **{f'trajectory-{pattern}': trajectory_preset(pattern) for pattern in PATTERNS
+       if PATTERNS[pattern].made_by_form},
 }
 
 #: Kinds a preset may leave empty.
