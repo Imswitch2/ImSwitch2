@@ -60,6 +60,9 @@
       "X": 2.5,
       "Y": 2.5
      },
+     "zAxis": {
+       "Z": 1.0
+     },
      "image": "vimentin_beads",
      "modality": "sted",
      "excitation": [

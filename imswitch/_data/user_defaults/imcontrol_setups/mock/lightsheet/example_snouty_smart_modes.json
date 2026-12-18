@@ -6,6 +6,21 @@
             "digitalLine": null,
             "managerName": "AVManager",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "x": [
+                            "Mock X",
+                            "X"
+                        ],
+                        "y": [
+                            "Mock Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "avcam": {
@@ -21,6 +36,21 @@
             "digitalLine": null,
             "managerName": "AVManager",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "lightsheet",
+                    "stage": {
+                        "x": [
+                            "Mock X",
+                            "X"
+                        ],
+                        "y": [
+                            "Mock Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "avcam": {

@@ -205,11 +205,13 @@ def test_neighbouring_tiles_agree_on_the_strip_the_layout_says_they_share(r):
 
 def test_the_mosaic_looks_like_the_cell_and_like_its_tiles(r):
     run = r['flipped']
-    assert min(run['inPlace'].values()) > 0.8, run['inPlace']
+    # (0.75 at the weakest tile on the spread cells, whose large smooth structure correlates less
+    # under the camera noise than the old small cells did: 0.9)
+    assert min(run['inPlace'].values()) > 0.7, run['inPlace']
     # Structure everywhere, not a flat or half-empty canvas.
     assert run['mosaicEmptyFraction'] < 0.01
     assert run['mosaicStd'] > 0.2 * run['mosaicMean']
-    assert min(run['tileBright']) > 3
+    assert min(run['tileBright']) > 1.5       # (weakest tile 2.2 on the spread cells; 3+ on the old ones)
 
 
 def test_improcess_stitches_the_saved_run_to_the_same_mosaic(r):
@@ -229,7 +231,7 @@ def test_improcess_stitches_the_saved_run_to_the_same_mosaic(r):
     assert r['layers'][0]['scale'] == pytest.approx([PIXEL_UM, PIXEL_UM])
     # Offline stitching of the same tiles reproduces the live mosaic and puts each tile where it was.
     assert r['offlineVsLive'] > 0.9, r['offlineVsLive']
-    assert min(r['offlineInPlace'].values()) > 0.8, r['offlineInPlace']
+    assert min(r['offlineInPlace'].values()) > 0.7, r['offlineInPlace']
 
 
 # The virtual stage moves the specimen under the camera (+15 um X shifts the cell 500 px
