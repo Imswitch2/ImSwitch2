@@ -265,6 +265,116 @@ computer and moves the Recording widget to the new folder straight away.  A
 recording that is already running keeps its file; later recordings and
 snapshots use the new folder.
 
+.. _storage-profiles:
+
+Storage profiles
+----------------
+
+A storage profile says how the image data of a recording or snapshot is
+compressed and cut into chunks.  Pick one in the **Storage** list next to
+**File format**; the choice is remembered on this computer
+(``recording.storageProfile`` in ``imcontrol_options.json``) and applies to
+recordings and snapshots started afterwards.  A profile that the chosen
+format cannot write, or whose library is missing, is greyed with the reason
+as its tooltip.  If the profile you chose becomes unusable (you changed the
+format, or deleted the profile), it stays selected and the status line under
+**REC** says why; the recording is refused instead of being written with a
+different profile.
+
+========================  ===========================================================
+Profile                   Use it when
+========================  ===========================================================
+Default                   you want what ImSwitch has always written: HDF5 gzip with
+                          shuffle, Zarr with its default compressor, uncompressed TIFF.
+Uncompressed              the disk is fast and the CPU is busy: biggest files,
+                          readable everywhere.
+Fast (lz4)                a camera is fast and files may be somewhat larger (HDF5
+                          and Zarr; not TIFF).
+Small (zstd)              storage is the limit: as small as gzip and faster to write
+                          in HDF5 (zstd, level 9); slow in TIFF.
+Compatible (gzip)         the files go to people or programs you do not control:
+                          deflate/gzip is read by Fiji and plain ``h5py`` as is.
+========================  ===========================================================
+
+Some codecs need an extra package: zstd and lz4 in HDF5 need ``hdf5plugin``,
+zstd in TIFF needs ``imagecodecs``::
+
+    pip install hdf5plugin imagecodecs
+
+Whoever opens the file needs the same package for zstd and lz4 (``import
+hdf5plugin`` before ``h5py.File(...)``; Fiji and other readers may not read them at all),
+whereas *Compatible (gzip)* needs nothing anywhere.  ImSwitch's own readers
+(the raw-data readers of ImProcess, bead calibration) load
+``hdf5plugin`` themselves when it is installed.  Without the package the
+profile is greyed, never replaced by another one.  *Save in memory* for HDF5
+is always uncompressed, whatever the profile says.  The raw files that Live
+Reconstruction saves always use *Default*, whatever profile is chosen.  A
+compressed TIFF is
+written with one page per frame (an uncompressed one is appended as before).
+
+**Compression costs CPU, on one thread.**  All frames of a recording are
+compressed by the single writer thread, so on a fast camera the compression
+can be what falls behind (see :ref:`recording-keep-up`).  What a 2048 x 2048
+uint16 frame costs on the test machine (synthetic Poisson frames; real images
+compress differently and other computers differ, so read the numbers as
+indicative only):
+
+=====================  ==========================  =======================
+Profile                HDF5, frames/s (ratio)      TIFF, frames/s
+=====================  ==========================  =======================
+Uncompressed           174 (1.00)                  177 to 245 [1]_
+Default                6.8 to 11 (2.93) [2]_       177 to 245 [1]_
+Compatible (gzip)      6.8 to 11 (2.93) [2]_       4.5
+Fast (lz4)             59 (1.98)                   not available
+Small (zstd)           17 (2.95)                   2.6
+=====================  ==========================  =======================
+
+.. [1] *Default* and *Uncompressed* write the same uncompressed TIFF; the
+   spread is run-to-run noise of the same settings.
+.. [2] *Default* and *Compatible (gzip)* write the same HDF5 settings (gzip,
+   shuffle, same chunks); repeated runs of identical settings measured 6.8 to
+   11 frames/s, so a difference between the two rows is noise, not a property
+   of the profile.
+
+The ratio is the size of the uncompressed data over the size written.  The
+numbers can be measured again on your own computer or rig with
+``scripts/diagnostics/benchmark_storage_profiles.py`` (see its README line);
+real images compress differently from the synthetic ones.  For a
+camera that delivers more frames per second than the *Default* or *Compatible*
+HDF5 rate above, choose *Uncompressed* or *Fast (lz4)*; *Small (zstd)* is the
+better small-file choice in HDF5, and not a good one in TIFF.
+
+A chunk (the unit HDF5 and Zarr compress and read back whole) may hold at most
+1 GiB, set by frames per chunk times the frame size.  A profile that asks for
+more is refused before the recording starts, with the largest frames-per-chunk
+that fits; the editor says so in the tooltip of the chunk field.
+
+Every recording file carries two attributes: ``recording:storage_profile``
+(the profile as JSON, what was asked for) and ``recording:storage_written``
+(what was written: codec, level, shuffle, frames per chunk, and the library
+versions).  In a TIFF they are in the OME metadata's map annotation.  They
+tell you how to read a file years later, and the second one is true even where
+the profile could not be followed (RAM mode).
+
+**Preferences → Storage profiles…** edits your own profiles.  The built-in
+ones are listed greyed and cannot be changed; **Duplicate** one to start from
+it, or make a **New** one.  A profile has a name, a codec, a level (empty: the
+library's default), a shuffle setting (the format's default, on or off), the
+frames per chunk (0: chosen from the frame size) and a description.  Errors
+are shown under the form and **Save** waits until there are none.  Saving
+writes ``storage_profiles.json`` in the ``config`` folder of ``ImSwitchConfig``
+on this computer::
+
+    {"version": 1,
+     "profiles": [{"name": "Archive", "codec": "zstd", "level": 15,
+                   "shuffle": null, "chunk_frames": null, "chunk_bytes": null,
+                   "dtype": "native", "description": "Slow and small"}]}
+
+The file can also be edited by hand; an entry that is not valid is skipped
+with the reason in the log.
+
+.. _recording-keep-up:
+
 When a recording cannot keep up
 -------------------------------
 
@@ -274,6 +384,13 @@ hold.  If the disk falls behind and the queue fills, the acquisition loop
 waits; the log says so the moment it starts waiting, repeats every few
 seconds while it continues, and says when it resumes.  The queue sizes are
 set under **Preferences → Memory limits…** (see :ref:`improcess-memory-limits`).
+
+The disk is not the only thing that can fall behind: compression runs on the
+writer thread, one frame after the other, and can be slower than the camera
+(HDF5 with *Default* or *Compatible (gzip)* writes about 7 to 11 frames per
+second at 2048 x 2048 on the test machine, :ref:`storage-profiles`).  If the
+log reports the acquisition waiting while the disk is idle, choose
+*Uncompressed* or *Fast (lz4)* in the **Storage** list.
 
 A detector that delivers no frame for ten seconds, or for three of its own
 frame intervals if that is longer (a camera with a 30 s exposure, say), is
@@ -475,7 +592,7 @@ Session notes
 -------------
 
 **File → Session notes…** opens a free-text editor whose contents are
-written into the metadata of every recording and snapshot saved from then
+written into the metadata of the recordings and snapshots saved from then
 until ImSwitch2 is closed.  It is the place for what no widget captures —
 "measured 10 mW in the BFP for the 405 laser", which coverslip batch is on
 the stage, that the 561 line was misbehaving after lunch.
@@ -507,6 +624,43 @@ Where the note ends up depends on the format:
 "Session" means until ImSwitch2 is closed: the note is deliberately not saved
 with the rest of the widget state, because a note about this morning's
 alignment would be a lie tomorrow.
+
+.. _metadata-template:
+
+Metadata template: fields every recording must carry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A lab that wants the same facts in every file -- the sample, the operator,
+the project, the condition -- describes them once in
+``config/metadata_template.json`` in the user folder::
+
+    {"fields": [
+      {"key": "sample", "label": "Sample", "required": true},
+      {"key": "user", "label": "Operator", "required": true},
+      {"key": "condition", "label": "Condition", "choices": ["control", "treated"]},
+      {"key": "notebook", "label": "Notebook page", "help": "Where the protocol is"}
+    ]}
+
+The fields then appear at the top of **File → Session notes…**, required ones
+marked with ``*``. Each value is written into the recordings and snapshots as
+``notes:<key>`` (HDF5 and Zarr: ``metadata/notes/<key>``; OME-TIFF: a map
+annotation of that name). While a required field is empty, a recording or a
+snapshot that writes a file is refused before anything starts, and the
+message names the fields to fill in. A lapse, a tiling run and armed
+triggered scans are asked once, when they start, and keep that answer.
+
+Where the template does not apply: a recording or snapshot kept only in memory
+(*Save in memory*, NumPy) writes no file and is never refused. Live
+Reconstruction's raw saves carry the notes but are not refused when a field is
+empty. The files of time-resolved measurements (``save_h5``), Smart Pipeline
+event archives and bead-recording TIFFs are written without the notes and
+without the check. Like the note, the values hold until ImSwitch2 is closed. Scripts
+use ``api.imcontrol.setSessionField(key, value)`` and ``getSessionField(key)``.
+
+A key is letters, digits and ``_`` (``session`` is the note's own); ``choices``
+makes a drop-down; ``help`` is the tooltip. The file is read at startup: a
+broken file or entry is reported in the log and left out, never a reason not
+to start.
 
 
 .. _load-settings-from-recording:
