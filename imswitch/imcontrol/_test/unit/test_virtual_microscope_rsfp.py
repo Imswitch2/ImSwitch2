@@ -259,7 +259,20 @@ def _demo_source(**fractions):
     lattice = MockLattice.from_property(
         shipped['detectors']['Camera']['managerProperties']['mockSample'])
     lasers, states = _demo_lasers(**fractions)
-    return lattice, lasers, MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+    source = MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+    source._clock = _Clock()            # frames back to back: lit only while exposed
+    return lattice, lasers, source
+
+
+class _Clock:
+    """A monotonic clock that moves on by ``step`` seconds per reading."""
+
+    def __init__(self, step=0.0):
+        self.now, self.step = 0.0, step
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
 
 
 def _off_photons(source, shape=(512, 512), exposure_s=0.01, advance=True):
@@ -351,6 +364,33 @@ def test_a_look_at_the_live_view_does_not_switch_and_a_scan_frame_has_no_off_lig
     source.setScan([(0.0, 0.0)], pixel_um=0.075)
     frame = source.nextFrames(1, (64, 64))[0]           # a scan frame: the camera
     assert source._liveOffPhotons is None or frame.dtype == np.uint16   # reads the readout only
+
+
+
+def test_the_live_view_switches_under_the_readout_between_frames_too():
+    """The lasers are continuous: the live view's frames are the mock
+    camera's free-running ones (taken every frame period), and the sample
+    is lit all the time between them, not only while a frame exposes -- a
+    10 ms frame every 100 ms switches off what 100 ms of readout does. The
+    live view used to show a sample the 488 nm readout never switched off
+    (audit 2026-12-18)."""
+    assert MockLatticeFrames.free_running
+    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
+    lattice = MockLattice.from_property(
+        shipped['detectors']['Camera']['managerProperties']['mockSample'])
+
+    def faded(step):
+        lasers, states = _demo_lasers(**{'488 (EXC)': 0.002, '405 (ON)': 0.0,
+                                         '488 (OFF)': 0.0})
+        source = MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+        source._clock = _Clock(step)
+        for _ in range(3):
+            last = source._live(FrameConditions(), 0.01, True)
+        return last.on_fraction
+
+    backToBack, everyTenth = faded(0.01), faded(0.1)
+    assert everyTenth < backToBack
+    assert everyTenth == pytest.approx(lattice.residual, abs=0.01)
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

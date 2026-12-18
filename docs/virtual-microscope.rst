@@ -343,9 +343,12 @@ A switchable dye adds:
   as in the live view, and a frame the camera takes in the live view (free
   running, recorded) fatigues the sample too -- a look by the display does
   not.
-* **switching in the live view** -- over each exposure the readout switches
-  emitters off and the ON lasers, if they are on, switch them back, from
-  where the last live frame left them: with the 488 nm readout alone the
+* **switching in the live view** -- the lasers are continuous, so between
+  two live frames (the camera free-runs at its frame rate, looked at or
+  not) the sample is lit all the time, not only while a frame exposes: the
+  readout switches emitters off and the ON lasers, if they are on, switch
+  them back, from where the last live frame left them (a gap of more than
+  a second counts as one second): with the 488 nm readout alone the
   sample goes dark within a few frames (down to the residual); with the
   405 nm laser on as well it settles where the two balance. The OFF lasers
   switch off all but the zeros of their pattern, at the foci: the spots
