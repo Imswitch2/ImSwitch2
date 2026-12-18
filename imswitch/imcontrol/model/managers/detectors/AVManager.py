@@ -39,8 +39,9 @@ class AVManager(DetectorManager):
         self.__logger = initLogger(self, instanceName=name)
 
         cameraId = detectorInfo.managerProperties['cameraListIndex']
-        self._mockSensorSize = self._parseMockSensorSize(
-            detectorInfo.managerProperties.get('mockSensorSize', [800, 800]), name)
+        # read only when a mock is built: a real camera never depends on it
+        self._mockSensorSizeValue = detectorInfo.managerProperties.get('mockSensorSize', [800, 800])
+        self._mockName = name
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
@@ -263,7 +264,8 @@ class AVManager(DetectorManager):
 
     def _getMockAVObj(self):
         from imswitch.imcontrol.model.interfaces.tiscamera_mock import MockCameraTIS
-        width, height = getattr(self, '_mockSensorSize', (800, 800))
+        width, height = self._parseMockSensorSize(
+            getattr(self, '_mockSensorSizeValue', [800, 800]), getattr(self, '_mockName', 'AV camera'))
         return MockCameraTIS(width=width, height=height)
 
     def _getAVObj(self, cameraId):
