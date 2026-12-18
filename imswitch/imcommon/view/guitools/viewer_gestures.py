@@ -2,7 +2,9 @@
 
 Turns the raw mouse events into a :class:`GestureContext` and shows the menu
 of the :class:`ViewerActionRegistry` (or runs the action the user bound
-directly to the gesture). Left button, wheel and the 3D view are untouched.
+directly to the gesture). Left button, wheel and the 3D view are untouched;
+napari's own right-drag zoom in 2D is switched off (:func:`stopRightDragZoom`),
+as it moved the view under every right-drag gesture.
 """
 
 from __future__ import annotations
@@ -55,6 +57,35 @@ def topImageLayer(viewer, point=None):
     return images[0] if images else None
 
 
+def stopRightDragZoom(viewer) -> bool:
+    """Make napari's 2D camera leave right-button drags alone.
+
+    Its vispy pan-zoom camera zooms on a right-drag, which is the gesture
+    ImSwitch uses for rectangles and lines (and the start of every
+    right-click menu), so the view jumped while a rectangle was drawn. The
+    wheel still zooms and the left button still pans. Done by giving that
+    camera instance a subclass whose mouse handler skips right-button moves
+    (vispy looks the handler up by name, so the swap takes effect at once
+    and the camera can still be switched to 3D and back). Returns whether
+    the camera was found."""
+    try:
+        camera = viewer.window._qt_viewer.canvas.camera._2D_camera
+    except AttributeError:
+        return False
+    if getattr(camera, '_imswitchKeepsRightDrag', False):
+        return True
+    base = camera.__class__
+
+    def viewbox_mouse_event(self, event):
+        if event.type == 'mouse_move' and _RIGHT in (getattr(event, 'buttons', None) or ()):
+            return
+        return base.viewbox_mouse_event(self, event)
+
+    camera.__class__ = type(base.__name__, (base,), {
+        'viewbox_mouse_event': viewbox_mouse_event, '_imswitchKeepsRightDrag': True})
+    return True
+
+
 class ViewerGestureHandler(QtCore.QObject):
     """Attach to a napari viewer; ``contextExtra()`` supplies the owner's
     ``extra`` dict (for example the current detector) per gesture."""
@@ -76,6 +107,7 @@ class ViewerGestureHandler(QtCore.QObject):
                 return  # a stand-in viewer without mouse callbacks
             self._viewer.mouse_drag_callbacks.append(self._onMouse)
             self._attached = True
+            stopRightDragZoom(self._viewer)
 
     def detach(self):
         if self._attached:
