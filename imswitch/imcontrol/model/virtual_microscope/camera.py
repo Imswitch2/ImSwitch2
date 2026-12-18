@@ -52,7 +52,7 @@ from .illumination import (
     Laser, LaserStates, PositionerStates, Stage, laser_part, laser_wavelength, parse_lasers,
 )
 from .photophysics import Bleaching, parse_bleach_half_life
-from .psf import geometric_defocus, widefield_sigma
+from .psf import aberrated_kernel, diffraction_extent_um, geometric_defocus, widefield_sigma
 from .sample import MockSample
 from .specimen import BACKGROUND, FWHM_PER_SIGMA, Kernel, Specimen
 
@@ -130,6 +130,11 @@ class CameraOptics:
     on the specimen as a camera mounted with a slight rotation and shift
     sees it (widefield, SIM, light sheet): a camera-to-scan registration
     finds them; ``events`` adds transient spots (:class:`CameraEvents`).
+    ``aberrationsNm`` (``{"<Noll index>": <nm RMS>}``) puts a pupil
+    aberration in the detection path of a widefield camera; a corrector
+    (:meth:`VirtualCamera.set_wavefront_correction`) adds its own phase, and
+    what remains blurs the image (:func:`.psf.aberrated_kernel`). Widefield
+    only: SIM, light-sheet and SMLM cameras ignore it.
     """
 
     modality: str = 'widefield'
@@ -160,6 +165,7 @@ class CameraOptics:
     field_rotation_deg: float = 0.0
     field_offset_um: Tuple[float, float] = (0.0, 0.0)
     events: Optional[CameraEvents] = None
+    aberrations_nm: Tuple[Tuple[int, float], ...] = ()
 
     @classmethod
     def from_property(cls, value: Mapping, seed=None) -> 'CameraOptics':
@@ -195,6 +201,15 @@ class CameraOptics:
                 raise ValueError('mockSample "fieldOffsetUm" is [<x um>, <y um>]')
             kw['field_offset_um'] = (float(offset[0]), float(offset[1]))
         kw['events'] = CameraEvents.from_property(value.get('events'))
+        aberrations = value.get('aberrationsNm')
+        if aberrations:
+            try:
+                pairs = tuple(sorted((int(j), float(c)) for j, c in dict(aberrations).items()))
+            except (TypeError, ValueError):
+                raise ValueError('mockSample "aberrationsNm" is {"<Noll index>": <nm RMS>, ...}')
+            if any(j < 1 for j, _ in pairs):
+                raise ValueError('mockSample "aberrationsNm": Noll indices start at 1')
+            kw['aberrations_nm'] = pairs
         optics = cls(
             modality=modality,
             excitation=parse_lasers(value.get('excitation'), 'excitation'),
@@ -263,6 +278,27 @@ class VirtualCamera:
         #: (x um, y um, frame it appeared) of the events not yet faded.
         self._events = []
         self._nextEvent = self._eventInterval() if events else None
+        #: The phase a corrector adds, ``{noll: nm RMS}``.
+        self._correctionNm = {}
+
+    # -- adaptive optics --------------------------------------------------
+
+    def set_wavefront_correction(self, coeffs_nm) -> None:
+        """Put this correction on the (virtual) corrector: ``{noll: nm RMS}``."""
+        correction = {int(j): float(c) for j, c in dict(coeffs_nm or {}).items()}
+        with self._lock:
+            self._correctionNm = correction
+
+    def wavefront_correction(self) -> dict:
+        with self._lock:
+            return dict(self._correctionNm)
+
+    def residual_aberration_nm(self) -> dict:
+        """The aberration plus the correction: what the image sees."""
+        residual = dict(self.optics.aberrations_nm)
+        for j, c in self._correctionNm.items():
+            residual[j] = residual.get(j, 0.0) + c
+        return {j: c for j, c in residual.items() if abs(c) >= 0.5}
 
     # -- what the instrument does now -----------------------------------
 
@@ -492,10 +528,39 @@ class VirtualCamera:
         sigma = float(geometric_defocus(sigma0, dz, optics.na, optics.n))
         if optics.modality == 'sim':
             return self._sim(specimen, index, sigma, sigma0, X, Y, state)
-        view = specimen.view(sigma, index)
+        if self.optics.aberrations_nm or self._correctionNm:
+            # Once a camera has an aberration or a corrector, every frame
+            # goes through the pupil model, corrected or not: switching
+            # back to the Gaussian at zero residual would make the image
+            # jump by the difference of the two models.
+            view = specimen.view(self._aberrated(self.residual_aberration_nm(), dye, sigma), index)
+        else:
+            view = specimen.view(sigma, index)
         # Peak-normalised view to photons per pixel: a defocused emitter
         # keeps its photons, spread over a wider spot.
         return view.sample(X, Y) * (sigma0 / sigma) ** 2
+
+    def _aberrated(self, residual: dict, dye, sigma: float) -> Kernel:
+        """The detection PSF with ``residual`` in the pupil, widened to
+        ``sigma`` as the Gaussian path is: by the configured PSF
+        (``psfFwhmUm``) beyond the diffraction limit, the pixel and defocus.
+        ``sigma`` is taken in steps of 2 % (as the SIM envelope is), so a
+        focus sweep reuses views."""
+        optics = self.optics
+        emission = (optics.emission_nm or dye.emission_nm or 520.0) * 1e-3
+        q = round(math.log(sigma / 0.1) / math.log(1.02))
+        sigma_q = 0.1 * 1.02 ** q
+        diffraction = widefield_sigma(emission, optics.na, optics.n)
+        extra = math.sqrt(max(sigma_q * sigma_q - diffraction * diffraction, 0.0))
+        coeffs = tuple(sorted((j, round(c)) for j, c in residual.items()))
+        extent = 6.0 * sigma_q + diffraction_extent_um(coeffs, emission, optics.na)
+
+        def make(texel):
+            return aberrated_kernel(coeffs, emission, optics.na, texel, sigma_q, extra,
+                                    extent_um=extent)
+
+        return Kernel(key=('aberrated', coeffs, round(emission, 4), optics.na, optics.n, q),
+                      make=make, extent_um=extent)
 
     # -- SIM ------------------------------------------------------------
 
