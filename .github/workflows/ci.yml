@@ -274,13 +274,14 @@ jobs:
           ui=$?
           xvfb-run -a -s "-screen 0 1920x1200x24" \
             python -m pytest -p pytestqt.plugin -p pytest_timeout -m glviewer \
-              imswitch/imcontrol/_test/unit/test_image_sum_axes_viewer.py --timeout=180 \
+              imswitch/imcontrol/_test/unit/test_image_sum_axes_viewer.py \
+              imswitch/imcommon/_test/test_view_focus_gl.py --timeout=180 \
               --junitxml=gl-junit.xml -v
           python - <<'PYCODE'
           import sys, xml.etree.ElementTree as ET
           s = ET.parse('gl-junit.xml').getroot().find('testsuite')
           print(dict(s.attrib))
-          sys.exit(0 if int(s.get('tests')) >= 1 and int(s.get('failures')) == 0 and int(s.get('errors')) == 0 else 1)
+          sys.exit(0 if int(s.get('tests')) >= 4 and int(s.get('skipped')) == 0 and int(s.get('failures')) == 0 and int(s.get('errors')) == 0 else 1)
           PYCODE
           gl=$?
           exit $((ui || gl))

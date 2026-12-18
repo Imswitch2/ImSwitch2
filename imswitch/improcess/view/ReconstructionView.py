@@ -6,6 +6,8 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcommon.view.guitools.napari_3d_controls import Napari3DControls
+from imswitch.imcommon.view.guitools.napari_camera import Viewer3D, is_3d
 from imswitch.improcess.model.content_summary import describe_result
 from imswitch.improcess.model.contrast import safe_display_levels
 from imswitch.improcess.model.lazy_array import is_dask_array
@@ -67,6 +69,20 @@ def _applyIdentityMetadata(layer, identity, *, overrides=None) -> None:
             layer.metadata[key] = value
 
 
+def _viewer3dOf(view):
+    """The view's 3D controller, or None for a view built bare (tests, a
+    half-built shell). Read from ``__dict__``: ``getattr`` on a QObject whose
+    ``__init__`` never ran raises RuntimeError."""
+    return getattr(view, "__dict__", {}).get("viewer3d")
+
+
+def _refresh3d(view) -> None:
+    """In 3D: the spatial z, y, x on screen, whatever order the data is in."""
+    viewer3d = _viewer3dOf(view)
+    if viewer3d is not None:
+        viewer3d.refresh()
+
+
 def _pauseGallery(view) -> None:
     """Take the slice gallery down while the layers are rebuilt.
 
@@ -125,6 +141,8 @@ class ReconstructionView(QtWidgets.QFrame):
         # Image Widget
         naparitools.addNapariGrayclipColormap()
         self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
+        #: The camera rule of the 3D view (guitools.napari_camera).
+        self.viewer3d = Viewer3D(self.napariViewer)
         self.napariViewer.dims.events.connect(self.dimsChanged)
         # `dims.events.current_step` is NOT an input-intent event: napari also
         # emits it when live image layers swap their data or change extent.
@@ -158,7 +176,8 @@ class ReconstructionView(QtWidgets.QFrame):
         # config asks for it; the adapter then gates itself again on the
         # optional package actually being installed.
         self.napariStormDisplay = (
-            NapariStormDisplay(self.napariViewer) if useNapariStormViewer else None
+            NapariStormDisplay(self.napariViewer, loan=self.viewer3d.loan)
+            if useNapariStormViewer else None
         )
         # Tracks which managed/protected layer is the selected result's canonical
         # output (may be a labels/points layer, not imgLayer) so the toolbar and
@@ -169,6 +188,20 @@ class ReconstructionView(QtWidgets.QFrame):
         # Button group for choosing view
         self.chooseViewGroup = QtWidgets.QButtonGroup()
         self.chooseViewBox = QtWidgets.QGroupBox('Choose view')
+        # What the modes mean in 3D. In 2D a mode is the data transposed so
+        # that the plane it names is the last two axes (Standard (z, y, x),
+        # Bottom (y, z, x), Left (x, z, y)). Drawn transposed in 3D that is a
+        # mirrored or rotated volume, so 3D always draws z, y, x and the mode
+        # only aims the camera along the axis the 2D plane is normal to
+        # (napari_camera.plane_view): Standard looks along z, Bottom along y
+        # (the z-x plane up front), Left along x (the z-y plane up front).
+        # Rotate freely afterwards; the camera is aimed again only when the
+        # mode changes.
+        self.chooseViewBox.setToolTip(
+            'In 3D the volume is always drawn as z, y, x. The view only sets '
+            'the direction the camera looks from: Standard along z, Bottom '
+            'along y, Left along x.'
+        )
         self.viewLayout = QtWidgets.QVBoxLayout()
 
         self.standardView = QtWidgets.QRadioButton('Standard view')
@@ -208,6 +241,11 @@ class ReconstructionView(QtWidgets.QFrame):
         self.viewLayout.addWidget(self.lockSlicePerResult)
         self.viewLayout.addWidget(self.applyViewToSelected)
         self.viewLayout.addWidget(self.lockZoomPerResult)
+        # Rendering, slice plane, perspective, axes, scale bar: 3D view only.
+        # Kept for the session (the settings beside it are not saved either).
+        self.view3dControls = Napari3DControls(self.napariViewer)
+        self.view3dControls.bind(self.viewer3d)
+        self.viewLayout.addWidget(self.view3dControls)
 
         self.chooseViewBox.setLayout(self.viewLayout)
         self.chooseViewGroup.buttonClicked.connect(self.sigViewChanged)
@@ -680,8 +718,16 @@ class ReconstructionView(QtWidgets.QFrame):
             self._logger.debug('Could not restore napari dimension positions: %s', exc)
 
     def getDimensionOrder(self):
-        """Return napari's raw axis order for the result currently on screen."""
-        return tuple(self.napariViewer.dims.order)
+        """Return napari's raw axis order for the result currently on screen.
+
+        In 3D that is the order the 2D view has (saved when 3D was entered):
+        3D shows the spatial z, y, x whatever the 2D order is, and must not be
+        remembered as the user's "roll dimensions" choice.
+        """
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is None:
+            return tuple(self.napariViewer.dims.order)
+        return viewer3d.order_for_2d()
 
     def setDimensionOrder(self, order=None):
         """Restore a raw napari axis order, or natural order when unavailable.
@@ -698,6 +744,13 @@ class ReconstructionView(QtWidgets.QFrame):
             requested = natural
         if len(requested) != ndim or sorted(requested) != list(range(ndim)):
             requested = natural
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is not None and viewer3d.in3d:
+            # 2D only: 3D draws the spatial z, y, x. The order is kept for the
+            # way back to 2D, and 3D re-derives its own from the labels.
+            viewer3d.set_order_2d(requested)
+            viewer3d.refresh()
+            return
         if tuple(dims.order) != requested:
             dims.order = requested
 
@@ -721,7 +774,13 @@ class ReconstructionView(QtWidgets.QFrame):
             return ()
 
     def getCameraState(self):
-        """Return the small part of the 2-D napari camera worth preserving."""
+        """Return the small part of the 2-D napari camera worth preserving.
+
+        None in 3D: a 2-D zoom and centre mean nothing to the 3-D camera,
+        and putting one back would shift a rotated volume off screen.
+        """
+        if is_3d(self.napariViewer):
+            return None
         try:
             camera = self.napariViewer.camera
             return {
@@ -734,6 +793,12 @@ class ReconstructionView(QtWidgets.QFrame):
     def setCameraState(self, state):
         """Restore a camera state captured by :meth:`getCameraState`."""
         if not state:
+            return
+        if is_3d(self.napariViewer):
+            # No 2-D camera to give back: fit the new layers, keep the angles.
+            viewer3d = _viewer3dOf(self)
+            if viewer3d is not None:
+                viewer3d.reset_view()
             return
         try:
             camera = self.napariViewer.camera
@@ -918,6 +983,8 @@ class ReconstructionView(QtWidgets.QFrame):
             self.napariViewer.dims.axis_labels = tuple(axisLabels)
         except Exception as exc:
             self._logger.warning("setImage: could not set axis_labels %s: %s", axisLabels, exc)
+        # In 3D: the spatial z, y, x on screen, whatever order the data is in.
+        _refresh3d(self)
 
         try:
             self.imgLayer.metadata["axis_labels"] = list(axisLabels)
@@ -945,7 +1012,13 @@ class ReconstructionView(QtWidgets.QFrame):
 
     def setDisplayLayers(self, layerSpecs, identity=None):
         _pauseGallery(self)
-        self._clearDisplayLayers()
+        # A 3D result replaced by another 3D result keeps the canvas (and the
+        # user's rotation): the canvas is given back only for one that is not.
+        incoming3d = any(
+            (getattr(spec, "metadata", None) or {}).get("ndisplay") == 3
+            for spec in list(layerSpecs or [])
+        )
+        self._clearDisplayLayers(keep3d=incoming3d)
         specs = []
         for spec in list(layerSpecs or []):
             data = spec.data
@@ -1016,9 +1089,13 @@ class ReconstructionView(QtWidgets.QFrame):
         # gets the 2D canvas back only if this view switched it.
         wants3d = any((spec.metadata or {}).get("ndisplay") == 3 for spec in specs)
         try:
-            if wants3d and self.napariViewer.dims.ndisplay != 3:
-                self.napariViewer.dims.ndisplay = 3
-                self._switchedTo3d = True
+            viewer3d = _viewer3dOf(self)
+            if viewer3d is None:
+                pass
+            elif wants3d:
+                viewer3d.loan.take()
+            else:
+                viewer3d.loan.give_back()
         except Exception as exc:
             self._logger.debug("setDisplayLayers: could not set ndisplay: %s", exc)
 
@@ -1028,6 +1105,8 @@ class ReconstructionView(QtWidgets.QFrame):
         except Exception as exc:
             self._logger.warning("setDisplayLayers: could not set axis_labels %s: %s",
                                  first.axis_labels, exc)
+        # In 3D: the spatial z, y, x on screen, whatever order the data is in.
+        _refresh3d(self)
 
         try:
             self._setScaleBarUnit(
@@ -1224,20 +1303,20 @@ class ReconstructionView(QtWidgets.QFrame):
             return
         self.sigImageLevelsChanged.emit(metadata, tuple(float(v) for v in levels))
 
-    def _clearDisplayLayers(self):
+    def _clearDisplayLayers(self, keep3d=False):
         for layer in list(getattr(self, "_displayLayers", [])):
             try:
                 self.napariViewer.layers.remove(layer)
             except Exception:
                 pass
         self._displayLayers = []
-        # Leaving a 3D result: give the 2D canvas back if this view took it.
-        if self.__dict__.get("_switchedTo3d", False):
-            try:
-                self.napariViewer.dims.ndisplay = 2
-            except Exception as exc:
-                self._logger.debug("could not restore 2D display: %s", exc)
-            self._switchedTo3d = False
+        # Leaving a 3D result: give the 2D canvas back if a result took it.
+        try:
+            viewer3d = _viewer3dOf(self)
+            if not keep3d and viewer3d is not None:
+                viewer3d.loan.give_back()
+        except Exception as exc:
+            self._logger.debug("could not restore 2D display: %s", exc)
 
     def clearImage(self):
         _pauseGallery(self)
@@ -1481,7 +1560,12 @@ class ReconstructionView(QtWidgets.QFrame):
         self.sigResultsRemoved.emit()
 
     def resetView(self):
-        self.napariViewer.reset_view()
+        """Fit the view to the layers; in 3D the camera angles are kept."""
+        viewer3d = _viewer3dOf(self)
+        if viewer3d is None:
+            self.napariViewer.reset_view()
+        else:
+            viewer3d.reset_view()
 
     @staticmethod
     def _colormapName(layer) -> str:
