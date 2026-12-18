@@ -1,11 +1,10 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from pyqtgraph.dockarea import DockArea
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.docks import titledDock
-from pyqtgraph.dockarea.Container import HContainer, VContainer
-from pyqtgraph.dockarea.DockArea import TempAreaWindow
+from imswitch.imcommon.view.guitools import dockarea
+from imswitch.imcommon.view.guitools.dockarea import StableDockArea, isDockShown, setDockVisible
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.model.setup_summary import viewerSetupSummary
@@ -26,142 +25,13 @@ from .ReplaySettingsDialog import ReplaySettingsDialog
 from .SetupFolderDialog import SetupFolderDialog
 
 
-class _ResizeOnlyWhatMoved:
-    """ Mixin: a descendant's stretch change must not re-divide our own panes.
-
-    pyqtgraph turns stretch factors into splitter sizes in
-    ``Container.updateStretch()``, and every container between the dock and
-    the top runs it whenever a *descendant's* stretch changes -- which any
-    dock move does, because a column's stretch is the sum of its docks'.  So
-    dragging a dock inside the right-hand column re-divided the whole window
-    width from stretch factors alone and threw away every splitter the user
-    had dragged, including ones nowhere near the dock they moved.
-
-    The stretch value still has to travel upward (the containers above need it
-    for the next real layout), so this suppresses only the resize.  Containers
-    whose own children changed reach ``updateStretch()`` through
-    ``insert()`` / ``childEvent_()`` instead, and still lay themselves out --
-    room has to be made for a dock that just arrived.
-    """
-
-    _suppressResize = False
-
-    def childStretchChanged(self):
-        self._suppressResize = True
-        try:
-            self.updateStretch()
-        finally:
-            self._suppressResize = False
-
-    def setSizes(self, sizes):
-        if self._suppressResize:
-            return
-        super().setSizes(sizes)
-
-
-class _StableVContainer(_ResizeOnlyWhatMoved, VContainer):
-    pass
-
-
-class _StableHContainer(_ResizeOnlyWhatMoved, HContainer):
-    pass
-
-
-class _LayoutPreservingDockArea(DockArea):
-    """ A DockArea that only re-lays-out the part of the layout you changed. """
-
-    def makeContainer(self, typ):
-        if typ == 'vertical':
-            return _StableVContainer(self)
-        if typ == 'horizontal':
-            return _StableHContainer(self)
-        return super().makeContainer(typ)
-
-    def addTempArea(self):
-        """ Float docks into an area that preserves layout the same way.
-
-        pyqtgraph hard-codes ``DockArea`` here, so without this the window a
-        dock is floated into behaves like stock pyqtgraph -- and, more to the
-        point, the area the dock *left* is resized by that area's ``addDock``
-        rather than this class's.
-        """
-        if self.home is not None:
-            return self.home.addTempArea()
-
-        area = type(self)(temporary=True, home=self)
-        self.tempAreas.append(area)
-        window = TempAreaWindow(area)
-        area.win = window
-        window.show()
-        return area
-
-    def addDock(self, dock=None, position='bottom', relativeTo=None, **kwds):
-        """ Add or move a dock without resizing the parts of the layout it left alone.
-
-        Suppressing the stretch-change resize (see ``_ResizeOnlyWhatMoved``)
-        is not enough on its own, because rearranging docks *restructures* the
-        containers above them.  Tabbing the two docks of a column together,
-        for instance, leaves that column holding a single tab container, so
-        pyqtgraph dissolves the column and puts the tab container in its place
-        -- a genuine child change for the splitter that holds the columns,
-        which then re-divided the whole window width and undid the widths the
-        user had dragged on the *other* side of the window.
-
-        A container that ends up with the same number of children as it
-        started with did not really gain or lose a pane, whatever happened
-        inside it, so it keeps the sizes it had.  One that did (a new column
-        was split off, or the last dock left one) is laid out by pyqtgraph as
-        before -- the space has to come from somewhere.
-
-        The area the dock is *leaving* gets the same protection.  Whoever
-        gains a dock is the one running, so floating a dock out (pyqtgraph
-        runs this on the new window's area) and dragging one back in are both
-        covered from here, rather than needing every method that can move a
-        dock to be wrapped.
-        """
-        areas = [self]
-        source = getattr(dock, 'area', None)
-        if source is not self and isinstance(source, _LayoutPreservingDockArea):
-            areas.append(source)
-        sizes = [(area, area._containerSizes()) for area in areas]
-        try:
-            return super().addDock(dock, position, relativeTo, **kwds)
-        finally:
-            for area, previous in sizes:
-                area._restoreContainerSizes(previous)
-
-    def _containerSizes(self):
-        """ {container: sizes} for every splitter currently in the tree.
-
-        A temporary area is torn down as its last dock leaves, so by the time
-        this runs again its containers can be deleted C++ objects; touching
-        one raises RuntimeError rather than AttributeError, which ``hasattr``
-        does not catch.
-        """
-        sizes = {}
-
-        def walk(container):
-            if container is None:
-                return
-            if hasattr(container, 'sizes') and hasattr(container, 'count'):
-                sizes[container] = container.sizes()
-            if hasattr(container, 'count') and hasattr(container, 'widget'):
-                for i in range(container.count()):
-                    walk(container.widget(i))
-
-        try:
-            walk(self.topContainer)
-        except RuntimeError:
-            return {}
-        return sizes
-
-    def _restoreContainerSizes(self, sizes):
-        # Walks the tree as it is *now*, so containers that were closed during
-        # the move are never touched -- their Qt objects are already gone.
-        for container in self._containerSizes():
-            previous = sizes.get(container)
-            if previous is not None and len(previous) == container.count():
-                container.setSizes(previous)
+# The dock area and its containers are shared with the other module windows
+# (imswitch.imcommon.view.guitools.dockarea); these names are kept for the
+# code and tests that knew them here.
+_LayoutPreservingDockArea = StableDockArea
+_StableVContainer = dockarea._StableVContainer
+_StableHContainer = dockarea._StableHContainer
+_ResizeOnlyWhatMoved = dockarea._ResizeOnlyWhatMoved
 
 
 class ImConMainView(QtWidgets.QMainWindow):
@@ -493,6 +363,9 @@ class ImConMainView(QtWidgets.QMainWindow):
         allDockKeys = list(rightDockInfos.keys()) + list(leftDockInfos.keys()) + otherDockKeys
 
         self.dockArea = _LayoutPreservingDockArea()
+        # A floated panel whose window is closed, and whose old place is
+        # gone, goes where the default placement puts it.
+        self.dockArea.returnPlacement = self._placeReturningDock
         enabledDockKeys = self.viewSetupInfo.availableWidgets
         if enabledDockKeys is False:
             enabledDockKeys = []
@@ -540,8 +413,8 @@ class ImConMainView(QtWidgets.QMainWindow):
         panel_docks.placeDocks(self, builtKeys)
 
         if 'Log' not in enabledDockKeys:
-            self.docks['Log'].hide()
-        self.logAction.setChecked(not self.docks['Log'].isHidden())
+            setDockVisible(self.docks['Log'], False)
+        self.logAction.setChecked(isDockShown(self.docks['Log']))
         self.logAction.toggled.connect(self._setLogVisible)
 
         # Add dock area to layout
@@ -635,10 +508,17 @@ class ImConMainView(QtWidgets.QMainWindow):
             self.docks['Image'].setStretch(widestPanel * _IMAGE_WIDTH_MULTIPLE,
                                            tallestUnder * _IMAGE_HEIGHT_MULTIPLE)
 
+    def _placeReturningDock(self, dock) -> bool:
+        for key, known in self.docks.items():
+            if known is dock:
+                panel_docks.placeDock(self, key, dock, keepCurrentTab=False)
+                return True
+        return False
+
     def _setLogVisible(self, visible):
         dock = self.docks.get('Log')
         if dock is not None:
-            dock.show() if visible else dock.hide()
+            setDockVisible(dock, bool(visible), raiseTab=False)
 
     def setNamedLayouts(self, names):
         """Rebuild View > Layouts: save, the saved names, delete, default."""

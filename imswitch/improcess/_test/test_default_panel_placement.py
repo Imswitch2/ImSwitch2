@@ -2,7 +2,7 @@
 
 The reconstruction viewer keeps the centre; the data a reconstruction starts
 from is the column left of it, the tools are tabs of a column right of it,
-and the Results table, Graph and Profile are tabs of a strip under it. The
+the Profile and Graph are tabs under those, and the Results table is in a strip under it. The
 docks are real pyqtgraph docks placed the way ``ImProcessMainView`` places
 them (``panel_placement`` + ``imcommon/view/guitools/docks``); the widgets in
 them are left out, as only where the docks go is under test.
@@ -77,16 +77,31 @@ def test_the_default_arrangement(area):
     assert docks['Current data'].container().stack.currentWidget() is docks['Current data']
 
 
-def test_graph_and_results_are_tabs_of_the_strip_under_the_viewer(area):
+def test_profile_and_graph_are_tabs_in_the_column_right_of_the_viewer(area):
+    """Not under the viewer: there a plot takes the image's height on any
+    screen that is wider than tall, or is left a sliver."""
     area, docks = area
     _open(area, docks, DEFAULT_OPEN)
     _add(area, docks, 'Graph')
     _add(area, docks, 'Profile')
 
-    strip = docks['Results'].container()
-    assert strip.type() == 'tab'
-    assert [strip.widget(i).name() for i in range(strip.count())] == ['Results', 'Graph', 'Profile']
-    assert strip.container() is docks[VIEWER].container()
+    plots = docks['Profile'].container()
+    assert plots.type() == 'tab'
+    assert [plots.widget(i).name() for i in range(plots.count())] == ['Profile', 'Graph']
+    main = _structure(area.saveState()['main'])
+    assert main[1][1] == ('vertical', [VIEWER, 'Results', 'Log']), 'the viewer keeps its height'
+    assert main[1][2] == ('tab', ['Profile', 'Graph'])
+
+
+def test_the_plots_go_under_the_tools_in_the_same_column(area):
+    area, docks = area
+    _open(area, docks, DEFAULT_OPEN)
+    _add(area, docks, 'Profile')
+    _add(area, docks, 'Segmentation')
+    _add(area, docks, 'ROI manager')
+
+    main = _structure(area.saveState()['main'])
+    assert main[1][2] == ('vertical', ['ROI manager', 'Segmentation', 'Profile'])
 
 
 def test_tools_open_as_tabs_of_a_full_height_column_right_of_the_viewer(area):
