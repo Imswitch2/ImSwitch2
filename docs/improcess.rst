@@ -348,9 +348,17 @@ arrangement: *Parameters*, *Actions* and the *Current data* / *Multidata
 management* / *Directory watcher* tabs in a column left of the viewer, and
 the *Results* table in a strip under it.  A tool opened from **Tools ▾** or
 **Plugins ▾** becomes a tab of a column right of the viewer (about 380 px
-wide at 1920 × 1080); *Graph* and *Profile* become tabs next to *Results*.
+wide at 1920 × 1080); *Profile* and *Graph* become tabs under those tools in
+the same column, where a plot has height without taking it from the image.
 A layout you arranged is saved and restored as it was; a tool it does not
-mention is placed by the same rule.
+mention is placed by the same rule.  Moving, floating and hiding docks works
+as in ImControl (see "Moving panels" in :doc:`imcontrol-setups`).
+
+The viewer can be made as small as about 200 px high: the *layer controls*,
+*update levels* and *layer list* beside its canvas scroll when the viewer
+has less height than they need, the layer controls keeping theirs longest.
+The *Choose view* options are at the top of the *Reconstructions list*
+pane.
 
 The **Shortcuts** menu lists the current key bindings and opens the editor
 (*Configure shortcuts…*).  The defaults follow Fiji: ``Ctrl+O`` quick load,
