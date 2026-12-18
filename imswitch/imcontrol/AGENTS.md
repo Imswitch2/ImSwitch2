@@ -36,6 +36,7 @@ Paths below are relative to this package.
 | `model/named_layouts.py` | View > Layouts: named dock layouts per setup (gui_layouts.json in the user config folder); menu and prompts in `view/ImConMainView.py`, methods in `controller/ImConMainController.py` |
 | `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/` |
 | `view/configeditor/editor.py` | the Config Studio (standalone-capable PyQt5 script) |
+| `model/autoroi/` | Auto ROI panel's Qt-free core: proposer, tracker, learner (scikit-learn optional), teacher (questions, agreement, auto-accept gate), profiles, advisor (suggestions only), session; design in `docs/auto-roi.rst` |
 | `controller/CommunicationChannel.py` | intra-module signal bus + `scanWorkflow` service; `signals()` is the script contract |
 | `controller/basecontrollers.py` | `ImConWidgetController`, `LiveUpdatedController`, `SuperScanController`, `StatefulComponentMixin`, `ImConWidgetControllerFactory` |
 | `controller/controllers/`, `view/widgets/` | one `<Key>Controller` per `<Key>Widget`; lazy maps `_CONTROLLER_MODULES`, `_WIDGET_MODULES` |
