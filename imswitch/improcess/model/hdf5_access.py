@@ -18,6 +18,12 @@ from typing import Any
 
 import h5py
 
+from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
+
+# Recordings may hold zstd/lz4 image data (storage profiles); readers need the
+# optional hdf5plugin filters registered. A no-op when it is not installed.
+register_hdf5_filters()
+
 
 class RawHdf5AccessConflict(OSError):
     """A raw HDF5 file is already open in this process incompatibly.
