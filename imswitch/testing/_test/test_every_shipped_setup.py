@@ -298,8 +298,15 @@ def test_a_camera_on_a_virtual_sample_is_dark_until_its_laser_is_on(rigRun):
         assert lit['std'] > 3 * dark['std'], (camera, dark, lit)
         assert dark['p999'] - dark['p50'] < 10 * max(dark['std'], 1.0), (camera, dark)
         # The second snap is a new frame of the same scene, and the light is
-        # gone again once the laser is off.
-        assert entry['second']['mean'] == pytest.approx(lit['mean'], rel=0.2), (camera, entry)
+        # gone again once the laser is off. Not for single molecules: at full
+        # power the readout switches most of them off after the first frame,
+        # as Alexa 647 does (a calibrated laser's full range is 100 % since
+        # getLaserInfo says so; it was 5 %).
+        if entry.get('modality') != 'smlm':
+            assert entry['second']['mean'] == pytest.approx(lit['mean'], rel=0.2), (
+                camera, entry)
+        else:
+            assert entry['second']['mean'] < lit['mean'], (camera, entry)
         assert again['mean'] == pytest.approx(dark['mean'], rel=0.05), (camera, dark, again)
     assert checked
 

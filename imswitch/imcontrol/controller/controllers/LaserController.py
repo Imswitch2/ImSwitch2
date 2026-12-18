@@ -2202,9 +2202,13 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         ``binary`` (True for a laser that is only switched on and off, whose
         value means nothing). """
         laser = self._master.lasersManager[laserName]
+        # The range setLaserValue checks against, as the panel shows it: a
+        # calibrated laser's value is 0..100 %, not its drive's volts (it
+        # said 0..5 "%", so a script's ``max`` set 5 %; audit 2026-12-18).
+        low, high, units = _laserValueRange(laser)
         return {
-            'wavelength': laser.wavelength, 'units': laser.valueUnits,
-            'min': laser.valueRangeMin, 'max': laser.valueRangeMax,
+            'wavelength': laser.wavelength, 'units': units,
+            'min': low, 'max': high,
             'step': laser.valueRangeStep, 'binary': laser.isBinary,
         }
 

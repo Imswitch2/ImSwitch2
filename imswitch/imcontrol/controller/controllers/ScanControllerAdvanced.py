@@ -1081,11 +1081,36 @@ class ScanControllerAdvanced(SuperScanController):
 
             self._setNonScanPositionersToCenter()
 
+            self.scanInfoDict = self._stampRunOnGeometry(
+                self.scanInfoDict, newRun=not sigScanStartingEmitted)
             self._armScanIteration(self.signalDict, self.scanInfoDict)
 
         except Exception:
             self._logger.error(traceback.format_exc())
             self.scanFailed()
+
+    def _stampRunOnGeometry(self, scanInfoDict, *, newRun):
+        """The scan's frame geometry with which run and which iteration of it
+        this is: a run per Start (or per external scan), an iteration per Live
+        frame. The detectors overwrite their image in place only within a run
+        (``_frame_publication.repeats_placement``); a new run starts blank. The
+        design (and its cache) is not changed: a copy carries the stamp."""
+        newRun = bool(self.__dict__.pop('_geometryNewRun', False)) or newRun
+        geometry = (scanInfoDict.get(FRAME_GEOMETRY_KEY)
+                    if isinstance(scanInfoDict, dict) else None)
+        if not isinstance(geometry, dict):
+            return scanInfoDict
+        run = self.__dict__.get('_geometryRun')
+        if newRun or run is None:
+            run = (run or 0) + 1
+            iteration = 0
+        else:
+            iteration = self.__dict__.get('_geometryIteration', 0) + 1
+        self.__dict__['_geometryRun'] = run
+        self.__dict__['_geometryIteration'] = iteration
+        stamped = dict(scanInfoDict)
+        stamped[FRAME_GEOMETRY_KEY] = {**geometry, 'run': run, 'iteration': iteration}
+        return stamped
 
     def _buildScanSignals(self):
         self.getParameters()
