@@ -25,6 +25,9 @@ __all__ = [
     "pixel_matrix_to_world",
     "world_matrix_to_pixel",
     "matrix_to_ndimage",
+    "embed_affine_leading_axes",
+    "strip_affine_leading_axes",
+    "pad_leading",
 ]
 
 
@@ -175,3 +178,50 @@ def matrix_to_ndimage(matrix: Any) -> tuple[np.ndarray, np.ndarray]:
     ndim = homogeneous.shape[0] - 1
     inverse = np.linalg.inv(homogeneous)
     return inverse[:ndim, :ndim].copy(), inverse[:ndim, ndim].copy()
+
+
+def embed_affine_leading_axes(matrix: Any, extra: int = 1) -> np.ndarray:
+    """An ``(N+1, N+1)`` homogeneous matrix as an ``(N+extra+1, N+extra+1)`` one
+    that leaves the ``extra`` new leading axes alone.
+
+    The new leading rows and columns are those of the identity; the translation
+    column is extended by zeros at the front. A layer that gained leading axes
+    (a 2D plane padded to 3D for the 3D view) keeps the same transform of its
+    last axes.
+    """
+    matrix = np.asarray(matrix, dtype=np.float64)
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1] or matrix.shape[0] < 2:
+        raise ValueError(f"expected a square homogeneous matrix, got shape {matrix.shape}")
+    extra = int(extra)
+    if extra < 0:
+        raise ValueError("extra must not be negative")
+    size = matrix.shape[0] + extra
+    result = np.eye(size, dtype=np.float64)
+    result[extra:, extra:] = matrix
+    return result
+
+
+def strip_affine_leading_axes(matrix: Any, extra: int = 1, *, atol: float = 1e-9) -> np.ndarray:
+    """The inverse of :func:`embed_affine_leading_axes`: drop ``extra`` leading axes.
+
+    Raises ``ValueError`` when the transform couples the leading axes to the
+    others (a rotation through the padded axis, a translation along it), for
+    which there is no lower-dimensional matrix; the caller decides what to
+    restore instead.
+    """
+    matrix = np.asarray(matrix, dtype=np.float64)
+    extra = int(extra)
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1] or matrix.shape[0] <= extra + 1:
+        raise ValueError(f"cannot drop {extra} axes from a matrix of shape {matrix.shape}")
+    keep = matrix[extra:, extra:]
+    expected = np.eye(matrix.shape[0], dtype=np.float64)
+    expected[extra:, extra:] = keep
+    if not np.allclose(matrix, expected, atol=atol):
+        raise ValueError("the transform couples the leading axes to the others")
+    return keep.copy()
+
+
+def pad_leading(values: Any, extra: int, fill: float) -> tuple:
+    """``values`` with ``extra`` leading entries of ``fill``: the ``translate``
+    (fill 0) or ``scale`` (fill 1) of a layer that gained leading axes."""
+    return (float(fill),) * int(extra) + tuple(float(v) for v in values)
