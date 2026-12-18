@@ -7,6 +7,7 @@ v0.4.1 (Unreleased)
 
 **Changes**
 
+- **No-hardware setup: the samples are lit by its laser.** The mock camera and the mock APD of ``example_no_hardware.json`` showed the cells with the ``Mock 488 laser`` off; both now need it on, as at a microscope. The docs no longer say the APD's image follows ``Mock X``/``Mock Y`` (a point-scan sample has no stage).
 - **Point-scan demos focus.** The virtual samples of the shipped point-scan setups (confocal, STED, etSTED, FLIM, Expert, Simple) now follow their Z scanner (``zAxis``): a z-stack or a focus scan defocuses the sample and the pinhole rejects it, where it used to return the same plane at every z.
 - **Allied Vision cameras keep the setup's exposure, gain and black level (red zone).** The detector settings started at 100 ms, gain 1 and black level 100 whatever the setup's ``avcam`` block said, and applying them put the camera there: the STORM demo ran at 100 ms instead of its 20 ms. They now start at the setup's values (the defaults remain for a setup that gives none). On hardware too.
 - **Mock Hamamatsu: a long exposure frames at its own pace (red zone, mock only).** Free-running, the mock framed ten times a second whatever the exposure; a frame now comes every exposure, at most ten a second (the rate it can render at full chip), so a 500 ms exposure gives two frames a second, and the frame interval it reports says so.

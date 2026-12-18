@@ -645,7 +645,9 @@ Shipped setups and demos
 * ``python -m imswitch.demo widefield`` -- the ``tubulin`` cell on a camera
   whose field follows the XY stage.
 * The default no-hardware setup: its mock camera sees the ``cells`` its APD
-  scans, moved by ``Mock X`` and ``Mock Y``.
+  scans, both lit by the ``Mock 488 laser`` (dark with it off). ``Mock X``
+  and ``Mock Y`` move the camera's view; the APD's image is placed by the
+  galvos alone (a point-scan sample has no stage).
 
 From a script
 =============
