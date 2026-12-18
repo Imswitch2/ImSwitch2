@@ -365,6 +365,9 @@ class EtSTEDWidget(Widget):
         index = self.transformCoefs.index(current) if current in self.transformCoefs else 0
         self.transformCoefsPar.setCurrentIndex(index)
         self.transformCoefsPar.blockSignals(blocked)
+        if select is not None and select in self.transformCoefs:
+            # a coefficient file just made in this panel is the user's choice
+            self.userChoseTransformCoefs = True
 
     def askScanFile(self, folder):
         """ A scan file to load, or ``None``. """

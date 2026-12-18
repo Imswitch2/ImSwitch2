@@ -182,3 +182,79 @@ def test_a_cell_filter_without_an_overview_recording_is_refused_at_arm():
     assert problem.startswith('cell: no overview recording is set')
     assert _masks_without_recording(workflow(recording='/data/overview.hdf5')) == []
     assert _masks_without_recording(workflow(recording='', missing='keep')) == []
+
+
+# ---- review fixes ------------------------------------------------------------------
+
+def _saveWith(folder, **camera):
+    record = SpatialTransform(
+        model=AffineTransform(CAMERA_TO_SCAN), source_frame='detector:Camera', target_frame='scanner:galvo',
+        units='um', source_context=AcquisitionContext(detector='Camera', image_shape=(512, 512), **camera),
+        target_context=AcquisitionContext(detector='APD', extra={'axes': ['Y', 'X']}))
+    transform_store.save_record(record, 'cam_to_scan', folder)
+
+
+def test_a_calibration_from_a_rotated_display_is_refused(tmp_path):
+    _saveWith(tmp_path, extra={'display_transform': {'rotation': 90, 'flip_x': False, 'flip_y': False}})
+    with pytest.raises(ValueError, match='rotated or flipped display'):
+        EtSTEDTransformService().load_calibration('cam_to_scan', detector='Camera', folder=tmp_path)
+
+
+def test_a_calibration_from_another_roi_or_binning_is_refused(tmp_path):
+    _saveWith(tmp_path, roi=(0, 0, 512, 512), binning=1)
+    service = EtSTEDTransformService()
+    service.load_calibration('cam_to_scan', 'Camera', tmp_path, camera_grid={'roi': (0, 0, 512, 512), 'binning': 1})
+    with pytest.raises(ValueError, match='camera roi'):
+        service.load_calibration('cam_to_scan', 'Camera', tmp_path, camera_grid={'roi': (64, 0, 256, 256), 'binning': 1})
+    with pytest.raises(ValueError, match='camera binning'):
+        service.load_calibration('cam_to_scan', 'Camera', tmp_path, camera_grid={'roi': (0, 0, 512, 512), 'binning': 2})
+
+
+def test_an_unscanned_axis_of_a_scan_file_stays_where_it_is():
+    from types import SimpleNamespace
+    from imswitch.imcontrol.controller.controllers.EventTriggeredBaseController import EventTriggeredControllerBase
+
+    controller = EventTriggeredControllerBase.__new__(EventTriggeredControllerBase)
+    z = SimpleNamespace(axes=['Z'], position={'Z': 1.5})
+    controller._master = SimpleNamespace(positionersManager={'Z': z})
+    controller._logger = SimpleNamespace(warning=lambda *a: None, info=lambda *a: None)
+    analog = {'target_device': ['X', 'Y', 'Z'], 'axis_centerpos': [0.0, 0.0, 7.0]}
+    assert controller._holdUnscannedAxes(analog, ['X', 'Y', None]) == ['Z at 1.5']
+    assert analog['axis_centerpos'] == [0.0, 0.0, 1.5]
+
+
+def test_an_event_file_from_a_scan_file_moves_its_start_with_the_event():
+    panel = {'ScanStage:target_device': ['X', 'Y'], 'ScanStage:axis_length': [40.0, 40.0],
+             'ScanStage:scan_axis_devices': ['X', 'Y'], 'ScanTTL:panel_only': 1}
+    analog = {'target_device': ['GX', 'GY'], 'axis_length': [2.0, 2.0], 'axis_centerpos': [3.0, 4.0],
+              'axis_startpos': [[-1.0], [-1.0]]}
+    controller = _controller(panel, analog, {'Nx': 100})
+    controller._scanFileCentres = [0.0, 0.0]
+    attrs = controller._eventFileAttributes({'attrs': {}})
+    np.testing.assert_allclose(attrs['ScanStage:axis_startpos'], [[2.0], [3.0]])
+    assert 'ScanStage:scan_axis_devices' not in attrs        # the panel's devices, not this scan's
+    assert 'ScanTTL:panel_only' not in attrs and attrs['ScanTTL:Nx'] == 100
+
+
+def test_a_scan_panel_that_cannot_be_put_back_is_said():
+    panel = _ScanPanel()
+
+    def refuse(_state):
+        raise ValueError('warning: something')
+    panel.setScanParameters = refuse
+    with pytest.raises(RuntimeError, match='could not be put back'):
+        _workflow(panel).scan_parameters_from_file('closeup.json')
+
+
+def test_an_etmonalisa_save_selects_the_file_it_wrote(qtbot, tmp_path):
+    from imswitch.imcontrol.view.widgets.EtMonalisaWidget import EtMonalisaWidget
+
+    widget = EtMonalisaWidget.__new__(EtMonalisaWidget)
+    from qtpy import QtWidgets
+    widget.transformDir = str(tmp_path)
+    widget.transformCoefsPar = QtWidgets.QComboBox()
+    qtbot.addWidget(widget.transformCoefsPar)
+    for name in ('a', 'b', 'c'):
+        (tmp_path / f'{name}.csv').write_text('0')
+    widget.updateCoordTransformCoeffPar(select='b')
+    assert widget.transformCoefs[widget.transformCoefsPar.currentIndex()] == 'b'

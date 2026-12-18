@@ -18,6 +18,31 @@ CALIBRATION_PREFIX = 'calibration:'
 PIPELINE_PIXEL_CENTRE = 0.5
 
 
+def _check_camera_grid(calibration_id, context, camera_grid) -> None:
+    """Refuse a calibration whose camera pixels are not the pipeline's."""
+    if context is None:
+        return
+    shown = dict((context.extra or {}).get('display_transform') or {})
+    if int(shown.get('rotation') or 0) % 360 or shown.get('flip_x') or shown.get('flip_y'):
+        raise ValueError(
+            f"calibration '{calibration_id}' was measured on the camera's rotated or flipped display "
+            f'(rotation {int(shown.get("rotation") or 0)}, flip x {bool(shown.get("flip_x"))}, '
+            f'flip y {bool(shown.get("flip_y"))}); etSTED detects on the raw frames, so it would '
+            'scan elsewhere. Calibrate from a camera recording instead')
+    if not camera_grid:
+        return
+    for key, then in (('roi', context.roi), ('binning', context.binning)):
+        now = camera_grid.get(key)
+        if then is None or now is None:
+            continue
+        same = (tuple(int(v) for v in then) == tuple(int(v) for v in now)) if key == 'roi' \
+            else int(then) == int(now)
+        if not same:
+            raise ValueError(
+                f"calibration '{calibration_id}' was measured at camera {key} {then}, the camera is at "
+                f'{now} now; set it back or calibrate again')
+
+
 class EtSTEDTransformService:
     """Load, validate, calibrate, and apply etSTED coordinate transforms.
 
@@ -36,12 +61,13 @@ class EtSTEDTransformService:
         self.calibration_axes: tuple = ()
 
     def load(self, transform_dir: str, transform_name: str, coefficients_name: str,
-             detector: str | None = None) -> None:
+             detector: str | None = None, camera_grid: dict | None = None) -> None:
         """Load a transform function and coefficient file from the transform
         directory, or, for ``calibration:<id>``, that saved calibration
         (``detector``: the widefield detector it must start from)."""
         if str(coefficients_name).startswith(CALIBRATION_PREFIX):
-            self.load_calibration(str(coefficients_name)[len(CALIBRATION_PREFIX):], detector)
+            self.load_calibration(str(coefficients_name)[len(CALIBRATION_PREFIX):], detector,
+                                  camera_grid=camera_grid)
             return
         self.calibration = None
         self.calibration_axes = ()
@@ -49,12 +75,18 @@ class EtSTEDTransformService:
         self.function = self._load_transform_function(Path(transform_dir), transform_name)
         self.coefficients = self.load_coefficients(Path(transform_dir) / f'{coefficients_name}.csv')
 
-    def load_calibration(self, calibration_id: str, detector: str | None = None, folder=None) -> None:
+    def load_calibration(self, calibration_id: str, detector: str | None = None, folder=None,
+                         camera_grid: dict | None = None) -> None:
         """A saved camera <-> scan calibration, oriented camera -> scan µm.
 
         Refused, with the reason, when it does not connect a detector to the
-        scanner in µm (a calibration made against a scan's pixels), or starts
-        from another detector than ``detector``."""
+        scanner in µm (a calibration made against a scan's pixels), starts
+        from another detector than ``detector``, or was measured on camera
+        pixels other than the ones the analysis pipeline gets: the camera's
+        raw frames at its ROI and binning now (``camera_grid``: ``{"roi":
+        (x0, y0, w, h), "binning": b}``). A calibration made on a rotated or
+        flipped display, or at another ROI or binning, would centre the scan
+        elsewhere without a word; it is refused instead."""
         from imswitch.imcontrol.model import transform_store
 
         record = transform_store.load_record(calibration_id, folder)
@@ -70,6 +102,7 @@ class EtSTEDTransformService:
             raise ValueError(f"calibration '{calibration_id}' starts from {camera}, "
                              f'the widefield detector is {detector}')
         oriented = record.oriented(from_frame=camera)
+        _check_camera_grid(calibration_id, oriented.source_context, camera_grid)
         axes = tuple(str(a) for a in (oriented.target_context.extra or {}).get('axes') or ())
         if len(axes) != 2:
             raise ValueError(f"calibration '{calibration_id}' does not say which scan devices its µm are")

@@ -324,7 +324,8 @@ class TransformCalibrationController(ImConWidgetController):
 
         target_scale = transform.target_context.pixel_size_um
         try:
-            onScan = self._scanFrameToDisplayedPixels(transform)
+            onScan = self._scanFrameToDisplayedPixels(transform.target_frame, transform.target_context)
+            fromScan = self._scanFrameToDisplayedPixels(transform.source_frame, transform.source_context)
         except ValueError as error:
             self._clearAppliedTarget()
             self._widget.setApplyChecked(False)
@@ -333,6 +334,10 @@ class TransformCalibrationController(ImConWidgetController):
         if onScan is not None:
             toPixels, target_scale = onScan
             matrix = toPixels @ np.asarray(matrix, dtype=float)
+        if fromScan is not None:
+            # the moving image is a scan too (two point detectors): its layer's
+            # pixels are µm only through the scan it shows now
+            matrix = np.asarray(matrix, dtype=float) @ np.linalg.inv(fromScan[0])
 
         try:
             if self._appliedTarget is not None and self._appliedTarget != target:
@@ -355,26 +360,27 @@ class TransformCalibrationController(ImConWidgetController):
             f"{target['kind'].replace('_', ' ')} {target['name']}"
         )
 
-    def _scanFrameToDisplayedPixels(self, transform):
-        """For a calibration into scan µm (made from a scan recording or a
-        live snap of a point detector): the 3x3 affine from those µm to the
-        pixels of that detector's frame on screen now, and that layer's pixel
-        scale -- so applying it puts the moving image over the scan the viewer
-        shows. ``None`` for a calibration in pixels. Raises ``ValueError``
-        when the scan detector shows no frame with a scan geometry."""
+    def _scanFrameToDisplayedPixels(self, frame, context):
+        """For one side of a calibration in scan µm (made from a scan
+        recording or a live snap of a point detector): the 3x3 affine from
+        those µm to the pixels of that detector's frame on screen now, and
+        that layer's pixel scale -- so applying it puts the moving image over
+        the scan the viewer shows. ``None`` for a side in pixels. Raises
+        ``ValueError`` when the scan detector shows no frame with a scan
+        geometry."""
         from imswitch.imcommon.algorithms.transforms.bead_registration import scan_axes, scan_geometry_affine
         from imswitch.imcontrol.controller.display_transform import raw_to_display_point
 
-        if not str(transform.target_frame or "").startswith("scanner:"):
+        if not str(frame or "").startswith("scanner:"):
             return None
-        detector = transform.target_context.detector
+        detector = context.detector
         displayed = self._imageWidget.getScanGeometry(detector) if detector else None
         scale = self._imageWidget.liveLayerScale(detector) if detector else None
         if displayed is None or scale is None:
             raise ValueError(f"the calibration is in scan µm; apply it once {detector or 'the scan detector'} "
                              "shows a scan in the viewer")
         axes = scan_axes(displayed.geometry)[:2]
-        order = tuple((transform.target_context.extra or {}).get("axes") or ()) or None
+        order = tuple((context.extra or {}).get("axes") or ()) or None
         pixelToScan, _ = scan_geometry_affine({"axes": axes}, order)
         scanToRaw = np.linalg.inv(np.asarray(pixelToScan.as_matrix(), dtype=float))
         rawShape = (int(axes[1]["count"]), int(axes[0]["count"]))

@@ -8,6 +8,7 @@ is placed at any later setting (``imcommon.algorithms.transforms.placement``).
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from imswitch.imcommon.algorithms.transforms.placement import (
     CONVERSION_EXACT,
@@ -103,3 +104,43 @@ def test_a_camera_snap_stays_in_pixels():
     panel = _panel(camera)
     context = _context(panel, np.zeros((64, 64)))
     assert TransformCalibrationController._scanSnapSource(panel, "Det", np.zeros((64, 64)), context) is None
+
+
+# ---- Apply of a calibration in scan µm goes through the scan on screen -------------
+
+def _onScreen(display_transform):
+    """A panel whose 'Det' shows the 40 x 50 scan of ``_snapSource`` with
+    ``display_transform``, at a layer scale of (0.25, 0.2)."""
+    geometry = FrameGeometry(axes=(AxisGeometry("ScanX", 0.2, 50, -10.0), AxisGeometry("ScanY", 0.25, 40, 5.0)))
+    displayed = DisplayedScanGeometry(geometry, display_transform, (40, 50))
+    widget = SimpleNamespace(getScanGeometry=lambda name: displayed, liveLayerScale=lambda name: (0.25, 0.2))
+    return SimpleNamespace(_imageWidget=widget)
+
+
+def _micrometres(row, col):
+    """(ScanY, ScanX) µm of raw pixel (row, col) of that scan."""
+    return 5.0 + 0.25 * row, -10.0 + 0.2 * col
+
+
+@pytest.mark.parametrize("rotation, flip_x", [(0, False), (90, True), (270, False)])
+def test_scan_micrometres_land_on_the_displayed_pixel(rotation, flip_x):
+    from imswitch.imcontrol.controller.display_transform import DisplayTransform, raw_to_display_point
+
+    transform = DisplayTransform(rotation=rotation, flip_x=flip_x)
+    context = SimpleNamespace(detector="Det", extra={"axes": ["ScanY", "ScanX"]})
+    toPixels, scale = TransformCalibrationController._scanFrameToDisplayedPixels(
+        _onScreen(transform), "scanner:galvo", context)
+    assert scale == (0.25, 0.2)
+    for row, col in ((0, 0), (3, 7), (39, 49)):
+        y, x = _micrometres(row, col)
+        shown = toPixels @ np.array([y, x, 1.0])
+        np.testing.assert_allclose(shown[:2], raw_to_display_point(row, col, (40, 50), transform), atol=1e-9)
+
+
+def test_a_side_in_pixels_is_left_alone_and_a_scan_without_a_frame_is_refused():
+    context = SimpleNamespace(detector="Det", extra={})
+    assert TransformCalibrationController._scanFrameToDisplayedPixels(
+        _onScreen(None), "detector:Det", context) is None
+    empty = SimpleNamespace(_imageWidget=SimpleNamespace(getScanGeometry=lambda n: None, liveLayerScale=lambda n: None))
+    with pytest.raises(ValueError, match="shows a scan"):
+        TransformCalibrationController._scanFrameToDisplayedPixels(empty, "scanner:galvo", context)

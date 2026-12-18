@@ -708,22 +708,44 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         analog = self._analogParameterDict
         centres = np.asarray(analog['axis_centerpos'], dtype=float)
         old = np.asarray(attrs.get('ScanStage:axis_centerpos', centres), dtype=float)
-        panelLengths = attrs.get('ScanStage:axis_length')
-        sameScan = (panelLengths is not None
-                    and np.shape(panelLengths) == np.shape(analog.get('axis_length'))
-                    and np.allclose(np.asarray(panelLengths, dtype=float),
-                                    np.asarray(analog.get('axis_length'), dtype=float)))
+        def same(key):
+            panel, ours = attrs.get(f'ScanStage:{key}'), analog.get(key)
+            if panel is None or ours is None:
+                return panel is None and ours is None
+            try:
+                return np.shape(panel) == np.shape(ours) and np.allclose(
+                    np.asarray(panel, dtype=float), np.asarray(ours, dtype=float))
+            except (TypeError, ValueError):
+                return list(np.ravel(panel)) == list(np.ravel(ours))
+        sameDevices = same('target_device')
+        sameScan = sameDevices and same('axis_length') and same('axis_step_size')
         # The scan that ran: the panel's shared attributes describe the panel's
         # scan, which is not this one when it came from a scan file (Load scan
         # file…, etSTED.triggeredScan) -- an overview in the panel, a close-up here.
         for key, value in analog.items():
             if key != 'axis_startpos':
                 attrs[f'ScanStage:{key}'] = copy.deepcopy(value)
-        for key, value in (self.__dict__.get('_digitalParameterDict') or {}).items():
+        digital = self.__dict__.get('_digitalParameterDict') or {}
+        if not sameScan:
+            # the panel's own TTL keys say nothing about this scan
+            for key in [k for k in attrs if k.startswith('ScanTTL:') and k[len('ScanTTL:'):] not in digital]:
+                del attrs[key]
+        if not sameDevices:
+            # derived from the panel's devices, not this scan's
+            for key in ('positive_direction', 'scan_axis_devices', 'scan_axis_physical', 'axis_order'):
+                if key not in analog:
+                    attrs.pop(f'ScanStage:{key}', None)
+        for key, value in digital.items():
             attrs[f'ScanTTL:{key}'] = copy.deepcopy(value)
         if not sameScan:
+            loaded = np.asarray(self.__dict__.get('_scanFileCentres') or centres, dtype=float)
             if 'axis_startpos' in analog:
-                attrs['ScanStage:axis_startpos'] = copy.deepcopy(analog['axis_startpos'])
+                start = copy.deepcopy(analog['axis_startpos'])
+                if loaded.shape == centres.shape:
+                    for index, delta in enumerate(centres - loaded):
+                        if index < len(start) and start[index] is not None:
+                            start[index] = (np.asarray(start[index], dtype=float) + delta).tolist()
+                attrs['ScanStage:axis_startpos'] = start
         elif old.shape == centres.shape:
             attrs['ScanStage:axis_centerpos'] = centres
             start = attrs.get('ScanStage:axis_startpos')
@@ -1024,6 +1046,40 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         self._widget.initParamFields(self._pipeline_params)
         self._set_status('idle', f'Loaded pipeline: {name}')
 
+    def _holdUnscannedAxes(self, analog, positioners) -> list:
+        """A saved scan's centre for an axis it does not scan (a Z at length
+        1, say) is where that positioner was when the file was saved; each
+        triggered scan moves it there. For a scan from a file, put the
+        positioner's position now in its place, so an event does not move Z.
+        Returns ``'<device> at <µm>'`` for each axis held."""
+        held = []
+        centres = analog.get('axis_centerpos')
+        for index, name in enumerate(analog.get('target_device') or ()):
+            if name == 'None' or name in positioners or centres is None or index >= len(centres):
+                continue
+            try:
+                positioner = self._master.positionersManager[name]
+                now = float(positioner.position[positioner.axes[0]])
+            except Exception as error:  # noqa: BLE001 - keep the file's value, and say so
+                self._logger.warning(f'{name}: position unknown ({error}); the scan file\'s {centres[index]} is kept.')
+                continue
+            centres[index] = now
+            held.append(f'{name} at {now:g}')
+        return held
+
+    def _cameraGrid(self, detector):
+        """``{"roi": (x0, y0, w, h), "binning": b}`` of a camera now (as the
+        Transform Calibration panel records it), or ``None``."""
+        try:
+            manager = self._master.detectorsManager[detector]
+            if bool(getattr(manager, 'isScanDriven', False)):
+                return None
+            start = tuple(int(v) for v in manager.frameStart)
+            shape = tuple(int(v) for v in manager.shape)
+            return {'roi': (start[0], start[1], shape[0], shape[1]), 'binning': int(manager.binning)}
+        except Exception:  # noqa: BLE001 - no grid known: nothing to compare
+            return None
+
     def _preselectSavedCalibration(self) -> None:
         """Until the user picks a transform: the saved camera -> scan
         calibration this setup uses -- the one the detector placement names,
@@ -1032,20 +1088,40 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         widget = self._widget
         if not hasattr(widget, 'selectTransformCoefs') or getattr(widget, 'userChoseTransformCoefs', False):
             return
+        from imswitch.imcontrol.model import transform_store
         from imswitch.imcontrol.model.EtSTEDTransformService import CALIBRATION_PREFIX
+
+        try:
+            fast = widget.fastImgDetectors[widget.fastImgDetectorsPar.currentIndex()]
+        except (AttributeError, IndexError, TypeError):
+            fast = None
+        try:
+            frames = {str(item['id']): {str(item.get('source_frame')), str(item.get('target_frame'))}
+                      for item in transform_store.list_records() if 'error' not in item}
+        except Exception:  # noqa: BLE001 - an unreadable folder: nothing to prefer
+            frames = {}
+
+        def fromCamera(calibration):
+            # connects this widefield detector to the scanner
+            sides = frames.get(calibration, set())
+            return (not fast or f'detector:{fast}' in sides) and any(f.startswith('scanner:') for f in sides)
 
         preferred = []
         try:
-            preferred += [str(c) for c in self._commChannel.placement.config.calibrations.values() if c]
-        except AttributeError:
-            pass
+            calibrations = dict(self._commChannel.placement.config.calibrations)
+        except (AttributeError, TypeError):
+            calibrations = {}
+        # the camera's own placement calibration first, then one the placement
+        # names for another detector (the camera as reference), then cam_to_scan
+        preferred += [str(calibrations[fast])] if fast and calibrations.get(fast) else []
+        preferred += [str(c) for c in calibrations.values() if c]
         preferred.append('cam_to_scan')
         try:
             widget.updateCoordTransformCoeffPar()
         except Exception as error:  # noqa: BLE001 - the list as it was
             self._logger.warning(f'Could not list the saved calibrations: {error}')
         for calibration in preferred:
-            if widget.selectTransformCoefs(CALIBRATION_PREFIX + calibration):
+            if fromCamera(calibration) and widget.selectTransformCoefs(CALIBRATION_PREFIX + calibration):
                 return
 
     def loadTransform(self) -> None:
@@ -1057,7 +1133,7 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         except (AttributeError, IndexError, TypeError):
             pass
         self._transformService.load(self._widget.transformDir, transformName, transformCoefName,
-                                    detector=detectorFast)
+                                    detector=detectorFast, camera_grid=self._cameraGrid(detectorFast))
         self.transform = self._transformService.function
         self._transformCoeffs = self._transformService.coefficients
 
@@ -1237,6 +1313,7 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
             self._logger.warning('No scan controller could provide scan parameters.')
             return
         self._scanFile = None
+        self._scanFileCentres = None
         self.assignScanParameters(*params)
 
     def loadScanParametersFromFile(self, path=None) -> bool:
@@ -1259,8 +1336,13 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         if params is None:
             self._set_status('error', 'No scan panel to read the scan file with.')
             return False
-        self.assignScanParameters(*params)
+        analog, digital, positioners = params
+        held = self._holdUnscannedAxes(analog, positioners)
+        self.assignScanParameters(analog, digital, positioners)
         self._scanFile = str(path)
+        self._scanFileCentres = [float(c) for c in analog.get('axis_centerpos') or ()]
+        if held:
+            self._logger.info(f'Scan file {path}: {", ".join(held)} kept where they are, not the file\'s values.')
         self._widget.loadScanParametersStatus.setText(
             f'{os.path.basename(str(path))}: ' + self._widget.loadScanParametersStatus.toPlainText())
         self._set_status('idle', f'Scan parameters loaded from {os.path.basename(str(path))}.')

@@ -454,7 +454,12 @@ class ScanWorkflowService(SignalInterface):
         as the scan panel would hold them, without leaving the panel on it:
         the panel loads the file, the parameters are read, and the panel's
         own scan is put back. Raises ``ValueError`` (or the panel's error)
-        when the file cannot be loaded; ``None`` without a scan panel."""
+        when the file cannot be loaded, and a ``RuntimeError`` saying so when
+        the panel could not be put back; ``None`` without a scan panel.
+
+        On the way the panel's scan, its shared ``ScanStage``/``ScanTTL``
+        attributes and its built signals change twice (to the file's scan and
+        back); nothing runs in between."""
         import copy
 
         controller = self._scan_parameter_source()
@@ -464,12 +469,22 @@ class ScanWorkflowService(SignalInterface):
                    for name in ('getScanParameters', 'setScanParameters', 'loadScanParamsFromFile')):
             raise ValueError('the scan panel cannot load a scan file')
         kept = controller.getScanParameters()
+        result = error = None
         try:
             controller.loadScanParamsFromFile(str(path))
             analog, digital, positioners = controller.getScanParametersSnapshot()
-            return copy.deepcopy(analog), copy.deepcopy(digital), list(positioners)
-        finally:
+            result = copy.deepcopy(analog), copy.deepcopy(digital), list(positioners)
+        except Exception as failure:  # noqa: BLE001 - re-raised after the panel is put back
+            error = failure
+        try:
             controller.setScanParameters(kept)
+        except Exception as failure:  # noqa: BLE001 - said, with what the panel holds now
+            raise RuntimeError(
+                f'the Scan panel could not be put back on its own scan ({failure}); '
+                f'it may now hold {path}') from failure
+        if error is not None:
+            raise error
+        return result
 
     def _scan_parameter_source(self):
         def answers(controller):
