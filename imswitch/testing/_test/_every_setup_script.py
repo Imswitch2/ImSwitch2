@@ -306,7 +306,8 @@ if cameras():
                       ).get('mockSample') or {}
             excitation = sample.get('excitation') if isinstance(sample, dict) else None
             excitation = list(excitation or [])
-            entry = {'excitation': excitation, 'hasSample': bool(sample)}
+            entry = {'excitation': excitation, 'hasSample': bool(sample),
+                     'modality': sample.get('modality') if isinstance(sample, dict) else None}
             with freeRunning(camera):
                 lasersOff()
                 rig.settle(0.3)

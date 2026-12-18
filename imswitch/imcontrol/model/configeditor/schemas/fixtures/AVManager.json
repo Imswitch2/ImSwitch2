@@ -3,7 +3,11 @@
   "device": {
     "managerName": "AVManager",
     "managerProperties": {
-      "avcam": {},
+      "avcam": {
+        "blacklevel": 1.5,
+        "exposure": 1.5,
+        "gain": 1.5
+      },
       "cameraListIndex": "example",
       "cameraPixelSizeUm": 1.5,
       "mockRandomSeed": 1,

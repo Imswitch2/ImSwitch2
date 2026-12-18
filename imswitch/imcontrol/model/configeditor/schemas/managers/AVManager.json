@@ -3,7 +3,31 @@
   "additionalProperties": true,
   "properties": {
     "avcam": {
+      "additionalProperties": true,
       "description": "Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup; the mock accepts and ignores them.",
+      "properties": {
+        "blacklevel": {
+          "x-imswitch-kind": "number",
+          "x-imswitch-source": [
+            "code:default:number",
+            "code:optional(get)"
+          ]
+        },
+        "exposure": {
+          "x-imswitch-kind": "number",
+          "x-imswitch-source": [
+            "code:default:number",
+            "code:optional(get)"
+          ]
+        },
+        "gain": {
+          "x-imswitch-kind": "number",
+          "x-imswitch-source": [
+            "code:default:number",
+            "code:optional(get)"
+          ]
+        }
+      },
       "type": "object",
       "x-imswitch-kind": "object",
       "x-imswitch-source": [

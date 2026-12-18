@@ -61,14 +61,18 @@ class AVManager(DetectorManager):
 
         self.crop(hpos=0, vpos=0, hsize=fullShape[0], vsize=fullShape[1])
         self.pixel_format = self._camera.getPropertyValue("pixel_format")
-        # Prepare parameters
+        # Prepare parameters. They start at what the setup's ``avcam`` block
+        # gave the camera just above: a default of 100 ms here put every AV
+        # camera at 100 ms once the detector settings were applied, whatever
+        # the setup said (the STORM demo's 20 ms; audit 2026-12-18).
+        avcam = detectorInfo.managerProperties['avcam']
         parameters = {
-            'exposure': DetectorNumberParameter(group='Misc', value=100, valueUnits='ms',
-                                                editable=True),
-            'gain': DetectorNumberParameter(group='Misc', value=1, valueUnits='arb.u.',
-                                            editable=True),
-            'blacklevel': DetectorNumberParameter(group='Misc', value=100, valueUnits='arb.u.',
-                                            editable=True),
+            'exposure': DetectorNumberParameter(group='Misc', value=avcam.get('exposure', 100.0),
+                                                valueUnits='ms', editable=True),
+            'gain': DetectorNumberParameter(group='Misc', value=avcam.get('gain', 1.0),
+                                            valueUnits='arb.u.', editable=True),
+            'blacklevel': DetectorNumberParameter(group='Misc', value=avcam.get('blacklevel', 100.0),
+                                                  valueUnits='arb.u.', editable=True),
             'image_width': DetectorNumberParameter(group='Misc', value=fullShape[0], valueUnits='arb.u.',
                         editable=False),
             'image_height': DetectorNumberParameter(group='Misc', value=fullShape[1], valueUnits='arb.u.',
