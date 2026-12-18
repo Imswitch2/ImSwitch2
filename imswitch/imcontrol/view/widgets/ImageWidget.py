@@ -1032,6 +1032,7 @@ class ImageWidget(QtWidgets.QWidget):
         if layer.data.ndim != im.ndim:
             self._recreateLiveLayer(name, im, scale)
             self._setScanGeometry(name, scanGeometry)
+            self._followNotScanned(name, im)
             return
 
         # Same-ndim update: scale-before-data is safe because the scale setter
@@ -1042,6 +1043,20 @@ class ImageWidget(QtWidgets.QWidget):
         layer.data = im
         self._setScanGeometry(name, scanGeometry)
         self._applyLiveSourceRegistration(name)
+        self._followNotScanned(name, im)
+
+    def setTrajectoryImage(self, name, isTrajectory):
+        """Whether ``name`` shows gridded trajectory images (see
+        NapariLiveLayers.setTrajectoryImage)."""
+        liveLayers = self.__dict__.get('liveLayers')
+        if liveLayers is not None:
+            liveLayers.setTrajectoryImage(name, isTrajectory)
+
+    def _followNotScanned(self, name, im):
+        """Unscanned (NaN) pixels gray: see NapariLiveLayers.followNotScanned."""
+        liveLayers = self.__dict__.get('liveLayers')
+        if liveLayers is not None:
+            liveLayers.followNotScanned(name, im)
 
     def clearImage(self, name):
         self.setImage(name, np.zeros((1, 1)))

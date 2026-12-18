@@ -20,7 +20,12 @@ from typing import Any
 
 import numpy as np
 
-from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_table
+from imswitch.imcommon.model.colormaps import (
+    CUSTOM_COLORMAP_POINTS,
+    NAN_COLORMAPS,
+    NOT_SCANNED_COLOR,
+    colormap_table,
+)
 from imswitch.improcess.model.result import result_kind
 
 #: Kinds that have a napari layer representation at all.
@@ -43,6 +48,15 @@ def portable_colormap(name):
     build them.
     """
     name = str(name or "gray")
+    if name in NAN_COLORMAPS:
+        try:
+            from napari.utils.colormaps import ensure_colormap
+
+            base = ensure_colormap(NAN_COLORMAPS[name])
+            return {"name": name, "colors": base.colors.tolist(),
+                    "controls": base.controls.tolist(), "nan_color": list(NOT_SCANNED_COLOR)}
+        except Exception:  # noqa: BLE001 -- a napari without nan_color: the base map
+            return NAN_COLORMAPS[name]
     table = colormap_table(name) if name in CUSTOM_COLORMAP_POINTS else None
     if table is not None:
         return {"name": name, "colors": [list(rgb) for rgb in table]}
