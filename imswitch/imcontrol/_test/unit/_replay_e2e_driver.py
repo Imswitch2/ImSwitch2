@@ -83,6 +83,8 @@ def snap(controller, folder, fmt):
     rec.setRecFolder(folder)
     rec.setRecFileFormat(fmt)
     rec._widget.setSaveSnapFormat(fmt)
+    # Recording now opens on Auto; these drivers snap the current detector.
+    rec._widget.setDetectorMode(-1)
     rec.snap()
     pattern = '*.h5' if fmt == 'HDF5' else '*.zarr'
     for _ in range(100):
