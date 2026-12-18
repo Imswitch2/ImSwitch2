@@ -63,3 +63,43 @@ def test_a_calibration_between_two_snaps_is_placed_exactly():
     native = calibration_to_reference(record, "Camera", "APD", native_axes=("ScanX", "ScanY"),
                                       scan_detectors=("APD",))
     assert native.conversion == CONVERSION_EXACT
+
+
+# ---- a point detector's snap is in scan µm, as its recording is --------------------
+
+def _snapSource(display_transform=None, image=None, axes=("Y", "X")):
+    from imswitch.imcontrol.controller.display_transform import DisplayTransform, apply_display_transform
+
+    geometry = FrameGeometry(axes=(AxisGeometry("ScanX", 0.2, 50, -10.0), AxisGeometry("ScanY", 0.25, 40, 5.0)))
+    transform = display_transform or DisplayTransform()
+    raw = np.arange(40 * 50, dtype=float).reshape(40, 50) if image is None else image
+    shown, _ = apply_display_transform(raw, None, transform)
+    panel = _panel(SimpleNamespace(isScanDriven=True), DisplayedScanGeometry(geometry, transform, (40, 50)))
+    panel._setupInfo = SimpleNamespace(positioners={
+        "ScanX": SimpleNamespace(axes=[axes[1]]), "ScanY": SimpleNamespace(axes=[axes[0]])})
+    panel._physicalScanOrder = lambda a: TransformCalibrationController._physicalScanOrder(panel, a)
+    context = TransformCalibrationController._snapContext(panel, "Det", shown, (0.25, 0.2))
+    return raw, TransformCalibrationController._scanSnapSource(panel, "Det", shown, context)
+
+
+def test_a_point_detector_snap_maps_its_pixels_to_the_scan_positions():
+    raw, source = _snapSource()
+    assert source.world_frame == "scanner:galvo" and source.world_units == "um"
+    assert source.world_axes == ("ScanY", "ScanX")          # the setup says which is Y
+    np.testing.assert_array_equal(source.image, raw)
+    # pixel (row 3, col 7): ScanY 5 + 3 * 0.25, ScanX -10 + 7 * 0.2
+    np.testing.assert_allclose(source.pixel_to_world.map_points(np.array([[3.0, 7.0]]))[0], [5.75, -8.6])
+
+
+def test_a_rotated_display_is_turned_back_before_the_scan_positions_apply():
+    from imswitch.imcontrol.controller.display_transform import DisplayTransform
+
+    raw, source = _snapSource(DisplayTransform(rotation=90, flip_x=True))
+    np.testing.assert_array_equal(source.image, raw)
+
+
+def test_a_camera_snap_stays_in_pixels():
+    camera = SimpleNamespace(isScanDriven=False, frameStart=(0, 0), shape=(64, 64), binning=1, fullShape=(64, 64))
+    panel = _panel(camera)
+    context = _context(panel, np.zeros((64, 64)))
+    assert TransformCalibrationController._scanSnapSource(panel, "Det", np.zeros((64, 64)), context) is None
