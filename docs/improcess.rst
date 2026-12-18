@@ -215,7 +215,9 @@ follows the rules of the live view's 3D view (see "The 3D view" in
   volume.  napari's own reset button resets the angles too.
 * The **3D rendering** box under *Choose view* sets how volumes are drawn in
   3D: *Attenuated MIP* (the default), *MIP*, *Iso*, *Translucent*, *Average*,
-  plus a movable *Slice plane*, *Perspective*, *Axes* and *Scale bar*.  It applies
+  plus a movable *Slice plane*, *Perspective*, *Axes*, *Scale bar* and **Focus**
+  (fade what lies further than a radius from the view's centre; double-click a
+  structure to centre on it; see "The 3D view" in :doc:`gui`).  It applies
   in 3D only and is kept for the session (not saved with the setup).  *Axes* and
   *Scale bar* are set only when you change them there; entering 3D leaves the
   overlays as you had them.

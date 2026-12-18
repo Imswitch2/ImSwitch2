@@ -1024,6 +1024,24 @@ everything, angles included.
   (shift-drag it, as napari offers).
 * **Perspective** (45 degrees; off is orthographic), **Axes** (the axes overlay)
   and **Scale bar**.
+* **Focus**: fade what lies further than a radius from the centre of the 3D
+  view (the point it rotates about), so the structure you look at stands out of
+  the rest.  *r* is the radius in the units of the view (those of the scale bar;
+  *auto* is 15 % of the largest side of the data); the percentage is what is
+  left of a structure far outside it (15 % by default).  The fade eases in over
+  a quarter of the radius.  Pan to move the centre, or **double-click** a
+  structure to make it the centre (the brightest voxel under the pointer, as a
+  maximum projection shows it); a grey dot shows the centre while the camera
+  moves.  While focus is on in 3D, napari's double-click zoom is replaced by
+  this; it is back in 2D and when focus is off.  Distances are in world units,
+  so a coarse z step counts as it is.
+
+  Focus is drawn on the graphics card: nothing in the data changes, and
+  saving, exports and measurements see the data as it is.  It fades image
+  volumes (in every rendering: the values outside are pulled towards the lower
+  contrast limit); label, point, shape and track layers and the 2-D view are
+  not faded, and napari-storm's localization layers keep storm's own focus
+  mode.  The idea and the falloff follow napari-storm's focus mode.
 
 These apply to image layers in the 3D view only: 2-D is unchanged, and the
 overlays and perspective are put back when you return to it.  A layer gets the
