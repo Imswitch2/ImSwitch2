@@ -260,7 +260,8 @@ class CalibrationRunController(ImConWidgetController):
         from the positioner itself. ``step_um`` defaults to 5 % of the field
         of view; steps ±1× and ±2× that are made (those the positioner's range
         allows) and the positioner returns to where it was. ``apply`` sets the
-        new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+        new conversion for this session, for hand moves and scans alike
+        (NI-DAQ positioners), ``save_to_setup``
         writes it into the setup file. Returns the numbers and the file with
         the measurement. """
         positioners = dict(self._master.positionersManager)
@@ -352,6 +353,28 @@ class CalibrationRunController(ImConWidgetController):
         if apply:
             manager = dict(self._master.positionersManager)[result.positioner]
             manager.setConversionFactor(result.new_conversion)
+            # Scans read the conversion from the setup (GalvoScanDesigner, the
+            # NI-DAQ scan engine), not from the manager: without this a hand
+            # move would use the new µm per volt and a scan the old one.
+            # Through __dict__: a controller built without QObject.__init__
+            # raises RuntimeError on a missing attribute.
+            setup = self.__dict__.get('_setupInfo')
+            info = (getattr(setup, 'positioners', None) or {}).get(result.positioner)
+            props = getattr(info, 'managerProperties', None)
+            if isinstance(props, dict):
+                props['conversionFactor'] = float(result.new_conversion)
+            # A scan panel keeps what it built from the old factor (a cached
+            # design in volts, the Simple page's reach in µm): tell it.
+            channel = self.__dict__.get('_commChannel')
+            registry = getattr(channel, 'controllerRegistry', None)
+            for controller in list((registry() if callable(registry) else {}).values()):
+                changed = getattr(controller, 'positionerScaleChanged', None)
+                if callable(changed):
+                    try:
+                        changed(result.positioner)
+                    except Exception:
+                        self.__logger.warning(
+                            f'{type(controller).__name__} did not take the new scale')
             done['applied'] = True
         if save:
             write_conversion_to_setup(self._setupFilePath(), result.positioner,

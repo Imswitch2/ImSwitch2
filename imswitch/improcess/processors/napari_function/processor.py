@@ -270,24 +270,46 @@ class NapariFunctionProcessor(Processor):
 
 class _Bridge(QtCore.QObject):
     """Runs a job on a daemon thread; what it emits arrives on the thread this object lives in
-    (the GUI thread), as a queued signal."""
+    (the GUI thread), as a queued signal.
+
+    The bridge has no Qt parent and is kept alive until its last job has ended: a job can
+    outlive the panel (a panel built and closed at once, as in a test), and emitting a signal
+    of a QObject that its parent's destruction deleted crashes the process. The panel's
+    connection goes when the panel does, so a late result is simply dropped.
+    """
 
     delivered = QtCore.Signal(object)
+    _ended = QtCore.Signal()
+
+    #: Bridges with a job still running; released on the GUI thread when the last one ends.
+    _alive: "set[_Bridge]" = set()
+
+    def __init__(self):
+        super().__init__()
+        self._running = 0
+        self._ended.connect(self._release)
 
     def spawn(self, job: Callable) -> None:
+        self._running += 1
+        _Bridge._alive.add(self)
+
         def run():
             try:
                 job(self._emit)
             except BaseException as exc:  # noqa: BLE001 - a job that dies must still end the panel's busy state
                 self._emit(("failed", exc))
+            finally:
+                self._ended.emit()
 
         threading.Thread(target=run, name="napari-function-panel", daemon=True).start()
 
     def _emit(self, payload) -> None:
-        try:
-            self.delivered.emit(payload)
-        except RuntimeError:        # the panel was deleted while the job ran
-            pass
+        self.delivered.emit(payload)
+
+    def _release(self) -> None:
+        self._running -= 1
+        if self._running <= 0:
+            _Bridge._alive.discard(self)
 
 
 class _FunctionPanel(QtWidgets.QWidget):
@@ -315,7 +337,7 @@ class _FunctionPanel(QtWidgets.QWidget):
         self._checking = False
         self._cancel = False
         self._updating = False
-        self._bridge = _Bridge(self)
+        self._bridge = _Bridge()
         self._bridge.delivered.connect(self._deliver)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

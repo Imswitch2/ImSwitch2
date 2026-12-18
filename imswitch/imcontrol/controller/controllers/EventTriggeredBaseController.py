@@ -72,6 +72,9 @@ from imswitch.imcontrol.model.EventTriggeredSession import (
     EventTriggeredSessionState,
 )
 
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 from ..basecontrollers import ImConWidgetController
 from .._common_stop import CommonStopMember, commonStopOf
 from .SmartModeRoleMixin import SmartModeRoleMixin
@@ -676,9 +679,8 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
                 frame = self._master.detectorsManager[name].getLatestFrameShared(is_save=True)
                 self._checkFrameIsThisScan(name, frame, scanInfo)
                 frames[name] = frame
-            attrs = self._eventFileAttributes(event)
             saver.submit(event['index'], event['stamp'], frames,
-                         {name: attrs for name in frames})
+                         self._eventFileAttributesFor(event, list(frames)))
         except Exception as error:
             self._logger.error('Could not save the triggered scan', exc_info=True)
             saver.fail(f'event {event["index"]}: {error}')
@@ -713,6 +715,19 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         attrs.update(event['attrs'])
         attrs['EtSTED:scan_end_time_utc'] = event.get('scan_end_time') or utc_iso()
         return attrs
+
+    def _eventFileAttributesFor(self, event: dict, names) -> dict:
+        """Each detector's attributes for a triggered scan: the event's
+        attributes with the participants block of that detector's file."""
+        attrs = self._eventFileAttributes(event)
+        options = getattr(self.__dict__.get('_widget'), '_options', None)
+        powerDevices = laser_power_devices(self.__dict__.get('_setupInfo'))
+        return {
+            name: recording_attrs_for(attrs, name, rec_mode='ScanOnce',
+                                      scan_ran=True, options=options,
+                                      power_devices=powerDevices)
+            for name in names
+        }
 
     def _stopAfterSaveFailure(self) -> None:
         saver = self._eventSaver

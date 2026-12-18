@@ -227,8 +227,8 @@ conversion is off; for NI-DAQ positioners the corrected ``conversionFactor``
 (µm per volt) is the old one times that factor. The result also gives the
 direction the positioner moves in the image and how linear it is, and is
 saved in ``ImSwitchConfig/calibrations/positioner_scale``. *Use for this
-session* sets the new conversion at once (the stage stays where it is; its
-reported position is re-expressed); *Use and save in setup file* also writes
+session* sets the new conversion at once, for moves by hand and for scans
+alike (the stage stays where it is; its reported position is re-expressed; the scan panels design their next scan anew, and the Simple point scan page takes the new reach); *Use and save in setup file* also writes
 ``managerProperties.conversionFactor`` of that positioner into the setup file.
 
 It needs the camera's live view on a sample with structure. It is refused for
