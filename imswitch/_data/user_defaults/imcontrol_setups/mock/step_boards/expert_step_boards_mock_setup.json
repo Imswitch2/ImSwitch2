@@ -6,6 +6,20 @@
             "digitalLine": "triggerscope/ttl2",
             "managerName": "HamamatsuManager",
             "managerProperties": {
+                "mockSample": {
+                    "preset": "cells",
+                    "modality": "widefield",
+                    "stage": {
+                        "z": [
+                            "Z",
+                            "Z"
+                        ]
+                    },
+                    "excitation": [
+                        "561 (EXC)"
+                    ],
+                    "peakCounts": 1500
+                },
                 "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
                 "hamamatsu": {
