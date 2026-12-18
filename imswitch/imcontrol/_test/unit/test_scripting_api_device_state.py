@@ -123,6 +123,18 @@ def test_laser_value_state_and_info():
                                         'max': 100, 'step': 0.5, 'binary': False}
 
 
+def test_a_calibrated_lasers_info_is_the_percent_range_its_value_is_checked_against():
+    """A laser on a power calibration takes 0..100 %: its info gave the drive's
+    0..5 with "%" as units, so a script that set ``max`` asked for 5 %
+    (audit 2026-12-18)."""
+    laser = SimpleNamespace(wavelength=647, valueUnits='%', valueRangeMin=0,
+                            valueRangeMax=5, valueRangeStep=0.01, isBinary=False,
+                            usesCalibrationLookup=lambda: True)
+    ctrl = _bare(LaserController, _master=SimpleNamespace(lasersManager={'647': laser}))
+    info = ctrl.getLaserInfo('647')
+    assert (info['min'], info['max'], info['units']) == (0, 100, '%')
+
+
 # --- positioners ------------------------------------------------------------
 
 def test_positioner_axis_position_and_axes():

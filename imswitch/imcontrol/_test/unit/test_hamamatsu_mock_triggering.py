@@ -180,3 +180,21 @@ def test_simulated_nidaq_triggers_hamamatsu_manager_mock_frames():
         assert all(frame.dtype == np.uint16 for frame in frames)
     finally:
         manager.stopAcquisition()
+
+
+def test_the_mock_free_runs_once_per_exposure_at_most_ten_a_second():
+    """A real camera free-running at a 500 ms exposure frames twice a
+    second; the mock framed ten times a second whatever the exposure, so a
+    long exposure gave five times the frames, and the light, of the
+    instrument (audit 2026-12-18). The mock keeps its 10 fps cap, and a
+    change keeps the frames counted so far."""
+    cam = MockHamamatsu()
+    assert cam.getPropertyValue('internal_frame_rate')[0] == 10
+    cam.setPropertyValue('exposure_time', 0.5)
+    assert cam.properties['internal_frame_rate'] == 2.0
+    assert cam.properties['internal_frame_interval'] == 0.5
+    cam.mock_start_time = time.time_ns() - int(3e9)        # 3 s at 2 fps: 6 frames
+    assert cam._mock_frame_number() == 6
+    cam.setPropertyValue('exposure_time', 0.01)            # back to the cap
+    assert cam.properties['internal_frame_rate'] == 10.0
+    assert cam._mock_frame_number() == 6                    # still 6, not 30
