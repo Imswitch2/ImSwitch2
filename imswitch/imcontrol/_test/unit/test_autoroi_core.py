@@ -305,3 +305,16 @@ def test_a_profile_with_other_features_is_refused_with_the_reason(tmp_path):
     data["feature_names"] = ["area"]
     with pytest.raises(ValueError, match="start a new profile"):
         TargetProfile.from_dict(data)
+
+
+def test_one_question_at_a_time_and_it_stays_until_answered():
+    img, ids, kinds = field(np.random.default_rng(14), counts={"interphase": 6, "debris": 3})
+    session = AutoRoiSession()
+    asked = []
+    for _ in range(8):
+        asked.append([v.id for v in session.process(img).proposals if v.asked])
+    shown = [a for a in asked if a]
+    assert shown and all(a == shown[0] and len(a) == 1 for a in shown)
+    session.answer(shown[0][0], True)
+    after = [v.id for v in session.process(img).proposals if v.asked]
+    assert len(after) == 1 and after != shown[0]

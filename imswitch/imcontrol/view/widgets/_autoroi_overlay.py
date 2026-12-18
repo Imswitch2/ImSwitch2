@@ -80,10 +80,20 @@ class AutoRoiOverlay(QtCore.QObject):
             self.hide(clickable=True)
             return
         if self._layer is None or self._layer not in self._viewer.layers:
+            selection = getattr(self._viewer.layers, 'selection', None)
+            previous = getattr(selection, 'active', None)
             self._layer = self._viewer.add_shapes(
                 self._polygons, shape_type='polygon', edge_color=colours, edge_width=widths,
                 face_color='transparent', name=self.LAYER_NAME, features={'label': labels},
                 text={'string': '{label}', 'color': '#ffb000', 'size': 14, 'anchor': 'upper_left'})
+            # adding a layer makes it the active one; the user's tools stay where they were
+            try:
+                if previous is not None:
+                    selection.active = previous
+                else:
+                    selection.discard(self._layer)
+            except Exception:
+                pass
         else:
             layer = self._layer
             layer.data = self._polygons

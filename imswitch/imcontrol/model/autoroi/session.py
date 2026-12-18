@@ -10,7 +10,9 @@ States of a proposal as the user sees it:
 - ``accepted``: the user said yes (or auto-accept did; ``auto`` tells);
 - ``rejected``: the user said no (not drawn by default);
 - ``likely``: the model thinks yes (score >= 0.8), not yet answered;
-- ``unsure``: neither; the few with ``asked`` carry a "?";
+- ``unsure``: neither. One proposal at a time carries a "?" (``asked``):
+  the open question stays until it is answered, its object leaves, or
+  ``QUESTION_FRAMES`` frames passed; a proposal is never asked twice;
 - ``unlikely``: the model thinks no (score <= 0.2) (not drawn by default).
 
 Before the model has answers of both kinds, every proposal is ``unsure``.
@@ -29,6 +31,9 @@ from imswitch.imcontrol.model.autoroi.profiles import Answer, TargetProfile
 from imswitch.imcontrol.model.autoroi.proposer import FEATURE_NAMES, ProposerSettings, propose
 from imswitch.imcontrol.model.autoroi.teacher import SURE, AgreementMeter, AutoAcceptGate, pick_questions
 from imswitch.imcontrol.model.autoroi.tracker import Tracker
+
+#: Frames an unanswered question stays before the next proposal is asked about.
+QUESTION_FRAMES = 20
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,8 @@ class AutoRoiSession:
         self._learner_name = make_learner(learner).name
         self._history: list[tuple[int, Answer]] = []     # (track id, answer) for undo
         self._scores: dict[int, float] = {}
+        self._asked_at: dict[int, int] = {}              # track id -> frame its question was put
+        self._frames = 0
         self._shape = None
         if self.profile.answers:
             self.scaler.update(self.profile.arrays()[0])
@@ -108,23 +115,32 @@ class AutoRoiSession:
                     self._scores[track.id] = float(scores[i])
             eligible = np.array([t.answer is None and not t.asked for t in tracks], dtype=bool)
             asked_now: list[int] = []
-            if len(tracks):
+            # One question at a time: an open question stays until it is
+            # answered, its object leaves, or it waited QUESTION_FRAMES frames.
+            open_questions = [t for t in tracks if t.asked and t.answer is None
+                              and self._asked_at.get(t.id, self._frames) > self._frames - QUESTION_FRAMES]
+            self._frames += 1
+            if len(tracks) and len(open_questions) < self.questions_per_frame:
                 labelled = self.scaler(self.profile.arrays()[0]) if self.profile.answers else None
                 asked_now = pick_questions(scores, Z, eligible, positives=self.profile.positives,
-                                           negatives=self.profile.negatives, per_frame=self.questions_per_frame,
+                                           negatives=self.profile.negatives,
+                                           per_frame=self.questions_per_frame - len(open_questions),
                                            labelled=labelled)
             for i in asked_now:
                 tracks[i].asked = True
+                self._asked_at[tracks[i].id] = self._frames
+            open_ids = {t.id for t in open_questions} | {tracks[i].id for i in asked_now}
             newly_auto = []
             if self.gate.active and scores is not None:
                 for i, track in enumerate(tracks):
                     if track.answer is None and scores[i] >= SURE:
                         track.answer, track.auto = True, True
                         newly_auto.append(track.id)
-            views = tuple(self._view(t, scores[i] if scores is not None else None) for i, t in enumerate(tracks))
+            views = tuple(self._view(t, scores[i] if scores is not None else None, t.id in open_ids)
+                          for i, t in enumerate(tracks))
         return FrameResult(views, self._shape, time.perf_counter() - start, tuple(newly_auto))
 
-    def _view(self, track, score) -> ProposalView:
+    def _view(self, track, score, asking: bool) -> ProposalView:
         if track.answer is True:
             state = "accepted"
         elif track.answer is False:
@@ -140,7 +156,7 @@ class AutoRoiSession:
         box = tuple(float(v) for v in track.box)
         return ProposalView(track.id, box, tuple(float(v) for v in track.candidate.centroid),
                             None if score is None else float(score), state,
-                            bool(track.asked and track.answer is None), bool(track.auto))
+                            bool(asking and track.answer is None), bool(track.auto))
 
     # -- answers ------------------------------------------------------------------
 
