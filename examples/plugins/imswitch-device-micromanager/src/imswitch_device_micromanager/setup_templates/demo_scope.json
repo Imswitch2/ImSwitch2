@@ -1,0 +1,72 @@
+{
+  "rs232devices": {
+    "MMCore": {
+      "managerName": "micromanager.core",
+      "managerProperties": {
+        "configFile": "MMConfig_demo.cfg",
+        "adapterPaths": [],
+        "circularBufferMB": null,
+        "logDir": null,
+        "adoptExistingCore": false,
+        "allowStartupMotion": true
+      }
+    }
+  },
+  "detectors": {
+    "Camera": {
+      "managerName": "micromanager.camera",
+      "managerProperties": {
+        "rs232device": "MMCore",
+        "label": "Camera"
+      },
+      "forAcquisition": true
+    }
+  },
+  "positioners": {
+    "Z": {
+      "managerName": "micromanager.stage",
+      "managerProperties": {
+        "rs232device": "MMCore",
+        "label": "Z",
+        "posRangeUm": [-1000, 1000]
+      },
+      "axes": ["Z"],
+      "forPositioning": true
+    },
+    "XY": {
+      "managerName": "micromanager.stage",
+      "managerProperties": {
+        "rs232device": "MMCore",
+        "label": "XY",
+        "homeable": true,
+        "posRangeUm": {"X": [-5000, 5000], "Y": [-5000, 5000]}
+      },
+      "axes": ["X", "Y"],
+      "forPositioning": true
+    }
+  },
+  "lasers": {
+    "LED": {
+      "managerName": "micromanager.light",
+      "managerProperties": {
+        "rs232device": "MMCore",
+        "label": "LED Shutter",
+        "enable": {"kind": "shutter"}
+      },
+      "wavelength": 470,
+      "valueRangeMin": null,
+      "valueRangeMax": null
+    }
+  },
+  "flipMirrors": {
+    "WhiteLight": {
+      "managerName": "micromanager.flip-mirror",
+      "managerProperties": {
+        "rs232device": "MMCore",
+        "label": "White Light Shutter"
+      },
+      "state_names": {"0": "Closed", "1": "Open"}
+    }
+  },
+  "availableWidgets": ["Settings", "View", "Recording", "Image", "Positioner", "Laser", "FlipMirror"]
+}

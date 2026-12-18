@@ -1996,6 +1996,14 @@ its header switches between the two, on the same scan.
   up to what the scanners reach); pixels and dwell follow it, and nothing
   else changes them. The measured rate also counts the re-arm between
   frames, which the one second leaves out, so on a rig it reads lower.
+- **Overview uses** names the channel and its lasers (``Channel 1: 405 (ON)``).
+- A control that is greyed out says why in its tooltip: the mode buttons and
+  **Live** while a scan runs (press Stop first), **Live** in Overview (the
+  overview always repeats), a lateral axis's step (set by **Pixel size**); the
+  message line under the panel repeats the reason for the mode buttons while
+  a scan runs.
+- **Open scan…** and **Save scan…** in the header read and write the scan's
+  settings as a file (not images; record those from the Recording panel).
 - **Acquisition** scans a chosen region, with sliders for pixel size
   (overview to Nyquist) and dwell, and an estimate of the scan time.
 - While a scan runs, a progress bar under the scan time shows the elapsed
@@ -2005,9 +2013,20 @@ its header switches between the two, on the same scan.
 - **Draw in viewer** draws the region as a rectangle on the live image (on
   the ``Scan region`` layer). Moving or resizing it changes the region;
   editing the numbers moves it. Drawing needs an image the scanners made,
-  so start the overview first. **Accept as ROI** keeps the region and takes
-  the rectangle and its layer off the viewer; going back to Overview does
-  the same.
+  so start the overview first. **Hide rectangle** takes the rectangle and
+  its layer off the viewer; the region stays as the last edit left it, and
+  going back to Overview hides it too. The right-click menu on the image has
+  the quicker forms (centre, zoom, acquire; see :doc:`viewer-actions`).
+- **The overview stays as a map.** After an overview, when the panel goes to
+  **Acquisition** and the acquired region shows, the last overview frame
+  stays in the viewer as the layer ``Overview (frozen)``, under the live image
+  and placed where it was scanned (both scans' positions are in scanner
+  micrometres, so no calibration is involved). Right-click entries and the
+  drawn rectangle work on it as on the live image. The next overview replaces
+  it; hide or delete it like any layer (a deleted one is not brought back). It
+  is a copy for looking at: it changes nothing a detector records. It is kept
+  under a Z-stack too (it lies under the stack's X-Y plane); not kept if the
+  acquisition's image shows other axes than the overview (X-Z against X-Y).
 - Live overview frames overwrite the previous frame line by line, as a
   repeated Advanced scan does. Each Start (and each scan a recording or
   script starts) begins on a blank image, also over the same field, so a

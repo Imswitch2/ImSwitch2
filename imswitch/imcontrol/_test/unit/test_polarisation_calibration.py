@@ -268,6 +268,27 @@ def test_window_measures_a_laser_power_calibration_and_stores_it(qtbot, monkeypa
     assert stored[0].record.device.name == '775'
 
 
+def test_window_opens_with_a_laser_that_has_no_value_range(qtbot):
+    """A Micro-Manager (or on/off) laser has no valueRangeMin/Max: the window
+    still opens and leaves the drive fields for the user."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.view.widgets.CalibrationRunWidget import CalibrationRunWidget
+
+    widget = CalibrationRunWidget(None)
+    qtbot.addWidget(widget)
+    widget.driveMinSpin.setValue(1.0)
+    widget.driveMaxSpin.setValue(2.0)
+    widget.laserCombo.addItem('LED')
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(_widget=widget, _master=SimpleNamespace(lasersManager={
+        'LED': SimpleNamespace(valueRangeMin=None, valueRangeMax=None, rawValueUnits='')}))
+    controller._showLaserDrive()
+    assert (widget.driveMinSpin.value(), widget.driveMaxSpin.value()) == (1.0, 2.0)
+
+
 def test_calibrations_window_lists_and_describes_polarisation_files(qtbot, demo_calibration,
                                                                     tmp_path):
     from types import SimpleNamespace
@@ -361,6 +382,70 @@ def test_positioner_scale_corrects_a_wrong_conversion(monkeypatch, tmp_path):
     assert json.loads(setup.read_text())['positioners']['stageX'][
         'managerProperties']['conversionFactor'] == pytest.approx(10.0, rel=0.02)
     assert info['applied'] and info['saved']
+
+
+def test_an_applied_scale_reaches_the_scans_too(monkeypatch, tmp_path):
+    """Scans take the conversion from the setup, the hand moves from the
+    manager: applying a measured scale changes both, so they agree."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.model.managers.scan_engines.NidaqScanEngine import NidaqScanEngine
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    info = controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0,
+                                             apply=True)
+    assert info['applied'] and not info['saved']
+    scans = NidaqScanEngine(None, nidaqManager=None, setupInfo=setup)
+    assert scans._positionerProps('stageX')['conversionFactor'] == pytest.approx(
+        manager.conversionFactor)
+    assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)
+
+
+def test_an_applied_scale_makes_the_scan_panels_design_anew(monkeypatch, tmp_path):
+    """A scan panel's cached design is in volts under parameters in µm: the
+    same next scan reused the old factor's volts until something else changed."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.ScanControllerAdvanced import (
+        ScanControllerAdvanced)
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    scan = ScanControllerAdvanced.__new__(ScanControllerAdvanced)
+    scan.__dict__['_designCache'] = ('params', 'volts from 8 µm/V', 'info')
+    told = []
+    other = SimpleNamespace(positionerScaleChanged=told.append)
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    controller.__dict__['_commChannel'] = SimpleNamespace(
+        controllerRegistry=lambda: {'Scan': scan, 'Other': other, 'Plain': object()})
+    controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0, apply=True)
+    assert scan.__dict__['_designCache'] is None
+    assert told == ['stageX']
+
+
+def test_measuring_without_apply_changes_neither(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = SimpleNamespace(positioners={'stageX': SimpleNamespace(
+        managerProperties={'conversionFactor': 8.0, 'minVolt': 0.0, 'maxVolt': 10.0})})
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    controller = _scale_controller(master)
+    controller.__dict__['_setupInfo'] = setup
+    controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0)
+    assert manager.conversionFactor == 8.0
+    assert setup.positioners['stageX'].managerProperties['conversionFactor'] == 8.0
 
 
 def _scale_controller(master):
