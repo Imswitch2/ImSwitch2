@@ -227,7 +227,15 @@ def test_a_pending_gate_defers_arming_and_retries_the_camera_lapse(harness):
     retry.fire()
     assert asked == [0], 'the provider is asked once per point'
     started = harness.manager.started[0]
-    assert started['attrs'] == {'CamA': {'base': 'attr', 'tile': 7}}
+    assert list(started['attrs']) == ['CamA']
+    assert _legacy(started['attrs']['CamA']) == {'base': 'attr', 'tile': 7}
+
+
+def _legacy(attrs):
+    """The attributes without the participants block every file now carries
+    (``test_recording_participants.py`` pins the block itself)."""
+    return {key: value for key, value in attrs.items()
+            if not str(key).startswith('Participants:')}
 
 
 def test_the_attribute_snapshot_is_taken_when_the_gate_releases(harness):
@@ -255,7 +263,7 @@ def test_the_attribute_snapshot_is_taken_when_the_gate_releases(harness):
     state['laser'] = 'on'  # what the gate does just before releasing
     pending.resolve()
     harness.timers[-1].fire()
-    assert harness.manager.started[0]['attrs']['CamA'] == {'laser': 'on'}
+    assert _legacy(harness.manager.started[0]['attrs']['CamA']) == {'laser': 'on'}
 
 
 def test_gate_attributes_apply_to_that_point_only(harness):
@@ -267,7 +275,7 @@ def test_gate_attributes_apply_to_that_point_only(harness):
     harness.ctrl.recordCameraSeries(['CamA'], 2)
     harness.finishPoint()
     harness.timers[-1].fire()
-    attrs = [a['attrs']['CamA'] for a in harness.manager.started]
+    attrs = [_legacy(a['attrs']['CamA']) for a in harness.manager.started]
     assert attrs == [{'base': 'attr', 'tile': 1}, {'base': 'attr'}]
 
 
@@ -278,7 +286,7 @@ def test_a_provider_declining_a_point_leaves_attrs_alone(harness):
     harness.ctrl.recordCameraSeries(['CamA'], 2)
     harness.finishPoint()
     harness.timers[-1].fire()
-    assert harness.manager.started[1]['attrs']['CamA'] == {'base': 'attr'}
+    assert _legacy(harness.manager.started[1]['attrs']['CamA']) == {'base': 'attr'}
 
 
 @pytest.mark.parametrize('settle, word', [

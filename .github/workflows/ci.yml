@@ -317,6 +317,44 @@ jobs:
             examples/plugins/imswitch-device-tis/tests \
             examples/plugins/imswitch-zhinst-devices/tests
 
+  micromanager-plugin:
+    # Its own job, not a line in `plugins`: pymmcore, which pymmcore-plus builds on,
+    # does not support Python 3.10, and this is the only lane that installs ImSwitch2
+    # itself on 3.11. It runs the plugin's own tests against the real MMCore with the
+    # mm-test-adapters demo devices (no hardware), including the safety rules and the
+    # provenance of a recording.
+    name: Micro-Manager plugin (Python 3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            setup.cfg
+            pyproject.toml
+            examples/plugins/imswitch-device-micromanager/pyproject.toml
+      - name: Install ImSwitch2, then the plugin
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[test]"
+          pip install -e "examples/plugins/imswitch-device-micromanager[test]"
+      - name: Check the plugin is installed and discoverable
+        run: |
+          python -c "import pymmcore_plus, mm_test_adapters, imswitch_device_micromanager"
+          python -m imswitch.imcontrol.model.plugins list | grep micromanager.core
+      - name: Run the plugin tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLBACKEND: Agg
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        # No xdist: the tests share one MMCore per process.
+        run: |
+          pytest -p pytestqt.plugin -p pytest_timeout \
+            examples/plugins/imswitch-device-micromanager/tests \
+            --timeout=300 -v
+
   docs:
     # Read the Docs builds with fail_on_warning, so a broken toctree or
     # reference used to surface only after merge. Same requirements as RTD
