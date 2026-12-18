@@ -1048,7 +1048,8 @@ api.imcontrol
       from the positioner itself. ``step_um`` defaults to 5 % of the field
       of view; steps ±1× and ±2× that are made (those the positioner's range
       allows) and the positioner returns to where it was. ``apply`` sets the
-      new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+      new conversion for this session, for hand moves and scans alike
+      (NI-DAQ positioners), ``save_to_setup``
       writes it into the setup file. Returns the numbers and the file with
       the measurement.
 

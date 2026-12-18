@@ -12,6 +12,8 @@ from qtpy import QtWidgets  # noqa: E402
 
 from imswitch.improcess._test._summary_recordings import (  # noqa: E402
     camera_recording,
+    device_state_attrs,
+    participants_attrs,
     record,
     scan_attrs,
     scan_recording,
@@ -50,6 +52,9 @@ def files(tmp_path_factory):
                         single_file=True),
         "old": old,
         "foreign": foreign,
+        "new": record(root / "new.h5", {"APD": {**participants_attrs("APD"), **device_state_attrs()}}),
+        "new-tiff": record(root / "new.ome.tiff", {"APD": {**participants_attrs("APD"), **device_state_attrs()}},
+                           fmt="tiff"),
     }
 
 
@@ -260,7 +265,7 @@ def test_quick_switching_raises_nothing(qtbot, files, result_tree):
 # -- layout ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("width", [380, 900])
-@pytest.mark.parametrize("name", ["scan", "camera", "multi", "old", "result"])
+@pytest.mark.parametrize("name", ["scan", "camera", "multi", "old", "new", "new-tiff", "result"])
 def test_no_card_scrolls_sideways_or_hides_a_row(qtbot, files, result_tree, name, width):
     tree = result_tree if name == "result" else read_metadata_tree(files[name])
     widget = _widget(qtbot, tree, width=width, height=1200)
@@ -383,3 +388,24 @@ def test_a_saved_table_shows_its_provenance_from_the_companion_file(qtbot, files
     summary = widget.currentSummary()
     assert summary is not None and summary.reader == "improcess-result"
     assert summary.sections[summary.default_section].heading == "Original recording: scan.h5 (APD)"
+
+
+def test_the_new_cards_render_with_their_icons_and_a_jump_to_the_raw_key(qtbot, files):
+    widget = _widget(qtbot, read_metadata_tree(files["new"]), width=900, height=1400)
+    frames = {frame.card.title: frame for frame in widget.summaryView.cardFrames()}
+    for title in ("Took part", "Lasers", "Detectors", "SLM", "Focus lock", "Setup mode"):
+        assert title in frames, sorted(frames)
+    assert all(frames[title].card.icon for title in ("Took part", "SLM", "Focus lock", "Setup mode"))
+    text = widget.summaryText()
+    assert "Gate driven, no light" in text and "Not part of this recording" in text
+    widget.tabs.setCurrentWidget(widget.summaryView)
+    cell = dict(frames["Focus lock"].card.fields)["Set point"]
+    assert cell.paths
+    assert widget.showInAllMetadata(cell.paths[0])
+    assert widget.tabs.currentWidget() is widget.tree
+
+
+def test_an_ome_tiff_recording_opens_on_the_summary(qtbot, files):
+    widget = _widget(qtbot, read_metadata_tree(files["new-tiff"]))
+    assert widget.summaryView.cardFrames()
+    assert widget.tabs.currentWidget() is widget.summaryView

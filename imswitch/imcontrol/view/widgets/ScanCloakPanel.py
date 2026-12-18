@@ -246,11 +246,15 @@ class ScanCloakPanel(Widget):
         font = titleLabel.font()
         font.setBold(True)
         titleLabel.setFont(font)
-        # The simple page's Load/Save; the Advanced page has its own.
-        self.loadButton = QtWidgets.QPushButton('Load…')
-        self.saveButton = QtWidgets.QPushButton('Save…')
-        self.loadButton.setToolTip('Load a saved scan.')
-        self.saveButton.setToolTip('Save this scan; it also opens in the Advanced panel.')
+        # The simple page's Open/Save of a scan file (the settings, not the
+        # images: those are recorded from the Recording panel); the Advanced
+        # page has its own.
+        self.loadButton = QtWidgets.QPushButton('Open scan…')
+        self.saveButton = QtWidgets.QPushButton('Save scan…')
+        self.loadButton.setToolTip('Open a saved scan file: its settings, not images.')
+        self.saveButton.setToolTip(
+            'Save this scan\'s settings as a file (not the images); it also opens in the '
+            'Advanced panel.')
         self.loadButton.clicked.connect(self.backend.sigLoadScanClicked)
         self.saveButton.clicked.connect(self.backend.sigSaveScanClicked)
         self.simpleButton = QtWidgets.QPushButton('Simple', icon=instrumentIcon('list'))
