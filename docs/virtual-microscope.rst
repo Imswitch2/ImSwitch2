@@ -98,9 +98,11 @@ with no PSF baked in:
      - Terriac et al., *Cells* 6, 2 (2017); Helfand et al., *Mol. Biol.
        Cell* 22, 1274 (2011).
    * - ``tubulin``
-     - A COS-7-like cell's microtubules: 365 tracks from a perinuclear
-       organising region, labelled on a 23 nm shell; the nucleus free of
-       them. 44.4 x 35.2 µm, 20 nm texels, ATTO 647N.
+     - A spread, polarised cell's microtubules, grown by the cell
+       generator (below): about 400, radiating from a centrosome beside the
+       nucleus to the edge, bending round the nucleus, some running along
+       the edge; labelled on a 23 nm shell; the nucleus free of them. 44.4 x
+       35.2 µm, 20 nm texels, ATTO 647N.
      - COS-7 tubulin images (Molecular Expressions; D. Malide, NIH);
        Descloux et al., *Nat. Methods* 16, 918 (2019).
    * - ``omp25``
@@ -115,8 +117,27 @@ No experimental pixels or traces were used. Each sample's folder in
 manifest records the measurements of the sample's own reference rendering,
 which the tests reproduce: under the reference's Gaussian PSF (82 nm for
 vimentin, 55 nm for tubulin) isolated filaments have its apparent widths
-(about 87 and 72 nm). ``tools/build_virtual_samples.py`` rebuilds them from
-the archives in ``examples/virtual_samples``.
+(about 87 and 70 nm). ``tools/build_virtual_samples.py`` rebuilds them:
+``tubulin`` with the cell generator, the others from the archives in
+``examples/virtual_samples``.
+
+The cell generator
+------------------
+
+``virtual_microscope.cytoskeleton`` draws a cell the way its parts are
+built, not traced: an irregular spread outline (low Fourier modes of a circle
+and one to three lamellar lobes), a nucleus displaced away from the widest
+lobe, and filaments grown as worm-like chains with the nucleus and the cell
+edge as obstacles. **Microtubules** start over the pericentriolar material of
+a centrosome beside the nucleus (and the Golgi around it, plus free
+segments), have a persistence length of about 20 µm in the cell, are
+deflected around the nucleus, and at the edge either stop or turn and run
+along it: the radial array of a spread cell. **Vimentin** grows softer and
+wavier (about 8 µm), wrapping the nucleus and thinning towards the edge. The
+same seed gives the same cell. It draws the shipped ``tubulin`` sample and
+the ``cells`` preset; the shipped ``vimentin`` sample stays the archive's,
+whose long perinuclear arcs read more like vimentin than the generator's
+meshwork.
 
 Your own samples
 ----------------
