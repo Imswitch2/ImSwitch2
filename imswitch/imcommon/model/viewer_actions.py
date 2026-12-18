@@ -133,6 +133,21 @@ class ViewerAction:
     #: (or ``(label, callable, tooltip)``); the menu shows a submenu and calls
     #: ``callable(context)`` for the chosen one. ``run`` is then unused.
     children: Optional[Callable[[GestureContext], Sequence[Tuple]]] = None
+    #: Optional ``labelFor(context) -> str``: the entry's text in the menu for
+    #: this gesture (``Use <detector> as ...``). ``label`` stays the static
+    #: name (sorting, the shortcut editor, messages) and the fallback if it fails.
+    labelFor: Optional[Callable[[GestureContext], str]] = None
+
+    def labelIn(self, context: GestureContext) -> str:
+        """The menu text for ``context``: ``labelFor(context)``, else ``label``."""
+        if self.labelFor is not None:
+            try:
+                text = self.labelFor(context)
+                if text:
+                    return str(text)
+            except Exception:
+                pass
+        return self.label
 
 
 def _asEnabled(result) -> Tuple[bool, str]:

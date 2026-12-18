@@ -865,6 +865,16 @@ class ImageWindow(QtWidgets.QWidget):
         return 3 if self._layers and self._layers[0].rgb else 2
 
     def _rebuildSliders(self) -> None:
+        """One slider per leading axis; the row is shown only where there is a choice.
+
+        An axis with one position (the recorder's one-frame wrapper around a z
+        stack, a single channel) keeps its entry in ``_sliders`` and
+        ``_index``, so axis numbers stay those of :attr:`axis_labels` for
+        ``moveDimStep``, ``set_current_index`` and ``sigAxisStepChanged``, but
+        its row is hidden: a slider that reads 1/1 moves nothing. Every load
+        and every reload after a shape change comes through here, so a live
+        result that starts with one timepoint gets its row with the second.
+        """
         while self._slidersLayout.count():
             widget = self._slidersLayout.takeAt(0).widget()
             if widget is not None:
@@ -887,8 +897,15 @@ class ImageWindow(QtWidgets.QWidget):
             self._slidersLayout.addWidget(label, k, 0)
             self._slidersLayout.addWidget(slider, k, 1)
             self._slidersLayout.addWidget(spin, k, 2)
+            for widget in (label, slider, spin):
+                widget.setVisible(size > 1)
             self._sliders.append((slider, spin))
             self._slidersLayout.setColumnStretch(1, 1)
+
+    def sliderLabels(self) -> list[str]:
+        """Labels of the axes that have a slider on screen (more than one position)."""
+        return [self._axis_labels[k] for k, (slider, _spin) in enumerate(self._sliders)
+                if not slider.isHidden()]
 
     def _onSliderMoved(self, axis: int, value: int) -> None:
         if self._index[axis] == value:
@@ -1033,6 +1050,7 @@ class ImageWindow(QtWidgets.QWidget):
         return "  ".join(
             f"{self._axis_labels[k]}={self._index[k] + 1}/{self._source_shape[self._perm[k]]}"
             for k in range(len(self._sliders))
+            if self._source_shape[self._perm[k]] > 1
         )
 
     def readoutText(self, x: float, y: float) -> str:

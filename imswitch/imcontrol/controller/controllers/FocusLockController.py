@@ -49,6 +49,15 @@ STATE_LOST = 'lost'                  # held too long / relock failed: setpoint k
 STATE_PAUSED = 'paused'              # an orchestrator (tiling) paused correction
 STATE_RELOCKING = 'relocking'        # bounded steps back to the stored setpoint
 
+# Keys under which the lock is saved with every recording (shared attributes).
+_attrCategory = 'FocusLock'
+_stateAttr = 'State'
+_lockedAttr = 'Locked'
+_setPointAttr = 'SetPoint'
+_setPointUnitAttr = 'SetPointUnit'
+# The set point is a position of the focus signal on the focus camera.
+_SET_POINT_UNIT = 'px'
+
 #: Largest single PI correction ever applied, in micrometres. Larger steps
 #: hold the lock (Z frozen) instead of being sent.
 _SAFETY_STEP_UM = 3.0
@@ -336,6 +345,8 @@ class FocusLockController(ImConWidgetController):
         # acquiring immediately. It is now an explicit runtime resource that
         # can be released from the Focus Lock widget when not needed.
         self._startFocusCameraAcquisition()
+        # A recording made before the first lock says "unlocked", not nothing.
+        self._publishRecordingState()
 
     def __del__(self):
         try:
@@ -2472,7 +2483,42 @@ class FocusLockController(ImConWidgetController):
         except RuntimeError as error:
             QtWidgets.QMessageBox.warning(self._widget, 'Re-engage previous lock', str(error))
 
+    def _publishRecordingState(self):
+        """Record the lock with every recording: ``FocusLock:State`` (a
+        ``STATE_*`` name), ``Locked`` (True only while the loop corrects),
+        ``SetPoint`` (the loop's set point, None while no loop holds one) and
+        ``SetPointUnit``. Nothing listens for the keys. Written only when a
+        value changed, and only from the controller's thread: the shared
+        table emits a Qt signal."""
+        try:
+            sharedAttrs = getattr(self.__dict__.get('_commChannel'), 'sharedAttrs', None)
+            if sharedAttrs is None:
+                return
+            if not self._onControllerThread():
+                self._invokeOnControllerThreadIfNeeded(self._publishRecordingState)
+                return
+            state = self.focusLockState()
+            pi = self.__dict__.get('pi')
+            setPoint = (float(pi.setPoint)
+                        if self.__dict__.get('locked') and pi is not None else None)
+            if setPoint is not None and not np.isfinite(setPoint):
+                setPoint = None
+            record = (state, setPoint)
+            if self.__dict__.get('_lastRecordedLock') == record:
+                return
+            sharedAttrs[(_attrCategory, _stateAttr)] = state
+            sharedAttrs[(_attrCategory, _lockedAttr)] = state == STATE_LOCKED
+            sharedAttrs[(_attrCategory, _setPointAttr)] = setPoint
+            sharedAttrs[(_attrCategory, _setPointUnitAttr)] = _SET_POINT_UNIT
+            self._lastRecordedLock = record
+        except Exception:  # noqa: BLE001 - metadata must not break the lock
+            try:
+                self._logger.debug('Could not publish the focus-lock state', exc_info=True)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _publishFocusLockState(self):
+        self._publishRecordingState()
         state = self.focusLockState()
         if self.__dict__.get('_lastPublishedState') == state:
             return
@@ -3222,6 +3268,8 @@ class FocusLockController(ImConWidgetController):
             self._setLockButton(checked=True)
             self._saveLockState(snapshot=True)
             self._syncRobustnessControls()
+            # The next tick shows the state; a recording must not wait for it.
+            self._publishRecordingState()
 
     def _setLockButton(self, *, checked):
         """Keep the button's checked state and its caption in step.

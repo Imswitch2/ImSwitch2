@@ -1,6 +1,7 @@
 """Phase 2: OME-TIFF storer round-trip (snap + streaming), independent of the
 full recording pipeline."""
 import os
+import re
 import tempfile
 
 import numpy as np
@@ -327,6 +328,47 @@ def test_streaming_linestep_tcyx_finalizes_with_per_plane_channels(detman, tmp_p
         assert t.is_ome
         xml = t.ome_metadata or ''
         assert 'SizeC="2"' in xml
-        assert xml.count('Name="Cam"') == 2
+        # One name per line-step plane; the image carries the detector name too.
+        assert len(re.findall(r'<Channel [^>]*Name="Cam"', xml)) == 2
+        assert '<Image ID="Image:0" Name="Cam">' in xml
         np.testing.assert_array_equal(
             np.asarray(t.asarray()).reshape(1, 2, 4, 5), frames)
+
+
+def test_a_recording_writes_its_start_time_detector_and_participating_laser_as_ome_fields(
+        detman, tmp_path):
+    """The typed fields come from the attributes the file is written with:
+    the laser that is in the participants block is listed, the other is not."""
+    import json
+
+    attrs = {
+        'acquisition:start_time': '2026-12-16T10:11:12+00:00',
+        'Detector:Cam:Model': 'Mock camera',
+        'Laser:488:Enabled': True,
+        'Laser:561:Enabled': False,
+        'setup:inventory': {'lasers': {'488': {'wavelength': 488},
+                                       '561': {'wavelength': 561}}},
+        'Participants:schema': 'imswitch.recording-participants/1',
+        'Participants:json': json.dumps({
+            'schema': 'imswitch.recording-participants/1', 'detector': 'Cam',
+            'lasers': [{'name': '488', 'enabled': True}]}),
+    }
+    path = str(tmp_path / 'typed_Cam.tiff')
+    storer = TiffStorer(str(tmp_path / 'typed'), detman)
+    storer.omeMeta = {'Cam': build_ome_image_meta(
+        'Cam', MODE_TIMELAPSE, 2, pixel_size_yx_um=(0.2, 0.1), dtype=np.uint16)}
+    storer.openStream({'Cam': path}, ['Cam'], {'Cam': (4, 5)}, {'Cam': attrs},
+                      singleMultiDetectorFile=False, singleLapseFile=False,
+                      saveMode=None)
+    storer.writeFrames('Cam', np.zeros((3, 4, 5), np.uint16))
+    storer.finalizeStream({'Cam': 3}, {'Cam': path}, None, None)
+
+    with tifffile.TiffFile(path) as t:
+        xml = t.ome_metadata
+        assert t.series[0].shape == (3, 4, 5)
+    assert '<AcquisitionDate>2026-12-16T10:11:12+00:00</AcquisitionDate>' in xml
+    assert '<Image ID="Image:0" Name="Cam">' in xml
+    assert xml.count('<Laser ') == 1 and 'Wavelength="488.0"' in xml
+    assert '<Detector ID="Detector:0:0" Model="Mock camera"' in xml
+    assert '<LightSourceSettings ID="LightSource:0:0"' in xml
+    assert '<DetectorSettings ID="Detector:0:0"' in xml
