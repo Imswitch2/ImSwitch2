@@ -55,7 +55,11 @@ class LatestFrameWorker:
                     self._on_error(error)
                 continue
             self.processed += 1
-            self._deliver(result)
+            try:
+                self._deliver(result)
+            except Exception as error:   # a failed delivery must not end the stream either
+                if self._on_error is not None:
+                    self._on_error(error)
 
     def stop(self, timeout: float = 2.0) -> bool:
         """Stop and wait for the thread; True when it ended."""

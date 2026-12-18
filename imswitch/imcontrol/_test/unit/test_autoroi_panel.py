@@ -121,7 +121,7 @@ def test_a_proposal_that_left_the_view_says_so(panel):
     assert 'gone' in panel.widget.statusLabel.text()
 
 
-def test_the_advisor_reports_snr_and_suggestions_only(panel):
+def test_the_advisor_needs_the_camera_calibration_before_it_gives_factors(panel):
     rng = np.random.default_rng(4)
     img, ids, kinds = field(rng, counts={"interphase": 3})
     panel.widget.enabledCheck.setChecked(True)
@@ -131,12 +131,33 @@ def test_the_advisor_reports_snr_and_suggestions_only(panel):
     panel.widget.sigProposalAnswered.emit(view.id, True)
     _frames(panel, img, n=1)
     text = panel.widget.adviceLabel.text()
-    assert text.startswith('ROI ') and 'relative' in text and ('SNR' in text)
+    assert text.startswith('ROI ') and 'SNR about' in text and "gain and offset" in text and ' x' not in text
     panel.widget.gainSpin.setValue(0.5)
     panel.widget.offsetSpin.setValue(5.0)
     _frames(panel, img, n=1)
-    assert 'relative' not in panel.widget.adviceLabel.text()
-    assert 'Bleaching budget after 8 frames' in panel.widget.adviceLabel.text()
+    text = panel.widget.adviceLabel.text()
+    assert 'SNR about' not in text and 'Bleaching budget after 8 measured frames' in text
+
+
+def test_the_advisor_reads_a_large_frame_without_holding_the_gui(panel):
+    """Review: full-frame dilations per ROI took about 0.8 s per result at 2048 x 2048."""
+    import time
+
+    big = np.kron(field(np.random.default_rng(6), counts={"interphase": 6})[0], np.ones((8, 8), np.float32))
+    panel.widget.sizeSpin.setValue(160)
+    panel.widget.enabledCheck.setChecked(True)
+    panel.widget.advisorBox.setChecked(True)
+    panel.widget.gainSpin.setValue(0.5)
+    _frames(panel, big)
+    for view in panel.controller._lastResult.proposals:
+        panel.widget.sigProposalAnswered.emit(view.id, True)
+    result = panel.controller._lastResult
+    panel.controller._pixels(panel.controller._advised, result)          # first call builds the ring
+    start = time.perf_counter()
+    for _ in range(10):
+        panel.controller._trackSignal(result)
+        panel.controller._showAdvice()
+    assert (time.perf_counter() - start) / 10 < 0.05
 
 
 def test_a_saved_target_loads_with_its_answers(panel, monkeypatch):
@@ -159,6 +180,52 @@ def test_a_saved_target_loads_with_its_answers(panel, monkeypatch):
     assert panel.controller._worker is not None          # still running after the switch
 
 
+def test_loading_a_target_keeps_auto_accept_off_and_proposal_ids_apart(panel):
+    """Review: the checkbox stayed bound to the old session, auto-accept came
+    back while unticked, and new proposal ids hit the old ROIs."""
+    img, ids, kinds = field(np.random.default_rng(7), counts={"interphase": 4, "debris": 2})
+    panel.widget.enabledCheck.setChecked(True)
+    _frames(panel, img)
+    first = panel.controller._lastResult.proposals[0]
+    panel.widget.sigProposalAnswered.emit(first.id, True)
+    kept = len(panel.controller._rois)
+    panel.controller._session.gate.open = True
+    panel.widget.setAutoAcceptAvailable(True)
+    panel.widget.autoAcceptCheck.setChecked(True)
+    assert panel.controller._session.gate.active
+    panel.controller.loadProfile('(new)')
+    session = panel.controller._session
+    assert not panel.widget.autoAcceptCheck.isChecked() and not session.gate.enabled
+    session.gate.open = True
+    assert not session.gate.active                               # unticked box: no auto-accept
+    panel.widget.setAutoAcceptAvailable(True)
+    panel.widget.autoAcceptCheck.setChecked(True)
+    assert session.gate.active                                   # the box drives the new session
+    _frames(panel, img)
+    again = panel.controller._lastResult.proposals[0]
+    panel.widget.sigProposalAnswered.emit(again.id, False)        # may reuse an old id: must not remove the old ROI
+    assert len(panel.controller._rois) == kept
+
+
+def test_newsample_and_a_closed_gate_untick_auto_accept(panel):
+    session = panel.controller._session
+    session.gate.open = True
+    panel.widget.setAutoAcceptAvailable(True)
+    panel.widget.autoAcceptCheck.setChecked(True)
+    panel.widget.newSampleButton.click()
+    assert not panel.widget.autoAcceptCheck.isChecked() and not session.gate.enabled
+
+
+def test_a_loaded_target_shows_its_settings(panel, tmp_path):
+    from imswitch.imcontrol.model.autoroi.profiles import TargetProfile, save_profile
+    from imswitch.imcontrol.model.autoroi.proposer import ProposerSettings
+
+    save_profile(TargetProfile('Spots 0.8', ProposerSettings(mode='spots', sensitivity=0.8, object_size_px=7)))
+    panel.controller.loadProfile('Spots 0.8')
+    assert panel.widget.settings() == {'mode': 'spots', 'sensitivity': 0.8, 'object_size_px': 7.0}
+    assert panel.controller._session.settings.mode == 'spots'
+
+
 # -- the overlay's hit test -------------------------------------------------------------
 
 def test_a_click_finds_the_innermost_outline_it_falls_in():
@@ -169,3 +236,41 @@ def test_a_click_finds_the_innermost_outline_it_falls_in():
     overlay._polygons = [np.array(square, float), np.array([[2, 2], [2, 4], [4, 4], [4, 2]], float)]
     overlay._ids = [7, 8]
     assert overlay.proposal_at((3, 3)) == 8 and overlay.proposal_at((8, 8)) == 7 and overlay.proposal_at((20, 0)) == 0
+
+
+class _Event:
+    def __init__(self, position, button=1):
+        self.position, self.button, self.type = position, button, 'mouse_press'
+
+
+def _overlayWithSquare():
+    viewer = SimpleNamespace(layers=[], mouse_drag_callbacks=[])
+    overlay = AutoRoiOverlay(viewer)
+    overlay._layer = SimpleNamespace(visible=True, world_to_data=lambda p: np.asarray(p, float))
+    overlay._polygons = [np.array([[0, 0], [0, 10], [10, 10], [10, 0]], float)]
+    overlay._ids, overlay._clickable = [5], True
+    answers = []
+    overlay.sigProposalAnswered.connect(lambda i, a: answers.append((i, a)))
+    return overlay, answers
+
+
+def _drive(overlay, event, moves=()):
+    gen = overlay._onClick(None, event)
+    if gen is None or next(gen, StopIteration) is StopIteration:
+        return                                    # the callback declined at the press
+    for position in moves:
+        event.type, event.position = 'mouse_move', position
+        next(gen, None)
+    event.type = 'mouse_release'
+    next(gen, None)
+
+
+def test_a_click_answers_but_a_pan_that_starts_on_an_outline_does_not(qapp):
+    overlay, answers = _overlayWithSquare()
+    _drive(overlay, _Event((5, 5), button=2))
+    assert answers == [(5, False)]
+    _drive(overlay, _Event((5, 5)), moves=[(6, 6), (30, 40)])
+    assert answers == [(5, False)]
+    overlay._layer.visible = False
+    _drive(overlay, _Event((5, 5)))
+    assert answers == [(5, False)]

@@ -230,11 +230,26 @@ class AutoRoiWidget(Widget):
         self.learnerLabel.setText(learner_text)
 
     def setAutoAcceptAvailable(self, available):
+        """Unavailable also switches auto-accept off (through the signal, so
+        the session follows): it must be ticked again once available."""
         self.autoAcceptCheck.setEnabled(bool(available))
         if not available:
-            self.autoAcceptCheck.blockSignals(True)
             self.autoAcceptCheck.setChecked(False)
-            self.autoAcceptCheck.blockSignals(False)
+
+    def setSettings(self, settings: dict):
+        """Show a loaded target's proposer settings (no settings signal)."""
+        widgets = (self.findCombo, self.sensitivitySlider, self.sizeSpin)
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            index = self.findCombo.findData(settings.get('mode', 'cells'))
+            if index >= 0:
+                self.findCombo.setCurrentIndex(index)
+            self.sensitivitySlider.setValue(int(round(100 * float(settings.get('sensitivity', 0.5)))))
+            self.sizeSpin.setValue(float(settings.get('object_size_px', 20.0)))
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
 
     def setRoisSummary(self, text, has_rois):
         self.roisLabel.setText(text)
@@ -254,6 +269,10 @@ class AutoRoiWidget(Widget):
     def hideProposals(self):
         if self.overlay is not None:
             self.overlay.hide()
+
+    def detachOverlay(self):
+        if self.overlay is not None and hasattr(self.overlay, 'detach'):
+            self.overlay.detach()
 
     def askForProfileName(self):
         name, ok = QtWidgets.QInputDialog.getText(self, 'Save target', 'Name of this target (e.g. "Mitotic cells")')

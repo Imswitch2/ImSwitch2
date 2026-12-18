@@ -3,7 +3,9 @@
 View only, like :mod:`._roi_overlay`: it draws what the controller gives it
 (outlines in *displayed* pixels, a state and an id each) in a napari shapes
 layer that takes the live layer's scale and translation, and reports a
-click on an outline: left click = yes, right click = no.
+click on an outline: left click = yes, right click = no. A click is a
+press and release without moving (a pan that starts on an outline is not
+an answer), on a visible layer.
 
 Colours: amber for proposals the model thinks you want (thick) or is unsure
 about (thin, with "?" where it asks), green for accepted, grey for
@@ -55,6 +57,16 @@ class AutoRoiOverlay(QtCore.QObject):
             viewer.mouse_drag_callbacks.append(self._onClick)
         except AttributeError:
             pass
+
+    def detach(self) -> None:
+        """Remove the click callback and the layer from the viewer."""
+        try:
+            self._viewer.mouse_drag_callbacks.remove(self._onClick)
+        except (AttributeError, ValueError):
+            pass
+        if self._layer is not None and self._layer in self._viewer.layers:
+            self._viewer.layers.remove(self._layer)
+        self._layer = None
 
     def _placement(self):
         layers = getattr(self._viewer, 'layers', [])
@@ -120,16 +132,34 @@ class AutoRoiOverlay(QtCore.QObject):
                 if point_in_polygon(point_rc, p)]
         return min(hits)[1] if hits else 0
 
+    #: Movement (in canvas/world units of the press position) beyond which a press is a drag.
+    CLICK_TOLERANCE = 3.0
+
     def _onClick(self, viewer, event):
-        if not self._clickable or self._layer is None:
+        """napari drag callback (a generator): answer on release, only if the
+        mouse did not move -- a pan or a drawing that starts on an outline is
+        not an answer."""
+        if not self._clickable or self._layer is None or not getattr(self._layer, 'visible', True):
             return
         button = getattr(event, 'button', 1)
         if button not in (1, 2):
             return
+        start = np.asarray(event.position, dtype=float)
+        moved = False
+        yield
+        while getattr(event, 'type', None) == 'mouse_move':
+            if np.abs(np.asarray(event.position, dtype=float) - start).max() > self.CLICK_TOLERANCE:
+                moved = True
+            yield
+        if moved:
+            return
+        self._answerAt(start, button == 1)
+
+    def _answerAt(self, world_position, accepted: bool) -> None:
         try:
-            point = self._layer.world_to_data(event.position)[-2:]
+            point = self._layer.world_to_data(world_position)[-2:]
         except Exception:
             return
         proposal = self.proposal_at(point)
         if proposal:
-            self.sigProposalAnswered.emit(proposal, button == 1)
+            self.sigProposalAnswered.emit(proposal, accepted)
