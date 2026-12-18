@@ -22,7 +22,7 @@ ImSwitch2 controls physical hardware including lasers, stages, detectors, and da
 ### Submitting Code Changes
 
 1. **Fork** the repository and create a feature branch from `main`.
-2. Keep changes small and focused — one concern per PR.
+2. Keep each PR to one theme. Related changes may travel together in one PR, one logical change per commit, because every PR needs an independent reviewer. A change to red-zone files gets a PR of its own.
 3. Write or update tests for your changes.
 4. Ensure all CI checks pass (linting, tests, build).
 5. Add a risk explanation in your PR description (see PR template).

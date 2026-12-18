@@ -87,9 +87,16 @@ The aim is confidence per minute, not the largest number of passed tests.
 
 ### 5. How work reaches users
 
-- Features start from the release line and return to it through their own
-  pull request. The integration branch exists to test features together and
-  is never merged back; work that is built on it has no way home.
+- Features start from the release line and return to it through a pull
+  request. The integration branch exists to test features together and is
+  never merged back; work that is built on it has no way home.
+- Related changes travel together: one branch and one pull request per theme,
+  one logical change per commit, so the reviewer can read it commit by commit.
+  Every pull request needs an independent reviewer, and that time is the
+  scarce resource.
+- Split a change out of its bundle when it touches the red zone (it waits for
+  a rig test and would hold the rest), when it is urgent, or when it must be
+  revertable on its own.
 - A fix belongs on the branch that owns the code it changes.
 - Keep the number of branches small: fold into an existing change when the
   code belongs there, stack only on a real dependency.
