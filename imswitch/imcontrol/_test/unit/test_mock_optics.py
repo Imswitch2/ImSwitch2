@@ -260,3 +260,28 @@ def test_a_pmt_sees_the_sample(brightest):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_every_shipped_point_scan_sample_follows_its_setups_z():
+    """A z-stack or a focus scan on a shipped point-scan demo changed nothing:
+    no mock sample named the Z scanner (audit 2026-12-18). Every APD or PMT
+    with a virtual sample in a setup that has a Z positioner names it."""
+    import json
+    from pathlib import Path
+
+    root = (Path(__file__).resolve().parents[3] / '_data' / 'user_defaults'
+            / 'imcontrol_setups' / 'mock')
+    checked = 0
+    for path in sorted(root.rglob('*.json')):
+        setup = json.loads(path.read_text(encoding='utf-8'))
+        if 'Z' not in (setup.get('positioners') or {}):
+            continue
+        for name, detector in (setup.get('detectors') or {}).items():
+            sample = (detector.get('managerProperties') or {}).get('mockSample')
+            if detector.get('managerName') in ('APDManager', 'PMTManager') \
+                    and isinstance(sample, dict):
+                checked += 1
+                assert sample.get('zAxis') == {'Z': 1.0}, f'{path.name}: {name}'
+                z = MockSample.from_property(sample)
+                assert z.z_axis is not None
+    assert checked >= 8

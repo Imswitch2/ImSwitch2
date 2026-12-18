@@ -207,62 +207,77 @@ def _inside_ellipse(xs, ys, x, y, a, b, angle, limit=0.97):
 
 
 def _draw_cells(canvas, axis, rng):
+    """Up to nine spread interphase cells (:mod:`.cytoskeleton`), one over
+    the centre of the field: each an
+    irregular outline with its membrane, cytoplasm, a nucleus with its
+    envelope, a radial microtubule array from a centrosome beside the
+    nucleus to the edge, a few stress fibres and vesicles."""
+    from . import cytoskeleton
+
     n = canvas.n
     membrane, cytoplasm, nucleus = _Layer(n), _Layer(n), _Layer(n)
     microtubules, actin, vesicles, beads = _Layer(n), _Layer(n), _Layer(n), _Layer(n)
+    field = (2 * FIELD_HALF_UM, 2 * FIELD_HALF_UM)
+    half = FIELD_HALF_UM
 
-    cells = []
-    for _ in range(400):
-        if len(cells) >= 16:
+    # One cell over the centre of the field (where a camera looks first), the
+    # rest packed around it as a subconfluent culture.
+    cells = [(rng.uniform(-2.0, 2.0), rng.uniform(-2.0, 2.0), rng.uniform(8.0, 10.0))]
+    for _ in range(600):
+        if len(cells) >= 9:
             break
-        x, y = rng.uniform(-FIELD_HALF_UM + 5, FIELD_HALF_UM - 5, 2)
-        radius = rng.uniform(3.0, 5.5)
-        if all(np.hypot(x - cx, y - cy) > radius + cr + 0.5 for cx, cy, cr in cells):
+        radius = rng.uniform(6.5, 9.5)
+        x, y = rng.uniform(-half + radius, half - radius, 2)
+        if all(np.hypot(x - cx, y - cy) > 1.08 * (radius + cr) for cx, cy, cr in cells):
             cells.append((x, y, radius))
     for x, y, radius in cells:
-        aspect = rng.uniform(0.7, 1.0)
-        angle = rng.uniform(0, np.pi)
-        a, b = radius, radius * aspect
-        _ellipse(membrane, axis, x, y, a, b, angle, 0.0, _MEMBRANE_PER_UM)
-        _ellipse(cytoplasm, axis, x, y, a, b, angle, _CYTOPLASM_PER_UM2)
+        scale = radius / 14.0
+        shape = cytoskeleton.spread_cell(rng, field, radius_um=radius,
+                                         nucleus_um=(6.0 * scale, 4.4 * scale),
+                                         centre=(x + half, y + half))
+        theta = np.linspace(0.0, 2 * np.pi, shape.radii.size + 1)
+        ox = shape.centre[0] + shape.radius_at(theta) * np.cos(theta) - half
+        oy = shape.centre[1] + shape.radius_at(theta) * np.sin(theta) - half
+        membrane.curve(ox, oy, _MEMBRANE_PER_UM)
+        reach = float(shape.radii.max()) + 0.1
+        box, xx, yy = _box(axis, x, y, reach)
+        fx, fy = xx + x + half, yy + y + half
+        inside = shape.inside_cell(fx, fy)
+        cytoplasm.area(box, inside * _CYTOPLASM_PER_UM2 * TEXEL_UM ** 2)
+        level = shape.nucleus_level(fx, fy)
+        a, b = shape.nucleus_axes
+        soft = np.clip(0.5 + (1.0 - level) * min(a, b) / TEXEL_UM, 0.0, 1.0)
+        nucleus.area(box, soft * _NUCLEUS_PER_UM2 * TEXEL_UM ** 2)
+        t = np.linspace(0.0, 2 * np.pi, 361)
+        c, s_ = np.cos(shape.nucleus_angle), np.sin(shape.nucleus_angle)
+        ex, ey = a * np.cos(t), b * np.sin(t)
+        nucleus.curve(shape.nucleus_centre[0] + c * ex - s_ * ey - half,
+                      shape.nucleus_centre[1] + s_ * ex + c * ey - half, _ENVELOPE_PER_UM)
 
-        # Nucleus, off centre, with its envelope.
-        nu, nv = rng.uniform(-0.2, 0.2, 2) * radius
-        nx = x + nu * np.cos(angle) - nv * aspect * np.sin(angle)
-        ny = y + nu * np.sin(angle) + nv * aspect * np.cos(angle)
-        na, nb = 0.4 * a, 0.4 * b * rng.uniform(0.85, 1.0)
-        _ellipse(nucleus, axis, nx, ny, na, nb, angle, _NUCLEUS_PER_UM2, _ENVELOPE_PER_UM)
+        area = scale ** 2
+        for path in cytoskeleton.microtubules(
+                shape, rng, n_centrosomal=int(260 * area), n_golgi=int(110 * area),
+                n_free=int(70 * area)):
+            microtubules.curve(path[:, 0] - half, path[:, 1] - half, _MICROTUBULE_PER_UM)
 
-        # Microtubules from a centrosome beside the nucleus to the cortex.
-        phi = rng.uniform(0, 2 * np.pi)
-        sx = nx + 1.15 * na * np.cos(phi)
-        sy = ny + 1.15 * nb * np.sin(phi)
-        for _ in range(int(rng.integers(14, 22))):
-            xs, ys = _aster_ray(rng, sx, sy, 2.2 * radius, 8.0)
-            xs, ys = _inside_ellipse(xs, ys, x, y, a, b, angle)
-            microtubules.curve(xs, ys, _MICROTUBULE_PER_UM)
-
-        # A few stress fibres: nearly straight chords.
-        for _ in range(int(rng.integers(2, 5))):
-            t = rng.uniform(0, 2 * np.pi)
-            px = x + 0.85 * a * np.cos(t) * np.cos(angle) - 0.85 * b * np.sin(t) * np.sin(angle)
-            py = y + 0.85 * a * np.cos(t) * np.sin(angle) + 0.85 * b * np.sin(t) * np.cos(angle)
-            heading = math.atan2(y - py, x - px) + rng.normal(0, 0.35)
-            xs, ys = _worm(rng, px, py, heading, 2 * radius, 40.0)
-            xs, ys = _inside_ellipse(xs, ys, x, y, a, b, angle, limit=0.9)
-            actin.curve(xs, ys, _STRESS_FIBRE_PER_UM)
+        # A few stress fibres: nearly straight chords, ending at the edge.
+        for start in shape.random_points(rng, int(rng.integers(3, 7)), edge_um=0.6,
+                                         nucleus_level=1.3):
+            heading = rng.uniform(0, 2 * np.pi)
+            xs, ys = _worm(rng, start[0], start[1], heading, 2 * radius, 40.0)
+            ok = shape.inside_cell(xs, ys, 0.3)
+            stop = int(np.argmin(ok)) if not ok.all() else ok.size
+            if stop > 20:
+                actin.curve(xs[:stop] - half, ys[:stop] - half, _STRESS_FIBRE_PER_UM)
 
         # Vesicles: most below the resolution, some resolvable rings.
-        for _ in range(int(rng.integers(10, 26))):
-            rr = np.sqrt(rng.uniform(0.2, 0.85))
-            t = rng.uniform(0, 2 * np.pi)
-            vx = x + rr * (a * np.cos(t) * np.cos(angle) - b * np.sin(t) * np.sin(angle))
-            vy = y + rr * (a * np.cos(t) * np.sin(angle) + b * np.sin(t) * np.cos(angle))
+        for vx, vy in shape.random_points(rng, int(rng.integers(30, 70)), edge_um=0.3,
+                                          nucleus_level=1.05):
             if rng.uniform() < 0.7:
-                _sphere(vesicles, axis, vx, vy, rng.uniform(0.02, 0.04), 1.0)
+                _sphere(vesicles, axis, vx - half, vy - half, rng.uniform(0.02, 0.04), 1.0)
             else:
                 r = rng.uniform(0.08, 0.16)
-                _sphere(vesicles, axis, vx, vy, r, 1.5 + r / 0.05, shell=0.012)
+                _sphere(vesicles, axis, vx - half, vy - half, r, 1.5 + r / 0.05, shell=0.012)
 
     # Beads of known size between (and over) the cells.
     for diameter, count in ((0.04, 15), (0.1, 25), (0.2, 10)):
