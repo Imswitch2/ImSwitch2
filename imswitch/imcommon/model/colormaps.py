@@ -32,6 +32,7 @@ IMAGE_LUTS = (
     ("magenta", "Magenta"),
     ("yellow", "Yellow"),
     ("hot", "Hot"),
+    ("hotgray", "Hot, not scanned gray"),
     ("hotcyan", "Hot cyan"),
     ("hotmagenta", "Hot magenta"),
     ("viridis", "Viridis"),
@@ -42,6 +43,15 @@ IMAGE_LUTS = (
 
 #: The names alone, for a setup file's ``colormap``.
 COLORMAP_NAMES = tuple(name for name, _label in IMAGE_LUTS)
+
+#: Maps that are another map with a colour for NaN (a pixel nothing was
+#: measured in): ``name -> base map``. The values are coloured exactly as the
+#: base; only NaN shows in :data:`NOT_SCANNED_COLOR`. The data is never
+#: changed. napari draws NaN through the colormap's ``nan_color``.
+NAN_COLORMAPS = {"hotgray": "hot"}
+
+#: The colour of a pixel that was not scanned (RGBA, 0..1).
+NOT_SCANNED_COLOR = (0.5, 0.5, 0.5, 1.0)
 
 #: Entries in every table made by :func:`colormap_table`.
 TABLE_SIZE = 256
@@ -129,6 +139,6 @@ def colormap_table(name):
 
 
 __all__ = [
-    "DEFAULT_LIVE_COLORMAP", "IMAGE_LUTS", "COLORMAP_NAMES", "TABLE_SIZE",
+    "NAN_COLORMAPS", "NOT_SCANNED_COLOR", "DEFAULT_LIVE_COLORMAP", "IMAGE_LUTS", "COLORMAP_NAMES", "TABLE_SIZE",
     "BIPOLAR_COLORMAPS", "CUSTOM_COLORMAP_POINTS", "colormap_table",
 ]

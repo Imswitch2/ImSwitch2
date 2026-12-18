@@ -62,13 +62,33 @@ class Pattern:
     """A path pattern: ``path(params, t, duration)`` gives, for times ``t``
     (s, from the start of the path), one row of µm per device. ``source``
     says where it came from: built in, or a drop-in file and its SHA-256
-    (``pattern_plugins``)."""
+    (``pattern_plugins``).
+
+    Two optional parts let a path measure only part of its time and grid onto
+    a field it does not cover everywhere (the ``regions`` pattern):
+
+    - ``active(params, t, duration)``: True where a window centred at ``t``
+      is measured. A window outside stays in the stream -- detectors read
+      windows back to back -- but is binned nowhere; a recorded measurement
+      still keeps it, at its commanded centre.
+    - ``extent(params)``: ``(first_um, shape)`` of the grid, one value per
+      device, instead of the box the windows' centres span. Bins no window
+      reached are NaN, as everywhere."""
     id: str
     title: str
     dimensions: int
     parameters: Tuple[Tuple[str, str, str], ...]     # (name, label, kind)
     path: Callable[[Mapping, np.ndarray, float], np.ndarray]
     source: str = 'built-in'
+    active: Optional[Callable[[Mapping, np.ndarray, float], np.ndarray]] = None
+    extent: Optional[Callable[[Mapping], Tuple[Tuple[float, ...], Tuple[int, ...]]]] = None
+    #: False for a path that is planned, not typed into a form: it gets no
+    #: "Make…" preset (the regions pattern is planned from a mask).
+    made_by_form: bool = True
+    #: ``check(trajectory, step_s)``: what is wrong with running this path
+    #: with this program (e.g. a planned path's own dwell and pixel), as a
+    #: list of reasons; refused before anything is realized.
+    check: Optional[Callable[[object, float], List[str]]] = None
 
 
 def _pair(params, name):
@@ -155,6 +175,13 @@ PATTERNS: Dict[str, Pattern] = {
 }
 
 
+# The regions pattern (regions.py): a planned path over a mask's regions,
+# measured on its lines only and gridded on the whole field.
+from .regions import regions_pattern as _regions_pattern  # noqa: E402
+
+PATTERNS[_regions_pattern().id] = _regions_pattern()
+
+
 def path_positions(trajectory, times_s: np.ndarray) -> np.ndarray:
     """The commanded position of every device at ``times_s`` (rows: devices)."""
     pattern = PATTERNS[trajectory.pattern]
@@ -202,6 +229,19 @@ class Grid:
             stride *= count
         return flat
 
+    def bins_within(self, centres_um: np.ndarray) -> np.ndarray:
+        """Each point's flat bin, or -1 for a point more than half a pixel
+        outside the grid (where :meth:`flat_index` would clip it to an edge)."""
+        centres_um = np.asarray(centres_um, dtype=float)
+        index = (centres_um - np.asarray(self.first_um)) / self.pixel_um
+        outside = ~np.all(np.isfinite(index), axis=1)
+        for axis, count in enumerate(self.shape):
+            with np.errstate(invalid='ignore'):
+                outside |= (index[:, axis] < -0.5) | (index[:, axis] >= count - 0.5)
+        flat = self.flat_index(np.where(np.isfinite(centres_um), centres_um, 0.0))
+        flat[outside] = -1
+        return flat
+
     def axis_um(self, axis) -> np.ndarray:
         return self.first_um[axis] + self.pixel_um * np.arange(self.shape[axis])
 
@@ -223,9 +263,14 @@ class GridAccumulator:
 
     def add(self, flat_index, values, seconds):
         """``values``: counts per window (counts), or each window's mean
-        (mean); ``seconds``: each window's realized integration time."""
+        (mean); ``seconds``: each window's realized integration time. A window
+        whose bin is negative is binned nowhere (a pattern's inactive window)."""
+        flat_index = np.asarray(flat_index)
         values = np.asarray(values, dtype=float)
         seconds = np.asarray(seconds, dtype=float)
+        keep = flat_index >= 0
+        if not np.all(keep):
+            flat_index, values, seconds = flat_index[keep], values[keep], seconds[keep]
         weighted = values if self.measurement == COUNTS else values * seconds
         np.add.at(self._sum, flat_index, weighted)
         np.add.at(self._seconds, flat_index, seconds)
@@ -262,6 +307,32 @@ class RealizedTrajectory:
     digital: Dict[str, np.ndarray]
     grid: Grid
     sources: List[Dict[str, object]] = field(default_factory=list)
+    #: Which windows are measured (the pattern's ``active``); all when None.
+    window_active: Optional[np.ndarray] = None
+    #: Seconds each device trails its command; its windows are binned where
+    #: the path was that long before (empty: binned on the command).
+    lag_s: Dict[str, float] = field(default_factory=dict)
+    #: Each window's commanded centre (``centres_um`` is where it is binned,
+    #: which differs from this by a lag).
+    command_centres_um: Optional[np.ndarray] = None
+
+    @property
+    def active(self) -> np.ndarray:
+        if self.window_active is None:
+            return np.ones(len(self.window_ticks), dtype=bool)
+        return self.window_active
+
+    def window_bins(self) -> np.ndarray:
+        """Each window's flat bin on the grid; -1 for a window binned nowhere."""
+        bins = self.grid.bins_within(self.centres_um)
+        bins[~self.active] = -1
+        return bins
+
+    def active_ranges(self) -> List[List[int]]:
+        """The measured windows as ``[first, stop)`` index pairs."""
+        edges = np.diff(np.concatenate(([0], self.active.astype(np.int8), [0])))
+        return [[int(a), int(b)] for a, b in zip(np.nonzero(edges == 1)[0],
+                                                 np.nonzero(edges == -1)[0])]
 
     @property
     def total_ticks(self) -> int:
@@ -290,7 +361,7 @@ class RealizedTrajectory:
     def provenance(self, measurement: str) -> Dict[str, object]:
         """What the gridded image is, recorded with it (plan §6)."""
         rule, unit = MEASUREMENTS[measurement]
-        return {
+        out = {
             'reduction': 'gridded from a trajectory',
             'pattern': self.program.trajectory.pattern,
             'pattern_source': PATTERNS[self.program.trajectory.pattern].source,
@@ -302,6 +373,16 @@ class RealizedTrajectory:
             'assumptions': list(ASSUMPTIONS),
             'raw_measurements_stored': bool(self.program.trajectory.record_measurements),
         }
+        if self.window_active is not None and not np.all(self.window_active):
+            # The windows binned; the others (turnarounds, moves between
+            # regions) are in the stream and in recorded measurements only.
+            out['active_windows'] = self.active_ranges()
+            out['windows_binned'] = int(np.count_nonzero(self.window_active))
+        if any(self.lag_s.values()):
+            # Binned at the commanded path ``lag`` earlier: an offline regrid
+            # of the recorded windows starts from the command again.
+            out['position_lag_s'] = {device: float(v) for device, v in self.lag_s.items()}
+        return out
 
 
 def _hermite(s, p0, v0, p1, v1, duration):
@@ -321,14 +402,50 @@ def _ticks(seconds, rate_hz, policy, quantity, where, refusals):
     return int(round(realized * rate_hz))
 
 
+def _lags(devices, lag_s, duration_s):
+    """Each device's lag in seconds, checked: finite, not negative (a device
+    cannot lead its command) and shorter than the path."""
+    lags = {}
+    problems = []
+    for device, value in dict(lag_s or {}).items():
+        if device not in devices:
+            continue
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            problems.append(f'{device}\'s lag {value!r} is not a number.')
+            continue
+        if not np.isfinite(value) or value < 0:
+            problems.append(f'{device}\'s lag is {value:g} s; it is a delay, zero or more.')
+        elif value >= duration_s:
+            problems.append(f'{device}\'s lag of {value * 1e6:g} µs is not shorter than '
+                            f'the {duration_s * 1e6:g} µs path.')
+        elif value:
+            lags[device] = value
+    if problems:
+        raise ScheduleRefused(problems)
+    return lags
+
+
 def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
-                       captured_um: Optional[Mapping[str, float]] = None) -> RealizedTrajectory:
+                       captured_um: Optional[Mapping[str, float]] = None,
+                       lag_s: Optional[Mapping[str, float]] = None) -> RealizedTrajectory:
     """The trajectory on a ``rate_hz`` grid under ``policy`` (the program's
-    own when omitted), or :class:`ScheduleRefused` with every reason."""
+    own when omitted), or :class:`ScheduleRefused` with every reason.
+
+    ``lag_s`` gives, per device, how long it trails its command: a window is
+    then binned where that device's command was ``lag`` before the window's
+    centre, and measures only where that lagged time is on the path. The
+    command itself, and with it every waveform, is unchanged."""
     trajectory = program.trajectory
     policy = resolve_policy(policy if policy is not None else program.timing_policy)
     rate = float(rate_hz)
     refusals = []
+    pattern = PATTERNS[trajectory.pattern]
+    if pattern.check is not None:
+        problems = list(pattern.check(trajectory, float(program.step_s)))
+        if problems:
+            raise ScheduleRefused(problems)
     path_ticks = _ticks(trajectory.duration_s, rate, policy, 'step', 'the path', refusals)
     window = _ticks(program.step_s, rate, policy, 'step', 'the measurement window', refusals)
     approach = _ticks(trajectory.approach_s, rate, policy, 'move', 'the approach', refusals)
@@ -347,7 +464,15 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
     starts = np.arange(0, path_ticks, window)
     lengths = np.minimum(window, path_ticks - starts)
     centres_t = (starts + lengths / 2.0) / rate
+    lags = _lags(trajectory.devices, lag_s, float(trajectory.duration_s))
     centres = path_positions(trajectory, centres_t).T
+    command_centres = centres.copy()
+    for row, device in enumerate(trajectory.devices):
+        if device in lags:
+            # Before the path's start the device is still on its approach;
+            # those windows are marked unmeasured below, so any position does.
+            lagged = np.clip(centres_t - lags[device], 0.0, None)
+            centres[:, row] = path_positions(trajectory, lagged)[row]
     samples = path_positions(trajectory, np.arange(path_ticks) / rate)
 
     # The approach leaves the captured position at rest and joins the path
@@ -377,15 +502,45 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
                              rest, 0.0, approach_s) if approach else np.array([rest]))
         positions[device] = np.concatenate([way_in, samples[row], way_back])
     total = approach + path_ticks + approach + 1
+    # The path's events (a laser gated per line) follow the beam, later by
+    # the largest lag, so a line is lit while the beam, not the command, is on it.
+    lag_max = max(lags.values(), default=0.0)
+    shift = int(round(lag_max * rate))
     digital = {}
     for event, start, end in edges:
         line = digital.setdefault(event.device, np.zeros(total, dtype=bool))
-        line[approach + start:approach + end] = True
-    grid = Grid.covering(trajectory.devices, centres, float(trajectory.pixel_um))
+        line[min(total, approach + start + shift):min(total, approach + end + shift)] = True
+    # Where the beam really is decides what is measured: each device is where
+    # its command was its own lag earlier, so a window is measured only if the
+    # pattern measures there at every device's lagged time -- a window with X
+    # on a line and Y still on its turnaround is not.
+    active = None
+    for lag in sorted({float(lags.get(device, 0.0)) for device in trajectory.devices}):
+        measured_t = centres_t - lag
+        if pattern.active is not None:
+            part = np.asarray(pattern.active(trajectory.params, np.clip(measured_t, 0.0, None),
+                                             float(trajectory.duration_s)), dtype=bool)
+            if part.shape != centres_t.shape:
+                raise ProgramError(f'The {pattern.title} pattern marked {part.shape} windows '
+                                   f'active of {centres_t.shape}.')
+            active = part if active is None else active & part
+        if lag:
+            on_path = measured_t >= 0
+            active = on_path if active is None else active & on_path
+    if active is not None and not active.any():
+        raise ScheduleRefused([f'The {pattern.title} path measures in none of its windows.'])
+    if pattern.extent is not None:
+        first, shape = pattern.extent(trajectory.params)
+        grid = Grid(tuple(trajectory.devices), tuple(float(v) for v in first),
+                    float(trajectory.pixel_um), tuple(int(n) for n in shape))
+    else:
+        grid = Grid.covering(trajectory.devices, centres if active is None else centres[active],
+                             float(trajectory.pixel_um))
     return RealizedTrajectory(
         program, rate, policy, approach, path_ticks, starts + approach, lengths, centres,
         positions, digital, grid,
-        sources=[{'quantity': 'rate', 'value': rate}])
+        sources=[{'quantity': 'rate', 'value': rate}], window_active=active, lag_s=lags,
+        command_centres_um=command_centres)
 
 
 def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping]) -> List[str]:

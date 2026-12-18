@@ -381,6 +381,20 @@ class NidaqScanEngine(ScanEngine):
         positioners = getattr(self._setupInfo, 'positioners', {}) or {}
         return getattr(positioners.get(device), 'managerProperties', None) or {}
 
+    def _trajectoryLags(self, program):
+        """Each trajectory device's ``trajectoryLagUs`` (how far the scanner
+        trails its command, from the setup; absent is 0), in seconds. Checked
+        where it is used (realize_trajectory refuses a negative or too long one)."""
+        lags = {}
+        for device in program.trajectory.devices:
+            value = self._positionerProps(device).get('trajectoryLagUs')
+            if value is not None:
+                try:
+                    lags[device] = float(value) * 1e-6
+                except (TypeError, ValueError):
+                    lags[device] = value
+        return lags
+
     def _factor(self, device, report, feature):
         """A positioner's µm per volt, or ``None`` with the reason in the
         report: an undeclared factor is unknown, never taken as 1."""
@@ -419,7 +433,8 @@ class NidaqScanEngine(ScanEngine):
 
     def _compileTrajectory(self, program, report, captured_um):
         try:
-            realized = realize_trajectory(program, self.rate_hz, captured_um=captured_um)
+            realized = realize_trajectory(program, self.rate_hz, captured_um=captured_um,
+                                          lag_s=self._trajectoryLags(program))
         except ScheduleRefused as error:
             report.add('timing', IMPOSSIBLE, str(error))
             raise ScanEngineRefused(report) from error

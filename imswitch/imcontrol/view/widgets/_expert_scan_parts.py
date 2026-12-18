@@ -1684,15 +1684,49 @@ class _BindingEditor(QtWidgets.QWidget):
 # A trajectory, and a program yet to be written
 # ---------------------------------------------------------------------------
 
+def regions_summary_text(summary) -> str:
+    """What a planned ``regions`` path is, in words, from the plan's own
+    ``params['summary']``: how many regions and lines, how much of the field is
+    scanned, how long it takes, along which axes, and how far it reaches.
+    Missing entries are left out, never invented."""
+    from imswitch.imcontrol.model.scan_program.units import format_seconds
+    summary = summary or {}
+    lines = []
+    if summary.get('regions') is not None:
+        lines.append(f'{summary["regions"]} region(s), {summary.get("lines", "?")} line(s).')
+    if summary.get('pixels_scanned') is not None:
+        text = f'{summary["pixels_scanned"]} pixels scanned'
+        if summary.get('field_pixels'):
+            text += f' of {summary["field_pixels"]}'
+        if summary.get('scan_fraction') is not None:
+            text += f' ({100 * float(summary["scan_fraction"]):.3g} % of the field)'
+        lines.append(text + '; the rest is not scanned (NaN, coverage 0).')
+    if summary.get('duration_s') is not None:
+        lines.append(f'Duration {format_seconds(float(summary["duration_s"]))}.')
+    if summary.get('fast_axes'):
+        lines.append(f'Fast axes: {", ".join(str(a) for a in summary["fast_axes"])}.')
+    extent = summary.get('path_extent_um')
+    if isinstance(extent, dict) and extent:
+        lines.append('Path reaches ' + '; '.join(
+            f'{device} {lo:.5g} to {hi:.5g} µm' for device, (lo, hi) in extent.items()) + '.')
+    return '\n'.join(lines)
+
+
 class TrajectoryCard(Card):
     """A trajectory program: its path in words, and its template to edit it
-    (a path is not loops, so the loop parts do not describe it)."""
+    (a path is not loops, so the loop parts do not describe it). A planned
+    ``regions`` path is shown as a read-only summary of its plan instead: it
+    has no form to edit, it is planned again."""
 
     def __init__(self, panel, parent=None):
         super().__init__('Path', parent)
         self.text = QtWidgets.QLabel()
         self.text.setWordWrap(True)
         self.body.addWidget(self.text)
+        self.summary = QtWidgets.QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.body.addWidget(self.summary)
         self.events = _muted()
         self.body.addWidget(self.events)
         self.editButton = QtWidgets.QPushButton('Edit the path…', icon=instrumentIcon('edit'))
@@ -1700,11 +1734,22 @@ class TrajectoryCard(Card):
             lambda: panel.sigPresetRequested.emit(self._preset))
         self.header.addWidget(self.editButton)
         self._preset = ''
+        self.summary.setVisible(False)
 
-    def setTrajectory(self, info):
-        self._preset = info.get('preset', '')
+    def setTrajectory(self, info, regions=None):
+        """``info``: the path in words; ``regions``: the plan's summary when
+        the path is a planned ``regions`` path (an empty dict if it has none),
+        else None."""
+        planned = regions is not None
+        self._preset = '' if planned else info.get('preset', '')
         self.text.setText(info.get('text', ''))
         self.events.setText(info.get('events', ''))
+        self.summary.setVisible(planned)
+        if planned:
+            body = regions_summary_text(regions) or 'This plan holds no summary.'
+            self.summary.setText(body + '\nRead-only: plan the regions again (from a script or '
+                                 'the Smart Pipeline) to change this path.')
+        self.editButton.setVisible(not planned)
         self.editButton.setEnabled(bool(self._preset))
 
 
@@ -2047,7 +2092,8 @@ class AdaptiveColumns(QtWidgets.QWidget):
 __all__ = ['AdaptiveColumns', 'Card', 'CheckCard', 'Chip', 'FlowLayout', 'LanePreview',
            'OrderCard', 'PositionsCard', 'RecordingCard', 'StartCard', 'StepCanvas', 'StepCard',
            'TrajectoryCard', 'VisitStrip', 'WaitsCard', 'WheelGuard', 'collapse', 'dark_theme',
-           'device_color', 'duration_text', 'ms_text', 'role_color', 'wavelength_color']
+           'device_color', 'duration_text', 'ms_text', 'regions_summary_text', 'role_color',
+           'wavelength_color']
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

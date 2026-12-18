@@ -580,7 +580,8 @@ class SmartPipelineController(ImConWidgetController):
                 return
             self._saveWarnings = saveProblems
         actions = live_backend(self._master.positionersManager, snap=self._snap, marshal=self._marshal,
-                               logger=self.__logger, scan=scan, devices=self._setupDevices(),
+                               logger=self.__logger, scan=scan, transforms=self._transforms,
+                               devices=self._setupDevices(),
                                controllers=self._commChannel.controllerRegistry, apply_mode=self._applyMode,
                                setup_modes=lambda: self._marshal(self._setupModeNames) or [],
                                rotators=getattr(self._master, 'rotatorsManager', None),
