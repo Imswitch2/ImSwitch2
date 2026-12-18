@@ -193,6 +193,40 @@ active result is displayed:
   result changes. *Off* restores the single slice and the camera. It replaces
   napari's grid button (which puts layers, not slices, side by side) and is
   not available with separate image windows or in a 3-D or transposed view.
+  The gallery goes away when the viewer turns to 3D (the setting stays) and is
+  drawn again, fitted, when it returns to 2D.
+
+**The 3D view.**  napari's 3D button shows the result as a volume.  The viewer
+follows the rules of the live view's 3D view (see "The 3D view" in
+:doc:`gui`):
+
+* The three displayed axes are always z, y, x (found by the axis labels), in that
+  order.  A view mode that transposes the data for 2D (*Bottom side*,
+  ``(y, z, x)``; *Left side*, ``(x, z, y)``) would otherwise draw a mirrored or
+  turned volume; in 3D it instead **aims the camera**: *Standard* looks along z,
+  *Bottom* along y (the z-x plane in front) and *Left* along x (the z-y plane in
+  front), with the handedness of the default view.  Rotate freely afterwards;
+  the camera is aimed again only when the plane changes (a result without
+  spatial labels, or ``Y`` for ``y``, does not turn it).  The remembered
+  per-result axis order is for 2D only and is put back when the viewer returns
+  to 2D.
+* Entering 3D looks down z; rotations are kept while in 3D, and re-fitting the
+  view (a new result, *Reset view*) re-centres and zooms without turning the
+  volume.  napari's own reset button resets the angles too.
+* The **3D rendering** box under *Choose view* sets how volumes are drawn in
+  3D: *Attenuated MIP* (the default), *MIP*, *Iso*, *Translucent*, *Average*,
+  plus a movable *Slice plane*, *Perspective*, *Axes*, *Scale bar* and **Focus**
+  (fade what lies further than a radius from the view's centre; double-click a
+  structure to centre on it; see "The 3D view" in :doc:`gui`).  It applies
+  in 3D only and is kept for the session (not saved with the setup).  *Axes* and
+  *Scale bar* are set only when you change them there; entering 3D leaves the
+  overlays as you had them.
+* A result that is 3D geometry (a localization cloud in 3D, the Poincaré
+  sphere of a polarisation map) takes the 3D canvas and gives it back when the
+  next result is not one; a viewer you turned to 3D yourself stays 3D.
+* For orthogonal slices the napari plugin
+  `napari-orthogonal-views <https://github.com/andy-sweet/napari-orthogonal-views>`_
+  can be installed next to ImSwitch2 (not bundled or tested with it).
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
@@ -941,6 +975,7 @@ beadrec                 Reconstructor  Raster bead reconstruction from a camera 
 tiling-mosaic           Reconstructor  Offline assembly and refinement of saved tiling datasets
 time-lapse              Reconstructor  A saved camera or scan time lapse as one lazy T-stack
 linestep-sum            Reconstructor  Advanced Scan line steps summed per laser combination (e.g. two-colour STED)
+trajectory-regrid       Reconstructor  Free-trajectory point scan re-binned from its recorded windows, with a galvo lag and a gap fill
 drift-correct           Processor      FFT cross-correlation drift correction with drift trace plots
 projection              Processor      Generic max/mean/sum/median/std axis projections
 stack-subset            Processor      Crop/substack by labeled axis ranges
@@ -2900,6 +2935,55 @@ under ``fit_sections`` with the plane each was cut at.
 For saved tiling folders, use the separate ``tiling-mosaic`` reconstructor
 described in :doc:`tiling`.
 
+.. _improcess-trajectory-regrid:
+
+Re-grid trajectory
+==================
+
+A trajectory scan (circle, spiral, Lissajous, serpentine, a list of points)
+is gridded by the recorder at the commanded centre of every measurement
+window. A galvo follows its command some tens of microseconds late, so a
+window was really measured where the path was a little earlier, and passes
+in opposite directions land shifted against each other (a ghosted, doubled
+image). The ``trajectory-regrid`` reconstructor bins the recorded windows
+again:
+
+* **Galvo lag** -- *None* bins at the commanded centre, as recorded (the
+  recording keeps the command even where the setup's ``trajectoryLagUs``
+  shifted the live image; ``position_lag_s`` in its reduction says by how
+  much, the value to give *Fixed*). *Fixed*
+  places each window at the commanded path ``lag`` earlier, per axis (the
+  first and second device of the trajectory; µs). *Fit* finds the lag per
+  axis from the recording: the image of the windows moving in the ``+``
+  direction along an axis must equal the image of those moving in the ``-``
+  direction, and the lag that makes them agree is the galvo's (windows slower
+  than half the top speed are left out; the search runs over *Largest lag to
+  try* in both signs). It needs bidirectional motion that revisits its
+  pixels, and is refused with the reason otherwise (a serpentine with
+  separate rows, a spiral without return): for a trajectory that cannot be
+  fitted on one axis, that axis keeps lag 0 and the reason is shown; if no axis
+  can be fitted the run is refused and nothing is silently set to zero.
+* **Fill holes up to** (0-3 px) -- closes NaN holes at most that thick in a
+  row or column that are enclosed by measured pixels, by normalized
+  convolution (neighbours weighted by their integration time). It never
+  reaches into unscanned areas or past an edge. Filled pixels are
+  **interpolated, not measured**: they are kept in a separate *interpolated*
+  layer and counted in the result.
+* **Frame** -- one recorded frame, or the mean of all.
+
+The recording must have *Record measurements* on in the trajectory settings
+(then ``measurements``, ``measurement_seconds`` and ``measurement_centre_um``
+are stored beside the image); without them the reconstructor says so and
+does nothing. Windows outside the recording's ``active_windows`` (turnarounds
+and jumps) are never binned. The output is the image in the recorder's units
+(counts/s or V), NaN where no window was binned, the coverage (seconds per
+pixel) and the mask of filled pixels as further layers, and a Results row
+with the lag used (fitted lag, pixels compared and residual) and the counts
+of measured and filled pixels. Only the image is written when the result is
+saved; the Results row carries the rest. The lag is a rigid time shift of the
+commanded path, a first-order model of the galvo: it does not correct a
+frequency-dependent amplitude loss. Simulated only: not yet tried on a rig.
+
 .. _improcess-time-lapse:
 
 Time lapses
@@ -4450,6 +4534,9 @@ The built-ins:
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``polarisation-map``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``trajectory-regrid``
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``widefield-starss``

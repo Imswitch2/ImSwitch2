@@ -13,6 +13,7 @@ from ..display_transform import (
 from imswitch.imcontrol.model.scan_frame import (
     DisplayedScanGeometry, LINE_STEPS_AXIS, frame_geometry_of, live_plane_of,
 )
+from imswitch.imcontrol.model.live_axes import drop_axes, live_axes
 from imswitch.imcontrol.model.live_layers import DEFAULT_SNAPSHOT_WARN_MB, LiveLayerModel
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.managers._scan_execution import (
@@ -20,6 +21,7 @@ from imswitch.imcontrol.model.managers._scan_execution import (
 )
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.contrast import filled_auto_levels
+from imswitch.imcommon.view.guitools.napari_camera import Preset3D
 import numpy as np
 import re
 from typing import Optional
@@ -157,11 +159,17 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             geometry = frame_geometry_of(im)
             published = im
             published_shape = tuple(np.shape(im))
+            # What the axes are called (z, y, x ...) and the z step where the
+            # frame's geometry gives one; the labels travel with the frame to
+            # the viewer, which needs them to find z, y and x in 3D.
+            axisLabels, scale = live_axes(
+                np.ndim(im), self._detectorAxisNames(detectorName, im), scale, geometry)
             # The view's sum over extra dimensions, before the transform (the
             # transform acts on the image axes) and before the levels, so
             # they are those of what is shown.
-            im, scale = sum_axes_for_display(
-                im, scale, self._summedAxesOf(detectorName, im, scale, isCurrentDetector))
+            summedAxes = self._summedAxesOf(detectorName, im, scale, isCurrentDetector)
+            im, scale = sum_axes_for_display(im, scale, summedAxes)
+            axisLabels = drop_axes(axisLabels, summedAxes)
             transform = self._getDisplayTransform(detectorName)
             plane, fastAxes = self._livePlaneOf(detectorName, published, published_shape, im)
             # A stack being filled transforms only the planes written since
@@ -189,8 +197,23 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 actions = model.frame(detectorName, shape=np.shape(display_im),
                                       scale=display_scale, plane=plane, fast=fastAxes, geometry=shown)
                 self._applyLayerActions(actions)
+            labelKwargs = {}
+            if isCurrentDetector and len(axisLabels) == np.ndim(display_im):
+                labelKwargs['axisLabels'] = axisLabels   # the viewer has one set of labels
+            setTrajectory = getattr(self._widget, 'setTrajectoryImage', None)
+            if setTrajectory is not None:
+                # Only a gridded trajectory image shows unscanned pixels gray.
+                # Through __dict__: a controller built without QObject.__init__
+                # (tests) raises RuntimeError on a missing attribute.
+                master = self.__dict__.get('_master')
+                try:
+                    manager = master.detectorsManager[detectorName]
+                except Exception:
+                    manager = None
+                setTrajectory(detectorName, bool(getattr(manager, '_trajectoryMode', False)))
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
+                **labelKwargs,
             )
             if levelAfterShow:
                 # The first live view of a session showed the image against
@@ -488,6 +511,14 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._applyLayerActions(actions)
         return [action.detector for action in actions]
 
+    def _detectorAxisNames(self, detectorName, im):
+        """The detector's own name for every axis of ``im``, or None."""
+        try:
+            names = getattr(self._master.detectorsManager[detectorName], 'displayAxisNames', None)
+        except Exception:
+            return None
+        return tuple(names) if names and len(names) == np.ndim(im) else None
+
     def _axisLabels(self, detectorName, im):
         """What to call each dimension of a frame beyond its image, outermost
         first: the detector's own names when it gives them (an APD or PMT
@@ -648,7 +679,15 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         summed = sorted(self.__dict__.get('_summedDims', set()))
         if summed:
             state['summedDimensions'] = summed
+        preset = self._viewPreset()
+        if preset != Preset3D():
+            state['view3d'] = preset.to_dict()      # only when not the default
         return state
+
+    def _viewPreset(self):
+        getter = getattr(self._widget, 'getViewPreset', None)
+        preset = getter() if callable(getter) else None
+        return preset if isinstance(preset, Preset3D) else Preset3D()
 
     def getSetupModeStateItems(self):
         """Viewer state is independently addressable; never save image pixels."""
@@ -789,6 +828,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             if isinstance(summed, (list, tuple)):
                 self._onSumAxesChanged(tuple(summed))
                 self._toldAxes = {}            # the next frame tells the boxes
+            # The 3D presets are saved only when they differ from the default,
+            # so absent is the default (as with the sum above).
+            setter = getattr(self._widget, 'setViewPreset', None)
+            if callable(setter):
+                setter(Preset3D.from_dict(state.get('view3d')))
         warnings = self._widget.applyLayerVisibilityState(state)
         if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY and isinstance(state, dict):
             if state.get('activeLayer'):
@@ -800,10 +844,18 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         liveLayers = state.get('liveLayers', {}) if isinstance(state, dict) else {}
 
         summed = state.get('summedDimensions', []) if isinstance(state, dict) else []
-        if not layers and not liveLayers and not summed and not (state or {}).get('activeLayer'):
+        view3d = state.get('view3d') if isinstance(state, dict) else None
+        if (not layers and not liveLayers and not summed and not view3d
+                and not (state or {}).get('activeLayer')):
             return ['  no napari layer visibility saved']
 
         summaries = []
+        if isinstance(state, dict) and state.get('view3d'):
+            preset = Preset3D.from_dict(state['view3d'])
+            summaries.append(f'  3D view: {preset.rendering}'
+                             + (', slice plane' if preset.slice_plane else '')
+                             + (', perspective' if preset.perspective else '')
+                             + (', focus mode' if preset.focus else ''))
         if summed:
             summaries.append('  summed in the view: ' + ', '.join(sorted(map(str, summed))))
         if isinstance(state, dict) and state.get('activeLayer'):

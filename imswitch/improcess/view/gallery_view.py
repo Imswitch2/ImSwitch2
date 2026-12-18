@@ -57,6 +57,7 @@ class GalleryView:
         #: The plane index of each tile, as last drawn (None: empty tile).
         self.tilePlanes: list = []
         viewer.dims.events.current_step.connect(self._onStep)
+        viewer.dims.events.ndisplay.connect(self._onNdisplay)
 
     @property
     def tiles(self) -> int:
@@ -98,6 +99,16 @@ class GalleryView:
     def _onStep(self, _event=None) -> None:
         if self._tiles > GALLERY_OFF and not self._busy:
             self.refresh()
+
+    def _onNdisplay(self, _event=None) -> None:
+        """The gallery is a 2D montage: it goes away when the viewer turns to
+        3D (the setting stays) and is drawn again, fitted, on the way back."""
+        if self._tiles <= GALLERY_OFF or self._busy:
+            return
+        if self._viewer.dims.ndisplay == 2:
+            self.refresh(fit=True)
+        else:
+            self._teardown(restoreCamera=False)
 
     def refresh(self, fit: bool = False) -> None:
         """Redraw for the plane on screen (after a slider move or a new result)."""
