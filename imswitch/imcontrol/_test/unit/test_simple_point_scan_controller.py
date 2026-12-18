@@ -178,6 +178,18 @@ def test_the_overview_size_is_saved_with_the_panel(qtbot):
         second.close()
 
 
+def test_the_first_acquisition_dwells_four_times_the_shortest(rig):
+    from imswitch.imcontrol.controller.controllers.ScanControllerSimplePointScan import (
+        DEFAULT_DWELL_FACTOR)
+    plan = rig.scan._simple()['acquisition']
+    limits = rig.scan._scanLimits()
+    fast = plan.dims[0]
+    shortest = limits.min_dwell_s(fast, plan.regions[fast].step_um)
+    expected = min(DEFAULT_DWELL_FACTOR * shortest, limits.max_dwell_s)
+    assert plan.dwell_s == pytest.approx(expected, rel=0.05)
+    assert plan.dwell_s >= shortest
+
+
 def test_the_default_acquisition_is_inside_the_overview(rig):
     state = rig.scan._simple()
     plan = state['acquisition']
@@ -421,6 +433,54 @@ def test_a_region_beyond_the_scanners_range_is_explained(rig):
     assert 'outside' in rig.widget.estimateNote.text()
 
 
+def test_a_pipeline_plan_sizes_the_lateral_axes_and_keeps_the_z_stack(rig):
+    """applyAcquisitionPlan's length and step are for the axes of the image a
+    box is drawn on; a Z-stack keeps its own (it became a 50-plane stack at
+    the lateral step, its centre moved)."""
+    regions = {'X': AxisRegion(0.0, 20.0, 0.5), 'Y': AxisRegion(0.0, 20.0, 0.5),
+               'Z': AxisRegion(2.0, 4.0, 1.0)}
+    _edit(rig, dims=('X', 'Y', 'Z'), regions=regions)
+    rig.scan.applyAcquisitionPlan(centres_um={'X': 5.0, 'Y': -5.0}, length_um=10.0, step_um=0.2)
+    plan = rig.scan._simple()['acquisition']
+    for axis, centre in (('X', 5.0), ('Y', -5.0)):
+        assert plan.regions[axis].center_um == pytest.approx(centre)
+        assert plan.regions[axis].length_um == pytest.approx(10.0)
+        assert plan.regions[axis].step_um == pytest.approx(0.2)
+    z = plan.regions['Z']
+    assert (z.center_um, z.length_um, z.step_um) == pytest.approx((2.0, 4.0, 1.0))
+    # per axis, Z can be set too; a length beyond the scanners' reach is the reach
+    rig.scan.applyAcquisitionPlan(length_um={'Z': 6.0, 'X': 1000.0}, step_um={'Z': 0.5})
+    plan = rig.scan._simple()['acquisition']
+    assert plan.regions['Z'].length_um == pytest.approx(6.0)
+    assert plan.regions['Z'].step_um == pytest.approx(0.5)
+    reach = rig.scan._simple()['limits'].axis('X').range_um
+    assert plan.regions['X'].length_um <= reach[1] - reach[0] + 1e-9
+
+
+def test_a_pipeline_step_that_maps_z_sizes_z(rig):
+    """A run-scan step whose ``axes`` map Z and X (centres named for both)
+    sizes both, as the catalog says; Y, not mapped, keeps its own."""
+    regions = {'X': AxisRegion(0.0, 20.0, 0.5), 'Y': AxisRegion(0.0, 20.0, 0.5),
+               'Z': AxisRegion(2.0, 4.0, 1.0)}
+    _edit(rig, dims=('X', 'Y', 'Z'), regions=regions)
+    rig.scan.applyAcquisitionPlan(centres_um={'Z': 3.0, 'X': 1.0}, length_um=2.0, step_um=0.25)
+    plan = rig.scan._simple()['acquisition']
+    for axis in ('Z', 'X'):
+        assert (plan.regions[axis].length_um, plan.regions[axis].step_um) == pytest.approx((2.0, 0.25))
+    assert (plan.regions['Y'].length_um, plan.regions['Y'].step_um) == pytest.approx((20.0, 0.5))
+
+
+def test_a_z_stack_added_on_the_page_is_centred_at_focus(rig):
+    """A new axis starts where the positioner stands (focus), not at 0 µm,
+    which on a piezo set to focus elsewhere scanned the wrong planes or was
+    refused as outside the range."""
+    rig.master.positionersManager['Z'].setPosition(3.0, 'Z')
+    plan = rig.widget._planWithDims(('X', 'Y', 'Z'))
+    assert plan.regions['Z'].center_um == pytest.approx(3.0)
+    rig.widget.sigAcquisitionEdited.emit(plan)
+    assert rig.scan._simple()['acquisition'].regions['Z'].center_um == pytest.approx(3.0)
+
+
 def test_unscanned_positioners_stay_where_they_are(rig):
     rig.master.positionersManager['Z'].setPosition(3.0, 'Z')
     analog = rig.scan.currentPlan()
@@ -531,3 +591,104 @@ def test_the_same_dicts_build_the_same_waveforms_in_advanced(rig, qtbot):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+# ---------------------------------------------------------------------------
+# Save and Timepoints (as on the Simple MoNaLISA page)
+# ---------------------------------------------------------------------------
+
+def _recordCalls(rig, monkeypatch, accepted=True):
+    calls = []
+
+    class _Result:
+        def __init__(self):
+            self.accepted, self.reason = accepted, '' if accepted else 'busy'
+
+    def record(source, detectors, *, use_series=True):
+        calls.append((source, tuple(detectors), use_series))
+        return _Result()
+    monkeypatch.setattr(rig.channel.recordingWorkflow, 'record_scan_series', record)
+    return calls
+
+
+def test_save_in_acquisition_records_through_recording_and_runs_no_scan_of_its_own(
+        rig, monkeypatch):
+    calls = _recordCalls(rig, monkeypatch)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    assert rig.channel.recordingWorkflow.recording_acquisition_owner() is rig.scan
+    assert not rig.widget.liveBox.isEnabled()
+
+    rig.widget.startButton.click()
+    QtTest.QTest.qWait(200)
+    assert calls == [(rig.scan, tuple(rig.scan._pointDetectorNames()), False)]
+    assert rig.count('sigScanStarting') == 0      # Recording starts it, not Start
+
+    rig.widget.seriesEnabledCheck.setChecked(True)
+    assert rig.widget.seriesTimepointsSpin.value() == 2
+    assert rig.channel.recordingWorkflow.get_scan_series_settings().timepoints == 2
+    rig.widget.startButton.click()
+    assert calls[-1][2] is True
+
+
+def test_save_is_not_offered_in_overview_and_gives_back_recording(rig, monkeypatch):
+    calls = _recordCalls(rig, monkeypatch)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    rig.scan.setSimpleScanMode('overview')
+    assert not rig.widget.saveAcquireCheck.isEnabled()
+    assert 'switch to Acquisition' in rig.widget.saveAcquireCheck.toolTip()
+    assert rig.channel.recordingWorkflow.recording_acquisition_owner() is None
+
+    rig.widget.startButton.click()                # the live overview, unsaved
+    QtTest.QTest.qWait(300)
+    rig.widget.stopButton.click()
+    assert rig.waitForEnd()
+    assert calls == []
+
+
+def test_save_is_refused_while_another_panel_holds_recording(rig):
+    other = object()
+    assert rig.channel.recordingWorkflow.set_recording_acquisition_owner(other, True)
+    rig.scan.setSimpleScanMode('acquisition')
+    rig.widget.saveAcquireCheck.setChecked(True)
+    assert not rig.widget.saveAcquireCheck.isChecked()
+    assert 'another scan widget' in rig.widget.messageLabel.text()
+
+
+def test_stop_between_two_timepoints_ends_this_panels_timelapse(rig, monkeypatch):
+    stopped = []
+    workflow = rig.channel.recordingWorkflow
+    monkeypatch.setattr(workflow, 'stop_scan_series',
+                        lambda source: stopped.append(source) or True)
+    rig.scan.setSimpleScanMode('acquisition')
+    workflow.publish_scan_series_activity(rig.scan, True)
+    assert not rig.widget.saveAcquireCheck.isEnabled()      # settings frozen
+    assert not rig.widget.startButton.isEnabled()
+    rig.widget.setRunning(True)                             # one timepoint's scan
+    rig.widget.setRunning(False)                            # ... ends; the next waits
+    assert not rig.widget.startButton.isEnabled() and rig.widget.stopButton.isEnabled()
+    rig.scan.runScan()                                      # e.g. from a menu
+    QtTest.QTest.qWait(200)
+    assert rig.count('sigScanStarting') == 0
+    assert 'press Stop' in rig.widget.messageLabel.text()
+    rig.widget.stopButton.click()
+    assert stopped == [rig.scan]
+    workflow.publish_scan_series_activity(rig.scan, False)
+    assert rig.widget.saveAcquireCheck.isEnabled()
+    assert rig.widget.startButton.isEnabled()
+
+
+def test_an_applied_positioner_scale_changes_the_reach(rig):
+    """The Simple page's reach in µm comes from volts x conversionFactor; a
+    calibration's Apply changes the factor in the setup and tells the panel."""
+    name = rig.scan._simple()['limits'].overview_axes[0]
+    before = rig.scan._simple()['limits'].axis(name).range_um
+    props = rig.setup.positioners[name].managerProperties
+    key = 'conversionFactor' if 'conversionFactor' in props else None
+    assert key is not None
+    props[key] = float(props[key]) * 2.0
+    rig.scan.positionerScaleChanged(name)
+    after = rig.scan._simple()['limits'].axis(name).range_um
+    assert after[1] - after[0] == pytest.approx(2.0 * (before[1] - before[0]))
+    assert rig.scan.__dict__.get('_designCache') is None

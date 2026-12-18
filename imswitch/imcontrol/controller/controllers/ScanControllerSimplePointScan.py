@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+from collections.abc import Mapping
 
 from qtpy import QtCore
 
@@ -36,6 +37,8 @@ from imswitch.imcontrol.model.scan_frame import (
     frame_geometry_from_scan,
 )
 from imswitch.imcontrol.model.scan_parameters import pixels_for_length_step
+from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
+from imswitch.imcontrol.model.stop_coordinator import request_common_stop, stop_coordinator_of
 from imswitch.imcontrol.model.simple_scan import (
     AxisRegion,
     PointScanCloak,
@@ -70,6 +73,11 @@ def _placement(shown):
     return shown.geometry.axes, shown.display_transform, tuple(shown.raw_shape)
 
 
+#: The first acquisition's dwell, in multiples of the shortest the fast axis
+#: allows (one line to change back to 1, today's choice before 2026-12).
+DEFAULT_DWELL_FACTOR = 4.0
+
+
 class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced):
 
     # Its separately saved acquisition/overview plans can overwrite merged dicts.
@@ -95,10 +103,13 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         self._view.sigOverviewChannelChanged.connect(self._onOverviewChannelChanged)
         self._view.sigOverviewFieldChanged.connect(self.setOverviewField)
         self._view.sigRegionDrawn.connect(self._onRegionDrawn)
+        if hasattr(self._view, 'setPositionsProvider'):
+            self._view.setPositionsProvider(self._currentPositions)
         self._view.sigDrawRegionClicked.connect(self._onDrawClicked)
         self._view.sigRegionAccepted.connect(self._onRegionAccepted)
         self._view.sigReferenceDetectorChanged.connect(self.setReferenceDetector)
         self._commChannel.sigScanGeometryShown.connect(self._onScanGeometryShown)
+        self._connectSaveAndTimepoints()
 
         self._estimateTimer = QtCore.QTimer()
         self._estimateTimer.setSingleShot(True)
@@ -116,6 +127,8 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         # The Advanced page shows the acquisition from the start.
         self._mirrorToBackend(force=True)
         self._panel.showPage(self.scanPage())
+        self._syncScanSeriesSettings()
+        self._syncRecordingAcquisitionOwnership()
 
     # ------------------------------------------------------------------
     # State
@@ -152,6 +165,24 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             state['acquisition'] = self._defaultAcquisition()
         return state
 
+    def positionerScaleChanged(self, positioner):
+        """A calibration changed a positioner's µm per volt: the reach in µm
+        (the overview's size range, the region's clamp) was built from the old
+        factor. Rebuilt here; the plans stay in µm and are checked anew."""
+        designAnew = getattr(super(), 'positionerScaleChanged', None)
+        if callable(designAnew):
+            designAnew(positioner)
+        state = self.__dict__.get('_simpleState')
+        if state is None:
+            return
+        state['limits'] = ScanLimits.from_setup(self._setupInfo,
+                                                drivable=self._engineForScans().owns)
+        low, high = state['limits'].overview_size_range_um()
+        state['overviewFieldUm'] = min(max(float(state['overviewFieldUm']), low), high)
+        state['overview'] = self._planOverview()
+        self._pushToView()
+        self._scheduleEstimate()
+
     def _scanLimits(self) -> ScanLimits:
         # A method, not a property: generateAPI reads every attribute of a
         # controller, and this builds the panel's model on first use.
@@ -174,10 +205,16 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             for axis, centre in zip(overview.axes, overview.centres_um)
         }
         dims = tuple(overview.axes)
+        # The first acquisition dwells four times the shortest the fast axis
+        # allows: the shortest gives a dim, noisy first image. Still snapped
+        # to the clock and within the longest dwell.
+        shortest = limits.min_dwell_s(dims[0], step)
+        dwell = snap_dwell_s(min(DEFAULT_DWELL_FACTOR * shortest, limits.max_dwell_s),
+                             limits.sample_rate, minimum=shortest)
         return normalize_plan(SimpleScanPlan(
             dims=dims,
             regions=regions,
-            dwell_s=limits.min_dwell_s(dims[0], step),
+            dwell_s=dwell,
             channels=((limits.gates[0].name,),) if limits.gates else (),
             phase_delay_us=float(self._designerParam('phase_delay', 0.0)),
         ))
@@ -328,6 +365,7 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             self._view.setReferenceDetector(stored['reference'])
         stored['overview'] = self._planOverview()
         self._pushToView()
+        self._syncRecordingAcquisitionOwnership()
         self._scheduleEstimate()
         self._scheduleMirror()
 
@@ -516,7 +554,152 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
             state['regionRequested'] = False
         self._view.setLive(mode == OVERVIEW)
         self._pushToView()
+        self._syncRecordingAcquisitionOwnership()
         self._scheduleEstimate()
+
+    # ------------------------------------------------------------------
+    # Save and Timepoints: the Simple MoNaLISA page's, for the acquisition
+    # (ScanControllerSimpleMoNaLISA, same names). Start then records through
+    # Recording's own transaction; Overview is never saved from here.
+    # ------------------------------------------------------------------
+
+    def _connectSaveAndTimepoints(self):
+        self.__dict__['_recordedSeriesActive'] = False
+        toggled = getattr(self._view, 'sigSaveAcquisitionToggled', None)
+        if toggled is None:
+            return
+        toggled.connect(self._onSaveAcquisitionToggled)
+        self._view.sigScanSeriesSettingsEdited.connect(self._onScanSeriesSettingsEdited)
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        changed = getattr(workflow, 'sigScanSeriesSettingsChanged', None)
+        if changed is not None:
+            changed.connect(self._onScanSeriesSettingsChanged)
+        activity = getattr(workflow, 'sigScanSeriesActivityChanged', None)
+        if activity is not None:
+            activity.connect(self._onScanSeriesActivityChanged)
+
+    def _savesAcquisition(self) -> bool:
+        """Start records: the simple page, Acquisition, Save ticked."""
+        wants = getattr(self._view, 'saveAcquisitionRequested', None)
+        return bool(self._onSimplePage() and self._simple()['mode'] == ACQUISITION
+                    and callable(wants) and wants())
+
+    def _syncScanSeriesSettings(self) -> None:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        getter = getattr(workflow, 'get_scan_series_settings', None)
+        if not callable(getter) or not hasattr(self._view, 'setScanSeriesSettings'):
+            return
+        settings = getter()
+        self._view.setScanSeriesSettings(
+            settings.timepoints, settings.interval_s, settings.single_file)
+        activeFor = getattr(workflow, 'scan_series_active_for', None)
+        active = bool(activeFor(self)) if callable(activeFor) else False
+        self.__dict__['_recordedSeriesActive'] = active
+        self._view.setAcquisitionSeriesActive(active)
+
+    def _onScanSeriesSettingsEdited(self, timepoints, interval_s, single_file) -> None:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        setter = getattr(workflow, 'set_scan_series_settings', None)
+        if not callable(setter):
+            return
+        try:
+            setter(timepoints=timepoints, interval_s=interval_s, single_file=single_file)
+        except Exception as error:
+            self._view.showMessage(f'Invalid timelapse cadence: {error}', error=True)
+            self._syncScanSeriesSettings()
+
+    def _onScanSeriesSettingsChanged(self, settings) -> None:
+        self._view.setScanSeriesSettings(
+            settings.timepoints, settings.interval_s, settings.single_file)
+
+    def _onScanSeriesActivityChanged(self, source, active) -> None:
+        if source is not self:
+            return
+        self.__dict__['_recordedSeriesActive'] = bool(active)
+        self._view.setAcquisitionSeriesActive(active)
+
+    def _onSaveAcquisitionToggled(self, checked: bool) -> None:
+        self._syncRecordingAcquisitionOwnership()
+
+    def _setRecordingAcquisitionOwnership(self, active: bool) -> bool:
+        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+        setter = getattr(workflow, 'set_recording_acquisition_owner', None)
+        if not callable(setter):
+            return not active
+        try:
+            return bool(setter(self, bool(active)))
+        except Exception:
+            self._logger.warning('Could not update Recording acquisition ownership.',
+                                 exc_info=True)
+            return False
+
+    def _syncRecordingAcquisitionOwnership(self) -> None:
+        """Recording's acquisition is this panel's while Start would record
+        (one panel at a time); otherwise it is let go."""
+        if not hasattr(self._view, 'setSaveAcquisitionRequested'):
+            return
+        wants = self._savesAcquisition()
+        if self._setRecordingAcquisitionOwnership(wants):
+            return
+        if wants:
+            self._view.setSaveAcquisitionRequested(False)
+            self._view.showMessage(
+                'Recording acquisition is already configured by another scan widget.',
+                error=True)
+
+    def runScan(self) -> None:
+        """Start. With Save ticked in Acquisition it is Recording's
+        "Acquire and save": one recorded scan, or the timelapse."""
+        if self._onSimplePage() and self.__dict__.get('_recordedSeriesActive', False):
+            # Between two timepoints nothing runs, but the timelapse owns the
+            # scanners: a scan of its own would run inside it.
+            self._view.showMessage(
+                'A recorded timelapse of this panel runs: press Stop to end it first.',
+                error=True)
+            return None
+        if not self._savesAcquisition():
+            return super().runScan()
+        if not self.cloakOwnsBackend():
+            self._view.showMessage('Select a simple profile before acquiring.', error=True)
+            return None
+        try:
+            result = self._commChannel.recordingWorkflow.record_scan_series(
+                self, self._pointDetectorNames(), use_series=self._view.scanSeriesEnabled())
+        except Exception as error:
+            self._view.showMessage(f'Could not start recorded acquisition: {error}', error=True)
+            return None
+        if not result.accepted:
+            self._view.showMessage(
+                f'Could not start recorded acquisition: {result.reason}', error=True)
+        else:
+            self._view.showMessage('')
+        return result
+
+    def _onStopClicked(self):
+        """The common Stop; between two timepoints of this panel's recorded
+        timelapse (no scan runs) it ends the timelapse."""
+        if (self._onSimplePage() and not self._isBusy()
+                and self.__dict__.get('_recordedSeriesActive', False)):
+            def seriesStop():
+                workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+                stop = getattr(workflow, 'stop_scan_series', None)
+                if callable(stop) and stop(self):
+                    self._view.showMessage('Stopping the timelapse.')
+                    return True
+                self._view.showMessage('Could not stop the recorded timelapse.', error=True)
+                return False
+            request_common_stop(self._commChannel, fallback=seriesStop)
+            coordinator = stop_coordinator_of(self._commChannel)
+            state = coordinator.state() if coordinator is not None else None
+            if state is not None and state.stage == STOP_GRACEFUL:
+                self._view.showMessage(f'{state.message}\u2026 Click Stop again to stop now.')
+            return
+        return super()._onStopClicked()
+
+    def setScanPage(self, page: str, discardAdvanced: bool = False) -> bool:
+        switched = super().setScanPage(page, discardAdvanced=discardAdvanced)
+        self._syncRecordingAcquisitionOwnership()
+        return switched
 
     def _onOverviewChannelChanged(self, index: int):
         state = self._simple()
@@ -547,9 +730,16 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
     def applyAcquisitionPlan(self, *, centres_um=None, length_um=None, step_um=None, dwell_s=None, lasers=None):
         """ Put the panel on the acquisition page with a region centred at
         ``centres_um`` (axis -> µm; axes not named keep their centre), of
-        ``length_um`` per axis at ``step_um``, the dwell and the one channel
-        of ``lasers`` when given. The region is clamped to the scanners'
-        range and the dwell to what the fast axis allows. """
+        ``length_um`` at ``step_um``, the dwell and the one channel of
+        ``lasers`` when given.
+
+        ``length_um`` and ``step_um`` are each a number, for the axes named in
+        ``centres_um`` (a pipeline step's mapped ``axes``), or without centres
+        for the lateral axes (those of the overview image a box is drawn on);
+        or a mapping axis -> µm. A number never changes another axis: a
+        Z-stack keeps its own length and step unless the step maps Z. The region is clamped to the scanners' range
+        (a length longer than the range becomes the range) and the dwell to
+        what the fast axis allows. """
         if self._isBusy():
             raise RuntimeError('the Scan panel is busy (a scan is running or being released)')
         state = self._simple()
@@ -557,11 +747,22 @@ class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced)
         limits = state['limits']
         regions = dict(plan.regions)
         ranges = {axis.name: axis.range_um for axis in limits.axes if axis.range_um is not None}
+        lateral = (set(centres_um) if centres_um
+                   else set(getattr(limits, 'overview_axes', ()) or ()))
+
+        def forAxis(value, device):
+            if isinstance(value, Mapping):
+                return value.get(device)
+            return value if device in lateral else None
+
         for device, region in regions.items():
             centre = float((centres_um or {}).get(device, region.center_um))
-            step = float(step_um) if step_um else region.step_um
-            length = float(length_um) if length_um else region.length_um
+            step = forAxis(step_um, device)
+            length = forAxis(length_um, device)
+            step = float(step) if step else region.step_um
+            length = float(length) if length else region.length_um
             low, high = ranges.get(device, (centre - length, centre + length))
+            length = min(length, high - low)
             centre = min(max(centre, low + length / 2), high - length / 2)
             regions[device] = dataclasses.replace(region, center_um=centre, length_um=length, step_um=step)
         changes = {'regions': regions}
