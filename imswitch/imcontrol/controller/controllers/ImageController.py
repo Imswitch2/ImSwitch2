@@ -854,7 +854,8 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             preset = Preset3D.from_dict(state['view3d'])
             summaries.append(f'  3D view: {preset.rendering}'
                              + (', slice plane' if preset.slice_plane else '')
-                             + (', perspective' if preset.perspective else ''))
+                             + (', perspective' if preset.perspective else '')
+                             + (', focus mode' if preset.focus else ''))
         if summed:
             summaries.append('  summed in the view: ' + ', '.join(sorted(map(str, summed))))
         if isinstance(state, dict) and state.get('activeLayer'):

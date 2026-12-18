@@ -21,6 +21,9 @@ The rule, in one place so both viewers follow it:
   (attenuated MIP by default), a movable slice plane, perspective, the axes
   overlay and the scale bar. Applied when the viewer is in 3D and handed back
   on the way to 2D, so 2D is exactly what it was.
+* **Focus mode** (:mod:`napari_focus`, part of the preset): what lies further
+  than a radius from the view's centre is faded, on the GPU, without touching
+  the data.
 * **A programmatic reset** (a new frame size, a first frame, a new result)
   re-centres and zooms but keeps the angles in 3D (:meth:`Viewer3D.reset_view`);
   in 2D it is ``viewer.reset_view()`` as before. The user's own reset (napari's
@@ -180,6 +183,9 @@ RENDERINGS = (
 )
 PERSPECTIVE_ON = 45.0
 
+#: What focus mode leaves of a structure far outside its radius (napari-storm's).
+FOCUS_OUTSIDE_DEFAULT = 0.15
+
 
 _OVERLAYS = ('axes', 'scale_bar')
 
@@ -194,6 +200,12 @@ class Preset3D:
     perspective: bool = False
     axes: bool = False
     scale_bar: bool = True
+    #: Focus mode (:mod:`napari_focus`): fade what lies further than
+    #: ``focus_radius`` (world units; 0 = taken from the data) from the centre
+    #: down to ``focus_outside`` (0..1).
+    focus: bool = False
+    focus_radius: float = 0.0
+    focus_outside: float = FOCUS_OUTSIDE_DEFAULT
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -213,12 +225,25 @@ class Preset3D:
             perspective=_flag(data, 'perspective', default.perspective),
             axes=_flag(data, 'axes', default.axes),
             scale_bar=_flag(data, 'scale_bar', default.scale_bar),
+            focus=_flag(data, 'focus', default.focus),
+            focus_radius=_number(data, 'focus_radius', default.focus_radius, 0.0, None),
+            focus_outside=_number(data, 'focus_outside', default.focus_outside, 0.0, 1.0),
         )
 
 
 def _flag(data, key, default):
     value = data.get(key, default)
     return value if isinstance(value, bool) else default
+
+
+def _number(data, key, default, low, high):
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    value = float(value)
+    if not np.isfinite(value) or value < low or (high is not None and value > high):
+        return default
+    return value
 
 
 def _is_volume_layer(layer) -> bool:
@@ -334,6 +359,13 @@ class Viewer3D:
         #: Layers the preset was applied to since it last changed: a layer
         #: gets it once, so what the user then sets on it by hand is theirs.
         self._applied = weakref.WeakSet()
+        #: Focus mode; drawn only in 3D (it stops by itself in 2D).
+        self.focus = None
+        try:
+            from .napari_focus import ViewFocus
+            self.focus = ViewFocus(viewer)
+        except Exception:           # a stub viewer, or no vispy
+            self.focus = None
         viewer.dims.events.ndisplay.connect(self._onNdisplay)
         try:
             viewer.layers.events.inserted.connect(self._onLayerInserted)
@@ -429,6 +461,18 @@ class Viewer3D:
         viewer.camera.perspective = PERSPECTIVE_ON if preset.perspective else 0.0
         self._applied = weakref.WeakSet()
         self.apply_to_new_layers()
+        self._apply_focus()
+
+    def _apply_focus(self) -> None:
+        if self.focus is None:
+            return
+        preset = self._preset
+        try:
+            self.focus.set_focus(enabled=preset.focus, radius=preset.focus_radius or None,
+                                 outside_opacity=preset.focus_outside)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Focus mode could not be applied')
 
     def _apply_overlays(self, names) -> None:
         """The axes and scale bar the user picked in the preset (``names``)."""
