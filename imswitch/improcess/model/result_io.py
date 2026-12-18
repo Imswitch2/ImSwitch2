@@ -188,6 +188,76 @@ def ome_meta_for_view(view, *, name: str = "result") -> OmeImageMeta:
     )
 
 
+#: Attribute that says outright whether a ``T`` scale is a time interval.
+#: OME-NGFF needs a scale for every axis, so a Zarr store cannot leave an
+#: unknown interval out the way OME-XML can; this plain attribute says it.
+TIME_INTERVAL_KNOWN_KEY = "time_interval_known"
+
+
+def _declares_time_interval(attrs: dict) -> bool | None:
+    """Whether a source's attributes state a time interval.
+
+    ``True`` when they hold one (``time_increment_s`` of an ImProcess HDF5,
+    ``ome:TimeIncrement`` of an OME-TIFF, a ``TimeIncrement`` in embedded
+    OME-XML, or the explicit marker), ``False`` when they come from a
+    container that would hold one and do not, ``None`` when they cannot tell:
+    no attributes, or an OME-NGFF store without the marker, whose time scale
+    is 1.0 whether or not anyone declared it.
+    """
+    if not attrs:
+        return None
+    marker = attrs.get(TIME_INTERVAL_KNOWN_KEY)
+    if isinstance(marker, (bool, np.bool_)):
+        return bool(marker)
+    if attrs.get("time_increment_s") is not None:
+        return True
+    if attrs.get("ome:TimeIncrement") is not None:
+        return True
+    xml = attrs.get("ome_xml")
+    if isinstance(xml, bytes):
+        xml = xml.decode("utf-8", "replace")
+    if isinstance(xml, str) and "TimeIncrement=" in xml:
+        return True
+    if "ome" in attrs or "multiscales" in attrs:
+        return None
+    return False
+
+
+def time_interval_known(result, meta: OmeImageMeta, times_s=None) -> bool:
+    """Whether the ``T`` scale of ``result`` may be written as a time interval.
+
+    A result loaded from a file has a ``T`` scale of 1.0 whether the file
+    stated one second or nothing at all (the one-frame axis around a scan
+    image, the frames of a scan stream). Writing that 1.0 back as
+    ``TimeIncrement`` would turn "unknown" into "one second". So the interval
+    counts as unknown only while the scale is exactly the default 1.0 *and* the
+    attributes the result carries from its source (``result.attrs``) say so
+    outright (``time_interval_known`` False, which wins over what a 1.0 looks
+    like) or come from a container that states an interval and states none.
+    Any other scale was set by someone -- a processed result can carry a real
+    interval whatever its source said -- per-plane times make the series
+    timed, and a result with no source attributes is written as before.
+    """
+    time_scale = next(
+        (scale for axis, scale in zip(meta.axes, meta.scale) if axis.name == "t"), None
+    )
+    if time_scale is None or float(time_scale) != 1.0:
+        # Any other scale was set by someone: a processed result may carry a
+        # real interval even though its source said it had none.
+        return True
+    if times_s is not None and any(value is not None for value in times_s):
+        return True
+    attrs = getattr(result, "attrs", None)
+    attrs = attrs if isinstance(attrs, dict) else {}
+    # While the scale is still the default 1.0, a source that states outright
+    # whether its T scale is an interval decides, over what the number
+    # looks like.
+    marker = attrs.get(TIME_INTERVAL_KNOWN_KEY)
+    if isinstance(marker, (bool, np.bool_)):
+        return bool(marker)
+    return _declares_time_interval(attrs) is not False
+
+
 def result_annotations(result, extra: dict | None = None) -> dict[str, Any]:
     """Everything about ``result`` worth writing beside the pixels.
 
@@ -453,7 +523,7 @@ def _save_hdf5(result, path: Path, data, meta: OmeImageMeta, extra=None,
         time_scale = next(
             (scale for axis, scale in zip(meta.axes, meta.scale) if axis.name == "t"), None
         )
-        if time_scale is not None:
+        if time_scale is not None and meta.time_interval_known:
             dataset.attrs["time_increment_s"] = float(time_scale)
         # What the HDF5 reader reads the labels from (the recording storer's
         # attribute), so a hyperstack comes back with its axes and its
@@ -516,6 +586,11 @@ def _save_zarr(result, path: Path, data, meta: OmeImageMeta, extra=None,
         # labels and footprint in the plain attributes.
         pass
     attributes.update(_json_attributes(result, extra))
+    if not meta.time_interval_known and any(axis.name == "t" for axis in meta.axes):
+        # NGFF's time scale is 1.0 either way; say that it is not an interval.
+        attributes[TIME_INTERVAL_KNOWN_KEY] = False
+    else:
+        attributes.pop(TIME_INTERVAL_KNOWN_KEY, None)
     if times_s is not None and all(value is not None for value in times_s):
         # OME-NGFF has a time scale but no per-timepoint times.
         attributes["t_seconds"] = [float(value) for value in times_s]
@@ -579,6 +654,8 @@ def save_image_result(result, path, fmt: str | None = None, extra: dict | None =
         meta = ome_meta_for_view(view, name=str(getattr(result, "name", "") or "result"))
     else:
         meta = ome_meta_for_result(result)
+    if not time_interval_known(result, meta, times_s):
+        meta.time_interval_known = False
     writer(result, path, data, meta, extra, document, times_s=times_s, view=view)
     return fmt
 

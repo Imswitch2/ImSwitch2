@@ -72,6 +72,9 @@ from imswitch.imcontrol.model.EventTriggeredSession import (
     EventTriggeredSessionState,
 )
 
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 from ..basecontrollers import ImConWidgetController
 from .._common_stop import CommonStopMember, commonStopOf
 from .SmartModeRoleMixin import SmartModeRoleMixin
@@ -591,10 +594,19 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         if not callable(saveImage):
             return   # nothing to save with: the display snap, as before
         saveFormat = self._snapSaveFormat()
+        from imswitch.imcontrol.model import SaveMode
+        resolve = getattr(manager, 'resolveStorageProfile', None)
+        if callable(resolve):
+            # Once, at arming: every triggered scan would otherwise be refused
+            # by the storage profile after the stage and lasers had run.
+            resolve(saveFormat, SaveMode.Disk)
+        # armed with the start checks answered: each triggered scan's save
+        # applies that outcome instead of asking again
+        checked = {'startChecked': True} if callable(resolve) else {}
         saver = EtSTEDEventSaver(
             self._logsDir,
             lambda detector, base, frame, attrs: saveImage(
-                detector, base, saveFormat, frame, attrs),
+                detector, base, saveFormat, frame, attrs, **checked),
             self._logger,
         )
         sessionId = _now_utc_fileus()
@@ -667,9 +679,8 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
                 frame = self._master.detectorsManager[name].getLatestFrameShared(is_save=True)
                 self._checkFrameIsThisScan(name, frame, scanInfo)
                 frames[name] = frame
-            attrs = self._eventFileAttributes(event)
             saver.submit(event['index'], event['stamp'], frames,
-                         {name: attrs for name in frames})
+                         self._eventFileAttributesFor(event, list(frames)))
         except Exception as error:
             self._logger.error('Could not save the triggered scan', exc_info=True)
             saver.fail(f'event {event["index"]}: {error}')
@@ -704,6 +715,19 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         attrs.update(event['attrs'])
         attrs['EtSTED:scan_end_time_utc'] = event.get('scan_end_time') or utc_iso()
         return attrs
+
+    def _eventFileAttributesFor(self, event: dict, names) -> dict:
+        """Each detector's attributes for a triggered scan: the event's
+        attributes with the participants block of that detector's file."""
+        attrs = self._eventFileAttributes(event)
+        options = getattr(self.__dict__.get('_widget'), '_options', None)
+        powerDevices = laser_power_devices(self.__dict__.get('_setupInfo'))
+        return {
+            name: recording_attrs_for(attrs, name, rec_mode='ScanOnce',
+                                      scan_ran=True, options=options,
+                                      power_devices=powerDevices)
+            for name in names
+        }
 
     def _stopAfterSaveFailure(self) -> None:
         saver = self._eventSaver
@@ -2646,6 +2670,8 @@ class EventTriggeredCoordTransformHelper:
         img_filename = self.openFolder()
         if not img_filename:
             return
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(img_filename, 'r') as f:
             img_key = list(f.keys())[0]
             pixelsize = f[img_key].attrs['element_size_um'][1]

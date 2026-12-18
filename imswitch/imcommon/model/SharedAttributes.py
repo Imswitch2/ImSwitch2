@@ -27,6 +27,12 @@ class SharedAttributes(SignalInterface):
         super().__init__()
         self._data = {}
 
+    def snapshot(self):
+        """A stable ``{key: value}`` copy, safe to take while another thread
+        sets attributes (iterating ``_data`` directly can raise "changed size
+        during iteration")."""
+        return dict(list(self._data.items()))
+
     def getHDF5Attributes(self):
         """ Returns a dictionary of HDF5 attributes representing this object.
         """

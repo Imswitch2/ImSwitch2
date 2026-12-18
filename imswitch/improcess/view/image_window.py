@@ -65,6 +65,7 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.colormaps import NAN_COLORMAPS, NOT_SCANNED_COLOR
 from imswitch.improcess.model.contrast import (
     AUTO_SATURATED_PERCENT,
     auto_levels,
@@ -211,6 +212,7 @@ def lut_table(name: str) -> np.ndarray:
     from pyqtgraph's own maps, then matplotlib's. An unknown name gives plain
     gray rather than failing (the caller reports it).
     """
+    name = NAN_COLORMAPS.get(name, name)      # NaN is drawn by the layer's underlay, not the LUT
     ramp = np.linspace(0, 255, LUT_STEPS).round().astype(np.uint8)
     gray = np.stack([ramp] * 3, axis=1)
     if name == "gray":
@@ -233,6 +235,7 @@ def lut_table(name: str) -> np.ndarray:
 
 def is_known_colormap(name: str) -> bool:
     """Whether :func:`lut_table` knows ``name`` (rather than falling back to gray)."""
+    name = NAN_COLORMAPS.get(name, name)
     if name in ("gray", "grayclip") or name in _RAMP_COLOURS:
         return True
     for source in (None, "matplotlib"):
@@ -446,6 +449,9 @@ class _Layer:
     #: ``"image"`` or ``"labels"``: both are rasters read plane by plane.
     kind: str = "image"
     opacity: float = 1.0
+    #: Gray where the plane is NaN (not scanned), under the layer; drawn only
+    #: for a colormap of :data:`~imswitch.imcommon.model.colormaps.NAN_COLORMAPS`.
+    unscanned: Any = None
 
 
 @dataclass
@@ -631,6 +637,8 @@ class ImageWindow(QtWidgets.QWidget):
     def _clearLayers(self) -> None:
         for layer in self._layers:
             self._vb.removeItem(layer.item)
+            if layer.unscanned is not None:
+                self._vb.removeItem(layer.unscanned)
         for overlay in self._overlays:
             for item in overlay.items:
                 self._vb.removeItem(item)
@@ -760,6 +768,11 @@ class ImageWindow(QtWidgets.QWidget):
                 layer.item.setCompositionMode(QtGui.QPainter.CompositionMode_Plus)
             layer.item.setZValue(index)
             self._vb.addItem(layer.item)
+            if layer.kind == "image" and not layer.rgb:
+                layer.unscanned = pg.ImageItem(axisOrder="row-major")
+                layer.unscanned.setZValue(index - 0.5)       # under its layer
+                layer.unscanned.setVisible(False)
+                self._vb.addItem(layer.unscanned)
         # Overlays sit above every raster, in spec order, like napari's layer list.
         for offset, overlay in enumerate(self._overlays):
             for item in overlay.items:
@@ -852,6 +865,16 @@ class ImageWindow(QtWidgets.QWidget):
         return 3 if self._layers and self._layers[0].rgb else 2
 
     def _rebuildSliders(self) -> None:
+        """One slider per leading axis; the row is shown only where there is a choice.
+
+        An axis with one position (the recorder's one-frame wrapper around a z
+        stack, a single channel) keeps its entry in ``_sliders`` and
+        ``_index``, so axis numbers stay those of :attr:`axis_labels` for
+        ``moveDimStep``, ``set_current_index`` and ``sigAxisStepChanged``, but
+        its row is hidden: a slider that reads 1/1 moves nothing. Every load
+        and every reload after a shape change comes through here, so a live
+        result that starts with one timepoint gets its row with the second.
+        """
         while self._slidersLayout.count():
             widget = self._slidersLayout.takeAt(0).widget()
             if widget is not None:
@@ -874,8 +897,15 @@ class ImageWindow(QtWidgets.QWidget):
             self._slidersLayout.addWidget(label, k, 0)
             self._slidersLayout.addWidget(slider, k, 1)
             self._slidersLayout.addWidget(spin, k, 2)
+            for widget in (label, slider, spin):
+                widget.setVisible(size > 1)
             self._sliders.append((slider, spin))
             self._slidersLayout.setColumnStretch(1, 1)
+
+    def sliderLabels(self) -> list[str]:
+        """Labels of the axes that have a slider on screen (more than one position)."""
+        return [self._axis_labels[k] for k, (slider, _spin) in enumerate(self._sliders)
+                if not slider.isHidden()]
 
     def _onSliderMoved(self, axis: int, value: int) -> None:
         if self._index[axis] == value:
@@ -904,6 +934,8 @@ class ImageWindow(QtWidgets.QWidget):
             if only is not None and layer is not only:
                 continue
             layer.item.setVisible(layer.visible)
+            if layer.unscanned is not None:
+                layer.unscanned.setVisible(False)
             if not layer.visible:
                 continue
             try:
@@ -918,8 +950,33 @@ class ImageWindow(QtWidgets.QWidget):
                 layer.item.setImage(layer.plane, autoLevels=False,
                                     levels=layer.levels if not layer.rgb else None)
             self._place(layer)
+            self._drawUnscanned(layer)
         if only is None:
             self._refreshOverlays()
+
+    def _drawUnscanned(self, layer: _Layer) -> None:
+        """Gray under the pixels of the plane that are NaN, for a colormap that
+        asks for it. The plane itself is not touched."""
+        item = layer.unscanned
+        if item is None:
+            return
+        plane = layer.plane
+        if (layer.colormap not in NAN_COLORMAPS or plane is None
+                or np.asarray(plane).dtype.kind != "f" or not layer.visible):
+            item.setVisible(False)
+            return
+        nan = np.isnan(plane)
+        if not nan.any():
+            item.setVisible(False)
+            return
+        rgba = np.zeros(nan.shape + (4,), dtype=np.uint8)
+        rgba[nan] = [round(255 * c) for c in NOT_SCANNED_COLOR]
+        item.setImage(rgba, autoLevels=False)
+        sy, sx = self._yx_scales()
+        height, width = plane.shape[:2]
+        item.setRect(QtCore.QRectF(
+            -PIXEL_CENTRE_OFFSET * sx, -PIXEL_CENTRE_OFFSET * sy, width * sx, height * sy))
+        item.setVisible(True)
 
     def current_index(self) -> tuple[int | None, ...]:
         """The plane on screen, one entry per displayed axis.
@@ -993,6 +1050,7 @@ class ImageWindow(QtWidgets.QWidget):
         return "  ".join(
             f"{self._axis_labels[k]}={self._index[k] + 1}/{self._source_shape[self._perm[k]]}"
             for k in range(len(self._sliders))
+            if self._source_shape[self._perm[k]] > 1
         )
 
     def readoutText(self, x: float, y: float) -> str:
@@ -1437,6 +1495,7 @@ class ImageWindow(QtWidgets.QWidget):
         layer.colormap = str(colormap)
         if not layer.rgb:
             layer.item.setLookupTable(lut_table(layer.colormap))
+            self._drawUnscanned(layer)
         if not is_known_colormap(layer.colormap):
             self._notes.append(f"colormap {layer.colormap!r} is not available here; shown in gray")
             self._refreshStatus()

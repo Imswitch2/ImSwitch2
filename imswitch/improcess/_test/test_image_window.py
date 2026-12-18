@@ -64,6 +64,57 @@ def test_a_tzyx_result_gets_two_sliders_that_pick_the_plane(qtbot):
     assert steps
 
 
+def test_a_recording_stored_as_one_frame_of_a_z_stack_shows_a_z_slider_and_no_t_slider(qtbot):
+    """HDF5 and Zarr keep the recorder's one-frame axis: ``(1, Nz, Y, X)`` labelled T, Z, Y, X."""
+    data = np.random.default_rng(3).integers(0, 1000, (1, 5, 20, 20)).astype(np.uint16)
+    window = _window(qtbot, _result(data, "TZYX"))
+
+    assert window.sliderLabels() == ["Z"]
+    time_slider, time_spin = window._sliders[0]
+    assert not time_slider.isVisibleTo(window) and not time_spin.isVisibleTo(window)
+    assert window._sliders[1][0].isVisibleTo(window)
+    # The axis is still there for everything that addresses axes by number.
+    assert window.axis_labels == ["T", "Z", "Y", "X"]
+    assert window.current_index() == (0, 0, None, None)
+    assert window.statusText() == "Z=1/5"
+
+    steps = []
+    window.sigAxisStepChanged.connect(steps.append)
+    window.moveDimStep(1, 3)
+    assert steps == [(0, 3, 0, 0)]
+    assert np.array_equal(_items(window)[0].image, data[0, 3])
+    window.moveDimStep(0, 4)  # nowhere to go on a one-position axis
+    window.set_current_index((2, 1, None, None))
+    assert window.current_index() == (0, 1, None, None)
+    assert window.statusText() == "Z=2/5"
+
+
+def test_a_live_result_gets_its_slider_when_a_second_frame_arrives(qtbot):
+    """A live entry is replaced by a longer one; the window follows it the way the manager does."""
+    from imswitch.improcess.view.result_windows import ResultWindowManager
+
+    manager = ResultWindowManager(None)
+    first = _result(np.zeros((1, 12, 12), np.uint16), "TYX")
+    window = manager.show(first)
+    qtbot.addWidget(window)
+    assert window.sliderLabels() == [] and window.statusText() == ""
+
+    data = np.arange(2 * 12 * 12, dtype=np.uint16).reshape(2, 12, 12)
+    second = _result(data, "TYX")
+    assert manager.replace(first, second)
+
+    assert window.sliderLabels() == ["T"]
+    assert window._sliders[0][0].isVisible() and window._sliders[0][0].maximum() == 1
+    window.moveDimStep(window.axis_labels.index("T"), 1)  # what the live view does per timepoint
+    assert np.array_equal(_items(window)[0].image, data[1])
+    assert window.statusText() == "T=2/2"
+
+    # A buffer that already has every timepoint keeps its slider from the first frame.
+    assert manager.replace(second, _result(data + 1, "TYX"))
+    assert window.sliderLabels() == ["T"] and window.current_index()[0] == 1
+    manager.closeAll()
+
+
 def test_a_composite_draws_channels_additively_with_their_own_luts(qtbot):
     data = np.random.default_rng(1).integers(0, 255, (3, 12, 12)).astype(np.uint16)
     result = CompositeResult(
@@ -701,3 +752,26 @@ def test_component_volume_named_view_and_live_overlay_preserve_result_identity(q
     assert np.array_equal(original.data, data)
     window.setResult(overlay)
     assert window.getViewName() == "Left" and window.current_index()[0] == 1
+
+
+def test_unscanned_pixels_are_gray_under_a_hotgray_layer_and_the_data_is_untouched(qtbot):
+    data = np.linspace(1, 100, 16 * 20, dtype=np.float32).reshape(16, 20)
+    data[:, :5] = np.nan
+    before = data.copy()
+    result = _result(data, "YX", axis_scales=[0.5, 0.5], scale_unit="um")
+    window = _window(qtbot, result)
+    layer = window._layers[0]
+    assert layer.unscanned is not None
+    window.setActiveImageColormap("hotgray")
+    assert layer.unscanned.image.shape == (16, 20, 4)
+    assert layer.unscanned.image[:, :5].tolist() == [[[128, 128, 128, 255]] * 5] * 16
+    assert int(layer.unscanned.image[:, 5:, 3].max()) == 0          # measured pixels: nothing drawn
+    assert layer.unscanned.boundingRect().isValid()
+    assert np.array_equal(layer.item.image, before, equal_nan=True)  # NaN stays NaN
+    assert lut_table("hotgray").tolist() == lut_table("hot").tolist()
+    window.setActiveImageColormap("hot")                             # off with the map
+    assert not layer.unscanned.isVisible()
+    window.setActiveImageColormap("hotgray")
+    layer.visible = False                                            # and with the layer
+    window._refreshPlanes()
+    assert not layer.unscanned.isVisible()

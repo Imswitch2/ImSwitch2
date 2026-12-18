@@ -14,6 +14,8 @@ from qtpy import QtCore
 from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
+from imswitch.imcontrol.model import storage_profile_editor as _profile_editor
+from imswitch.imcontrol.model import storage_profiles as _storage_profiles
 from imswitch.imcontrol.model.acquisition_result import (
     AcquisitionResult, acquisitionResultFromFiles,
 )
@@ -29,6 +31,9 @@ from imswitch.imcontrol.model.stop_coordinator import (
 )
 from imswitch.imcommon.model import initLogger
 from ._acquisition_layout_source import with_lapse_partition
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 
 # Poll interval used to wait out a still-finalizing recording before starting
 # the next timelapse timepoint (see nextLapse). Small so a Freq=0 lapse advances
@@ -368,7 +373,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._commChannel.sigUpdateRecFrameNum.connect(self.updateRecFrameNum)
         self._commChannel.sigUpdateRecTime.connect(self.updateRecTime)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
-        self._commChannel.sigSnapImg.connect(self.snap)
+        self._commChannel.sigSnapImg.connect(self.snapFromPanel)
         self._commChannel.sigSnapImgPrev.connect(self.snapImagePrev)
         self._commChannel.sigStartRecordingExternal.connect(self.startRecording)
         self._commChannel.sigStartRecording.connect(self.startRecording)
@@ -394,6 +399,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigSpecFileToggled.connect(self._widget.setCustomFilenameEnabled)
 
         self._widget.sigSnapSaveModeChanged.connect(self.snapSaveModeChanged)
+        self._storageProfileWarning = ''
+        self._widget.sigStorageProfileChanged.connect(self.storageProfileChosen)
+        self._widget.sigsaveFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigRecSaveModeChanged.connect(self.refreshStorageProfiles)
+        # The snap format and snap mode have their own file format: the chosen
+        # profile must be checked for snaps too, not only for recordings.
+        self._widget.sigsaveSnapFormatChanged.connect(self.refreshStorageProfiles)
+        self._widget.sigSnapSaveModeChanged.connect(self.refreshStorageProfiles)
+        self.refreshStorageProfiles()
 
         self._widget.sigSpecFramesPicked.connect(self.specFrames)
         self._widget.sigSpecTimePicked.connect(self.specTime)
@@ -402,7 +416,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._widget.sigScanLapsePicked.connect(self.recScanLapse)
         self._widget.sigUntilStopPicked.connect(self.untilStop)
 
-        self._widget.sigSnapRequested.connect(self.snap)
+        self._widget.sigSnapRequested.connect(self.snapFromPanel)
         self._widget.sigRecToggled.connect(self.toggleREC)
         # The REC button's click while recording is the common Stop
         # (docs/gui.rst, "Stop"); programmatic REC-off stays immediate.
@@ -551,11 +565,88 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if callable(publish):
             publish(source, bool(active))
 
+    # -- storage profile ----------------------------------------------------
+
+    def refreshStorageProfiles(self):
+        """List the profiles in the Storage combo for the chosen file format,
+        greying those this format cannot write here. A chosen profile that is
+        not writable stays chosen and the panel says so: the recording would
+        be refused at start, so nothing is switched behind the operator's back."""
+        manager = self._master.recordingManager
+        current = getattr(manager, 'storageProfileName', _storage_profiles.DEFAULT_PROFILE_NAME)
+        saveFormat = SaveFormat(self._widget.getSaveFormat())
+        ram = self._widget.getRecSaveMode() == SaveMode.RAM.value
+        choices = _profile_editor.profile_choices(saveFormat, ram=ram, current=current)
+        self._widget.setStorageProfiles(choices, current)
+        chosen = next((c for c in choices if c.name == current), None)
+        warning = chosen.tooltip if chosen is not None and not chosen.enabled else ''
+        if not warning:
+            warning = self._snapStorageProfileWarning(current)
+        if warning:
+            self._storageProfileWarning = warning
+            RecordingController._showRecordingStatus(self, warning, 'warning')
+        elif self._storageProfileWarning:
+            # Only clear what this method put there.
+            if self._widget.getRecordingStatus()[0] == self._storageProfileWarning:
+                RecordingController._showRecordingStatus(self, '')
+            self._storageProfileWarning = ''
+
+    def _snapStorageProfileWarning(self, current) -> str:
+        """Why the chosen profile cannot write a snap in the snap format, or ''.
+        A snap kept only in memory writes no file."""
+        try:
+            if SaveMode(self._widget.getSnapSaveMode()) == SaveMode.RAM:
+                return ''
+            snapFormat = SaveFormat(self._widget.getSaveSnapFormat())
+        except Exception:
+            return ''
+        choices = _profile_editor.profile_choices(snapFormat, current=current)
+        chosen = next((c for c in choices if c.name == current), None)
+        if chosen is None or chosen.enabled:
+            return ''
+        return f'Snaps ({snapFormat.name}): {chosen.tooltip}'
+
+    def _showSnapRefusal(self, error) -> None:
+        """A snap that was refused before it started (storage profile, metadata
+        template): said on the panel's status line, not lost in a Qt slot."""
+        self.__logger.warning(f'Snap refused: {error}')
+        RecordingController._showRecordingStatus(self, str(error), 'warning')
+
+    def storageProfileChosen(self, name):
+        """The operator picked ``name``: use it from the next recording or
+        snap on and keep it as this computer's choice (``Options.recording``)."""
+        self._master.recordingManager.setStorageProfile(name)
+        try:
+            from imswitch.imcontrol.model import configfiletools
+            from imswitch.imcontrol.model.Options import RecordingOptions
+            import dataclasses
+            options, _ = configfiletools.loadOptions()
+            recording = dataclasses.replace(
+                getattr(options, 'recording', None) or RecordingOptions(),
+                storageProfile=str(name))
+            configfiletools.saveOptions(dataclasses.replace(options, recording=recording))
+        except Exception as e:
+            self.__logger.error(f'Could not save the storage profile choice: {e}', exc_info=True)
+            RecordingController._showRecordingStatus(
+                self, f'The storage profile {name!r} is used now but could not be '
+                      f'saved as this computer\'s choice: {e}', 'warning')
+            return
+        self.refreshStorageProfiles()
+
     def snapSaveModeChanged(self):
         saveMode = SaveMode(self._widget.getSnapSaveMode())
         self._widget.setsaveFormatEnabled(saveMode != SaveMode.RAM)
         if saveMode == SaveMode.RAM:
             self._widget.setsaveFormat(SaveFormat.TIFF.value)
+
+    def snapFromPanel(self):
+        """ The Snap button: a snap refused in advance (storage profile,
+        metadata template) is said on the status line; any other failure
+        propagates as before. """
+        try:
+            self.snap()
+        except _storage_profiles.StorageRefusedError as error:
+            self._showSnapRefusal(error)
 
     def snap(self, *, detectorNames=None):
         """ Take a snap and save it to a file. ``detectorNames`` (for callers
@@ -578,14 +669,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         detectorNames = list(detectorNames) if named else self.getDetectorNamesToCapture()
         savename = os.path.join(folder, self.getFileName()) + '_snap'
 
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
-                 for detectorName in detectorNames}
+        attrs = RecordingController._recordingAttrsFor(
+            self, detectorNames, recMode='Snap')
         
-        images = self._master.recordingManager.snap(detectorNames,
-                                                    savename,
-                                                    SaveMode(self._widget.getSnapSaveMode()),
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    attrs)
+        # A refusal (StorageRefusedError) propagates: the panel's button says it
+        # on the status line (snapFromPanel); a script (api.imcontrol.snapImage)
+        # or a smart pipeline (detectorNames=) sees the reason.
+        images = self._master.recordingManager.snap(
+            detectorNames, savename, SaveMode(self._widget.getSnapSaveMode()),
+            SaveFormat(self._widget.getSaveSnapFormat()), attrs)
         if named:
             return [name for name in detectorNames if name in (images or {})]
         return True
@@ -595,14 +687,55 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return False
         self.updateRecAttrs(isSnapping=True)
         detectorNames = self.getDetectorNamesToCapture()
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
-                 for detectorName in detectorNames}
+        attrs = RecordingController._recordingAttrsFor(
+            self, detectorNames, recMode='Snap')
 
         return self._master.recordingManager.snap(detectorNames,
                                            "",
                                            SaveMode(4), # for Numpy
                                            "",
                                            attrs)
+
+    def _recordingAttrsFor(self, detectorNames, extra=None, recMode=None):
+        """ The attributes each detector's file starts from: the shared
+        attribute table as it is now, ``extra`` on top, and the participants
+        block that says what took part in that file (see
+        ``imswitch.imcontrol.model.recording_participants``). ``recMode`` is
+        'Snap' for a snap; left out it is the panel's recording mode.
+
+        Called unbound (``RecordingController._recordingAttrsFor(self, ...)``)
+        so the light test doubles of this controller work with it. """
+        shared = self._commChannel.sharedAttrs.getHDF5Attributes()
+        if recMode is None:
+            recMode = getattr(self.__dict__.get('recMode'), 'name', None)
+            if not isinstance(recMode, str):
+                recMode = None
+        master = self.__dict__.get('_master')
+        detectors = getattr(master, 'detectorsManager', None)
+        units = {}
+        try:
+            for name, manager in getattr(master, 'positionersManager', None) or ():
+                unit = getattr(manager, 'positionUnit', None)
+                if isinstance(unit, str) and unit:
+                    units[name] = unit
+        except Exception:
+            units = {}
+        options = getattr(self.__dict__.get('_widget'), '_options', None)
+        powerDevices = laser_power_devices(self.__dict__.get('_setupInfo'))
+
+        attrs = {}
+        for detectorName in detectorNames:
+            try:
+                scanDriven = getattr(detectors[detectorName], 'isScanDriven', False) is True
+            except Exception:
+                scanDriven = False
+            attrs[detectorName] = recording_attrs_for(
+                shared, detectorName, rec_mode=recMode,
+                is_scan_driven=scanDriven, options=options,
+                positioner_units=units, power_devices=powerDevices,
+                extra=extra,
+            )
+        return attrs
 
     def snapImagePrev(self, *args):
         """ Snap an already taken image and save it to a file. """
@@ -619,13 +752,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         time.sleep(0.01)
 
         savename = os.path.join(folder, self.getFileName()) + '_snap_' + suffix
-        attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()}
+        attrs = RecordingController._recordingAttrsFor(
+            self, [detectorName], recMode='Snap')
 
-        self._master.recordingManager.snapImagePrev(detectorName,
-                                                    savename,
-                                                    SaveFormat(self._widget.getSaveSnapFormat()),
-                                                    image,
-                                                    attrs)
+        try:
+            self._master.recordingManager.snapImagePrev(
+                detectorName, savename, SaveFormat(self._widget.getSaveSnapFormat()),
+                image, attrs)
+        except _storage_profiles.StorageRefusedError as error:
+            self._showSnapRefusal(error)
 
     def _recordingAcquisitionOwner(self):
         workflow = getattr(
@@ -858,13 +993,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     'savename': self.savename,
                     'saveMode': saveMode,
                     'saveFormat': saveFormat,
-                    'attrs': {
-                        detectorName: {
-                            **self._commChannel.sharedAttrs.getHDF5Attributes(),
-                            **dict(getattr(request, 'extraAttrs', None) or {}),
-                        }
-                        for detectorName in detectorsBeingCaptured
-                    },
+                    'attrs': RecordingController._recordingAttrsFor(
+                        self, detectorsBeingCaptured,
+                        extra=dict(getattr(request, 'extraAttrs', None) or {}),
+                    ),
                     'singleMultiDetectorFile': (
                         len(detectorsBeingCaptured) > 1
                         and self._widget.getMultiDetectorSingleFile()
@@ -1398,13 +1530,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # Camera-lapse attrs are rebuilt for every point, so the gate's
             # attributes merged here cannot leak into the next point.
             extra = dict(self.__dict__.get('_positionedAttributes') or {})
-            self.recordingArgs['attrs'] = {
-                detectorName: {
-                    **self._commChannel.sharedAttrs.getHDF5Attributes(),
-                    **extra,
-                }
-                for detectorName in self.recordingArgs['detectorNames']
-            }
+            self.recordingArgs['attrs'] = RecordingController._recordingAttrsFor(
+                self, self.recordingArgs['detectorNames'], extra=extra,
+            )
             cameraRequest = self.__dict__.get('_seriesRequest')
             if cameraRequest is not None and cameraRequest.kind != 'camera':
                 cameraRequest = None
@@ -1607,11 +1735,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # Every timepoint records the settings it was acquired with
             # (lasers, positions, detector parameters), as the camera lapse
             # does; a snapshot from the first point would mislabel the rest.
-            self.recordingArgs['attrs'] = {
-                detectorName:
-                    self._commChannel.sharedAttrs.getHDF5Attributes()
-                for detectorName in self.recordingArgs['detectorNames']
-            }
+            self.recordingArgs['attrs'] = RecordingController._recordingAttrsFor(
+                self, self.recordingArgs['detectorNames'],
+            )
             # What this point's attributes start from; a positioned point
             # adds its own on top (_applyPositionedAttributes).
             self._lapseBaseAttrs = None

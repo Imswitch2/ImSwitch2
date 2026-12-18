@@ -941,6 +941,7 @@ beadrec                 Reconstructor  Raster bead reconstruction from a camera 
 tiling-mosaic           Reconstructor  Offline assembly and refinement of saved tiling datasets
 time-lapse              Reconstructor  A saved camera or scan time lapse as one lazy T-stack
 linestep-sum            Reconstructor  Advanced Scan line steps summed per laser combination (e.g. two-colour STED)
+trajectory-regrid       Reconstructor  Free-trajectory point scan re-binned from its recorded windows, with a galvo lag and a gap fill
 drift-correct           Processor      FFT cross-correlation drift correction with drift trace plots
 projection              Processor      Generic max/mean/sum/median/std axis projections
 stack-subset            Processor      Crop/substack by labeled axis ranges
@@ -1474,7 +1475,10 @@ file simply has fewer cards.
 **Image**
     The data itself: one row per axis with its pixels, pixel size and extent,
     and the field of view.  A pixel size the camera only assumed is marked
-    *assumed* in amber.
+    *assumed* in amber.  A time axis shows no duration unless the file records
+    one: the one-frame ``T`` around a scan volume reads *one frame*, and a
+    frame axis whose interval the file marks unknown (``time_interval_known``
+    false) reads *no interval*.
 **Scan**
     One row per scanned axis (fast or slow, device, length, step, centre,
     pixels; an axis scanned in the negative direction is marked *reversed*),
@@ -1482,17 +1486,39 @@ file simply has fewer cards.
     when they differ), the phase delay and other timing, and the TTL lines the
     scan switched.  A small drawing shows the scanned field to scale, drawn
     from the recorded lengths and pixel counts.
+**Took part**
+    Only for a recording that carries a participants block
+    (``Participants:json``, see :ref:`recording-participants`): the detector,
+    whether a scan ran and which devices it fired, one line per laser that took
+    part (on or off, wavelength, power, how the scan set it), the lasers the
+    scan gated that were off at zero power and so emitted nothing (*Gated, no
+    light*, not a laser row), and the positioners the scan moved against the
+    ones that were only positioned.
 **Lasers**
     One row per laser: on or off, its Live power and, when the file records
     it, its Scan power (*follows Live* when the scan used the Live power), how
     the scan controlled it (``direct`` or ``ao``) and its modulation.  A colour
     dot shows the wavelength when it is recorded or plainly in the laser's name
     (``488``, ``640nm``, ``Cobolt 561 nm``; not ``Laser 2`` or ``405on``); the
-    tooltip says which.
+    tooltip says which.  When the file has a participants block, only the lasers
+    that took part are rows; one field, *Not part of this recording*, names the
+    rest, with their raw keys behind it.  Files without the block list every
+    laser, as before.
 **Detectors**, **Stage and positioners**
     Model, pixel size (``y × x`` in µm), binning, region of interest
     (``x0, y0 · width × height``) and the detector's own parameters; the stage
-    positions at the start of the recording.
+    positions at the start of the recording.  With a participants block the
+    Detectors card shows the file's detector and names the others in *Not part
+    of this recording*.
+**SLM**, **Focus lock**, **Setup mode**
+    Shown only when the recording has the ``SLM:*``, ``FocusLock:*`` or
+    ``SetupMode:*`` keys.  The SLM: control mode, loaded configuration, focal
+    lengths, observation plane and a short line per section of what it
+    displayed (switched-on patterns, hologram target, aberration terms,
+    corrections; *not recorded for this mode* in Fast Config).  The focus lock:
+    state, locked yes or no, set point with its unit.  The setup mode: the mode
+    last applied in each group (a control changed by hand afterwards does not
+    clear it).
 **Recording**
     Recording mode, planned and written frames, time-lapse timepoint and
     interval, file format and the rest of the ``Rec:*`` and ``recording:*``
@@ -1550,6 +1576,10 @@ companion ``.provenance.json``) gets the same Summary.
    :alt: The Summary of a filtered result: its Image and Processing, then the
          original recording's cards
 
+An OME-TIFF recording gets the same Summary: ImSwitch writes its attributes as
+one OME map annotation of flat ``Category:key`` entries, which the Summary reads
+(axes from the series, pixel sizes from the OME ``Pixels``).
+
 A file the Summary does not recognise -- written by another program, or with no
 ImSwitch keys -- gets the raw tree only, exactly as before, without tabs.  The
 Summary is read from the tree the panel already holds (no file is opened
@@ -1570,7 +1600,10 @@ another program entirely -- display without any code change:
   dataset attributes appear as leaves, arrays additionally show shape and
   dtype.
 * **Zarr / OME-NGFF** — the same walk over Zarr groups and arrays, including
-  ``.zattrs`` content such as ``multiscales``.
+  ``.zattrs`` content such as ``multiscales``, and the ``.xml`` / ``.json``
+  files a group holds beside its members (the collection's
+  ``OME/METADATA.ome.xml``, shown as a parsed tree; files over 4 MB are
+  reported, not read).
 * **TIFF / OME-TIFF** — the format flags tifffile detected, every
   ``*_metadata`` block it exposes (OME, ImageJ, ScanImage, and any vendor
   block a newer tifffile learns about), plus per-series axes/shape/dtype and
@@ -1578,7 +1611,9 @@ another program entirely -- display without any code change:
 
 Structured values are opened up rather than shown as one unreadable line:
 nested dicts and lists become subtrees, and string attributes that actually
-carry a JSON document or an XML document (OME-XML, for example) are parsed and
+carry a JSON document (also the ``__imswitch_json__:`` text HDF5 holds a
+mapping as, such as ``Participants:json`` or ``SLM:*:Patterns``) or an XML
+document (OME-XML, for example) are parsed and
 expanded, with the raw string kept on the parent node.  A result made in the
 session (a duplicate, a crop, a processor's output) shows its identity, its
 metadata and its provenance -- every step done to it so far, and the source
@@ -2865,6 +2900,55 @@ under ``fit_sections`` with the plane each was cut at.
 
 For saved tiling folders, use the separate ``tiling-mosaic`` reconstructor
 described in :doc:`tiling`.
+
+.. _improcess-trajectory-regrid:
+
+Re-grid trajectory
+==================
+
+A trajectory scan (circle, spiral, Lissajous, serpentine, a list of points)
+is gridded by the recorder at the commanded centre of every measurement
+window. A galvo follows its command some tens of microseconds late, so a
+window was really measured where the path was a little earlier, and passes
+in opposite directions land shifted against each other (a ghosted, doubled
+image). The ``trajectory-regrid`` reconstructor bins the recorded windows
+again:
+
+* **Galvo lag** -- *None* bins at the commanded centre, as recorded (the
+  recording keeps the command even where the setup's ``trajectoryLagUs``
+  shifted the live image; ``position_lag_s`` in its reduction says by how
+  much, the value to give *Fixed*). *Fixed*
+  places each window at the commanded path ``lag`` earlier, per axis (the
+  first and second device of the trajectory; µs). *Fit* finds the lag per
+  axis from the recording: the image of the windows moving in the ``+``
+  direction along an axis must equal the image of those moving in the ``-``
+  direction, and the lag that makes them agree is the galvo's (windows slower
+  than half the top speed are left out; the search runs over *Largest lag to
+  try* in both signs). It needs bidirectional motion that revisits its
+  pixels, and is refused with the reason otherwise (a serpentine with
+  separate rows, a spiral without return): for a trajectory that cannot be
+  fitted on one axis, that axis keeps lag 0 and the reason is shown; if no axis
+  can be fitted the run is refused and nothing is silently set to zero.
+* **Fill holes up to** (0-3 px) -- closes NaN holes at most that thick in a
+  row or column that are enclosed by measured pixels, by normalized
+  convolution (neighbours weighted by their integration time). It never
+  reaches into unscanned areas or past an edge. Filled pixels are
+  **interpolated, not measured**: they are kept in a separate *interpolated*
+  layer and counted in the result.
+* **Frame** -- one recorded frame, or the mean of all.
+
+The recording must have *Record measurements* on in the trajectory settings
+(then ``measurements``, ``measurement_seconds`` and ``measurement_centre_um``
+are stored beside the image); without them the reconstructor says so and
+does nothing. Windows outside the recording's ``active_windows`` (turnarounds
+and jumps) are never binned. The output is the image in the recorder's units
+(counts/s or V), NaN where no window was binned, the coverage (seconds per
+pixel) and the mask of filled pixels as further layers, and a Results row
+with the lag used (fitted lag, pixels compared and residual) and the counts
+of measured and filled pixels. Only the image is written when the result is
+saved; the Results row carries the rest. The lag is a rigid time shift of the
+commanded path, a first-order model of the galvo: it does not correct a
+frequency-dependent amplitude loss. Simulated only: not yet tried on a rig.
 
 .. _improcess-time-lapse:
 
@@ -4416,6 +4500,9 @@ The built-ins:
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``polarisation-map``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``trajectory-regrid``
      - ``WHOLE_INPUT``
      - no -- reads its file
    * - ``widefield-starss``

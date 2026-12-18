@@ -45,6 +45,7 @@ from imswitch.imcommon.model.acquisition_layout import (
     PAYLOAD_DETECTOR_FRAME_STREAM,
     scan_position_count,
 )
+from imswitch.imcommon.model.ome_from_layout import axes_from_layout
 import abc
 import logging
 
@@ -58,6 +59,9 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkKind, RawFrameUnavailableError, _queueBudgetBytes, frame_auxiliary_of,
 )
 from imswitch.imcontrol.model.managers import recording_metadata as _ome
+from imswitch.imcontrol.model.recording_participants import decode_participants
+from imswitch.imcommon.model import ome_metadata as _ome_model
+from imswitch.imcontrol.model import storage_profiles as _storage
 from imswitch.imcommon.model.zarr_compat import (
     install_zarr_create_array_compat,
     write_zarr_json_sidecar,
@@ -231,11 +235,15 @@ WRITE_BATCH_FRAMES = 32  # Number of frames to accumulate per detector before fl
 #: writer accumulates before flushing, which need not match the layout on
 #: disk. 4 MiB fits the 8 MiB chunk cache h5py opens files with on HDF5 2.x
 #: and sits in the single-digit-MiB range NGFF recommends.
-TARGET_CHUNK_BYTES = 4 * 1024 * 1024
+TARGET_CHUNK_BYTES = _storage.TARGET_CHUNK_BYTES
 
 
 def _chunkFrames(dtype, frameShape) -> int:
-    """Frames per on-disk chunk for frames of ``frameShape`` and ``dtype``."""
+    """Frames per on-disk chunk for frames of ``frameShape`` and ``dtype``.
+
+    The reference of today's rule. The storers take it from the storage
+    profile (``storage_profiles.default_chunk_frames``); a test pins the two
+    equal, so the profile's "Default" cannot drift from it."""
     frameBytes = int(np.dtype(dtype).itemsize) * int(np.prod(frameShape, dtype=np.int64))
     if frameBytes <= 0:
         return 1
@@ -320,6 +328,33 @@ def annotationsFromAttrs(detectorAttrs: Optional[Dict[str, Any]]) -> Dict[str, A
             continue
         annotations[_ome.NOTE_KEY if name == 'session' else name] = value
     return annotations
+
+
+def layoutFromAttrs(detectorAttrs: Optional[Dict[str, Any]]) -> Optional[AcquisitionLayout]:
+    """The acquisition layout one detector's flat attributes carry, or None."""
+    encoded = (detectorAttrs or {}).get('AcquisitionLayout:json')
+    if not encoded:
+        return None
+    try:
+        return decode_acquisition_layout(encoded)
+    except Exception:
+        return None
+
+
+def axesAttrsFromMeta(meta) -> Dict[str, Any]:
+    """The ``Axes:*`` annotations of ``meta`` (what decided its axes, where
+    each step came from), as file attributes."""
+    return {key: value for key, value in (meta.annotations or {}).items()
+            if isinstance(key, str) and key.startswith('Axes:')}
+
+
+def withAxesAttrs(attrs, omeMeta) -> Dict[str, Dict[str, Any]]:
+    """``attrs`` (per detector) with what decided each detector's axes added:
+    a snap has no layout, so its axes say ``Axes:source`` = ``frame-count``."""
+    merged = {name: dict(values or {}) for name, values in (attrs or {}).items()}
+    for name, meta in (omeMeta or {}).items():
+        merged.setdefault(name, {}).update(axesAttrsFromMeta(meta))
+    return merged
 
 
 @dataclass(frozen=True)
@@ -407,6 +442,12 @@ def auxiliary_stream_rows(carried, name, shape):
     return rows
 
 
+#: Recording-level attributes saying how the image data was written, beside
+#: the other ``recording:*`` keys: the profile (JSON) and what the file holds.
+STORAGE_PROFILE_KEY = 'recording:storage_profile'
+STORAGE_WRITTEN_KEY = 'recording:storage_written'
+
+
 class Storer(abc.ABC):
     """Base class for storing detector data to disk.
     
@@ -418,13 +459,32 @@ class Storer(abc.ABC):
     This matches numpy array indexing and the _record streaming format.
     No axis reversal or transposition is applied.
     """
-    def __init__(self, filepath, detectorManager):
+    #: The file format's name in :mod:`storage_profiles` ("HDF5", "ZARR", "TIFF").
+    storageFormat: str = ''
+
+    def __init__(self, filepath, detectorManager, profile=None):
         self.filepath = filepath
         self.detectorManager: DetectorsManager = detectorManager
+        #: How the image data is compressed and chunked. The recorder sets it
+        #: to the resolved profile before anything is written.
+        self.profile: _storage.StorageProfile = profile or _storage.DEFAULT_PROFILE
         # Per-detector OmeImageMeta, set by RecordingManager before snap()/openStream().
         # None for legacy/fallback paths; storers that understand it (TiffStorer)
         # use it to write standard OME metadata.
         self.omeMeta: Dict[str, Any] = {}
+
+    def _storageAttrs(self, dtype, frameShape, nFrames=None, ram=False) -> Dict[str, str]:
+        """The two recording-level attributes every file carries: the profile
+        asked for, and what was actually written for this array (the codec in
+        the file, which RAM mode and the format's defaults can make differ from
+        the profile's name; the chunk frames used)."""
+        written = self.profile.describe_for(
+            self.storageFormat, dtype=dtype, frame_shape=tuple(frameShape),
+            n_frames=nFrames, ram=ram)
+        return {
+            STORAGE_PROFILE_KEY: self.profile.to_json(),
+            STORAGE_WRITTEN_KEY: json.dumps(written, sort_keys=True, separators=(',', ':')),
+        }
 
     def _stampSimulation(self, detectorName: str, attrs: Dict[str, Any] | None) -> Dict[str, Any]:
         """``attrs`` with a note when the detector's frames are simulated.
@@ -483,13 +543,18 @@ class Storer(abc.ABC):
             # Frames from a mock must not pass as real in any format.
             "recording:detector_simulated",
             "recording:detector_simulation_reason",
+            # How the image data was compressed: part of what the file says
+            # about itself in every format.
+            STORAGE_PROFILE_KEY,
+            STORAGE_WRITTEN_KEY,
         }
         return {
             key: value
             for key, value in (attrs or {}).items()
             if (
                 isinstance(key, str)
-                and (key.startswith("AcquisitionLayout:") or key in recording_keys)
+                and (key.startswith(("AcquisitionLayout:", "Axes:"))
+                     or key in recording_keys)
             )
         }
 
@@ -497,6 +562,29 @@ class Storer(abc.ABC):
         meta = (getattr(self, "omeMeta", None) or {}).get(detectorName)
         if meta is not None:
             meta.annotations.update(self._ome_annotation_attrs(attrs))
+            self._set_ome_typed_fields(detectorName, meta, attrs)
+
+    @staticmethod
+    def _set_ome_typed_fields(detectorName: str, meta: Any, attrs: Dict[str, Any]) -> None:
+        """Give ``meta`` what the file's attributes say for OME's typed
+        fields: the start time, the detector and the lasers that took part
+        (:func:`imswitch.imcommon.model.ome_metadata.typed_ome_fields`).
+
+        Done here, where every storer meets the attributes of the file it
+        writes, so all three formats and every caller (recording, snap,
+        tiling, live reconstruction) get the same fields. A value the
+        attributes do not hold leaves ``meta`` as it was."""
+        try:
+            fields = _ome_model.typed_ome_fields(
+                detectorName, attrs, decode_participants(attrs))
+        except Exception as error:  # noqa: BLE001 - metadata never costs the image
+            logger.warning(
+                f'Could not derive the typed OME fields of {detectorName!r}: {error}')
+            return
+        if fields.get('acquisition_time'):
+            meta.acquisition_time = fields['acquisition_time']
+        if fields.get('instrument') is not None:
+            meta.instrument = fields['instrument']
 
     def _collapse_layout_frame_axis(self, detectorName: str) -> None:
         """Drop the leading ``frame`` axis from the layout this file embeds.
@@ -778,6 +866,7 @@ if hasattr(zarr.storage, "LocalStore"):
 
 class ZarrStorer(Storer):
     """Storer for Zarr format with the same structured layout as HDF5."""
+    storageFormat = 'ZARR'
 
     @staticmethod
     def _make_store(path: str) -> Any:
@@ -794,14 +883,19 @@ class ZarrStorer(Storer):
     @staticmethod
     def _create_array(root: Any, name: str, *, data: Any = None,
                       shape: tuple | None = None, chunks: tuple | None = None,
-                      dtype: Any = None, dimension_names: tuple | None = None) -> Any:
+                      dtype: Any = None, dimension_names: tuple | None = None,
+                      compression: Dict[str, Any] | None = None) -> Any:
+        # ``compression``: the compressor arguments of the storage profile
+        # (empty for the library's default), spelled for this zarr version.
+        compression = dict(compression or {})
         if hasattr(root, 'create_array'):
             # Zarr v3: flat v2-style chunk keys ("0.0.0") instead of the v3
             # default nested folders ("c/0/0/0"), so a recording creates far
             # fewer on-disk directories. On zarr v2 this method may be the
             # compatibility shim installed above, which ignores v3-only kwargs.
             kwargs = {'chunks': chunks,
-                      'chunk_key_encoding': {'name': 'v2', 'configuration': {'separator': '.'}}}
+                      'chunk_key_encoding': {'name': 'v2', 'configuration': {'separator': '.'}},
+                      **compression}
             if dimension_names is not None:
                 kwargs['dimension_names'] = tuple(dimension_names)
             if data is not None:
@@ -819,7 +913,7 @@ class ZarrStorer(Storer):
                 write_zarr_json_sidecar(array, dimension_names)
                 return array
 
-        kwargs = {'chunks': chunks}
+        kwargs = {'chunks': chunks, **compression}
         if data is not None:
             kwargs['data'] = data
         if shape is not None:
@@ -865,19 +959,133 @@ class ZarrStorer(Storer):
         fallback = ('t', 'y', 'x')
         return fallback[-int(ndim):]
 
+    #: The group of a bioformats2raw collection that lists its images.
+    _OME_GROUP = 'OME'
+    _OME_XML_NAME = 'METADATA.ome.xml'
+    #: Above this many images in one store ``METADATA.ome.xml`` is no longer
+    #: rewritten (each rewrite reads, merges and writes the whole document on
+    #: the writer thread: 0.09 s at 500 images, 0.43 s at 2000). The series
+    #: list and the per-image ``ome`` attributes keep growing.
+    OME_XML_MAX_IMAGES = 200
+
     def _register_root_series(self, root: Any, path: str) -> None:
-        """Add a lightweight NGFF discovery index for detector image groups."""
+        """List the image group at ``path`` in the store's collection metadata.
+
+        The root is an OME-Zarr 0.5 *bioformats2raw* collection (the
+        transitional multi-image layout of the specification): the root
+        carries ``ome = {version, bioformats2raw.layout: 3}`` and the ``OME``
+        group ``ome = {version, series: [<path>, ...]}``, a list of path
+        strings. ImSwitch names an image group after its detector
+        (``Camera``, or ``scan0/Camera`` in a single-file lapse) and the
+        series list says so, so a reader need not assume ``0``, ``1``, ...
+
+        A root written before this layout held ``ome.series`` as a list of
+        ``{"path": ...}`` objects; when such a store is appended to, those
+        entries are carried over.
+        """
         try:
             ome = dict(root.attrs.get('ome', {}) or {})
-            series = list(ome.get('series', []))
-            if not any(isinstance(item, dict) and item.get('path') == path
-                       for item in series):
-                series.append({'path': path})
+            carried = [str(item['path']) for item in ome.pop('series', []) or []
+                       if isinstance(item, dict) and item.get('path')]
             ome['version'] = '0.5'
-            ome['series'] = series
+            ome['bioformats2raw.layout'] = 3
             root.attrs['ome'] = ome
+
+            group = self._require_group(root, self._OME_GROUP)
+            listing = dict(group.attrs.get('ome', {}) or {})
+            series = [item for item in listing.get('series', []) or []
+                      if isinstance(item, str)]
+            for item in (*carried, str(path)):
+                if item not in series:
+                    series.append(item)
+            listing['version'] = '0.5'
+            listing['series'] = series
+            group.attrs['ome'] = listing
         except Exception as e:
             logger.debug(f'Could not update root OME-Zarr series metadata: {e}')
+
+    def _series_paths(self, root: Any) -> List[str]:
+        try:
+            listing = dict(root[self._OME_GROUP].attrs.get('ome', {}) or {})
+            return [item for item in listing.get('series', []) or []
+                    if isinstance(item, str)]
+        except Exception:
+            return []
+
+    def _publish_collection(self, root: Any, storePath: Any,
+                            images: List[Tuple[str, str, tuple]]) -> None:
+        """Make the store a collection of its finished images.
+
+        ``images`` are ``(group path, detector name, stored shape)`` of the
+        image groups this writer completed. Each is listed in the series, and
+        ``OME/METADATA.ome.xml`` gets one OME-XML ``Image`` per series entry,
+        in series order: the same document an OME-TIFF or HDF5 file of the
+        recording carries. A single-file lapse adds its timepoint's images to
+        the document the earlier timepoints left.
+
+        Called once the images are complete, so an unfinished or aborted
+        group is never listed. Never raises: the pixels and the per-image
+        metadata are already written, and a store without the XML is still a
+        valid collection.
+        """
+        try:
+            already = self._series_paths(root)
+            added = [image for image in images if image[0] not in already]
+            for path, _detector, _shape in images:
+                self._register_root_series(root, path)
+            series = self._series_paths(root)
+            if not isinstance(storePath, str) or not series:
+                return
+            folder = os.path.join(storePath, self._OME_GROUP)
+            if not os.path.isdir(folder):
+                return      # not a directory store: there is no file to write
+            if len(series) > self.OME_XML_MAX_IMAGES:
+                if len(series) - len(added) <= self.OME_XML_MAX_IMAGES:
+                    # the image that crossed the cap: warn once per store
+                    logger.warning(
+                        f'Zarr: {storePath} holds more than '
+                        f'{self.OME_XML_MAX_IMAGES} images; '
+                        f'{self._OME_XML_NAME} is no longer updated (it lists '
+                        f'the first images only). The series list and the '
+                        f'metadata of every image group are still written.')
+                return
+            target = os.path.join(folder, self._OME_XML_NAME)
+
+            documents: List[str] = []
+            described = 0
+            if already and os.path.isfile(target):
+                with open(target, encoding='utf-8') as handle:
+                    earlier = handle.read()
+                described = _ome_model.ome_xml_image_count(earlier)
+                documents.append(earlier)
+            complete = described == len(already)
+            if complete:
+                for path, detector, shape in added:
+                    meta = (self.omeMeta or {}).get(detector)
+                    if meta is None:
+                        complete = False
+                        break
+                    documents.append(_ome_model.build_ome_xml(
+                        meta.padded_to(len(shape)), shape,
+                        container=_ome_model.CONTAINER_ZARR))
+            text = _ome_model.merge_ome_xml(documents) if (
+                complete and documents) else None
+            if text is None or _ome_model.ome_xml_image_count(text) != len(series):
+                # One image per series entry or no document at all: a
+                # document that skips an image would describe the wrong one.
+                if os.path.isfile(target):
+                    os.remove(target)
+                logger.warning(
+                    f'Zarr: {storePath} gets no {self._OME_XML_NAME}: not every '
+                    f'image of the store has OME metadata.')
+                return
+            temporary = target + '.tmp'
+            with open(temporary, 'w', encoding='utf-8') as handle:
+                handle.write('<?xml version="1.0" encoding="UTF-8"?>\n' + text)
+            os.replace(temporary, target)
+        except Exception as e:
+            logger.warning(
+                f'Zarr: could not write the collection metadata of {storePath}: {e}')
 
     def _set_ngff_attrs(self, det_group: Any, detectorName: str, dataset: Any) -> None:
         """Write OME-NGFF 0.5 ``multiscales`` metadata onto the detector group.
@@ -895,6 +1103,16 @@ class ZarrStorer(Storer):
             det_group.attrs['ome'] = meta.ngff_ome_metadata(path='data', ndim=dataset.ndim)
         except Exception as e:
             logger.debug(f'Could not write OME-NGFF metadata for {detectorName}: {e}')
+        try:
+            # NGFF gives every axis a scale, so its 1.0 for ``t`` cannot say
+            # "no interval known" the way a left-out TimeIncrement does. This
+            # plain attribute says it; ImProcess reads it when it saves again.
+            padded = meta.padded_to(dataset.ndim)
+            if (not padded.time_interval_known
+                    and any(axis.name == 't' for axis in padded.axes)):
+                det_group.attrs['time_interval_known'] = False
+        except Exception as e:
+            logger.debug(f'Could not mark the time interval of {detectorName}: {e}')
 
     def _createDetectorGroup(self, root: Any, detectorName: str, dtype: Any,
                              attrs: Dict[str, Any], *, data: Any = None,
@@ -913,7 +1131,9 @@ class ZarrStorer(Storer):
             if data.ndim == 2:
                 data = data[np.newaxis, ...]
             spatialShape = data.shape[-2:]
-            chunks = (1, *spatialShape)
+            arrayKwargs = _storage.zarr_array_kwargs(
+                self.profile, dtype, spatialShape, n_frames=data.shape[0])
+            chunks = arrayKwargs.pop('chunks')
             dataset = self._create_array(
                 det_group,
                 'data',
@@ -921,7 +1141,11 @@ class ZarrStorer(Storer):
                 chunks=chunks,
                 dtype=dtype,
                 dimension_names=self._dimension_names(detectorName, data.ndim),
+                compression=arrayKwargs,
             )
+            dataset.attrs.update({
+                key: self._zarr_attr_value(value) for key, value in self._storageAttrs(
+                    dtype, spatialShape, data.shape[0]).items()})
         else:
             spatialShape = None
             dataset = None
@@ -953,8 +1177,6 @@ class ZarrStorer(Storer):
                     self._set_attrs(meta_group, cat_attrs, 'metadata')
 
         self._set_ngff_attrs(det_group, detectorName, dataset)
-        imagePath = f'{groupPath}/{detectorName}' if groupPath else detectorName
-        self._register_root_series(root, imagePath)
         return dataset
 
     def _createStreamingDetectorGroup(self, root: Any, detectorName: str,
@@ -968,15 +1190,18 @@ class ZarrStorer(Storer):
         if 'data' in det_group:
             raise ValueError(f'Zarr data array already exists for detector {detectorName}')
 
+        arrayKwargs = _storage.zarr_array_kwargs(self.profile, dtype, spatialShape)
+        chunks = arrayKwargs.pop('chunks')
         dataset = self._create_array(
             det_group,
             'data',
             shape=(0, *spatialShape),
             dtype=dtype,
-            chunks=(_chunkFrames(dtype, spatialShape), *spatialShape),
+            chunks=chunks,
             dimension_names=self._dimension_names(
                 detectorName, 1 + len(spatialShape)
             ),
+            compression=arrayKwargs,
         )
         dataset.attrs['detector_name'] = detectorName
         dataset.attrs['element_size_um'] = self._zarr_attr_value(
@@ -1000,6 +1225,9 @@ class ZarrStorer(Storer):
             f'/{groupPath}/{detectorName}/data' if groupPath else f'/{detectorName}/data'
         )
         recording_attrs.setdefault('source_format', 'ZARR')
+        recording_attrs.update({
+            key.split(':', 1)[1]: value for key, value in self._storageAttrs(
+                dtype, spatialShape).items()})
         for key, value in recording_attrs.items():
             try:
                 dataset.attrs[f'recording:{key}'] = self._zarr_attr_value(value)
@@ -1044,8 +1272,6 @@ class ZarrStorer(Storer):
                     stream.attrs[key] = self._zarr_attr_value(value)
                 self.__dict__.setdefault('_auxStreams', {}).setdefault(
                     detectorName, {})[name] = (stream, shape)
-        imagePath = f'{groupPath}/{detectorName}' if groupPath else detectorName
-        self._register_root_series(root, imagePath)
         return dataset
 
     @staticmethod
@@ -1082,6 +1308,9 @@ class ZarrStorer(Storer):
                 storedShapes[channel] = (
                     (1,) + array.shape if array.ndim == 2 else array.shape
                 )
+            self._publish_collection(root, path, [
+                (channel, channel, tuple(shape))
+                for channel, shape in storedShapes.items()])
             self._close_store(store)
             logger.info(f"Saved image to zarr store {path} with structured layout")
         return storedShapes
@@ -1099,6 +1328,17 @@ class ZarrStorer(Storer):
         """
         if saveMode == SaveMode.RAM:
             raise NotImplementedError('Zarr RAM streaming is not supported yet')
+
+        if not singleLapseFile:
+            for detectorName in detectorNames:
+                if str(detectorName).casefold() == self._OME_GROUP.casefold():
+                    raise ValueError(
+                        f'Cannot record the detector {detectorName!r} to Zarr: '
+                        f'its image group would collide with the "{self._OME_GROUP}" '
+                        f'group that lists the images of an OME-Zarr store (the '
+                        f'name is compared without regard to case, as file systems '
+                        f'may). Rename the detector in the setup file or record to '
+                        f'HDF5 or OME-TIFF.')
 
         self._stores = {}
         self._roots = {}
@@ -1281,6 +1521,20 @@ class ZarrStorer(Storer):
                     name, self._roots[self._fileDests[detectorName]], filePath, True
                 )
 
+        # Last, when every image is complete: list them in the collection.
+        try:
+            finished: Dict[Any, list] = {}
+            for detectorName, dataset in self._datasets.items():
+                parent = self._groupPaths.get(detectorName)
+                finished.setdefault(self._fileDests[detectorName], []).append((
+                    f'{parent}/{detectorName}' if parent else detectorName,
+                    detectorName, tuple(int(size) for size in dataset.shape)))
+            for dest, images in finished.items():
+                self._publish_collection(self._roots[dest], dest, images)
+        except Exception as error:
+            # The pixels are written; collection metadata never fails a recording.
+            logger.warning(f'Zarr finalize: collection metadata not written: {error}')
+
         for store in self._stores.values():
             self._close_store(store)
 
@@ -1371,21 +1625,22 @@ class HDF5Storer(Storer):
               <category>/     # e.g., 'detector', 'lasers', 'scan'
                 @key = value  # attrs within category
 
-    Compression: gzip (lossless, universally supported by Fiji/h5view) by default.
+    Compression: the storage profile's (``storage_profiles``). The default
+    profile is gzip with the shuffle filter, lossless and readable by
+    Fiji/h5view; a recording kept only in memory (BytesIO) is uncompressed.
     """
+    storageFormat = 'HDF5'
 
-    def __init__(self, filepath, detectorManager, compression='gzip'):
+    def __init__(self, filepath, detectorManager, profile=None):
         """Initialize HDF5 storer.
 
         Args:
             filepath: Base path for output file (without extension)
             detectorManager: DetectorsManager instance
-            compression: Compression filter ('gzip', 'lzf', None, or h5py compression spec).
-                         Use 'gzip' (default) for Fiji/h5view compatibility; 'lzf' is faster
-                         but requires the LZF plugin in external readers.
+            profile: the :class:`~storage_profiles.StorageProfile` (default:
+                     the Default profile, gzip with shuffle)
         """
-        super().__init__(filepath, detectorManager)
-        self.compression = compression
+        super().__init__(filepath, detectorManager, profile)
 
     @staticmethod
     def _set_hdf5_attr(target, key, value, context) -> None:
@@ -1422,7 +1677,7 @@ class HDF5Storer(Storer):
             logger.debug(f'Could not save metadata {context}/{key}={value}: {e}')
 
     def _createDetectorGroup(self, h5file, detectorName, dtype, attrs, *,
-                             maxshape=None, data=None, groupPath=None):
+                             maxshape=None, data=None, groupPath=None, ram=False):
         """Create structured HDF5 detector group with data and metadata.
 
         Creates the unified structured layout used by both snapshots and recordings:
@@ -1439,6 +1694,8 @@ class HDF5Storer(Storer):
             data: If provided (and maxshape is None), creates fixed dataset from data.
             groupPath: Optional parent path (e.g., 'scan0' for lapse files).
                        Detector group created at <groupPath>/<detectorName>.
+            ram: The file is kept in memory (BytesIO): written uncompressed,
+                 whatever the storage profile says, and recorded as such.
 
         Returns:
             dataset: The created data dataset (for further writes)
@@ -1462,10 +1719,9 @@ class HDF5Storer(Storer):
                 shape=(0, *shape),
                 maxshape=maxshape,
                 dtype=dtype,
-                compression=self.compression,
-                shuffle=True if self.compression else False,
-                chunks=(_chunkFrames(dtype, shape), *shape),
+                **_storage.hdf5_dataset_kwargs(self.profile, dtype, shape, ram=ram),
             )
+            attrs = {**attrs, **self._storageAttrs(dtype, shape, ram=ram)}
         else:
             # Fixed dataset from data (snapshot)
             if data is None:
@@ -1475,15 +1731,15 @@ class HDF5Storer(Storer):
             # snap() reports the resulting shape back to the caller.
             if data.ndim == 2:
                 data = data[np.newaxis, ...]
-            chunks = (1, *data.shape[1:]) if data.ndim >= 3 else True
             dataset = det_group.create_dataset(
                 'data',
                 data=data,
                 dtype=dtype,
-                compression=self.compression,
-                shuffle=True if self.compression else False,
-                chunks=chunks
+                **_storage.hdf5_dataset_kwargs(
+                    self.profile, dtype, data.shape[1:], n_frames=data.shape[0], ram=ram),
             )
+            attrs = {**attrs, **self._storageAttrs(
+                dtype, data.shape[1:], data.shape[0], ram=ram)}
 
         # Dataset-level metadata
         dataset.attrs['detector_name'] = detectorName
@@ -1574,7 +1830,9 @@ class HDF5Storer(Storer):
         """Embed the shared OME model as OME-XML (``ome_xml`` group attr) for
         logical metadata parity with OME-TIFF/OME-NGFF. HDF5 has no OME container
         standard, so this is a best-effort payload alongside Fiji ``element_size_um``;
-        no reader auto-detects it.
+        no reader auto-detects it. The document describes this HDF5 dataset,
+        not a TIFF: ``MetadataOnly`` in place of ``TiffData`` blocks, ImSwitch
+        as its creator, and the same typed fields an OME-TIFF gets.
 
         Also records the axis order as an explicit ``axes`` attr on the ``data``
         dataset (mirroring the Zarr storer and ImageJ/TIFF ``axes`` metadata).
@@ -1585,7 +1843,9 @@ class HDF5Storer(Storer):
         if meta is None:
             return
         try:
-            group.attrs['ome_xml'] = _ome.build_ome_xml(meta.padded_to(len(shape)), shape)
+            group.attrs['ome_xml'] = _ome_model.build_ome_xml(
+                meta.padded_to(len(shape)), shape,
+                container=_ome_model.CONTAINER_HDF5)
         except Exception as e:
             logger.debug(f'Could not embed OME-XML for {detectorName}: {e}')
         try:
@@ -1693,8 +1953,9 @@ class HDF5Storer(Storer):
         self._committedDatasets = {}
         self._completeDatasets = {}
 
-        # Temporarily disable compression for RAM mode (BytesIO) due to h5py instability
-        self._streamCompression = None if saveMode == SaveMode.RAM else self.compression
+        # RAM mode (BytesIO) writes uncompressed due to h5py instability, whatever
+        # the storage profile says; the file records that it did.
+        self._ram = saveMode == SaveMode.RAM
 
         # Open HDF5 files
         for detectorName in detectorNames:
@@ -1747,18 +2008,13 @@ class HDF5Storer(Storer):
             file = self._files[detectorName]
             groupPath = self._groupPaths[detectorName]
 
-            # Temporarily override compression for streaming
-            original_compression = self.compression
-            self.compression = self._streamCompression
-            try:
-                # Create dataset with the DECLARED dtype (the contract), not frames.dtype
-                dataset = self._createDetectorGroup(
-                    file, detectorName, declared, self._attrs[detectorName],
-                    maxshape=(None, *spatialShape),
-                    groupPath=groupPath
-                )
-            finally:
-                self.compression = original_compression
+            # Create dataset with the DECLARED dtype (the contract), not frames.dtype
+            dataset = self._createDetectorGroup(
+                file, detectorName, declared, self._attrs[detectorName],
+                maxshape=(None, *spatialShape),
+                groupPath=groupPath,
+                ram=self._ram,
+            )
             
             dataset.attrs['writing'] = True
             self._datasets[detectorName] = dataset
@@ -2197,7 +2453,12 @@ class TiffStorer(Storer):
     dimensional shape up front, which a stream doesn't have. The shared
     :class:`OmeImageMeta` (``self.omeMeta``) provides the axes/pixel-size; a
     minimal detector-derived meta is used as a fallback.
+
+    Compression is the storage profile's: uncompressed by default; a
+    compressed stream writes one page per frame (``contiguous`` appending is
+    uncompressed only), described by the same OME-XML.
     """
+    storageFormat = 'TIFF'
 
     def _meta_for(self, detectorName, image=None, n_frames=None):
         meta = (self.omeMeta or {}).get(detectorName)
@@ -2242,10 +2503,14 @@ class TiffStorer(Storer):
             self._snapshot_attrs(channel, attrs.get(channel, {}), image)
             # OME-TIFF stores the array as handed over.
             storedShapes[channel] = image.shape
+            writeKwargs = _storage.tiff_write_kwargs(self.profile)
+            storage = self._storageAttrs(image.dtype, image.shape[-2:], 1 if image.ndim <= 2
+                                         else int(image.shape[0]))
+            channelAttrs = {**(attrs.get(channel) or {}), **storage}
             with AsTemporaryFile(f'{self.filepath}_{channel}.ome.tiff') as path:
                 meta = self._meta_for(channel, image=image)
                 tiff.imwrite(path, image, ome=True, bigtiff=True,
-                             metadata=meta.tiff_metadata(image.shape))
+                             metadata=meta.tiff_metadata(image.shape), **writeKwargs)
                 # tifffile's metadata mapping has no slot for arbitrary
                 # key/values; rewrite the description with our own OME-XML
                 # (same axes/sizes) carrying the layout annotations and the
@@ -2253,8 +2518,7 @@ class TiffStorer(Storer):
                 # not cost the already-written image -- the native OME
                 # description then stands.
                 try:
-                    stored_meta = self._with_attr_annotations(
-                        meta, (attrs or {}).get(channel))
+                    stored_meta = self._with_attr_annotations(meta, channelAttrs)
                     tiff.tiffcomment(
                         path, _ome.build_ome_xml(
                             stored_meta.padded_to(image.ndim), image.shape))
@@ -2280,6 +2544,8 @@ class TiffStorer(Storer):
         # attributes as a MapAnnotation (TIFF's counterpart of the HDF5/Zarr
         # attribute serialization), completed with the recording's outcome.
         self._attrs = self._withSimulationAttrs(attrs)
+        # Resolved once, here: the same arguments for every frame of the file.
+        self._writeKwargs = _storage.tiff_write_kwargs(self.profile)
         for detectorName in detectorNames:
             path = fileDests[detectorName]
             self._paths[detectorName] = path
@@ -2327,8 +2593,16 @@ class TiffStorer(Storer):
         tw = self._writers[detectorName]
         written = self.__dict__.setdefault('_framesWritten', {})
         # One contiguous (N,Y,X) series: write each 2D plane appended in place.
+        compressed = self._writeKwargs
         for frame in frames:
-            tw.write(frame, contiguous=True)
+            if not compressed:
+                tw.write(frame, contiguous=True)
+            else:
+                # tifffile cannot append compressed data contiguously: every
+                # frame is a page of its own. Only the first carries the
+                # description finalize replaces with the OME-XML.
+                first = written.get(detectorName, 0) == 0
+                tw.write(frame, **({} if first else {'metadata': None}), **compressed)
             # Counted per frame: after a failed write, the frames of its batch
             # already in the file are described too.
             written[detectorName] = written.get(detectorName, 0) + 1
@@ -2350,6 +2624,17 @@ class TiffStorer(Storer):
         currentFrames = {
             **currentFrames, **(self.__dict__.get('_framesWritten') or {})
         }
+        for detectorName, frameShape in getattr(self, '_spatial', {}).items():
+            if int(currentFrames.get(detectorName, 0)) <= 0:
+                continue
+            try:
+                self.__dict__.setdefault('_attrs', {}).setdefault(detectorName, {}).update(
+                    self._storageAttrs(self.detectorManager[detectorName].dtype,
+                                       frameShape))
+            except Exception as error:
+                # The image is on disk; losing this note must not lose the file.
+                logger.warning(f'TIFF finalize: could not note the storage profile '
+                               f'of {detectorName!r}: {error}')
         self._finalize_recording_attrs(currentFrames)
         errors = []
         for detectorName, tw in getattr(self, '_writers', {}).items():
@@ -2579,10 +2864,28 @@ class RecordingManager(SignalInterface):
         str, object, object, bool
     )  # (name, file, filePath, savedToDisk)
 
+    # Defaults of the storage-profile state, so that a manager built without
+    # __init__ (a test shell) behaves as one with the Default profile.
+    _storageProfileName = _storage.DEFAULT_PROFILE_NAME
+    _startChecks = ()
+    _lapseProfile = None
+
     def __init__(self, detectorsManager, storerMap: Optional[Dict[str, Type[Storer]]] = None):
         super().__init__()
         self.__logger = initLogger(self)
         self.__storerMap = storerMap or DEFAULT_STORER_MAP
+        # The name of the storage profile recordings and snaps are written with
+        # (Options.recording.storageProfile); resolved when one starts.
+        self._storageProfileName = _storage.DEFAULT_PROFILE_NAME
+        # Callables returning why no file may be written now ("" when it may),
+        # asked where the storage profile is resolved: before any recording or
+        # snap that writes a file does anything (the metadata template's
+        # required fields, say).
+        self._startChecks = []
+        # The profile a multi-timepoint lapse started with, so that editing or
+        # switching profiles between its timepoints cannot change the files:
+        # (saveFormat, recLapseTotal, profile), set at timepoint 0.
+        self._lapseProfile = None
         self._memRecordings = {}  # { filePath: bytesIO }
         # Where the current single-file lapse is writing, resolved once at its
         # first timepoint: { requested base path: path actually opened }.
@@ -2621,6 +2924,97 @@ class RecordingManager(SignalInterface):
         self.__recordingWorker = None
         self.__thread = None
         self.__prepareRecordingThread()
+
+    @property
+    def storageProfileName(self) -> str:
+        """The name of the storage profile new recordings and snaps use."""
+        return self._storageProfileName
+
+    def setStorageProfile(self, name) -> None:
+        """Use the storage profile called ``name`` from the next recording or
+        snap on (empty: Default). The name is not checked here: a name that no
+        profile has -- a user profile deleted since it was chosen -- is
+        refused, with the reason, when a recording or snap starts, never
+        replaced by another profile."""
+        self._storageProfileName = str(name).strip() if name else _storage.DEFAULT_PROFILE_NAME
+
+    def addStartCheck(self, check) -> None:
+        """Ask ``check()`` before every recording or snap that writes a file;
+        a non-empty answer refuses it with that reason
+        (:class:`~storage_profiles.StorageRefusedError`), before any detector
+        is armed or file created. Memory-only save modes (RAM, Numpy) write
+        no file and are not asked."""
+        self._startChecks = [*self._startChecks, check]
+
+    @staticmethod
+    def _writesAFile(saveMode) -> bool:
+        return saveMode not in (SaveMode.RAM, SaveMode.Numpy)
+
+    def _runStartChecks(self) -> None:
+        for check in list(self._startChecks):
+            why = str(check() or "")
+            if why:
+                self.__logger.warning(why)
+                raise _storage.StorageRefusedError(why)
+
+    def resolveStorageProfile(self, saveFormat, saveMode=None, detectorNames=None,
+                              startChecked=False) -> '_storage.StorageProfile':
+        """The profile to write a ``saveFormat`` file with, checked usable.
+
+        Called before a recording or snap does anything, so an unusable choice
+        (an unknown name, a codec this format or installation cannot write, a
+        chunk size above the cap for one of ``detectorNames``) refuses it with
+        the reason and leaves no file. Raises StorageRefusedError (a
+        RuntimeError).
+        The start checks (the metadata template) are asked here for a save
+        mode that writes a file, unless ``startChecked``: the caller asked once
+        for a whole series (a lapse, a tiling, an armed EtSTED run) and only
+        that outcome applies to its parts.
+        ``saveMode`` RAM: HDF5 kept in memory is uncompressed, so needs no codec.
+        ``detectorNames``: the detectors of a streaming recording; their frame
+        shape and dtype are checked against the chunk cap
+        (:data:`storage_profiles.MAX_CHUNK_BYTES`).
+        """
+        if not startChecked and self._writesAFile(saveMode):
+            self._runStartChecks()
+        try:
+            profile = _storage.resolve_profile(self._storageProfileName)
+            ok, why = _storage.availability(
+                profile, getattr(saveFormat, 'name', saveFormat),
+                ram=(saveMode == SaveMode.RAM))
+            # TIFF has no chunks: the cap concerns HDF5 and Zarr only.
+            if (ok and detectorNames and saveMode != SaveMode.RAM
+                    and getattr(saveFormat, 'name', saveFormat) != 'TIFF'):
+                why = self.__chunkSizeProblem(profile, detectorNames)
+                ok = not why
+        except _storage.StorageProfileError as error:
+            ok, why = False, str(error)
+        if not ok:
+            why = why if why.rstrip().endswith('.') else why.rstrip() + '.'
+            message = (f'{why} Choose another storage profile (the Default profile '
+                       f'always works).')
+            self.__logger.warning(message)
+            raise _storage.StorageRefusedError(message)
+        return profile
+
+    def __chunkSizeProblem(self, profile, detectorNames) -> str:
+        if isinstance(detectorNames, str):
+            detectorNames = (detectorNames,)
+        try:
+            detectorNames = tuple(dict.fromkeys(detectorNames))
+        except TypeError:
+            return ''   # the selection's own validation reports this
+        for detectorName in detectorNames:
+            try:
+                detector = self.__detectorsManager[detectorName]
+                shape = tuple(int(n) for n in detector.shape)
+                dtype = np.dtype(detector.dtype)
+            except Exception:  # noqa: BLE001 - unknown shape: the writer's own check stands
+                continue
+            why = _storage.chunk_size_problem(profile, dtype, shape)
+            if why:
+                return f'{detectorName}: {why}'
+        return ''
 
     def __del__(self):
         try:
@@ -3045,7 +3439,21 @@ class RecordingManager(SignalInterface):
                                  recLapseIndex, scanDims, scanStepSizes,
                                  recLapseIntervalS, recLapseScheduledTime,
                                  acquisitionLayouts, holdUntilScanBoundary=False):
+        # Before anything changes: an unusable storage profile refuses here.
+        # A lapse resolves it once, at its first timepoint, and keeps it: a
+        # profile edited, switched or deleted meanwhile must not change the
+        # codec between timepoints (or inside one single-file lapse).
         detectorNames = self.__normalizeDetectorNames(detectorNames)
+        pinned = self._lapseProfile
+        if (recLapseTotal and recLapseTotal > 1 and recLapseIndex and pinned is not None
+                and pinned[:2] == (saveFormat, recLapseTotal)):
+            # later timepoint: the profile and the start checks (metadata
+            # template) were settled at the first one; only that outcome applies
+            storageProfile = pinned[2]
+        else:
+            storageProfile = self.resolveStorageProfile(saveFormat, saveMode, detectorNames)
+            self._lapseProfile = ((saveFormat, recLapseTotal, storageProfile)
+                                  if recLapseTotal and recLapseTotal > 1 else None)
         acquisitionLayouts = self.__normalizeAcquisitionLayouts(
             acquisitionLayouts,
             detectorNames,
@@ -3060,6 +3468,7 @@ class RecordingManager(SignalInterface):
         self.__recordingWorker.savename = savename
         self.__recordingWorker.saveMode = saveMode
         self.__recordingWorker.saveFormat = saveFormat
+        self.__recordingWorker.storageProfile = storageProfile
         self.__recordingWorker.attrs = attrs
         self.__recordingWorker.recFrames = recFrames
         self.__recordingWorker.numCamTTL = numCamTTL
@@ -3580,6 +3989,11 @@ class RecordingManager(SignalInterface):
         # Iterators/generators must be materialized once: acquire(), the frame
         # loop and filename generation all consume this selection.
         detectorNames = tuple(detectorNames)
+        # An unusable storage profile refuses the snap before any detector is
+        # armed. A snap kept only in memory writes no file.
+        profile = (self.resolveStorageProfile(saveFormat, saveMode)
+                   if saveFormat and saveMode in (SaveMode.Disk, SaveMode.DiskAndRAM)
+                   else _storage.DEFAULT_PROFILE)
         # Lease exactly what is being snapped. This used to arm every
         # forAcquisition detector for a subset snap, spinning up hardware
         # nobody asked for.
@@ -3611,6 +4025,7 @@ class RecordingManager(SignalInterface):
                     savename = self.getSaveSnapName(savename, saveFormat, detectorNames)
                     # Save images to disk
                     store = storer(savename, self.__detectorsManager)
+                    store.profile = profile
                     store.omeMeta = {
                         det: self.buildOmeMeta(
                             det, _ome.MODE_SNAP,
@@ -3618,7 +4033,7 @@ class RecordingManager(SignalInterface):
                             annotations=annotationsFromAttrs((attrs or {}).get(det)))
                         for det, img in images.items()
                     }
-                    store.snap(images, attrs)
+                    store.snap(images, withAxesAttrs(attrs, store.omeMeta))
                     self._emitFilesWritten(
                         self._snapSavePaths(savename, saveFormat, detectorNames),
                         FILES_SNAP, tuple(images))
@@ -3633,7 +4048,7 @@ class RecordingManager(SignalInterface):
         return images
 
     def snapImagePrev(self, detectorName, savename, saveFormat, image, attrs,
-                      stagePositionUm=None, zStepUm=None):
+                      stagePositionUm=None, zStepUm=None, startChecked=False):
         """Save a previously captured image using the appropriate Storer.
         
         Routes through Storer.snap() for unified snapshot saving logic.
@@ -3659,10 +4074,10 @@ class RecordingManager(SignalInterface):
         """
         return self.snapImagesPrev({detectorName: image}, savename, saveFormat,
                                    attrs, stagePositionUm=stagePositionUm,
-                                   zStepUm=zStepUm)
+                                   zStepUm=zStepUm, startChecked=startChecked)
 
     def snapImagesPrev(self, images, savename, saveFormat, attrs,
-                       stagePositionUm=None, zStepUm=None):
+                       stagePositionUm=None, zStepUm=None, startChecked=False):
         """Save several already-captured images that share one stage position.
 
         The multi-detector form of :meth:`snapImagePrev`. Every image was
@@ -3680,6 +4095,9 @@ class RecordingManager(SignalInterface):
             images: ``{detectorName: array}``, each ``(Y, X)`` or ``(..., Y, X)``.
             zStepUm: Optional Z spacing, applied to every image. A caller with
                 differing spacings per detector must call once per detector.
+            startChecked: The caller asked the start checks (the metadata
+                template) once for its whole series (a tiling run, armed
+                triggered scans); only that outcome applies to this save.
 
         Returns:
             The paths actually written, in the order the detectors were given.
@@ -3688,10 +4106,13 @@ class RecordingManager(SignalInterface):
             return []
 
         detectorNames = list(images)
+        profile = self.resolveStorageProfile(saveFormat, SaveMode.Disk,
+                                             startChecked=startChecked)
         storer = self.__storerMap[saveFormat]
         savename = self.getSaveSnapName(savename, saveFormat, detectorNames)
         savePaths = self._snapSavePaths(savename, saveFormat, detectorNames)
         store = storer(savename, self.__detectorsManager)
+        store.profile = profile
 
         omeMeta = {}
         for detectorName, image in images.items():
@@ -3713,7 +4134,7 @@ class RecordingManager(SignalInterface):
                     stagePositionUm=stagePositionUm)
 
         store.omeMeta = omeMeta
-        storedShapes = store.snap(dict(images), attrs)
+        storedShapes = store.snap(dict(images), withAxesAttrs(attrs, omeMeta))
         self._emitFilesWritten(savePaths, FILES_SNAP, detectorNames)
 
         # What the container actually wrote, which the caller cannot infer: an
@@ -3751,16 +4172,37 @@ class RecordingManager(SignalInterface):
     def _declaredFrameIntervalSeconds(self, det) -> Optional[float]:
         """The frame interval a detector itself declares, or ``None``.
 
-        No fallback here on purpose. The OME metadata below substitutes one
-        second when nothing is declared, which is a harmless placeholder in a
-        file's time axis and a wrong basis for anything that acts on it: a
-        watchdog that took that placeholder as "this camera frames every
-        second" would have given every undeclared detector a three-second
-        allowance it never earned.
+        Only a parameter that names an interval counts. An exposure time is
+        how long one frame integrates, not how far apart frames are: read as
+        an interval it would be written as the OME ``TimeIncrement`` of a
+        series whose frames come at a different rhythm, so no exposure key
+        and no ``getExposureTime`` answer is used here.
+
+        No fallback either, on purpose. One second substituted for an
+        undeclared interval is a wrong basis for anything that acts on it: a
+        watchdog that took it as "this camera frames every second" would have
+        given every undeclared detector a three-second allowance it never
+        earned, and the OME metadata below would claim a time increment nobody
+        measured. With ``None`` it writes none. A camera time lapse passes
+        its own lapse interval to :meth:`buildOmeMeta` explicitly.
         """
         params = getattr(det, 'parameters', {}) or {}
-        for key in ('Internal frame interval', 'Frame interval', 'Real exposure time',
-                    'Set exposure time', 'Exposure', 'exposure'):
+        for key in ('Internal frame interval', 'Frame interval'):
+            if key in params:
+                seconds = self._parameter_seconds(params[key])
+                if seconds is not None and seconds > 0:
+                    return seconds
+        return None
+
+    def _declaredExposureSeconds(self, det) -> Optional[float]:
+        """How long one frame of ``det`` integrates, or ``None``.
+
+        Not an interval: it is only a lower bound on how long a frame can take,
+        which is all a stall watchdog needs from it. It never reaches the
+        image metadata.
+        """
+        params = getattr(det, 'parameters', {}) or {}
+        for key in ('Real exposure time', 'Set exposure time', 'Exposure', 'exposure'):
             if key in params:
                 seconds = self._parameter_seconds(params[key])
                 if seconds is not None and seconds > 0:
@@ -3774,10 +4216,6 @@ class RecordingManager(SignalInterface):
             pass
         return None
 
-    def _detectorFrameIntervalSeconds(self, det) -> float:
-        declared = self._declaredFrameIntervalSeconds(det)
-        return declared if declared is not None else 1.0
-
     @staticmethod
     def _scanStep(scanStepSizes, axis) -> float:
         """One axis of ``getScanStepSizes()`` as a magnitude, 0 when unusable."""
@@ -3790,40 +4228,73 @@ class RecordingManager(SignalInterface):
 
     def buildOmeMeta(self, detectorName, mode, nFrames, scanDims=None,
                      scanStepSizes=None, frameIntervalS=None, annotations=None,
-                     stagePositionUm=None):
+                     stagePositionUm=None, layout=None):
         """Build the shared :class:`OmeImageMeta` for a detector from recording
-        context. ``mode`` is a normalized recording mode (see recording_metadata),
-        ``scanDims`` is ``(Nx, Ny, Nz)`` from the scan controller (for z-stack
-        axis labeling), and ``scanStepSizes`` is ``(x, y, z)``. Scan steps are
-        authoritative spatial calibration for scan-driven detectors."""
+        context. ``mode`` is a normalized recording mode (see recording_metadata).
+
+        ``layout`` is the detector's declared acquisition layout. When it
+        names the axes (:func:`~imswitch.imcommon.model.ome_from_layout.axes_from_layout`)
+        the leading axes and their steps come from it alone, and ``scanDims``
+        and ``nFrames`` are not consulted for them. Without a layout, or one
+        that cannot name the axes, ``scanDims`` (``(Nx, Ny, Nz)`` from the
+        scan controller) and the frame count guess them
+        (:func:`recording_metadata.axes_for_recording`, the fallback).
+        ``scanStepSizes`` is ``(x, y, z)``; scan steps are authoritative
+        spatial calibration for scan-driven detectors."""
         det = self.__detectorsManager[detectorName]
         pix = framePixelSizeUm(det)
         py = pix[1] if len(pix) > 1 else 1.0
         px = pix[2] if len(pix) > 2 else py
-        z_step = pix[0] if (pix and pix[0]) else 1.0
         # An inactive axis reports a 0 step (getScanStepSizes pads to 3), and 0
         # is not a pixel size -- it would emit PhysicalSize=0 and make every
         # downstream consumer that divides by the scale blow up. So a 0 step
         # always leaves the detector's own value in place.
         xStep, yStep, zStep = (self._scanStep(scanStepSizes, axis)
                                for axis in range(3))
+        xySource = 'detector'
         if getattr(det, 'isScanDriven', False):
             # Scan geometry is authoritative for point detectors: their pixel
             # size *is* the scan step. The detector's own cache is only written
             # once the scan is built, which is after this metadata is
             # snapshotted, so it still describes the previous scan (or the
-            # startup default) at this point.
+            # startup default) at this point. A layout that declares the scan
+            # steps overrides both (see build_ome_image_meta).
+            if xStep or yStep:
+                xySource = 'scan-step-sizes'
             px = xStep or px
             py = yStep or py
-        z_step = zStep or z_step
-        t_interval = (float(frameIntervalS) if frameIntervalS is not None
-                      else self._detectorFrameIntervalSeconds(det))
+        # The Z step: the scan controller's, else the detector's own z pixel
+        # size; None -- unknown, never an invented 1.0 -- when neither says.
+        # (A layout that names the axes replaces this: only its own step counts.)
+        if zStep:
+            z_step, zSource = zStep, 'scan-step-sizes'
+        elif pix and pix[0]:
+            z_step, zSource = float(pix[0]), 'detector'
+        else:
+            z_step, zSource = None, 'unknown'
+        # None when neither the caller nor the detector declares one: the
+        # file then claims no time increment instead of an invented second.
+        if frameIntervalS is not None:
+            t_interval, tSource = float(frameIntervalS), 'lapse-interval'
+        else:
+            t_interval = self._declaredFrameIntervalSeconds(det)
+            tSource = 'detector:frame-interval'
+        layoutAxes = axes_from_layout(layout, nFrames)
+        if layout is None:
+            axesSource = _ome.AXES_SOURCE_FRAME_COUNT
+        elif layoutAxes is not None:
+            axesSource = _ome.AXES_SOURCE_LAYOUT
+        else:
+            axesSource = _ome.AXES_SOURCE_UNRESOLVED
         return _ome.build_ome_image_meta(
             detectorName, mode, nFrames,
             pixel_size_yx_um=(py, px), scan_dims=scanDims,
             z_step_um=z_step, t_interval_s=t_interval,
             dtype=det.dtype, annotations=annotations or {},
-            stage_position_um=stagePositionUm)
+            stage_position_um=stagePositionUm,
+            scan_driven=bool(getattr(det, 'isScanDriven', False)),
+            layout_axes=layoutAxes, xy_source=xySource, z_source=zSource,
+            t_source=tSource, axes_source=axesSource)
 
     @staticmethod
     def _splitRecordingSuffix(path):
@@ -3957,7 +4428,7 @@ class WriterThread(threading.Thread):
                  recordingManager, *, recordingGeneration=None,
                  recordingMode=_ome.MODE_TIMELAPSE, scanDims=None,
                  scanDrivenDetectors=None, publicPaths=None,
-                 publishHdf5OnFinalize=False):
+                 publishHdf5OnFinalize=False, plannedFrames=None):
         # Normal shutdown still joins with a deadline and reports a failure.
         # The daemon fail-safe prevents an uninterruptible storage-backend call
         # from keeping the whole application process alive forever.
@@ -3980,6 +4451,9 @@ class WriterThread(threading.Thread):
         self._recordingMode = recordingMode
         self._scanDims = scanDims
         self._scanDrivenDetectors = dict(scanDrivenDetectors or {})
+        # Frames planned per detector, where the mode plans a count: the
+        # file's axes were named from it, so the locator names them from it.
+        self._plannedFrames = dict(plannedFrames or {})
         
         # Bounded queue for backpressure (put() blocks when full)
         # Unbounded as a container; the real bound is WRITER_QUEUE_MAX_BYTES,
@@ -4152,18 +4626,37 @@ class WriterThread(threading.Thread):
             raise self._write_exception
 
     @staticmethod
-    def _logical_axes(mode, n_frames, scan_dims, logical_rank, scan_driven):
-        """Name the dimensions the acquisition produced, not writer wrappers."""
+    def _logical_axes(mode, n_frames, scan_dims, logical_rank, scan_driven,
+                      planned_frames=None):
+        """Name the dimensions the acquisition produced, not writer wrappers.
+
+        ``planned_frames`` is the frame count the recording planned for this
+        detector, where it planned one. The file's own axes were named from
+        it before a frame arrived (``startRecording`` builds the storer's
+        ``OmeImageMeta`` with ``max(2, planned)``), so the frame axis is
+        named from the same number here: a camera scan stopped after 4 of
+        2000 frames is the ``T`` stream the file says, not a ``Z`` stack of
+        4 planes. Without a plan the frames written decide, as before.
+        """
         if logical_rank < 2:
             raise ValueError(
                 f'A recorded image needs at least Y/X, got rank {logical_rank}'
             )
+        target_leading = logical_rank - 2
+        naming_frames = (n_frames if planned_frames is None
+                         else max(2, int(planned_frames)))
         base = ''.join(
             axis.upper()
-            for axis in _ome.axes_for_recording(mode, n_frames, scan_dims)
+            for axis in _ome.axes_for_recording(
+                mode, naming_frames, scan_dims, scan_driven=scan_driven)
         )
-        target_leading = logical_rank - 2
         leading = list(base[:-2])
+        if (planned_frames is not None and n_frames <= 1 and leading
+                and (not scan_driven or leading == ['T'])):
+            # The plan names a frame axis that a payload of one frame does
+            # not have (its wrapper is named by the caller). A scan-driven
+            # detector's Z is inside its frame and stays.
+            leading = leading[1:]
         # A scan-driven detector returns one assembled raw frame. Extra axes in
         # that frame are channels first, then Z. For an actual sequence of
         # assembled frames, the writer's outer dimension is logical time.
@@ -4186,63 +4679,104 @@ class WriterThread(threading.Thread):
         leading.sort(key=order.__getitem__)
         return ''.join(leading) + 'YX'
 
-    #: OME letter for each storage axis or loop kind that has exactly one.
-    #: ``cycle``, ``repeat`` and ``tcspc_bin`` have none, and a frame axis
-    #: that unfolds several loops -- a camera frame stream over a raster --
-    #: has none either; both leave the naming to ``_logical_axes``.
-    _LAYOUT_AXIS_LETTERS = {
-        'detector_y': 'Y', 'detector_x': 'X',
-        'scan_y': 'Y', 'scan_x': 'X', 'scan_z': 'Z', 'plane': 'Z',
-        'condition': 'C', 'time': 'T',
-    }
-
     @classmethod
     def _layout_logical_axes(cls, layout, n_frames, logical_rank):
         """The payload's axes as its acquisition layout declares them, or None.
 
-        The layout lists the stored axes in array order, so where every one
-        of them has a single OME letter the axis names are known rather than
-        guessed. ``None`` whenever that does not hold -- no layout, an axis
-        with no letter, a frame axis unfolding several loops, a rank the
-        layout does not account for, or a result not ending in ``YX`` -- and
-        the caller keeps the frame-count guess.
+        See :func:`imswitch.imcommon.model.ome_from_layout.axes_from_layout`
+        for the rules; ``None`` means the caller keeps the frame-count guess.
         """
-        if layout is None:
-            return None
-        letters = []
-        for axis in layout.storage_axes:
-            if axis == 'frame':
-                if n_frames <= 1:
-                    continue                    # the writer's wrapper, dropped
-                unfolding = [
-                    loop for loop in layout.event_loops
-                    if loop.storage_axis is None and int(loop.count) > 1
-                ]
-                if len(unfolding) != 1:
-                    return None
-                letter = cls._LAYOUT_AXIS_LETTERS.get(unfolding[0].kind)
-            else:
-                letter = cls._LAYOUT_AXIS_LETTERS.get(axis)
-            if letter is None:
-                return None
-            letters.append(letter)
-        axes = ''.join(letters)
-        if (len(axes) != logical_rank or len(set(axes)) != len(axes)
-                or not axes.endswith('YX')):
-            return None
-        return axes
+        declared = axes_from_layout(layout, n_frames, logical_rank)
+        return None if declared is None else declared.letters
 
     def _declared_layout(self, detectorName):
         """This detector's recorded acquisition layout, or None."""
-        encoded = (self._attrs.get(detectorName) or {}).get(
-            'AcquisitionLayout:json'
-        )
-        if not encoded:
+        return layoutFromAttrs(self._attrs.get(detectorName))
+
+    def _container_axes(self, detectorName, layout, rank):
+        """The axes the container was named with, for an array of ``rank``
+        stored axes, or None when the layout cannot name them.
+
+        One source for the container and the locator: the metadata the storer
+        was given (``omeMeta``), made to the stored rank exactly as the
+        container does (:meth:`OmeImageMeta.padded_to`). Where that metadata
+        is not at hand (a writer driven without a storer's metadata) the same
+        layout function names them, for the frame count the container was
+        named for (at least two: the frame axis present).
+        """
+        meta = ((getattr(getattr(self, '_storer', None), 'omeMeta', None) or {})
+                .get(detectorName))
+        if (meta is not None
+                and (meta.annotations or {}).get(_ome.AXES_SOURCE_KEY)
+                == _ome.AXES_SOURCE_LAYOUT):
+            return meta.padded_to(rank).axes_string
+        declared = axes_from_layout(layout, 2)
+        if declared is None or len(declared.letters) < rank:
             return None
+        return declared.letters[len(declared.letters) - rank:]
+
+    def _note_axes_unresolved(self, detectorName):
+        """Say in the file's metadata that its axes could not be resolved."""
         try:
-            return decode_acquisition_layout(encoded)
-        except Exception:
-            return None
+            attrs = self._attrs.setdefault(detectorName, {})
+            attrs[_ome.AXES_SOURCE_KEY] = _ome.AXES_SOURCE_UNRESOLVED
+            meta = ((getattr(getattr(self, '_storer', None), 'omeMeta', None)
+                     or {}).get(detectorName))
+            if meta is not None:
+                meta.annotations[_ome.AXES_SOURCE_KEY] = _ome.AXES_SOURCE_UNRESOLVED
+        except Exception:  # noqa: BLE001 - metadata never costs the recording
+            pass
+
+    def _payload_axes(self, detectorName, layout, n_frames, stored_shape,
+                      logical_shape, remove_frame_wrapper):
+        """``(axes, stored_axes)`` of one payload; ``('', '')`` when unresolved.
+
+        Never raises: a payload whose axes cannot be named is still located,
+        without axes, and the file's ``Axes:source`` says ``unresolved``.
+        """
+        try:
+            if layout is not None:
+                stored_axes = self._container_axes(
+                    detectorName, layout, len(stored_shape))
+                if stored_axes is not None:
+                    axes = stored_axes[1:] if remove_frame_wrapper else stored_axes
+                    if (axes.endswith('YX') and len(set(stored_axes)) == len(stored_axes)):
+                        return axes, stored_axes
+                logger.warning(
+                    f'Payload axes for "{detectorName}": the acquisition layout '
+                    f'(storage axes {tuple(layout.storage_axes)}) cannot name '
+                    f'this {len(stored_shape)}-axis array of {n_frames} '
+                    f'frame(s); its axes are written as unresolved.')
+                self._note_axes_unresolved(detectorName)
+                return '', ''
+            axes = self._logical_axes(
+                self._recordingMode,
+                n_frames,
+                self._scanDims,
+                len(logical_shape),
+                self._scanDrivenDetectors.get(detectorName, False),
+                planned_frames=(getattr(self, '_plannedFrames', None)
+                                or {}).get(detectorName),
+            )
+            stored_axes = f'T{axes}' if remove_frame_wrapper else axes
+            if len(set(stored_axes)) != len(stored_axes):
+                # The wrapper cannot be called T beside a logical T, so it
+                # takes the first letter the logical axes leave free.
+                free = next((letter for letter in 'TCZ' if letter not in axes), None)
+                if free is None:
+                    raise ValueError('no free letter for the writer frame axis')
+                logger.warning(
+                    f'Payload for "{detectorName}" has a logical T axis inside '
+                    f'a singleton writer frame; the writer frame is named '
+                    f'{free} in its stored axes.')
+                stored_axes = f'{free}{axes}'
+            return axes, stored_axes
+        except Exception as error:  # noqa: BLE001 - never lose data over metadata
+            logger.warning(
+                f'Payload axes for "{detectorName}" could not be named '
+                f'({error}); the payload is located without axes.')
+            self._note_axes_unresolved(detectorName)
+            return '', ''
 
     def _final_payload_locators(self, payload_info):
         locators = {}
@@ -4263,35 +4797,9 @@ class WriterThread(threading.Thread):
             logical_shape = (
                 stored_shape[1:] if remove_frame_wrapper else stored_shape
             )
-            guessed = self._logical_axes(
-                self._recordingMode,
-                n_frames,
-                self._scanDims,
-                len(logical_shape),
-                self._scanDrivenDetectors.get(detectorName, False),
-            )
-            # The layout, where it names every axis, rather than the guess:
-            # the manifest of a tiling run takes these for each payload, and
-            # two descriptions of one array that can disagree unchecked are
-            # worse than one.
-            declared = self._layout_logical_axes(
-                self._declared_layout(detectorName), n_frames,
-                len(logical_shape),
-            )
-            axes = declared or guessed
-            if declared and declared != guessed:
-                logger.info(
-                    f'Payload axes for "{detectorName}": the acquisition layout '
-                    f'names them {declared}; the frame-count guess would have '
-                    f'said {guessed}.'
-                )
-            stored_axes = f'T{axes}' if remove_frame_wrapper else axes
-            if len(set(stored_axes)) != len(stored_axes):
-                raise ValueError(
-                    f'Payload for {detectorName!r} needs a logical T axis '
-                    'inside a singleton writer frame; the recording model '
-                    'cannot name both dimensions without ambiguity'
-                )
+            axes, stored_axes = self._payload_axes(
+                detectorName, self._declared_layout(detectorName), n_frames,
+                stored_shape, logical_shape, remove_frame_wrapper)
             locators[detectorName] = PayloadLocator(
                 path=str(self._publicPaths[detectorName]),
                 detector=detectorName,
@@ -4816,6 +5324,9 @@ class RecordingWorker(Worker):
         self.__logger = initLogger(self)
         self._writerThread = None
         self._producerActive = False
+        # The storage profile this session writes with, resolved and checked by
+        # RecordingManager.startRecording before the worker starts.
+        self.storageProfile = _storage.DEFAULT_PROFILE
         # A scan-bound recording discards what it reads until the scan's frame
         # boundary (RecordingManager.markScanBoundary). The lock makes "read
         # the detector and decide" one step, so a frame read before the
@@ -5143,13 +5654,17 @@ class RecordingWorker(Worker):
         """How long this detector may go without a frame before it is stalled.
 
         The larger of the flat floor and a few of the detector's own declared
-        frame intervals, read from the same parameters the OME metadata uses.
+        frame intervals, or of its exposure where it declares no interval (a
+        frame cannot arrive faster than it integrates). The exposure only
+        sizes this allowance; it is never an interval in the image metadata.
         A detector that declares nothing keeps the floor exactly as before.
         """
         floor = float(self.stallTimeout)
         try:
             det = self.__recordingManager.detectorsManager[detectorName]
-            interval = self.__recordingManager._declaredFrameIntervalSeconds(det)
+            interval = (
+                self.__recordingManager._declaredFrameIntervalSeconds(det)
+                or self.__recordingManager._declaredExposureSeconds(det))
         except Exception:
             return floor
         if interval is None or interval <= 0:
@@ -5210,6 +5725,7 @@ class RecordingWorker(Worker):
         # Initialize storer for streaming
         storerClass = self.__recordingManager._RecordingManager__storerMap[self.saveFormat]
         storer = storerClass(self.savename, self.__recordingManager.detectorsManager)
+        storer.profile = self.storageProfile
         
         # Frame counters and stall watchdog timestamps
         currentFrame = {detectorName: 0 for detectorName in self.detectorNames}
@@ -5287,17 +5803,33 @@ class RecordingWorker(Worker):
             getattr(self, 'recLapseIntervalS', None)
             if self.recMode == RecMode.CameraLapse else None
         )
+        # Where the acquisition is declared (a layout), the axes and their
+        # steps are the declaration's; the frame-count guess names them only
+        # for a recording without one. The file says which decided.
+        layouts = {
+            detectorName: layoutFromAttrs(augmented_attrs.get(detectorName))
+            for detectorName in self.detectorNames
+        }
+        omeFrames = {
+            detectorName: max(2, int((expected_frames or {}).get(detectorName, 2)))
+            for detectorName in self.detectorNames
+        }
         storer.omeMeta = {
             detectorName: self.__recordingManager.buildOmeMeta(
-                detectorName, mode,
-                max(2, int((expected_frames or {}).get(detectorName, 2))),
+                detectorName, mode, omeFrames[detectorName],
                 scanDims=scanDims,
                 scanStepSizes=scanStepSizes,
                 frameIntervalS=frameIntervalS,
                 annotations=annotationsFromAttrs(
-                    augmented_attrs.get(detectorName)))
+                    augmented_attrs.get(detectorName)),
+                layout=layouts[detectorName])
             for detectorName in self.detectorNames
         }
+        # What decided the axes and where each step came from goes into the
+        # file's attributes too (HDF5, Zarr), not only into its OME metadata.
+        for detectorName in self.detectorNames:
+            augmented_attrs.setdefault(detectorName, {}).update(
+                axesAttrsFromMeta(storer.omeMeta[detectorName]))
 
         # Start writer thread and wait for openStream handshake
         writerThread = WriterThread(
@@ -5323,6 +5855,7 @@ class RecordingWorker(Worker):
                 detectorName: self._isScanDrivenDetector(detectorName)
                 for detectorName in self.detectorNames
             },
+            plannedFrames=expected_frames,
         )
         self._writerThread = writerThread
         writerThread.start()

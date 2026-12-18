@@ -19,7 +19,10 @@ from imswitch.imcontrol.model.managers.recording_metadata import (
     (MODE_SCAN,       50, (64, 64, 50), ['z', 'y', 'x']),     # Z/slow axis active
     (MODE_SCAN,       100, (100, 100, 1), ['t', 'y', 'x']),   # single plane, many exposures
     (MODE_SCAN,       1,  (100, 100, 1), ['y', 'x']),         # single reconstructed frame (APD)
-    (MODE_SCAN_LAPSE, 30, (64, 64, 10), ['z', 'y', 'x']),
+    (MODE_SCAN_LAPSE, 10, (64, 64, 10), ['z', 'y', 'x']),
+    (MODE_SCAN_LAPSE, 30, (64, 64, 10), ['t', 'y', 'x']),   # more frames than planes: not a z stack
+    (MODE_SCAN,       2,  (20, 20, 5),  ['z', 'y', 'x']),     # the recorder's ">= 2" for an assembled volume
+    (MODE_SCAN,       2000, (20, 20, 5), ['t', 'y', 'x']),    # a camera frame per scan position
     (MODE_SCAN_LAPSE, 5,  (64, 64, 1),  ['t', 'y', 'x']),
 ])
 def test_axes_for_recording(mode, n_frames, scan_dims, expected):
@@ -62,6 +65,179 @@ def test_axes_scale_length_mismatch_raises():
     from imswitch.imcontrol.model.managers.recording_metadata import OmeAxis
     with pytest.raises(ValueError):
         OmeImageMeta(name='x', axes=[OmeAxis('y', 'space', 'µm')], scale=[1.0, 2.0])
+
+
+# --- what the leading axis of a scan recording is ------------------------------
+
+def test_a_camera_stream_over_a_3d_scan_is_not_labelled_z():
+    """One frame per position of a 20 x 20 x 5 scan is 2000 frames, not 5 planes."""
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    scan_dims, frames = (20, 20, 5), 20 * 20 * 5
+    assert axes_for_recording(MODE_SCAN, frames, scan_dims) == ['t', 'y', 'x']
+    meta = build_ome_image_meta(
+        'Cam', MODE_SCAN, frames, scan_dims=scan_dims,
+        pixel_size_yx_um=(0.11, 0.11), z_step_um=0.75, t_interval_s=0.02)
+    assert meta.axes_string == 'TYX'
+    assert 0.75 not in meta.scale                 # the Z step is not the frame spacing
+    assert 'PhysicalSizeZ' not in meta.tiff_metadata()
+    # Frames follow the scan, not a clock: no interval is claimed for them.
+    assert meta.scale[0] == 1.0 and not meta.time_interval_known
+    assert 'TimeIncrement' not in meta.tiff_metadata()
+    # The payload locator of the finished file says the same.
+    assert WriterThread._logical_axes(MODE_SCAN, frames, scan_dims, 3, False) == 'TYX'
+
+
+def test_a_scan_driven_volume_and_a_stack_of_one_frame_per_plane_stay_z():
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    scan_dims = (20, 20, 5)
+    # A scan-driven detector: one assembled (Nz, Y, X) frame, stored (1, Nz, Y, X).
+    volume = build_ome_image_meta(
+        'APD', MODE_SCAN, 2, scan_dims=scan_dims,
+        pixel_size_yx_um=(0.2, 0.1), z_step_um=0.75)
+    assert volume.axes_string == 'ZYX' and volume.scale == [0.75, 0.2, 0.1]
+    assert volume.padded_to(4).axes_string == 'TZYX'
+    assert WriterThread._logical_axes(MODE_SCAN, 1, scan_dims, 3, True) == 'ZYX'
+    # More assembled volumes than planes are still volumes: the frame count
+    # of a scan-driven detector says nothing about its Z axis.
+    assert axes_for_recording(MODE_SCAN, 7, scan_dims, scan_driven=True) == ['z', 'y', 'x']
+    assert axes_for_recording(MODE_SCAN, 7, (20, 20, 1), scan_driven=True) == ['t', 'y', 'x']
+    assert WriterThread._logical_axes(MODE_SCAN, 7, scan_dims, 4, True) == 'TZYX'
+    # A camera that delivers exactly one frame per plane.
+    stack = build_ome_image_meta(
+        'Cam', MODE_SCAN, 5, scan_dims=(1, 1, 5),
+        pixel_size_yx_um=(0.11, 0.11), z_step_um=0.75)
+    assert stack.axes_string == 'ZYX' and stack.scale[0] == 0.75
+    assert WriterThread._logical_axes(MODE_SCAN, 5, (1, 1, 5), 3, False) == 'ZYX'
+
+
+# --- the file and its payload locator name the axes from the same plan -----------
+
+def _file_and_locator_axes(planned, written, scan_dims, frame_shape, scan_driven=False):
+    """The axes a streamed file is given at the start (as ``startRecording``
+    builds them, from the planned count) and those of its final locator."""
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    meta = build_ome_image_meta(
+        'Det', MODE_SCAN, max(2, planned), scan_dims=scan_dims,
+        pixel_size_yx_um=(0.1, 0.1), scan_driven=scan_driven)
+    stored_shape = (written, *frame_shape)
+    writer = WriterThread.__new__(WriterThread)
+    writer._attrs = {'Det': {}}
+    writer._currentFrames = {'Det': written}
+    writer._recordingMode = MODE_SCAN
+    writer._scanDims = scan_dims
+    writer._scanDrivenDetectors = {'Det': scan_driven}
+    writer._plannedFrames = {'Det': planned}
+    writer._filePaths = writer._publicPaths = {'Det': 'rec_Det.h5'}
+    info = SimpleNamespace(stored_shape=stored_shape, frame_axis_stored=True,
+                           group='Det')
+    locator = writer._final_payload_locators({'Det': info})['Det']
+    return meta.padded_to(len(stored_shape)).axes_string, locator
+
+
+def test_a_camera_scan_stopped_early_is_described_the_same_in_the_file_and_in_its_locator():
+    # 20 x 20 x 5 positions planned, stopped after 4 frames: 4 <= 5 planes,
+    # which the frames written alone would read as a Z stack.
+    file_axes, locator = _file_and_locator_axes(2000, 4, (20, 20, 5), (8, 8))
+
+    assert file_axes == 'TYX'
+    assert (locator.axes, locator.stored_axes) == ('TYX', 'TYX')
+
+
+def test_a_camera_z_stack_stopped_early_stays_a_z_stack_in_both():
+    file_axes, locator = _file_and_locator_axes(5, 3, (1, 1, 5), (8, 8))
+
+    assert file_axes == 'ZYX'
+    assert (locator.axes, locator.stored_axes) == ('ZYX', 'ZYX')
+
+
+def test_the_plan_not_the_frames_that_arrived_names_the_frame_axis():
+    from imswitch.imcontrol.model.managers.RecordingManager import WriterThread
+
+    # A camera z-stack of 5 planes that got one trigger too many: still Z.
+    assert WriterThread._logical_axes(
+        MODE_SCAN, 6, (1, 1, 5), 3, False, planned_frames=5) == 'ZYX'
+    # Without a plan the frames written decide, as before.
+    assert WriterThread._logical_axes(MODE_SCAN, 6, (1, 1, 5), 3, False) == 'TYX'
+    assert WriterThread._logical_axes(MODE_SCAN, 4, (20, 20, 5), 3, False) == 'ZYX'
+
+
+def test_a_scan_driven_volume_is_described_the_same_whatever_was_planned():
+    file_axes, locator = _file_and_locator_axes(
+        1, 1, (20, 20, 5), (5, 20, 20), scan_driven=True)
+
+    assert file_axes == 'TZYX'
+    assert (locator.axes, locator.stored_axes) == ('ZYX', 'TZYX')
+
+
+def test_one_frame_of_a_planned_stream_is_a_plane_inside_the_writers_wrapper():
+    # The wrapper is always named T (readers index it by that letter), so
+    # for a one-frame Z stack the file says ZYX and the locator TYX: the one
+    # case the two still differ in, and one that used to raise.
+    file_axes, locator = _file_and_locator_axes(2000, 1, (20, 20, 5), (8, 8))
+    assert file_axes == 'TYX'
+    assert (locator.axes, locator.stored_axes) == ('YX', 'TYX')
+
+    file_axes, locator = _file_and_locator_axes(5, 1, (1, 1, 5), (8, 8))
+    assert file_axes == 'ZYX'
+    assert (locator.axes, locator.stored_axes) == ('YX', 'TYX')
+
+    # A scan-driven frame of line-step planes: its extra axis is C, as before.
+    file_axes, locator = _file_and_locator_axes(
+        1, 1, (20, 20, 1), (2, 20, 20), scan_driven=True)
+    assert file_axes == 'TCYX'
+    assert (locator.axes, locator.stored_axes) == ('CYX', 'TCYX')
+
+
+# --- the time increment is written only when it is known ------------------------
+
+def test_a_single_scan_does_not_claim_a_time_increment():
+    """HDF5 and Zarr store one scan as ``(1, Nz, Y, X)``; the leading axis is a wrapper."""
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    meta = build_ome_image_meta(
+        'APD', MODE_SCAN, 2, scan_dims=(20, 20, 5),
+        pixel_size_yx_um=(0.2, 0.1), z_step_um=0.75, t_interval_s=0.02,
+        dtype=np.uint16)
+    stored = meta.padded_to(4)
+    assert stored.axes_string == 'TZYX'
+    xml = build_ome_xml(stored, (1, 5, 20, 20))
+    assert 'TimeIncrement' not in xml
+    assert 'SizeT="1"' in xml and 'SizeZ="5"' in xml and 'PhysicalSizeZ="0.75"' in xml
+    assert 'TimeIncrement' not in stored.tiff_metadata((1, 5, 20, 20))
+    # OME-NGFF needs a scale per axis; the wrapper keeps the neutral 1.0.
+    scale = stored.ngff_ome_metadata(ndim=4)['multiscales'][0]['datasets'][0][
+        'coordinateTransformations'][0]['scale']
+    assert scale == [1.0, 0.75, 0.2, 0.1]
+
+
+def test_a_snap_stored_with_a_frame_axis_does_not_claim_a_time_increment():
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    meta = build_ome_image_meta('Cam', MODE_SNAP, 1, pixel_size_yx_um=(0.2, 0.1),
+                                dtype=np.uint16)
+    assert 'TimeIncrement' not in build_ome_xml(meta.padded_to(3), (1, 8, 8))
+
+
+def test_a_time_lapse_keeps_its_interval_and_an_undeclared_one_is_left_out():
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    timed = build_ome_image_meta('Cam', MODE_TIMELAPSE, 10, t_interval_s=0.05,
+                                 pixel_size_yx_um=(0.15, 0.15), dtype=np.uint16)
+    assert timed.time_interval_known
+    assert timed.tiff_metadata()['TimeIncrement'] == 0.05
+    assert 'TimeIncrement="0.05"' in build_ome_xml(timed, (10, 8, 8))
+    # Padding that adds no T keeps the series timed (line-step planes: T, C, Y, X).
+    assert 'TimeIncrement="0.05"' in build_ome_xml(timed.padded_to(4), (10, 2, 8, 8))
+
+    unknown = build_ome_image_meta('Cam', MODE_TIMELAPSE, 10,
+                                   pixel_size_yx_um=(0.15, 0.15), dtype=np.uint16)
+    assert unknown.axes_string == 'TYX' and unknown.scale[0] == 1.0
+    assert 'TimeIncrement' not in unknown.tiff_metadata()
+    assert 'TimeIncrement' not in build_ome_xml(unknown, (10, 8, 8))
 
 
 # --- serializers --------------------------------------------------------------

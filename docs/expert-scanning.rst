@@ -448,6 +448,110 @@ pattern's source with its id (``measurement:reduction``: ``pattern_source``,
 the file's name and SHA-256). The files run as Python, unsandboxed: keep only
 code you trust.
 
+.. _scanning-only-regions:
+
+.. _expert-scanning-regions:
+
+Scanning only regions
+---------------------
+
+A **regions** trajectory scans only the regions of a mask -- the cells of a
+coarse overview, a segmentation, drawn ROIs -- with one smooth path, and
+grids onto the whole field: pixels outside the regions are **NaN** (not
+scanned), the coverage says which pixels were measured and for how long, and
+nothing is stored as ``-1`` or ``0`` where nothing was measured.
+
+The path is planned from the mask (``scan_program.regions.plan_regions``):
+
+- each connected region is scanned as a serpentine of straight lines at a
+  constant speed of one pixel per dwell, its fast axis along the region's
+  longer side (or the axis you ask for); a line spans the region's pixels
+  in its row, so in a concave region it also crosses the pixels between,
+  which are measured and counted;
+- the regions are visited nearest-next;
+- between lines and between regions the scanners make a smooth move (a
+  quintic per axis: position, velocity and acceleration continuous), lasting
+  the fewest whole measurement windows that keep it within each scanner's
+  ``vel_max`` and ``acc_max``.
+
+Every line and move lasts a whole number of measurement windows and lines
+start half a pixel before their first pixel, so each window of a line is
+centred on its pixel. Windows during moves are read but binned nowhere; a
+recording with **Record every measurement** keeps them, at their commanded
+positions, and the image's ``measurement:reduction`` lists which windows were
+binned (``active_windows``). A laser given to the program is on for each line
+only and off during every move.
+
+A turnaround overshoots a line's end by about speed² / ``acc_max``; the plan
+reports how far the path reaches (``path_extent_um``) and, given the
+scanners' range, refuses a field too close to its edge. A regions program
+runs only as planned: a different measurement window, grid pixel or time on
+the path is refused with the reason -- plan it again. Regions paths are made
+by their planner (from a script or the Smart Pipeline), not from a
+**Trajectory** form. The Smart Pipeline's ``scan-regions`` action plans one
+from an overview's segmentation and runs it on this panel (see
+:ref:`the Smart Pipeline's Scan regions <gui-smart-pipeline-scan-regions>`).
+
+Unscanned pixels are drawn **gray** in the viewer: a live image with NaN is
+shown in the colormap **Hot, not scanned gray** (the signal in ``hot``, NaN in
+gray), which you can pick for any layer from napari's colormap list, and
+ImProcess's *Re-grid trajectory* result starts in it. The image still holds
+NaN, and a saved image still holds NaN and the coverage. A program whose path is
+a regions path is shown in the Expert panel as a read-only summary of its plan
+(regions, lines, pixels scanned, duration, fast axes, reach); to change it,
+plan it again.
+
+How much faster it is depends on the scanners: the gain approaches 1 / the
+fraction scanned only when a line is long compared with a turnaround. At
+short dwells and on slow galvos the turnarounds dominate and a plain raster
+can be faster; measure ``acc_max`` on the rig before relying on a gain. The
+approach follows Draelos et al., *Optica* 9, 1276 (2022),
+`doi:10.1364/optica.472562 <https://doi.org/10.1364/optica.472562>`_.
+
+The regions plan of a whole field is a **bidirectional raster**: lines in
+alternate directions, smooth turnarounds within the limits, no flyback
+(``plan_raster`` in ``scan_program/regions.py``), made from a script: there
+is no preset or panel entry for it yet. Whether it is faster than a flyback
+raster depends on the turnarounds, so on ``acc_max``: measure that on the rig
+before relying on a gain. The Advanced panel's raster is unchanged.
+
+**Rescanning only what changed.** ``AdaptiveRescan`` in
+``scan_program/adaptive.py`` drives a script's loop of regions scans (no
+pipeline action yet): each frame it merges the new partial image -- the
+detector's count rate with its coverage, ``merge(image, coverage)``, so the
+noise is counted in photons -- into the last full one
+and picks the next frame's pixels -- those whose last change was at least
+``threshold`` standard deviations of the counting noise, those unmeasured for
+``max_age`` frames, and a seeded random fraction ``revisit`` of the rest in
+``block_px`` blocks, each grown by ``margin_px`` and with gaps up to
+``close_px`` filled. ``choose`` keeps that mask only if its planned path is
+quicker than the whole field's: scattered pixels cost a move each and can be
+slower than a raster. In simulation (a 40 x 40 field, a disc drifting a
+pixel per frame, the mock galvos), frames after the first scanned 2--11 % of
+the field and took 6--35 ms against 76 ms for the whole field; every
+``max_age`` frames all pixels fall due together and the frame is whole.
+
+.. _trajectory-lag:
+
+**A scanner that trails its command.** A galvo follows its command a little
+late. On a bidirectional path that tears the image: alternate lines are
+displaced in opposite directions. Give the positioner its lag in the setup,
+``"trajectoryLagUs": 40`` among its ``managerProperties`` (µs; absent is
+0), and each window is binned where the command was that long before -- where
+the beam really was. The waveforms are unchanged; a laser gated on the path
+(a regions scan's lines) switches that much later too, so it lights the line
+the beam is on. Each scanner may have its own lag; a window is measured only
+where the path is measured at every scanner's lagged time, and one that lands
+more than half a pixel off the grid is binned nowhere. Where the lags differ,
+each line loses that difference at both ends: one scanner is already turning
+while the other is still on the line. Windows before the
+beam reaches the path are measured nowhere, and the path's last ``lag`` is
+not measured at all: the read ends with the command. A lag that is negative,
+not a number, or not shorter than the path is refused. The gridded image records it (``measurement:reduction``:
+``position_lag_s``). Measure it on the rig: scan a sharp edge both ways and
+take the lag at which the two passes agree -- the **Trajectory regrid**
+reconstructor's lag fit does this offline from recorded measurements.
+
 
 The report
 ==========

@@ -79,6 +79,7 @@ from imswitch.imcommon.algorithms.transforms.bead_registration import (
     scan_geometry_affine,
 )
 from imswitch.imcommon.algorithms.transforms.correspondence import detect_beads
+from imswitch.imcommon.model.zarr_compat import data_group_names
 
 #: The transform-record subfolder of the calibrations folder (the Transform
 #: Calibration panel's folder).
@@ -153,7 +154,9 @@ def read_recording(path, detector: str | None = None) -> Recording:
     suffix = path.suffix.lower()
     if suffix in (".h5", ".hdf5"):
         import h5py
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
 
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(str(path), "r") as handle:
             name = _pick(list(handle.keys()), detector, path)
             node = handle[name]
@@ -166,7 +169,7 @@ def read_recording(path, detector: str | None = None) -> Recording:
         import zarr
 
         root = zarr.open(str(path), mode="r")
-        name = _pick(list(root.keys()), detector, path)
+        name = _pick(data_group_names(root), detector, path)
         node = root[name]
         data = node["data"] if "data" in list(node.keys()) else node
         dtype = str(data.dtype)
@@ -633,13 +636,15 @@ def list_detectors(path) -> list[str]:
     path = Path(path)
     if path.suffix.lower() in (".h5", ".hdf5"):
         import h5py
+        from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
 
+        register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
         with h5py.File(str(path), "r") as handle:
             return [str(k) for k in handle.keys()]
     if path.suffix.lower() == ".zarr" or path.is_dir():
         import zarr
 
-        return [str(k) for k in zarr.open(str(path), mode="r").keys()]
+        return data_group_names(zarr.open(str(path), mode="r"))
     raise BeadCalibrationError(f"{path.name}: record the bead images as HDF5 or Zarr")
 
 
