@@ -472,7 +472,7 @@ The path is planned from the mask (``scan_program.regions.plan_regions``):
 - between lines and between regions the scanners make a smooth move (a
   quintic per axis: position, velocity and acceleration continuous), lasting
   the fewest whole measurement windows that keep it within each scanner's
-  ``vel_max`` and ``acc_max``.
+  ``maxVelocityUmPerUs`` and ``maxAccelerationUmPerUs2``.
 
 Every line and move lasts a whole number of measurement windows and lines
 start half a pixel before their first pixel, so each window of a line is
@@ -482,7 +482,7 @@ positions, and the image's ``measurement:reduction`` lists which windows were
 binned (``active_windows``). A laser given to the program is on for each line
 only and off during every move.
 
-A turnaround overshoots a line's end by about speed² / ``acc_max``; the plan
+A turnaround overshoots a line's end by about speed² / ``maxAccelerationUmPerUs2``; the plan
 reports how far the path reaches (``path_extent_um``) and, given the
 scanners' range, refuses a field too close to its edge. A regions program
 runs only as planned: a different measurement window, grid pixel or time on
@@ -504,7 +504,7 @@ plan it again.
 How much faster it is depends on the scanners: the gain approaches 1 / the
 fraction scanned only when a line is long compared with a turnaround. At
 short dwells and on slow galvos the turnarounds dominate and a plain raster
-can be faster; measure ``acc_max`` on the rig before relying on a gain. The
+can be faster; measure ``maxAccelerationUmPerUs2`` on the rig before relying on a gain. The
 approach follows Draelos et al., *Optica* 9, 1276 (2022),
 `doi:10.1364/optica.472562 <https://doi.org/10.1364/optica.472562>`_.
 
@@ -512,7 +512,7 @@ The regions plan of a whole field is a **bidirectional raster**: lines in
 alternate directions, smooth turnarounds within the limits, no flyback
 (``plan_raster`` in ``scan_program/regions.py``), made from a script: there
 is no preset or panel entry for it yet. Whether it is faster than a flyback
-raster depends on the turnarounds, so on ``acc_max``: measure that on the rig
+raster depends on the turnarounds, so on ``maxAccelerationUmPerUs2``: measure that on the rig
 before relying on a gain. The Advanced panel's raster is unchanged.
 
 **Rescanning only what changed.** ``AdaptiveRescan`` in

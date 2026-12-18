@@ -3196,7 +3196,7 @@ neighbour; 0 = the overview's own pixel), grown by ``margin_px`` scan pixels,
 regions under ``min_region_px`` pixels are dropped, lines run along
 ``fast_axis`` (``auto``: each region's longer side) at ``pixel_um / dwell_s``;
 ``laser`` fires during lines only, ``record_measurements`` keeps every window.
-The scanners' ``vel_max`` / ``acc_max`` and reachable range are read from the
+The scanners' ``maxVelocityUmPerUs`` / ``maxAccelerationUmPerUs2`` and reachable range are read from the
 positioners' ``managerProperties`` as the scan engine reads them (range =
 ``minVolt`` / ``maxVolt`` times ``conversionFactor``). The action is refused,
 with the reason, when the scan panel is not the Expert panel, the mask has no

@@ -178,7 +178,7 @@ def test_refused_with_the_reason_for_no_mask_no_regions_planner_and_engine_refus
     none = _request()
     none.inputs = []
     assert "no mask" in adapter.start(none, None).error
-    assert "vel_max" in adapter.start(_request(dwell_s=1e-7), None).error                  # the planner's own message
+    assert "maxVelocityUmPerUs" in adapter.start(_request(dwell_s=1e-7), None).error                  # the planner's own message
     assert "set 'transform'" in adapter.start(_request(transform=""), None).error
     refused = _adapter(panel, _Workflow(panel, accept=False)).start(_request(), None)       # the engine/workflow refuses
     assert refused.wait(5) and refused.outcome == "failed" and "refused: busy" in refused.error
