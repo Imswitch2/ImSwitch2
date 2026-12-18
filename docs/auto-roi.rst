@@ -7,7 +7,7 @@ The **Auto ROI** panel (``availableWidgets: ["AutoRoi"]``, or *View > Add
 panel*) proposes regions of interest on a camera's live view and learns from
 your answers which of them you want. Accepted proposals become a ROI set
 that the Smart Pipeline panel loads (:ref:`imcontrol-smart-pipeline`). An
-optional advisor estimates each accepted ROI's signal-to-noise ratio and
+optional advisor estimates the last accepted ROI's signal-to-noise ratio and
 suggests how to record it. **It only suggests: the panel changes no
 detector, laser or scan.**
 
@@ -24,7 +24,10 @@ Using it
    appear once an object was found in 3 of the last 5 frames; they stay 5
    frames after it was last found, so they do not flicker.
 3. Answer on the live view: **click** a proposal to accept it,
-   **right-click** to reject it. Each answer teaches the panel what you want.
+   **right-click** to reject it (a click is a press and release without
+   moving: panning that starts on an outline is not an answer). Each answer
+   teaches the panel what you want; answering the same proposal again
+   replaces your earlier answer.
    You do not need to answer everything: correcting the outlines that are
    wrong is the quickest way to teach it.
 4. Once the model has answers of both kinds, likely proposals are drawn
@@ -58,7 +61,9 @@ What it learned
   choose it in **Target** to start the next experiment from them. The model
   is refitted from the answers, so a target works with either learner.
   Features are relative to the local background, so a target holds when the
-  laser power, gain or bleaching changes the brightness.
+  laser power, gain or bleaching changes the brightness -- once the
+  camera's **offset** is entered (in the advisor box): an offset adds to
+  object and background alike and shifts every ratio.
 
 Accepted ROIs
 -------------
@@ -75,18 +80,23 @@ Suggest how to record (optional)
 Tick the box to see, for the last accepted ROI:
 
 - its **SNR** (of the ROI's mean), from the frame itself: the signal above
-  an empty ring around it, the noise from that ring. Enter the camera's
-  **gain** (e⁻/ADU) and **offset**; until then the SNR is relative and the
-  factors are rough;
-- what would bring it to the **target SNR**, cheapest in light first:
-  average *n* frames, a longer dwell or exposure, or (last) more laser
-  power, each with the extra light it costs. A ROI that cannot reach the
-  target with 8 times the light is said so (consider binning); saturated
-  pixels are reported first;
-- after 8 frames, the **bleaching budget** of a time-lapse of *frames*
-  frames: how many stay above the target as they are, and how many with
-  *bleaching compensation* (the light raised to hold the signal, capped at
-  **Compensation cap** times the starting dose, default 2×).
+  an empty ring around it. Until the camera's **gain** (e⁻/ADU) and
+  **offset** are entered the panel shows only an SNR estimated from the
+  ring's spread: without them shot noise cannot be told from read noise,
+  so it gives no factors;
+- with them, what would bring it to the **target SNR**: a longer dwell or
+  exposure (the least light), averaging *n* frames (each frame adds read
+  noise, so as much light or more) or, last, more laser power, each with
+  the extra light it costs. A ROI that cannot reach the target with 8 times
+  the light is said so (consider binning); saturated pixels are reported
+  first;
+- after 8 measured frames, the **bleaching budget** of a time-lapse of
+  *frames* frames: how many stay above the target as they are, and how many
+  with *bleaching compensation* (the light raised to hold the signal, capped
+  at **Compensation cap** times the starting dose, default 2×). The fit
+  assumes the sample is lit continuously during Live (it uses the time
+  between frames, so skipped frames count) and that each time-lapse frame
+  gets the camera's current exposure of the same light.
 
 Compensation does not create photons; it spends them sooner. In the
 simulation below it kept 27 instead of 15 frames above SNR 10 for 1.9× the
