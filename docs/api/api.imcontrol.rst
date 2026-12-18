@@ -1642,8 +1642,7 @@ api.imcontrol
 
       Sets the file format recordings are saved in: 'HDF5', 'TIFF' or
       'ZARR' (any case) -- the Recording widget's "File format". Raises
-      ValueError for any other name, and RuntimeError while snaps are set
-      to go to the image display, which fixes the format to TIFF.
+      ValueError for any other name.
 
       Needs *Recording* in ``availableWidgets``.
 

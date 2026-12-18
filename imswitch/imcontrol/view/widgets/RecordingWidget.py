@@ -453,6 +453,12 @@ class RecordingWidget(Widget):
         self.saveSnapFormatList.setCurrentIndex(index)
         return True
 
+    def setSaveSnapFormatEnabled(self, enabled):
+        """ The snap format applies only to snaps written to a file. """
+        self.saveSnapFormatList.setEnabled(bool(enabled))
+        self.saveSnapFormatList.setToolTip(
+            '' if enabled else 'Snaps go to the image display only: no file is written, so no format applies.')
+
     def getSnapSaveMode(self):
         return self.snapSaveModeList.currentIndex() + 1
 

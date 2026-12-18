@@ -46,11 +46,19 @@ def test_an_unknown_format_is_refused_and_changes_nothing(controller):
     assert RecordingController.getRecFileFormat(controller) == before
 
 
-def test_a_locked_format_is_not_overridden(controller):
-    # Snaps sent to the image display lock the recording format to TIFF
-    # (RecordingController.snapSaveModeChanged); the API must not undo that.
-    controller._widget.setsaveFormat(2)          # TIFF
-    controller._widget.setsaveFormatEnabled(False)
-    with pytest.raises(RuntimeError, match="fixed to TIFF"):
-        RecordingController.setRecFileFormat(controller, "HDF5")
-    assert RecordingController.getRecFileFormat(controller) == "TIFF"
+def test_snaps_to_the_image_display_leave_the_recording_format_alone(controller):
+    """Snaps sent only to the image display used to set the *recording*
+    format to TIFF and lock it, although snaps have their own format."""
+    from imswitch.imcontrol.model import SaveMode
+
+    widget = controller._widget
+    RecordingController.setRecFileFormat(controller, "ZARR")
+    widget.setSnapSaveMode(SaveMode.RAM.value)
+    RecordingController.snapSaveModeChanged(controller)
+    assert RecordingController.getRecFileFormat(controller) == "ZARR"
+    assert widget.isSaveFormatEditable() and not widget.saveSnapFormatList.isEnabled()
+    RecordingController.setRecFileFormat(controller, "HDF5")     # a script may still change it
+    assert RecordingController.getRecFileFormat(controller) == "HDF5"
+    widget.setSnapSaveMode(SaveMode.Disk.value)
+    RecordingController.snapSaveModeChanged(controller)
+    assert widget.saveSnapFormatList.isEnabled()
