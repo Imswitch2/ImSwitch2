@@ -518,7 +518,11 @@ class ImControlViewerActions:
 
     @staticmethod
     def _rectVertices(context) -> List[List[float]]:
-        (r0, c0), (r1, c1) = (context.toData(p) for p in context.points[:2])
+        # World coordinates, as a rectangle drawn on the panel's own shapes
+        # layer arrives (sigRegionDrawn): _onRegionDrawn maps world to
+        # scanner µm through the layer's scale. Data pixels here scanned a
+        # region shifted and scaled by 1 / pixel size.
+        (r0, c0), (r1, c1) = ((float(p[0]), float(p[1])) for p in context.points[:2])
         return [[r0, c0], [r0, c1], [r1, c1], [r1, c0]]
 
     def _setScanRegion(self, context):

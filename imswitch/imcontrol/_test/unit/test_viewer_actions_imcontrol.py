@@ -277,6 +277,23 @@ def test_scan_profile_and_smart_actions_say_which_panel_is_missing():
         assert not ok and word in reason
 
 
+def test_the_scan_region_is_the_drawn_rectangle_in_world_micrometres():
+    """The rectangle reaches the panel in world coordinates, as one drawn on
+    its own shapes layer does: at 0.5 µm pixels a data-pixel rectangle would
+    be shifted and twice as large."""
+    rig = build()
+    rig.live.scale = (0.5, 0.5)
+    rig.live.translate = (-15.0, -15.0)
+    drawn = []
+    scan = SimpleNamespace(_onRegionDrawn=drawn.append, _simple=lambda: {'reference': 'Camera'},
+                           _shownReference=lambda: object())
+    rig.actions._controllers['Scan'] = scan
+    context = ctx(rig, RECT, (-14.75, -14.75), (5.25, 5.25))
+    assert offered(rig, context)['scan.regionFromRect'][0] is True
+    rig.registry.run(rig.registry._actions['scan.regionFromRect'], context)
+    assert drawn == [[[-14.75, -14.75], [-14.75, 5.25], [5.25, 5.25], [5.25, -14.75]]]
+
+
 def test_measure_distance_reports_pixels_and_micrometres_on_the_live_layer():
     rig = build()
     rig.live.scale = (0.5, 0.25)

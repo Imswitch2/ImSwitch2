@@ -608,6 +608,12 @@ api.imcontrol
 
       Needs *View* in ``availableWidgets``.
 
+   .. method:: getSessionField(key: str) -> str
+
+      Return a metadata template field's current value ('' if unset).
+
+      Always available.
+
    .. method:: getSessionNote() -> str
 
       Return the free-text note attached to new recordings ('' if none).
@@ -1042,7 +1048,8 @@ api.imcontrol
       from the positioner itself. ``step_um`` defaults to 5 % of the field
       of view; steps ±1× and ±2× that are made (those the positioner's range
       allows) and the positioner returns to where it was. ``apply`` sets the
-      new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+      new conversion for this session, for hand moves and scans alike
+      (NI-DAQ positioners), ``save_to_setup``
       writes it into the setup file. Returns the numbers and the file with
       the measurement.
 
@@ -1714,6 +1721,15 @@ api.imcontrol
       not fit the setup (a device the setup lacks, say).
 
       Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+
+   .. method:: setSessionField(key: str, value: str) -> None
+
+      Set a field of the metadata template (File -> Session notes...),
+      written as ``notes:<key>`` into recordings made from now on. Pass ''
+      to clear. A required field left empty refuses recordings that write
+      a file.
+
+      Always available.
 
    .. method:: setSessionNote(note: str) -> None
 

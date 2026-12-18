@@ -922,6 +922,8 @@ def _read_image(path: Path) -> Optional[np.ndarray]:
             return np.asarray(tifffile.imread(str(path)))
         if suffix.endswith('.h5') or suffix.endswith('.hdf5'):
             import h5py
+            from imswitch.imcommon.model.hdf5_filters import register_hdf5_filters
+            register_hdf5_filters()    # zstd/lz4 recordings (storage profiles)
             with h5py.File(str(path), 'r') as handle:
                 for key in handle:
                     item = handle[key]
