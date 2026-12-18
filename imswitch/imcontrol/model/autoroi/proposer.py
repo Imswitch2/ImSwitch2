@@ -20,7 +20,9 @@ Every measurement is made on a frame binned so its longest side is at most
 ``max_side`` pixels (cost), and reported in the full frame's pixels.
 Features are *relative* (contrast to the local background, shape, texture),
 so a profile learned at one laser power or gain still holds at another and
-bleaching does not look like a different object.
+bleaching does not look like a different object -- provided the camera's
+offset (what it reads with no light, ``offset_adu``) is subtracted: an
+offset adds to signal and background alike and compresses every ratio.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ class ProposerSettings:
     min_area_px: int = 12
     max_area_px: int = 0              # 0: no upper limit
     max_side: int = 512               # frames are binned so their longest side is at most this
+    offset_adu: float = 0.0           # what the camera reads with no light; subtracted first
 
     def __post_init__(self):
         if self.mode not in MODES:
@@ -70,13 +73,14 @@ class ProposerSettings:
     def to_dict(self) -> dict:
         return {"mode": self.mode, "sensitivity": float(self.sensitivity),
                 "object_size_px": float(self.object_size_px), "min_area_px": int(self.min_area_px),
-                "max_area_px": int(self.max_area_px), "max_side": int(self.max_side)}
+                "max_area_px": int(self.max_area_px), "max_side": int(self.max_side),
+                "offset_adu": float(self.offset_adu)}
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "ProposerSettings":
         data = dict(data or {})
         known = {k: data[k] for k in ("mode", "sensitivity", "object_size_px", "min_area_px", "max_area_px",
-                                      "max_side") if k in data}
+                                      "max_side", "offset_adu") if k in data}
         return cls(**known)
 
 
@@ -260,6 +264,8 @@ def propose(frame: np.ndarray, settings: ProposerSettings | None = None) -> list
     settings = settings or ProposerSettings()
     factor = bin_factor(np.shape(frame), settings.max_side)
     image = bin_frame(frame, factor)
+    if settings.offset_adu:
+        image = image - np.float32(settings.offset_adu)
     size = float(settings.object_size_px) / factor
     background = local_background(image, max(size, 3.0))
     if settings.mode == "cells":

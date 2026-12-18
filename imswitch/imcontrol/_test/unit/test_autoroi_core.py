@@ -318,3 +318,62 @@ def test_one_question_at_a_time_and_it_stays_until_answered():
     session.answer(shown[0][0], True)
     after = [v.id for v in session.process(img).proposals if v.asked]
     assert len(after) == 1 and after != shown[0]
+
+
+def test_with_the_camera_offset_given_doubling_the_light_leaves_the_features_alone():
+    """Review: a 100 ADU offset made contrast change 1.18x when the light doubled."""
+    img, ids, kinds = field(np.random.default_rng(15), counts={"interphase": 5})
+    settings = ProposerSettings(offset_adu=100.0)
+    a = propose(img + 100.0, settings)
+    b = propose(2.0 * img + 100.0, settings)
+    assert len(a) == len(b) and len(a) >= 4
+    fa, fb = np.array([c.features for c in a]), np.array([c.features for c in b])
+    for name in ("contrast", "peak_contrast", "intensity_cv", "texture", "edge"):
+        i = FEATURE_NAMES.index(name)
+        np.testing.assert_allclose(fa[:, i], fb[:, i], rtol=2e-3, err_msg=name)
+
+
+def _trained_session(seed=16):
+    img, ids, kinds = field(np.random.default_rng(seed), counts={"interphase": 5, "debris": 3})
+    session = AutoRoiSession(learner="logistic")
+    result = _shown(session, img)
+    truth = truth_of([session.tracker.tracks[v.id].candidate for v in result.proposals], ids, kinds)
+    for view, kind in zip(result.proposals, truth):
+        session.answer(view.id, kind == "interphase")
+    return session, img, result, truth
+
+
+def test_changing_an_answer_replaces_it_and_undo_restores_the_first():
+    session, img, result, truth = _trained_session()
+    first = result.proposals[0]
+    n = session.status()["answers"]
+    session.answer(first.id, truth[0] != "interphase")          # changed my mind
+    assert session.status()["answers"] == n                     # replaced, not added
+    assert session.profile.answers[-1].accepted == (truth[0] != "interphase")
+    session.undo()
+    assert session.status()["answers"] == n
+    assert any(a.accepted == (truth[0] == "interphase") for a in session.profile.answers)
+
+
+def test_undo_takes_the_answer_out_of_the_agreement_meter():
+    session, img, result, truth = _trained_session()
+    session.reset_tracks()
+    again = _shown(session, img)
+    scored = session.meter.answers
+    session.answer(again.proposals[0].id, True)
+    assert session.meter.answers == scored + 1
+    session.undo()
+    assert session.meter.answers == scored
+
+
+def test_scores_do_not_drift_while_no_answer_is_given():
+    """Review: the scaler kept moving, and scores of trained objects moved by 0.38."""
+    session, img, result, truth = _trained_session()
+    session.reset_tracks()
+    before = {v.id: v.score for v in _shown(session, img).proposals}
+    other = field(np.random.default_rng(99), counts={"debris": 8, "out_of_focus": 2})[0]
+    for _ in range(40):
+        session.process(other)
+    session.reset_tracks()
+    after = sorted(v.score for v in _shown(session, img).proposals)
+    np.testing.assert_allclose(sorted(before.values()), after, atol=1e-9)
