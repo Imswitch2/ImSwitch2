@@ -28,6 +28,7 @@ from ._read_ahead import (
 )
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._visit_order import VisitOrder
+from ._position_feedback import lagged_signals
 from ._trajectory_measure import (
     TrajectoryDetectorMixin, TrajectoryMeasurement, is_trajectory, run_trajectory,
 )
@@ -1486,13 +1487,18 @@ class TrajectoryScanWorker(ScanWorker):
     trajectoryImage = Signal(object, object, str, object, int, object)
 
     def __init__(self, manager, scanInfoDict, signalDict):
+        commanded = signalDict
+        info = (scanInfoDict or {}).get('trajectory') or {}
+        if info.get('feedback') and manager._simulation_mode:
+            # the simulated scanner lags its command as its feedback says
+            signalDict = lagged_signals(signalDict, info['feedback'], float(info['rate_hz']))
         super().__init__(manager, scanInfoDict, signalDict)
         self._trajectory = TrajectoryMeasurement(scanInfoDict, self._frac_scan_det_rate, 'mean',
                                                  reads_feedback=bool(self._feedback))
         # Simulated feedback: the commanded volts, as µm, a lag later.
         self._feedbackCommand = {}
         if self._feedback and self._manager._simulation_mode:
-            scan = (signalDict or {}).get('scanSignalsDict') or {}
+            scan = (commanded or {}).get('scanSignalsDict') or {}
             for entry in self._feedback:
                 volts = scan.get(entry['device'])
                 factor = entry.get('command_um_per_volt')
