@@ -3,7 +3,8 @@
 A :class:`RoiSet` is a label image on the detector's frame as delivered
 (rows, columns of the camera image after its ROI and binning -- the frame
 ``roi-dff`` measures), plus what each ROI is: its id, where it came from
-(``segment`` or ``drawn``), and the vertices it was drawn with. Ids are
+(``segment``, ``drawn``, or ``auto``: an Auto ROI proposal the user
+accepted), and the vertices it was drawn with. Ids are
 stable: deleting a ROI never renumbers the others, a new ROI (drawn, or a
 re-segmentation) gets an id that was never used in this set, so the log, the
 event files and the summary can name a ROI by its id for the whole run.
@@ -130,7 +131,7 @@ class RoiSet:
         labels = np.asarray(labels)
         if labels.shape != self.labels.shape:
             raise ValueError(f"the segmentation has shape {labels.shape}, the ROI set {self.labels.shape}")
-        drawn = {k for k, v in self.info.items() if v.get("source") == "drawn"}
+        drawn = {k for k, v in self.info.items() if v.get("source") in ("drawn", "auto")}
         keep = np.isin(self.labels, list(drawn)) if drawn else np.zeros(self.labels.shape, dtype=bool)
         result = np.where(keep, self.labels, 0).astype(np.int32)
         info = {k: v for k, v in self.info.items() if k in drawn}
@@ -164,6 +165,25 @@ class RoiSet:
         self.labels[mask] = new
         self.info[new] = {"source": "drawn", "kind": kind,
                           "vertices": [[round(float(r), 3), round(float(c), 3)] for r, c in vertices_rc]}
+        self._prune()
+        self._changed()
+        return new
+
+    def add_mask(self, mask: np.ndarray, *, source: str = "auto", **info) -> int | None:
+        """A ROI given as its pixels (a boolean image of this set's shape),
+        e.g. an Auto ROI proposal the user accepted. Like a drawn ROI it
+        takes its pixels from any ROI under it and survives a
+        re-segmentation. Returns its id, or None for an empty mask."""
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != self.labels.shape:
+            raise ValueError(f"the mask has shape {mask.shape}, the ROI set {self.labels.shape}")
+        if not mask.any():
+            return None
+        new = self.next_id
+        self.next_id += 1
+        self.labels[mask] = new
+        self.info[new] = {"source": str(source), **{k: _plain(v) if isinstance(v, (np.generic, np.ndarray)) else v
+                                                    for k, v in info.items()}}
         self._prune()
         self._changed()
         return new
