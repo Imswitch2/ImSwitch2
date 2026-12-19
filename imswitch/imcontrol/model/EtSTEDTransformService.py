@@ -7,8 +7,49 @@ import numpy as np
 from scipy.optimize import least_squares
 
 
+#: A coefficient choice naming a calibration saved by the Transform
+#: Calibration panel (``calibrations/transforms/<id>.json``) instead of a
+#: coefficient file.
+CALIBRATION_PREFIX = 'calibration:'
+
+#: The analysis pipelines report a pixel's centre with the first pixel's
+#: centre at 0.5 (``dff_event``); a saved calibration puts it at 0, as the
+#: smart pipeline's etSTED step does (its ``coord_offset_px``).
+PIPELINE_PIXEL_CENTRE = 0.5
+
+
+def _check_camera_grid(calibration_id, context, camera_grid) -> None:
+    """Refuse a calibration whose camera pixels are not the pipeline's."""
+    if context is None:
+        return
+    shown = dict((context.extra or {}).get('display_transform') or {})
+    if int(shown.get('rotation') or 0) % 360 or shown.get('flip_x') or shown.get('flip_y'):
+        raise ValueError(
+            f"calibration '{calibration_id}' was measured on the camera's rotated or flipped display "
+            f'(rotation {int(shown.get("rotation") or 0)}, flip x {bool(shown.get("flip_x"))}, '
+            f'flip y {bool(shown.get("flip_y"))}); etSTED detects on the raw frames, so it would '
+            'scan elsewhere. Calibrate from a camera recording instead')
+    if not camera_grid:
+        return
+    for key, then in (('roi', context.roi), ('binning', context.binning)):
+        now = camera_grid.get(key)
+        if then is None or now is None:
+            continue
+        same = (tuple(int(v) for v in then) == tuple(int(v) for v in now)) if key == 'roi' \
+            else int(then) == int(now)
+        if not same:
+            raise ValueError(
+                f"calibration '{calibration_id}' was measured at camera {key} {then}, the camera is at "
+                f'{now} now; set it back or calibrate again')
+
+
 class EtSTEDTransformService:
-    """Load, validate, calibrate, and apply etSTED coordinate transforms."""
+    """Load, validate, calibrate, and apply etSTED coordinate transforms.
+
+    Two kinds: a transform pipeline (``poly3.py``) with a coefficient file,
+    or a calibration saved by the Transform Calibration panel (a coefficient
+    choice ``calibration:<id>``): the same camera -> scan calibration the
+    smart pipeline, the detector placement and the panel's *Apply* use."""
 
     expected_coefficients = 20
 
@@ -16,15 +57,78 @@ class EtSTEDTransformService:
         self.name: str | None = None
         self.function = None
         self.coefficients = np.zeros(self.expected_coefficients)
+        self.calibration = None
+        self.calibration_axes: tuple = ()
 
-    def load(self, transform_dir: str, transform_name: str, coefficients_name: str) -> None:
-        """Load a transform function and coefficient file from the transform directory."""
+    def load(self, transform_dir: str, transform_name: str, coefficients_name: str,
+             detector: str | None = None, camera_grid: dict | None = None) -> None:
+        """Load a transform function and coefficient file from the transform
+        directory, or, for ``calibration:<id>``, that saved calibration
+        (``detector``: the widefield detector it must start from)."""
+        if str(coefficients_name).startswith(CALIBRATION_PREFIX):
+            self.load_calibration(str(coefficients_name)[len(CALIBRATION_PREFIX):], detector,
+                                  camera_grid=camera_grid)
+            return
+        self.calibration = None
+        self.calibration_axes = ()
         self.name = transform_name
         self.function = self._load_transform_function(Path(transform_dir), transform_name)
         self.coefficients = self.load_coefficients(Path(transform_dir) / f'{coefficients_name}.csv')
 
-    def apply(self, coords, etsted_info=None) -> np.ndarray:
-        """Apply the loaded transform to one coordinate pair."""
+    def load_calibration(self, calibration_id: str, detector: str | None = None, folder=None,
+                         camera_grid: dict | None = None) -> None:
+        """A saved camera <-> scan calibration, oriented camera -> scan µm.
+
+        Refused, with the reason, when it does not connect a detector to the
+        scanner in µm (a calibration made against a scan's pixels), starts
+        from another detector than ``detector``, or was measured on camera
+        pixels other than the ones the analysis pipeline gets: the camera's
+        raw frames at its ROI and binning now (``camera_grid``: ``{"roi":
+        (x0, y0, w, h), "binning": b}``). A calibration made on a rotated or
+        flipped display, or at another ROI or binning, would centre the scan
+        elsewhere without a word; it is refused instead."""
+        from imswitch.imcontrol.model import transform_store
+
+        record = transform_store.load_record(calibration_id, folder)
+        frames = (str(record.source_frame), str(record.target_frame))
+        scanners = [frame for frame in frames if frame.startswith('scanner:')]
+        if len(scanners) != 1:
+            raise ValueError(
+                f"calibration '{calibration_id}' connects {frames[0]} ⇄ {frames[1]}; etSTED needs one between "
+                'the widefield camera and the scanner in µm (calibrate against a scan recording or a live '
+                'snap of the scan detector)')
+        camera = frames[0] if frames[1] == scanners[0] else frames[1]
+        if detector and camera != f'detector:{detector}':
+            raise ValueError(f"calibration '{calibration_id}' starts from {camera}, "
+                             f'the widefield detector is {detector}')
+        oriented = record.oriented(from_frame=camera)
+        _check_camera_grid(calibration_id, oriented.source_context, camera_grid)
+        axes = tuple(str(a) for a in (oriented.target_context.extra or {}).get('axes') or ())
+        if len(axes) != 2:
+            raise ValueError(f"calibration '{calibration_id}' does not say which scan devices its µm are")
+        self.calibration = oriented
+        self.calibration_axes = axes
+        self.name = f'{CALIBRATION_PREFIX}{calibration_id}'
+        self.function = None
+
+    def apply(self, coords, etsted_info=None, scan_devices=None) -> np.ndarray:
+        """Apply the loaded transform to one coordinate pair (the pipeline's
+        ``(column, row)``). A saved calibration gives µm for each scan
+        device; ``scan_devices`` (the triggered scan's first two scanned
+        devices, in its order) orders them as a coefficient file's two
+        outputs are: first and second scan axis. The setup's swap/invert
+        flags belong to coefficient files and are not applied to it."""
+        if self.calibration is not None:
+            c1, c2 = (float(v) for v in np.asarray(coords, dtype=float).ravel()[:2])
+            point = self.calibration.map_points(
+                np.array([[c2 - PIPELINE_PIXEL_CENTRE, c1 - PIPELINE_PIXEL_CENTRE]]))[0]
+            by_device = dict(zip(self.calibration_axes, (float(v) for v in point)))
+            order = list(scan_devices or self.calibration_axes)[:2]
+            missing = [device for device in order if device not in by_device]
+            if missing:
+                raise ValueError(f'the calibration gives µm for {list(self.calibration_axes)}, '
+                                 f'the triggered scan moves {order}')
+            return np.array([by_device[device] for device in order])
         self._ensure_loaded()
         coords = self.prepare_input_coords(coords, etsted_info)
         return np.asarray(self.function(coords, self.coefficients))

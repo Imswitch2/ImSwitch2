@@ -2748,11 +2748,26 @@ logs in ``recordings/logs_etsted``.
 
 Before pressing **Initiate etSTED**:
 
-* Set up the scan in the Scan widget and press **Load scan parameters**; the
-  box below summarises it.  The event becomes the centre of the scan's first
-  two axes, so the scan needs at least two.
-* Choose a **Transform pipeline** and **Transform coefficients** (see
-  :ref:`below <et-transform-calibration>`); both are needed in every mode.
+* The scan each event gets: set it up in the Scan widget and press **Load
+  scan parameters**, or press **Load scan file…** for a saved scan (a STED
+  close-up, say) while the Scan widget keeps its own (an overview).  The
+  setup's ``etSTED.triggeredScan`` loads one at start; an axis such a file
+  does not scan (a Z at length 1) stays where it is rather than moving to the
+  value saved in the file.  The box below summarises it.  The event becomes the centre of the scan's first two axes,
+  so the scan needs at least two.  *RecordingWidget* records the Scan
+  widget's own scan, so it is refused with a scan from a file.
+* Choose the **Transform coefficients**: a camera → scan calibration saved by
+  the Transform Calibration panel, listed first as *<id> (saved
+  calibration)* -- the same one the smart pipeline, the detector placement
+  and *Apply* use; until you pick one the panel takes the calibration the
+  detector placement names for the widefield camera, else ``cam_to_scan`` --
+  or a coefficient file with its **Transform pipeline** (see
+  :ref:`below <et-transform-calibration>`).  A saved calibration must connect
+  the camera to the scanner in µm (made against a scan recording or a live
+  snap of the scan detector) on the camera's raw pixels at its present ROI
+  and binning -- one measured on a rotated or flipped display, or at another
+  ROI or binning, is refused with the reason, as it would scan elsewhere;
+  the panel's flip/swap flags apply to coefficient files only.
 * **Scan type** — *ScanWidget* runs the loaded scan itself, greying out the
   Scan widget while armed, and, in *Experiment* mode, saves every triggered
   scan itself (see below).  *RecordingWidget* re-centres the Scan widget and starts a
@@ -2835,62 +2850,59 @@ by two arms:
   (simulated power calibrations: 20 µW and 350 mW at full range): the
   vimentin and the beads, confocal with the 775 off, STED with it on.
 
-**The whole experiment, with the Smart Pipeline:**
+**The whole experiment.**  The Scan panel opens on a 40 x 40 µm overview
+of the whole cell at 0.1 µm with only the 640 nm line on
+(``etsted_demo_overview.json``, ``scan.defaultScan``; the galvos reach
++-25 µm), and the EtSTED panel on the 2 x 2 µm STED close-up at 20 nm with
+the 640 and 775 nm lines on (``etsted_demo_sted_closeup.json``,
+``etSTED.triggeredScan``).
 
-#. **Register the arms on the beads.**  Switch 488 (EXC) on and snap the
-   camera (Recording panel, HDF5); then record the confocal scan the Scan
-   panel opens with (*Scan once*, HDF5): a 40 x 40 µm overview of the whole
-   cell at 0.1 µm with only the 640 nm line on (``etsted_demo_overview.json``,
-   the setup's ``scan.defaultScan``; the galvos reach +-25 µm).  In the Transform Calibration panel load the camera
-   file as the **Moving** image and the scan recording as the **Reference**
-   (**File…**, not *Snap*: the scan slot must read *Y, X in µm*), method
-   *Beads*, and save as ``cam_to_scan``: it finds the rotation and shift of
-   the camera (about 30 beads pair up).  A transform fitted against the
-   APD's live image instead ends in APD pixels and cannot drive a scan; see
-   *Which transform does a scan need?* under :ref:`the Transform Calibration panel <transform-calibration>`.
-#. **The cell.**  The confocal recording is also the overview the pipeline
-   segments the cell from (smoothed until the filaments merge into the cell's
-   area, thresholded, holes filled, beads dropped by size).
-#. **Arm.**  Load ``smart_pipelines/etsted_cell_events.json`` in the Smart
-   Pipeline panel, set *Cell overview recording* to the confocal file, put
-   640 (EXC) and 775 (STED) at the powers the close-up should use, 488 (EXC)
-   on, and arm in *Validate*: each spot on the cell is logged as *would
-   run-scan to (y, x)* -- a 2 µm STED close-up centred on it; spots off the
-   cell are ignored.  In *Experiment* the close-ups are scanned and saved.
+#. **Overview.**  Switch 640 (EXC) on and record the Scan panel's scan
+   (Recording panel, *Scan once*, HDF5): the cell and the beads.
+#. **Calibrate camera -> scan, once.**  Switch 640 off and 488 (EXC) on.  In
+   the Transform Calibration panel, with the camera current, **Snap moving**;
+   with the APD current (it still shows the overview), **Snap reference**.
+   Method *Beads*, **Localize + fit** (about 30 beads pair up; it finds the
+   camera's 1.5° rotation and its shift), **Save** as ``cam_to_scan``.  The
+   two files (a camera snap or recording, the overview recording) give the
+   same calibration; either slot may hold the scan.  It is in scan µm, so it
+   serves everything below; *Apply* (target *Live source: Camera*) lays the
+   camera over the overview to check it.
+#. **Arm.**  Either route uses ``cam_to_scan``:
 
-**With the EtSTED panel** (the classic route):
+   * *EtSTED panel*: pick the *dff_event* analysis pipeline, **Load
+     pipeline** (the six fields are its parameters, see the header of
+     ``analysis_pipelines/dff_event.py``); widefield detector *Camera*,
+     laser *488 (EXC)*, scan type *ScanWidget*; the coefficients already
+     read *cam_to_scan (saved calibration)*.  Put 640 (EXC) and 775 (STED)
+     at the powers the close-up should use.  *TestVisualize* shows the
+     dF/F map and a cross on each spot; *Experiment* scans the next spot
+     with the close-up, centred on it, saves it to
+     ``recordings/logs_etsted`` and stops (tick **Endless** to go on; the
+     cooldown holds off the next scan).  The panel scans every event.
+   * *Smart Pipeline*: load ``smart_pipelines/etsted_cell_events.json``, set
+     *Cell overview recording* to the overview file (arming is refused
+     without it: the cell filter would keep no event), and arm in
+     *Validate*: each spot on the cell is logged as *would run-scan to (y,
+     x)* -- a 2 µm STED close-up centred on it; spots off the cell are
+     ignored (``0 point(s)`` on those ticks).  In *Experiment* the close-ups
+     are scanned and saved.
 
-#. **Lasers.**  In the Laser panel set 488 (EXC) to a non-zero power.
-#. **Scan.**  Set the scan the events should get in the Scan panel: **Load
-   Scan** ``etsted_demo_sted_closeup.json`` (2 x 2 µm at 20 nm, the 640 and
-   775 nm lines on, 775 at 50 %: 175 mW), but do not press Start.  The panel
-   recentres the scan it holds on each event, so a large one (the overview)
-   would run out of the galvos' range near the field's edge.
-#. **EtSTED panel.**  Press **Load scan parameters** (the box summarises the
-   scan).  Pick the *dff_event* analysis pipeline and press **Load pipeline**;
-   the six fields are its parameters (see the header of
-   ``analysis_pipelines/dff_event.py``).  Pick transform *poly3* and
-   coefficients *mock_rehearsal_only* (0.05 µm per pixel about the frame
-   centre: this camera's nominal grid, without its rotation and shift -- a
-   few tenths of a µm off at the edges; a bead registration does better).
-   Widefield detector *Camera*, laser *488 (EXC)*, scan type *ScanWidget*.
-#. **Dry run.**  Mode *TestVisualize* and press **Initiate etSTED**: the
-   analysis window shows the dF/F map, and a cross on each spot as it
-   appears.  Stop.
-#. **TestValidate.**  The same, but the first candidate is logged and saved
-   (frames and analysis images) without scanning.
-#. **Experiment.**  Mode *Experiment*, press **Initiate etSTED**: at the next
-   spot the panel goes *Triggered*, *Scanning*, the APD frame appears in the
-   Image panel, and the run stops (tick **Endless** to resume detecting; the
-   cooldown then holds off the next scan).  The EtSTED panel scans every
-   event; only the Smart Pipeline route above keeps to the cell.
 #. **Look at** ``recordings/logs_etsted`` in the user directory: one log per
    run with the detected position in camera pixels, the transformed scan
-   centres, and the timestamps of the pipeline, the scan build and the scan
-   start; the ``session_*`` folder of saved scans; the saved ``…_snap_raw`` frames; and a warning for each event the
-   cooldown or the maximum ignored.
+   centres and the timestamps of the pipeline, the scan build and the scan
+   start; the ``session_*`` folder of saved close-ups, each with its own scan
+   in its metadata; the saved ``…_snap_raw`` frames; and a warning for each
+   event the cooldown or the maximum ignored.
 
-On a rig the coefficient file comes from your bead registration: write it with
+Without a bead registration, the coefficient file *mock_rehearsal_only* (with
+transform *poly3*) drives the EtSTED panel on this camera's nominal grid
+(0.05 µm per pixel about the frame centre, without its rotation and shift --
+a few tenths of a µm off at the edges).
+
+On a rig, calibrate on beads in the Transform Calibration panel as above and
+pick the saved calibration; no coefficient file is needed.  A coefficient
+file can still be written from a bead registration with
 ``tools/etsted_affine_to_csv.py`` from the 2 × 3 affine that maps camera
 ``(row, col)`` pixels to the scan axes' centres in µm (the pipeline reports
 ``(column, row)``; the script and
@@ -3581,23 +3593,28 @@ moves the scanner, so it takes points in the scanner's micrometres
 cannot connect coordinate systems it was not fitted between, in either
 direction:
 
-* a **scan recording** written by the Recording panel (HDF5 or Zarr) carries
-  the scan's geometry -- axes, step, centre -- so a fit against it, in either
-  slot, connects camera pixels and scan micrometres: ``detector:<camera>`` ⇄
-  ``scanner:galvo``. This is the one a scan needs;
-* a **Snap** of the point detector's live image, or a plain image file
-  (TIFF, NPY, PNG), brings only pixels, so the fit connects pixels with
-  pixels: ``detector:<camera>`` ⇄ ``detector:<reference>``. It is right for
-  laying one image over the other and for two cameras, and it cannot drive a
-  scan: camera → APD pixels is not camera → scanner µm, and a pixel of the
-  scan image is a place only through the geometry of the scan that made it.
+* a **scan recording** written by the Recording panel (HDF5 or Zarr, a
+  recording or a snap) or a **Snap** of the point detector's live image
+  carries the geometry of the scan that made it -- axes, step, centre -- so a
+  fit against it, in either slot, connects camera pixels and scan
+  micrometres: ``detector:<camera>`` ⇄ ``scanner:galvo``. This is the one a
+  scan needs, and the same whether it was made from snaps or from files: one
+  calibration per setup serves *Apply*, the detector placement, the smart
+  pipeline and the EtSTED panel. *Apply* puts the camera over the scan the
+  viewer shows at the time (apply again after a new scan of another region);
+  **Transforms > Overlay detectors on the reference** follows every scan;
+* a plain image file (TIFF, NPY, PNG), or a snap of a point detector whose
+  frame on screen has no scan geometry, brings only pixels, so the fit
+  connects pixels with pixels: ``detector:<camera>`` ⇄
+  ``detector:<reference>``. It is right for two cameras, and it cannot drive
+  a scan: camera → APD pixels is not camera → scanner µm.
 
 A pipeline that names a pixels-to-pixels calibration before ``run-scan`` is
 refused when it is checked, with ``'<step>' writes 'detector:<name>', but
 'run-scan' takes 'scanner:galvo'`` and the coordinate systems the calibration
 connects. The remedy is not to edit the frame name but to fit again with a
-scan recording in one of the two slots (steps below); that slot then reads
-*Y, X in µm* instead of *pixels*.
+scan recording or a live snap of the scan detector in one of the two slots
+(steps below); that slot then reads *Y, X in µm* instead of *pixels*.
 
 The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
 *Transform* (model, fit, result, checks) → *Save / use*.

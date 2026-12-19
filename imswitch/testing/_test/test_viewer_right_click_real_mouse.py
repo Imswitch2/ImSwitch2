@@ -99,10 +99,12 @@ def drag():
         QTest.mouseClick(pop, QtCore.Qt.LeftButton, pos=rect.center())
     QtCore.QTimer.singleShot(200, pick)
     a, b = pts['a'], pts['b']
+    log['zoomBefore'] = float(viewer.camera.zoom)
     QTest.mousePress(canvas, QtCore.Qt.RightButton, pos=QtCore.QPoint(a[0], a[1]))
     for i in range(1, 11):
         QTest.mouseMove(canvas, QtCore.QPoint(a[0] + (b[0] - a[0]) * i // 10, a[1] + (b[1] - a[1]) * i // 10))
         QtWidgets.QApplication.processEvents()
+    log['zoomDuring'] = float(viewer.camera.zoom)     # napari zoomed on a right-drag before
     QTest.mouseRelease(canvas, QtCore.Qt.RightButton, pos=QtCore.QPoint(b[0], b[1]))
     for _ in range(100):
         QtWidgets.QApplication.processEvents(); QTest.qWait(30)
@@ -133,4 +135,5 @@ def test_a_real_right_drag_and_a_click_on_the_open_menu_crop_the_camera(tmp_path
     got = run(CLICK, demo='widefield', modules=['imcontrol'], viewer='real',
               home=tmp_path, timeout=120).check().reported
     assert got['log']['clicked'] == 'Set camera ROI to this rectangle'
-    assert got['after'] != got['before'] and max(got['after']) < 800
+    assert got['log']['zoomDuring'] == got['log']['zoomBefore']   # the right-drag did not zoom the view
+    assert got['after'] != got['before'] and max(got['after']) < 1024

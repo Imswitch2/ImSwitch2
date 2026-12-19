@@ -115,10 +115,68 @@ class TransformCalibrationController(ImConWidgetController):
             self._widget.setStatus(f"Could not snap image: {error}")
             return
 
-        if role == "source":
+        try:
+            source = self._scanSnapSource(detector_name, image, context)
+        except Exception as error:  # noqa: BLE001 - a snap without a usable scan stays in pixels
+            self.__logger.warning("The snap of %s is calibrated in pixels: %s", detector_name, error)
+            source = None
+        if source is not None:
+            self._widget.setSource(role, source)
+        elif role == "source":
             self._widget.setSourceImage(image, detector_name, context=context)
         else:
             self._widget.setTargetImage(image, detector_name, context=context)
+
+    def _scanSnapSource(self, detector_name, image, context):
+        """A point detector's live snap as the same calibration source a scan
+        recording of it gives: its pixels, back in the scan's own order, with
+        the scan positions of the frame on screen (µm), so a calibration
+        against it maps into scan coordinates whether it was made from snaps
+        or from files. ``None`` for a camera, or a frame shown without its
+        scan geometry (it is then calibrated in pixels, as before)."""
+        from imswitch.imcommon.algorithms.transforms.bead_registration import scan_axes, scan_geometry_affine
+        from imswitch.imcommon.view.widgets.TransformCalibrationWidget import CalibrationSource
+
+        shown = (context.extra or {}).get("scan_geometry")
+        displayed = self._imageWidget.getScanGeometry(detector_name)
+        if shown is None or displayed is None:
+            return None
+        raw = _undoDisplayTransform(np.asarray(image), displayed.display_transform)
+        axes = scan_axes(shown)[:2]
+        if tuple(raw.shape[-2:]) != (int(axes[1]["count"]), int(axes[0]["count"])):
+            return None          # what is on screen is not this scan's frame
+        geometry = {"axes": axes}
+        pixel_to_world, order = scan_geometry_affine(geometry, self._physicalScanOrder(axes))
+        extra = {**dict(context.extra), "axes": list(order), "units": "um",
+                 "scan_geometry": {"axes": axes}}
+        snapContext = AcquisitionContext(
+            detector=detector_name, image_shape=tuple(raw.shape),
+            pixel_size_um=(float(axes[1]["step_um"]), float(axes[0]["step_um"])), extra=extra)
+        source = CalibrationSource(
+            image=raw, name=f"{detector_name} (live snap)", context=snapContext,
+            detector=detector_name, kind="scan snap",
+            lines=[("Scan", " x ".join(f"{a['device']} {float(a['count']) * float(a['step_um']):g} µm"
+                                        for a in reversed(axes)))])
+        source.pixel_to_world = pixel_to_world
+        source.world_axes = tuple(order)
+        source.world_units = "um"
+        source.world_frame = "scanner:galvo"
+        return source
+
+    def _physicalScanOrder(self, axes):
+        """``(Y device, X device)`` of the two scanned devices when the setup
+        says which is which (``PositionerInfo.axes``), else ``None`` (slow,
+        fast) -- the order a recording of the same scan is read in."""
+        names = [str(axes[1]["device"]), str(axes[0]["device"])]
+        physical = {}
+        for name in names:
+            info = self._setupInfo.positioners.get(name)
+            for axis in list(getattr(info, "axes", None) or ()):
+                if str(axis).upper() in ("X", "Y"):
+                    physical[str(axis).upper()] = name
+        if set(physical) == {"X", "Y"} and sorted(physical.values()) == sorted(names):
+            return physical["Y"], physical["X"]
+        return None
 
     def _snapContext(self, detector_name, image, scale):
         """What a snapped image was: its shape and pixel size as shown, the
@@ -264,10 +322,26 @@ class TransformCalibrationController(ImConWidgetController):
             )
             return
 
+        target_scale = transform.target_context.pixel_size_um
+        try:
+            onScan = self._scanFrameToDisplayedPixels(transform.target_frame, transform.target_context)
+            fromScan = self._scanFrameToDisplayedPixels(transform.source_frame, transform.source_context)
+        except ValueError as error:
+            self._clearAppliedTarget()
+            self._widget.setApplyChecked(False)
+            self._widget.setStatus(f"Not applied: {error}")
+            return
+        if onScan is not None:
+            toPixels, target_scale = onScan
+            matrix = toPixels @ np.asarray(matrix, dtype=float)
+        if fromScan is not None:
+            # the moving image is a scan too (two point detectors): its layer's
+            # pixels are µm only through the scan it shows now
+            matrix = np.asarray(matrix, dtype=float) @ np.linalg.inv(fromScan[0])
+
         try:
             if self._appliedTarget is not None and self._appliedTarget != target:
                 self._clearAppliedTarget()
-            target_scale = transform.target_context.pixel_size_um
             self._imageWidget.applyTransformRegistration(
                 target,
                 matrix,
@@ -285,6 +359,37 @@ class TransformCalibrationController(ImConWidgetController):
             f"Applied {transform.source_frame} -> {transform.target_frame} to "
             f"{target['kind'].replace('_', ' ')} {target['name']}"
         )
+
+    def _scanFrameToDisplayedPixels(self, frame, context):
+        """For one side of a calibration in scan µm (made from a scan
+        recording or a live snap of a point detector): the 3x3 affine from
+        those µm to the pixels of that detector's frame on screen now, and
+        that layer's pixel scale -- so applying it puts the moving image over
+        the scan the viewer shows. ``None`` for a side in pixels. Raises
+        ``ValueError`` when the scan detector shows no frame with a scan
+        geometry."""
+        from imswitch.imcommon.algorithms.transforms.bead_registration import scan_axes, scan_geometry_affine
+        from imswitch.imcontrol.controller.display_transform import raw_to_display_point
+
+        if not str(frame or "").startswith("scanner:"):
+            return None
+        detector = context.detector
+        displayed = self._imageWidget.getScanGeometry(detector) if detector else None
+        scale = self._imageWidget.liveLayerScale(detector) if detector else None
+        if displayed is None or scale is None:
+            raise ValueError(f"the calibration is in scan µm; apply it once {detector or 'the scan detector'} "
+                             "shows a scan in the viewer")
+        axes = scan_axes(displayed.geometry)[:2]
+        order = tuple((context.extra or {}).get("axes") or ()) or None
+        pixelToScan, _ = scan_geometry_affine({"axes": axes}, order)
+        scanToRaw = np.linalg.inv(np.asarray(pixelToScan.as_matrix(), dtype=float))
+        rawShape = (int(axes[1]["count"]), int(axes[0]["count"]))
+        corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0)]
+        shown = [raw_to_display_point(r, c, rawShape, displayed.display_transform) for r, c in corners]
+        source = np.array([[r, c, 1.0] for r, c in corners])
+        rawToDisplay = np.eye(3)
+        rawToDisplay[:2] = np.linalg.solve(source, np.array(shown)).T
+        return rawToDisplay @ scanToRaw, tuple(scale)
 
     def _clearAppliedTarget(self):
         if self._appliedTarget is None or self._imageWidget is None:
@@ -583,3 +688,19 @@ class TransformCalibrationController(ImConWidgetController):
     def closeEvent(self):
         self._clearAppliedTarget()
         return super().closeEvent()
+
+
+def _undoDisplayTransform(image, transform):
+    """The frame as the detector delivered it, from what the viewer shows
+    (the inverse of :func:`~imswitch.imcontrol.controller.display_transform.apply_display_transform`:
+    rotate, then flip X, then flip Y)."""
+    if transform is None or getattr(transform, "is_identity", True):
+        return np.array(image, copy=True)
+    raw = np.asarray(image)
+    if transform.flip_y:
+        raw = np.flip(raw, axis=-2)
+    if transform.flip_x:
+        raw = np.flip(raw, axis=-1)
+    if transform.rotation:
+        raw = np.rot90(raw, k=-(transform.rotation // 90), axes=(-2, -1))
+    return np.ascontiguousarray(raw)
