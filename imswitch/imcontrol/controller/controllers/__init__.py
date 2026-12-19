@@ -48,6 +48,7 @@ _CONTROLLER_MODULES = {
     "SetupStatusController": "SetupStatusController",
     "SetupModesController": "SetupModesController",
     "SmartPipelineController": "SmartPipelineController",
+    "AutoRoiController": "AutoRoiController",
     "SLMsController": "SLMsController",
     "TilingController": "TilingController",
     "TimelapseController": "TimelapseController",

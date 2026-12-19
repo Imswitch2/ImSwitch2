@@ -558,6 +558,8 @@ class RecordingWidget(Widget):
                 QtCore.Qt.ToolTipRole)
             self.detectorModeList.addItem('All acquisition detectors', -2)
             self.detectorModeList.addItem('Specific detector(s)', -3)
+            # Auto is the default whenever there is a choice to make.
+            self.setDetectorMode(-4)
 
         for detectorName, detectorModel in detectorModels.items():
             self.detectorList.addItem(f'{detectorModel} ({detectorName})', detectorName)

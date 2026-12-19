@@ -258,6 +258,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._master.detectorsManager.execOnAll(lambda c: c.model,
                                                     condition=lambda c: c.forAcquisition)
         )
+        # The widget opens on Auto: show what that mode shows.
+        self.detectorChanged()
         self._widget.setLasersList(
             self._master.lasersManager.execOnAll(lambda c: c.name)
         )
