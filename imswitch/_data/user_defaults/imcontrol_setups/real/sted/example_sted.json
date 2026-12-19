@@ -203,14 +203,6 @@
       }
     }
   },
-  "rois": {
-    "Full chip": {
-      "x": 0,
-      "y": 0,
-      "w": 2448,
-      "h": 2048
-    }
-  },
   "rotators": {
     "HWP": {
       "managerName": "StandaRotatorManager",
