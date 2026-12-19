@@ -258,8 +258,11 @@ so that a recording made from it cannot be mistaken for a real camera's.
    * - ``mockRandomSeed``
      - int or null
      - Simulation only: seed of the ``mockSample`` frames' camera noise and blinking, for reproducible mock recordings. ``None`` draws fresh noise every run.
+   * - ``mockSensorSizePx``
+     - [int, int]
+     - Simulation only: the mock camera's full chip, ``[width, height]`` in pixels (the field of view is this times ``cameraPixelSizeUm``). Default ``[800, 800]``; the widefield demo uses ``[1024, 1024]``.
 
-``cameraSettings`` is **required**; ``mockSample`` and ``mockRandomSeed`` default to ``null``.
+``cameraSettings`` is **required**; ``mockSample`` and ``mockRandomSeed`` default to ``null``, ``mockSensorSizePx`` to ``[800, 800]``.
 
 **Low-level dependencies**
 

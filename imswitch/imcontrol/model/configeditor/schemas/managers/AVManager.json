@@ -69,6 +69,14 @@
         "code:optional(get)",
         "example:object"
       ]
+    },
+    "mockSensorSizePx": {
+      "description": "Simulation only: the mock camera's full chip, ``[width, height]`` in pixels (the field of view is this times ``cameraPixelSizeUm``). Default ``[800, 800]``; the widefield demo uses ``[1024, 1024]``.",
+      "x-imswitch-kind": "array",
+      "x-imswitch-source": [
+        "code:default:array",
+        "code:optional(get)"
+      ]
     }
   },
   "required": [

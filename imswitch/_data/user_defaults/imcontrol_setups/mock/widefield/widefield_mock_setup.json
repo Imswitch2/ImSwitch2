@@ -9,6 +9,7 @@
       "simulate": "always",
       "managerProperties": {
         "cameraPixelSizeUm": 0.03,
+        "mockSensorSizePx": [1024, 1024],
         "cameraSettings": {
           "exposure": 100,
           "gain": 1
@@ -85,8 +86,8 @@
     "camera": "Camera",
     "positioner": "Focus Z",
     "updateFreq": 10,
-    "frameCropx": 0,
-    "frameCropy": 0,
+    "frameCropx": 256,
+    "frameCropy": 256,
     "frameCropw": 512,
     "frameCroph": 512
   },

@@ -35,12 +35,17 @@ class AVManager(DetectorManager):
       ``docs/virtual-microscope.rst``. Default: null (synthetic noise).
     - ``mockRandomSeed`` -- seed of the ``mockSample`` camera noise and
       blinking. Default: null (a fresh seed each run).
+    - ``mockSensorSizePx`` -- the mock camera's full chip in pixels, ``[width,
+      height]``. Default: ``[800, 800]``.
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
         cameraId = detectorInfo.managerProperties.get('index', 0)
+        # read only when a mock is built: a real camera never depends on it
+        self._mockSensorSizeValue = detectorInfo.managerProperties.get('mockSensorSizePx', [800, 800])
+        self._mockName = name
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
@@ -247,9 +252,23 @@ class AVManager(DetectorManager):
     _camera = backend_attribute()
 
     @staticmethod
-    def _getMockAVObj():
+    def _parseMockSensorSize(value, name):
+        """``mockSensorSizePx`` as (width, height); (800, 800) when unset."""
+        if value is None:
+            return (800, 800)
+        try:
+            width, height = (int(v) for v in value)
+        except (TypeError, ValueError):
+            raise ValueError(f'{name}: mockSensorSizePx must be [width, height] in pixels, not {value!r}') from None
+        if width < 1 or height < 1:
+            raise ValueError(f'{name}: mockSensorSizePx must be positive, not {value!r}')
+        return (width, height)
+
+    def _getMockAVObj(self):
         from imswitch.imcontrol.model.interfaces.tiscamera_mock import MockCameraTIS
-        return MockCameraTIS()
+        width, height = self._parseMockSensorSize(
+            getattr(self, '_mockSensorSizeValue', [800, 800]), getattr(self, '_mockName', 'AV camera'))
+        return MockCameraTIS(width=width, height=height)
 
     def _getAVObj(self, cameraId):
         """Open the real camera; raises when it cannot be opened."""

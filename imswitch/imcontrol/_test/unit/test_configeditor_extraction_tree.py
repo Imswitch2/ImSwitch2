@@ -144,7 +144,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 254 with the revision of setup format 2: the four flip mirror keys are
     # device-level fields, TriggerScopeLaserManager's minVolt/maxVolt are gone,
     # and RS232's rtscts/dsrdtr/xonxoff/bytesize were dropped.
-    assert report.keys == 254  # 261 before; 262 before KinesisStageManager's deprecated unitsPerUm spelling was dropped (setup format 2)
+    # 255: the AVManager's mockSensorSizePx (the widefield demo's 1024 x 1024 chip).
+    assert report.keys == 255  # 254 before; 261 before; 262 before KinesisStageManager's deprecated unitsPerUm spelling was dropped (setup format 2)
     assert report.alias_spellings == 1  # only the Swabian click_role -> photon_input; 10 before the APD/PMT snake_case aliases and unitsPerUm were dropped
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -183,7 +184,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 201 with the revision of format 2: -6 flip mirror keys (device-level
     # fields now), +1 Hamamatsu mockSensorSizePx, +2 KDC101 conversion
     # factors and +1 RS232 receiveTermination now optional.
-    assert report.optional == 201  # 203 before; 204 before the deprecated KinesisStage unitsPerUm key was dropped; 228 before setup format 2 removed the per-manager simulation switches
+    # 202: the AVManager's mockSensorSizePx.
+    assert report.optional == 202  # 201 before; 203 before; 204 before the deprecated KinesisStage unitsPerUm key was dropped; 228 before setup format 2 removed the per-manager simulation switches
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -243,7 +245,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 212: the AVManager's mockSample and mockRandomSeed rows.
     # 184 with setup format 2: the per-manager simulation switches left the cards.
     # 184 with its revision: the Hamamatsu mockSensorSizePx row.
-    assert (report.docs_agree, report.docs_documented) == (184, 184)
+    # 185: the AVManager's mockSensorSizePx card row.
+    assert (report.docs_agree, report.docs_documented) == (185, 185)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -264,7 +267,8 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # 139 with main's #96: its 13 new properties are read through bool().
     # 113 with the revision of setup format 2: the flip mirror reads moved to
     # device-level fields and TriggerScopeLaserManager dropped minVolt/maxVolt.
-    assert report.typed_by_code == 113  # 139 before simulate replaced the per-manager switches
+    # 114: the AVManager's mockSensorSizePx, read with a list default.
+    assert report.typed_by_code == 114  # 113 before; 139 before simulate replaced the per-manager switches
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys

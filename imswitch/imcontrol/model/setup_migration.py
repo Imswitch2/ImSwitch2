@@ -275,7 +275,8 @@ DEVICE_RULES: Dict[str, DeviceRule] = {
                  'mock_photon_count_mean': 'mockPhotonCountMean',
                  'mock_random_seed': 'mockRandomSeed'}),
     'AVManager': DeviceRule(simulation=(_MOCK_ON_FAILURE, _mockIndex()),
-                            renames={**_CAMERA, 'avcam': 'cameraSettings'},
+                            renames={**_CAMERA, 'avcam': 'cameraSettings',
+                                     'mockSensorSize': 'mockSensorSizePx'},
                             defaultSimulate=SIMULATE_ON_FAILURE),
     'HamamatsuManager': DeviceRule(
         simulation=(prefix('cameraListIndex', 'mock', keep='all', caseSensitive=False),),
