@@ -182,7 +182,7 @@ Per manager:
    * - ``APDManager``
      - ``mock_photon_count_max`` → ``mockPhotonCountMax``, ``mock_photon_count_mean`` → ``mockPhotonCountMean``, ``mock_random_seed`` → ``mockRandomSeed``
    * - ``AVManager``
-     - ``cameraListIndex`` → ``index``, ``avcam`` → ``cameraSettings``
+     - ``cameraListIndex`` → ``index``, ``avcam`` → ``cameraSettings``, ``mockSensorSize`` → ``mockSensorSizePx``
    * - ``BSC203StageManager``
      - ``home`` → ``homeOnInit``, ``travelRangeUm`` → ``rangeUm``, ``rangeUm``: a single number x is written as [0, x]
    * - ``Cobolt0601LaserManager``
