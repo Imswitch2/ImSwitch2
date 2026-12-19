@@ -266,10 +266,14 @@
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
    "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
   ],
+  "imcontrol_setups/mock/point_scanning/confocal_mock_setup.json": [
+   "b8741b5074a8232941edc31fbcc229a80066338bb40e698dac8fe82e84f8cf7d"
+  ],
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",
    "54bc2bd33cf827086790595dafa9bf6bd78ac04b9b591419b2997a15c4e58b3a",
    "86227b8496ec2a5ea6934f06b600a713a0e1730098a7d53126d3472de1839e04",
+   "991c86868f22ace20ca16ab0c70630bbf45513eb5dc48496eada6658ba1c5f1a",
    "a8b86e1f04ea3a194f70fd6b1a8c6634b33b624df2bc240e407927959eff8f65",
    "bc58437fdf4c0ba362b2f869a168a39c3b3e47daffc264526085b5158a1d9878"
   ],
@@ -281,7 +285,8 @@
   ],
   "imcontrol_setups/mock/point_scanning/galvo_apd_mock_scan_setup.json": [
    "6d986cc5ad0da3a80be3ce1156f7b592679e26094dba0e93a169e2c428926b52",
-   "abc2cbd42ffa553e4b5f368e2557585c9069ae8066fdd52e7f98fb7e87936e08"
+   "abc2cbd42ffa553e4b5f368e2557585c9069ae8066fdd52e7f98fb7e87936e08",
+   "b8f0b72c5c07db0a90abcd7f68c2def63266e5b7645e7b8591b2b012d370fe23"
   ],
   "imcontrol_setups/mock/point_scanning/galvo_apd_simple_mock_scan_setup.json": [
    "0dac8316cc82676f091b3f11296d700c3bd97c8dc377aa22dcac81730b3e0ce3",
@@ -297,6 +302,7 @@
   "imcontrol_setups/mock/point_scanning/simple_mock_setup.json": [
    "1af0cd8a9fe6b39265ff5551c89781c78b4640b6807aa15c0836b57c3b87d238",
    "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece",
+   "772dcc95f479216f57d7da7e8bf9dc24aae9e4611d1f93935fe2baf203a66a9e",
    "dbade001eb5c02a04aa7fbf376537d5b2855dac36c7089708751ec5f1eeecbd9",
    "e60f121dc97224a191895c7682e9d285dce2aacc9d6d254c3a6baa5758bd68a9"
   ],

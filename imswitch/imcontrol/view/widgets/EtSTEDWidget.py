@@ -66,15 +66,17 @@ class EtSTEDWidget(Widget):
         self.transformCoefs_label = QtWidgets.QLabel('Transform coefficients')
         self.transformCoefs_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
         self.transformCoefs = list()
-        self.transformCoefsPar = QtWidgets.QComboBox()
-        for transform in os.listdir(self.transformDir):
-            if os.path.isfile(os.path.join(self.transformDir, transform)):
-                if transform.endswith('.csv'):
-                    transform = transform.split('.')[0]
-                    self.transformCoefs.append(transform)
-        self.transformCoefs = sorted(self.transformCoefs, reverse=True)
-        self.transformCoefsPar.addItems(self.transformCoefs)
-        self.transformCoefsPar.setCurrentIndex(0)
+        self.transformCoefsPar = _RefreshingComboBox(self.updateCoordTransformCoeffPar)
+        self.transformCoefsPar.setToolTip(
+            'Where an event on the widefield camera is scanned: a camera -> scan calibration saved by '
+            'the Transform Calibration panel (listed first, as "<id> (saved calibration)"; the same '
+            'one the smart pipeline and the detector placement use), or a coefficient file for the '
+            'transform pipeline above')
+        self.updateCoordTransformCoeffPar()
+        #: Set once the user picks a transform: from then on the panel keeps it.
+        self.userChoseTransformCoefs = False
+        self.transformCoefsPar.currentIndexChanged.connect(
+            lambda *_: setattr(self, 'userChoseTransformCoefs', True))
 
         # add all forAcquisition detectors in a dropdown list, for being the fastImgDetector (widefield)
         self.fastImgDetectors = list()
@@ -115,6 +117,11 @@ class EtSTEDWidget(Widget):
         self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask', icon=instrumentIcon('record'))
         self.recordBinaryMaskButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
         self.loadScanParametersButton = guitools.BetterPushButton('Load scan parameters', icon=instrumentIcon('open-folder'))
+        self.loadScanParametersButton.setToolTip('Take the scan the Scan panel holds now as the scan each event gets')
+        self.loadScanFileButton = guitools.BetterPushButton('Load scan file…', icon=instrumentIcon('open-folder'))
+        self.loadScanFileButton.setToolTip(
+            'Take a saved scan (a file the Scan panel saved, e.g. a STED close-up) as the scan each event gets; '
+            'the Scan panel keeps its own scan (e.g. the overview)')
         self.setUpdatePeriodButton = guitools.BetterPushButton('Set update period', icon=instrumentIcon('timer'))
         self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock', icon=instrumentIcon('unlock'))
 
@@ -222,7 +229,8 @@ class EtSTEDWidget(Widget):
 
         currentRow += 1
 
-        self.grid.addWidget(self.loadScanParametersStatus, currentRow, 3, 2, 2)
+        self.grid.addWidget(self.loadScanParametersStatus, currentRow, 3, 2, 1)
+        self.grid.addWidget(self.loadScanFileButton, currentRow, 4)
 
         currentRow += 2
 
@@ -317,6 +325,7 @@ class EtSTEDWidget(Widget):
             self.coordTransfCalibButton,
             self.recordBinaryMaskButton,
             self.loadScanParametersButton,
+            self.loadScanFileButton,
             self.fastImgDetectorsPar,
             self.fastImgLasersPar,
             self.experimentModesPar,
@@ -337,17 +346,44 @@ class EtSTEDWidget(Widget):
         self.scanInitiationPar.addItems(self.scanInitiation)
         self.scanInitiationPar.setCurrentIndex(0)
 
-    def updateCoordTransformCoeffPar(self):
-        """ Update dropdown list of available coordinate transform coefficient parameters. """
-        self.transformCoefs = list()
+    def updateCoordTransformCoeffPar(self, select=None):
+        """ Update the list of coordinate transforms: the saved camera -> scan
+        calibrations (``calibration:<id>``), newest first, then the coefficient
+        files. The current choice is kept when it is still there, else
+        ``select``, else the first. """
+        current = select
+        if current is None and self.transformCoefs and 0 <= self.transformCoefsPar.currentIndex() < len(self.transformCoefs):
+            current = self.transformCoefs[self.transformCoefsPar.currentIndex()]
+        choices = _savedScanCalibrations()
+        files = [name.split('.')[0] for name in os.listdir(self.transformDir)
+                 if os.path.isfile(os.path.join(self.transformDir, name)) and name.endswith('.csv')]
+        choices += [(name, name) for name in sorted(files, reverse=True)]
+        self.transformCoefs = [key for key, _ in choices]
+        blocked = self.transformCoefsPar.blockSignals(True)
         self.transformCoefsPar.clear()
-        for transform in os.listdir(self.transformDir):
-            if os.path.isfile(os.path.join(self.transformDir, transform)):
-                if transform.endswith('.csv'):
-                    transform = transform.split('.')[0]
-                    self.transformCoefs.append(transform)
-        self.transformCoefsPar.addItems(self.transformCoefs)
-        self.transformCoefsPar.setCurrentIndex(0)
+        self.transformCoefsPar.addItems([label for _, label in choices])
+        index = self.transformCoefs.index(current) if current in self.transformCoefs else 0
+        self.transformCoefsPar.setCurrentIndex(index)
+        self.transformCoefsPar.blockSignals(blocked)
+        if select is not None and select in self.transformCoefs:
+            # a coefficient file just made in this panel is the user's choice
+            self.userChoseTransformCoefs = True
+
+    def askScanFile(self, folder):
+        """ A scan file to load, or ``None``. """
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, 'Scan for each event', folder, 'Scan files (*.json)')
+        return path or None
+
+    def selectTransformCoefs(self, key):
+        """ Choose ``key`` (a coefficient file's name or ``calibration:<id>``)
+        when it is listed; returns whether it is. """
+        if key not in self.transformCoefs:
+            return False
+        blocked = self.transformCoefsPar.blockSignals(True)
+        self.transformCoefsPar.setCurrentIndex(self.transformCoefs.index(key))
+        self.transformCoefsPar.blockSignals(blocked)
+        return True
 
     def setEventScatterData(self, x, y):
         """ Updates scatter plot of detected coordinates with new data. """
@@ -434,3 +470,34 @@ class CoordTransformWidget(Widget):
         currentRow += 1
         self.grid.addWidget(self.saveCalibButton, currentRow, 0)
         self.grid.addWidget(self.resetCoordsButton, currentRow, 1)
+
+
+def _savedScanCalibrations():
+    """``(key, label)`` of the calibrations saved by the Transform Calibration
+    panel that connect a detector to the scanner (in µm), newest first."""
+    from imswitch.imcontrol.model import transform_store
+    from imswitch.imcontrol.model.EtSTEDTransformService import CALIBRATION_PREFIX
+
+    try:
+        records = transform_store.list_records()
+    except Exception:  # noqa: BLE001 - an unreadable folder lists nothing
+        return []
+    return [(f"{CALIBRATION_PREFIX}{item['id']}", f"{item['id']} (saved calibration)") for item in records
+            if 'error' not in item and any(str(item.get(side, '')).startswith('scanner:')
+                                           for side in ('source_frame', 'target_frame'))]
+
+
+class _RefreshingComboBox(QtWidgets.QComboBox):
+    """A combo box that lists afresh each time it is opened, so a calibration
+    saved meanwhile can be chosen."""
+
+    def __init__(self, refresh, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._refresh = refresh
+
+    def showPopup(self):
+        try:
+            self._refresh()
+        except Exception:  # noqa: BLE001 - the list as it was
+            pass
+        super().showPopup()
