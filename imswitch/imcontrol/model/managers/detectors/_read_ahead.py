@@ -180,11 +180,12 @@ class ReadAhead:
                 # never past the task's end; a request beyond it is fetched
                 # as asked, and the driver says what is wrong
                 want = need if left < need else min(want, left)
-            data = np.asarray(self._fetch(want, kind))
+            data = np.atleast_1d(np.asarray(self._fetch(want, kind)))
             self.fetches += 1
-            if data.size == 0:
+            if len(data) == 0:
                 raise RuntimeError(f'The input task returned no samples for a read of {want}.')
-            self._fetched += int(data.size)
+            # samples, not values: a multi-channel read is (samples, channels)
+            self._fetched += int(len(data))
             if self.available() == 0:
                 self._buffer, self._pos = data, 0
             else:

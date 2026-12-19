@@ -473,6 +473,10 @@ class NidaqManager(SignalInterface):
             # rather than the common analog/digital output fields.
             add_channel(managerProperties.get('ctrInputLine'))
             add_channel(managerProperties.get('analogInputLine'))
+            # A scanner's read-back position (positionFeedback) is an input too.
+            feedback = managerProperties.get('positionFeedback')
+            if isinstance(feedback, dict):
+                add_channel(feedback.get('channel'))
 
         add_channel(setupInfo.nidaq.getTimerCounterChannel())
 
@@ -488,6 +492,22 @@ class NidaqManager(SignalInterface):
                 getattr(scanInfo, 'frameEndClockLine', None), integerMeansDev1=True
             )
         return tuple(sorted(names, key=str.casefold))
+
+    def analogInputCardsOf(self, participants=None):
+        """The detectors with an analog input (``analogInputLine``) among
+        ``participants`` (every detector when None), each with the NI card
+        its input is on. A card runs one analog-input task at a time, so a
+        counter's position-feedback task cannot share a card with them."""
+        cards = {}
+        detectors = getattr(self.__setupInfo, 'detectors', None) or {}
+        for name, info in detectors.items():
+            if participants is not None and name not in participants:
+                continue
+            line = (getattr(info, 'managerProperties', None) or {}).get('analogInputLine')
+            text = str(line or '').strip().lstrip('/')
+            if '/' in text:
+                cards[name] = text.split('/', 1)[0]
+        return cards
 
     def _cacheDetectedDeviceNames(self):
         """Best-effort one-time NI-DAQmx board discovery for diagnostics.
@@ -872,7 +892,21 @@ class NidaqManager(SignalInterface):
         dropped -- the channel ran at nidaqmx's own +-5 V whatever was
         declared -- so the defaults now state that range and a caller
         declaring another one gets it.
+
+        ``channel`` may also be a list of ``(channel, min_val, max_val)``:
+        one task reading them all on one clock, each in its own range (a
+        detector and its scanners' position feedback). ``read`` then returns
+        one row per channel, in that order.
         """
+        if isinstance(channel, (list, tuple)):
+            channels = [(str(c), lo, hi) for c, lo, hi in channel]
+            if not channels or any(lo is None or hi is None for _, lo, hi in channels):
+                raise NidaqManagerError(
+                    f'Analog input task "{name}" needs a channel and a voltage range for '
+                    f'each of its channels; got {channel!r}'
+                )
+        else:
+            channels = [(channel, min_val, max_val)]
         if min_val is None or max_val is None:
             raise NidaqManagerError(
                 f'Analog input task "{name}" needs a voltage range; got '
@@ -882,9 +916,10 @@ class NidaqManager(SignalInterface):
             return None
         aitask = nidaqmx.Task(name)
         with _closed_on_failure(aitask):
-            aitask.ai_channels.add_ai_voltage_chan(
-                channel, min_val=float(min_val), max_val=float(max_val)
-            )
+            for physical, low, high in channels:
+                aitask.ai_channels.add_ai_voltage_chan(
+                    physical, min_val=float(low), max_val=float(high)
+                )
             if acquisitionType == 'finite':
                 acqType = nidaqmx.constants.AcquisitionType.FINITE
             aitask.timing.cfg_samp_clk_timing(source=source,
@@ -895,7 +930,8 @@ class NidaqManager(SignalInterface):
                 aitask.triggers.start_trigger.cfg_dig_edge_start_trig(reference_trigger)
             # a PMT samples at the detectors' timer rate; the task's own maximum
             # (channel-dependent) must allow it
-            self._verifyTaskClock(aitask, f'analog input {channel}', rate, generated=False)
+            self._verifyTaskClock(aitask, 'analog input ' + ', '.join(c for c, _, _ in channels),
+                                  rate, generated=False)
             #self.__logger.debug(f'Created AI task: {name}')
         return aitask
 

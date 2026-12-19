@@ -217,6 +217,31 @@ def test_without_a_block_a_scan_rolls_back_saying_which_block_to_add():
     assert not manager.timeTagger.scanHeld
 
 
+def test_a_trajectory_is_refused_before_the_card_is_armed():
+    card = _shared_card()
+    manager = SwabianTimeTaggerManager(_DetectorInfo({}), "FLIM", _Nidaq(), timeTaggerManager=card)
+    info = _scan_info(manager)
+    info["trajectory"] = {"window_start": [0], "window_ticks": [2], "bin": [0]}
+    manager._onScanBuilt(info, {}, [])
+    stage, error = manager._nidaqManager.scanBuildFailures[0]
+    assert stage == "FLIM.prepare"
+    assert "does not measure trajectories yet" in str(error)
+    assert "APD or a PMT" in str(error)
+    assert manager._flim is None and manager._preparedScanGeneration is None
+    assert not card.scanHeld
+
+
+def test_a_trajectory_it_takes_no_part_in_is_not_refused():
+    card = _shared_card()
+    manager = SwabianTimeTaggerManager(_DetectorInfo({}), "FLIM", _Nidaq(), timeTaggerManager=card)
+    info = _scan_info(manager)
+    info[PARTICIPANTS_KEY] = ["APD"]
+    info["trajectory"] = {"window_start": [0], "window_ticks": [2], "bin": [0]}
+    manager._onScanBuilt(info, {}, [])
+    assert manager._nidaqManager.scanBuildFailures == []
+    assert manager._preparedScanGeneration is None and not card.scanHeld
+
+
 # --------------------------------------------------------------------------- #
 # A whole scan on the mock card                                                #
 # --------------------------------------------------------------------------- #

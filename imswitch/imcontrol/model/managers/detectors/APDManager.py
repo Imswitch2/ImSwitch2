@@ -34,9 +34,14 @@ from imswitch.imcontrol.model.virtual_microscope.detection import dead_time
 from ._card_sample import CardSampleSignal, card_sample_preset
 from ._mock_sample import MockSample
 from ._visit_order import VisitOrder
+from ._position_feedback import (
+    FEEDBACK_TASK, FeedbackWindows, SharedFeedback, card_of, counter_feedback_plan,
+    lagged_signals, shared_feedback, simulated_readings,
+)
 from ._trajectory_measure import (
     TrajectoryDetectorMixin, TrajectoryMeasurement, is_trajectory, run_trajectory,
 )
+from imswitch.imcontrol.model.scan_program.scan_info import TRAJECTORY_KEY
 
 UpdateRateInPixels = 0.05 # update image every Xth pixel, depends on how efficient the data transfer code is.
 #: The dwell ``mockPhotonCountMean`` and ``mockPhotonCountMax`` are given at:
@@ -1794,8 +1799,69 @@ class TrajectoryScanWorker(ScanWorker):
     trajectoryImage = Signal(object, object, str, object, int, object)
 
     def __init__(self, manager, scanInfoDict, signalDict):
+        info = scanInfoDict[TRAJECTORY_KEY]
+        feedback = list(info.get('feedback') or [])
+        commanded = signalDict
+        if feedback and manager._simulation_mode:
+            # the simulated scanner lags its command as its feedback says
+            signalDict = lagged_signals(signalDict, feedback, float(info['rate_hz']))
         super().__init__(manager, scanInfoDict, signalDict)
-        self._trajectory = TrajectoryMeasurement(scanInfoDict, self._frac_scan_det_rate, 'counts')
+        self.__logger = initLogger(self, tryInheritParent=True)
+        # A scanner read back (positionFeedback): the counter has no analog
+        # input of its own, so the scan's counters share one feedback task
+        # (_position_feedback), unless an analog detector has the card.
+        reads, reason = False, None
+        if feedback:
+            cards = getattr(manager._nidaqManager, 'analogInputCardsOf', None)
+            analog = cards(scanInfoDict.get(PARTICIPANTS_KEY)) if cards is not None else {}
+            reads, reason = counter_feedback_plan(feedback, analog)
+        self._trajectory = TrajectoryMeasurement(scanInfoDict, self._frac_scan_det_rate, 'counts',
+                                                 reads_feedback=reads)
+        self._feedbackShare = None
+        self._windowsRead = 0
+        if feedback and not reads:
+            self.__logger.warning(f'{self._name} bins this trajectory at the command, not at '
+                                  f'the read-back position: {reason}.')
+            self._trajectory.provenance['positions'] = {
+                'measured': [],
+                'how': f'each window binned at its command (lagged as set), not read back: '
+                       f'{reason}'}
+        if reads:
+            self._trajectory.provenance['positions']['task'] = (
+                'a task of its own on the analog output\'s sample clock, one reading per '
+                'waveform sample, shared by the scan\'s counters')
+            self._feedbackShare = shared_feedback(
+                manager._nidaqManager, info, self,
+                lambda: self._makeFeedback(scanInfoDict, commanded, feedback))
+
+    def _makeFeedback(self, scanInfoDict, signalDict, feedback):
+        """The scan's feedback windows: simulated, or read by a task on the
+        scanners' card, clocked by its analog output."""
+        info = scanInfoDict[TRAJECTORY_KEY]
+        rate = float(info['rate_hz'])
+        total = int(scanInfoDict['scan_samples_total'])
+        if self._manager._simulation_mode:
+            fetch = simulated_readings(signalDict, feedback, rate)
+            windows = FeedbackWindows(feedback, info['window_start'], info['window_ticks'], fetch,
+                                      total)
+            return SharedFeedback(windows, lambda: None)
+        nidaq = self._manager._nidaqManager
+        card = card_of(feedback[0]['channel'])
+        channels = [(e['channel'], e['min_volt'], e['max_volt']) for e in feedback]
+        generation = nidaq.startInputTask(
+            FEEDBACK_TASK, 'ai', channels, 'finite', f'/{card}/ao/SampleClock', rate,
+            -10.0, 10.0, total, False, 'ao/StartTrigger')
+
+        def fetch(_start, count):
+            data = np.asarray(nidaq.readInputTask(FEEDBACK_TASK, int(count),
+                                                  generation=generation), dtype=float)
+            # the driver reads one row per channel: make it (readings, channels)
+            return data[:, None] if data.ndim == 1 else data.T
+
+        windows = FeedbackWindows(feedback, info['window_start'], info['window_ticks'], fetch,
+                                  total)
+        return SharedFeedback(windows, lambda: nidaq.inputTaskDone(
+            FEEDBACK_TASK, generation, completeScan=False))
 
     def _runAcquisition(self):
         run_trajectory(self, self._windowCounts, self._publishTrajectory)
@@ -1807,7 +1873,25 @@ class TrajectoryScanWorker(ScanWorker):
         # The counter is cumulative: counts per sample, then per window.
         counts = np.concatenate(([data[0] - self._last_value], np.diff(data))).astype(float)
         self._last_value = data[-1]
-        return np.add.reduceat(counts, offsets)
+        values = np.add.reduceat(counts, offsets)
+        first = self._windowsRead
+        self._windowsRead += len(lengths)
+        if self._feedbackShare is None:
+            return values
+        # run_trajectory reads the windows in order: these are the next ones
+        return values, self._feedbackShare.windows.means(slice(first, self._windowsRead))
+
+    def close(self):
+        # Let go of the feedback first: the last counter to let go (or the
+        # first once every window is worked out) closes its task, which ends
+        # a read blocked on it. One counter stopped alone leaves the others
+        # reading.
+        share = self._feedbackShare
+        try:
+            if share is not None:
+                share.release(self)
+        finally:
+            super().close()
 
     def _publishTrajectory(self, measurement):
         accumulator = measurement.accumulator
