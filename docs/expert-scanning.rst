@@ -579,11 +579,28 @@ read -- for that scanner; the others stay at their command (lagged, if set).
 A window read more than half a pixel off the grid is binned nowhere. The
 image records which scanners were read back (``measurement:reduction``:
 ``positions``), and with recorded measurements every window's measured
-position per frame (``measured_centre_um``). An APD has no analog input in
-its counter task and keeps binning at the command. Simulated only: the
-mock's feedback is the command delayed by ``simulatedLagUs``. On a card with
-one analog-input converter, the PMT's task is the only analog input the scan
-may use.
+position per frame (``measured_centre_um``).
+
+An APD counts photons in a counter task, which has no analog input, so the
+scan's APDs share one more task: it reads the feedback channels on the
+analog output's own sample clock, one reading per waveform sample (two
+channels at a 100 kHz scan clock are 200 kS/s, which any card manages; at
+the detectors' 1 MHz timer they would be 2 MS/s, which most cannot), and
+each window's position is worked out once for all of them. A reading is
+the position as a sample is played, so a window's position is the trapezoid
+mean of the readings from its first sample to the one after its last (a
+plain mean of its own readings would be half a sample, 5 µs at 100 kHz,
+early). The image records it under ``positions``: ``task``. The APDs bin at
+the command instead, saying why in ``positions``: ``how`` and in the log,
+when a PMT takes part in the scan (it reads the feedback in its own task,
+and a card runs one analog-input task at a time) or when the feedback is
+not on the card that plays the scanner's command, whose clock their task
+follows.
+
+Simulated only: the simulated scanner lags its command by
+``simulatedLagUs`` and its feedback reports where it is, so the virtual
+sample shows what the binning gains (a 200 µs lag on a spiral: correlation
+with the sample 0.87 at the read-back position, 0.69 at the command).
 
 
 The report
