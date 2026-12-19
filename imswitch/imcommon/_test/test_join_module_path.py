@@ -37,12 +37,13 @@ def test_a_module_path_joins():
     assert joinModulePath('pkg.', 'Some_Manager2') == 'pkg.Some_Manager2'
 
 
+def test_an_empty_name_joins_as_before_and_is_left_to_the_caller():
+    assert joinModulePath('pkg', '') == 'pkg.'
+
+
 @pytest.mark.parametrize('segment', ['a-b', 'a b', 'a[0]', 'a\\b', 'a^b', 'a`b', '..x', 'a/b',
-                                     'thorlabs.kinesis-stage', 'tis.camera-ic4', ''])
+                                     'thorlabs.kinesis-stage', 'tis.camera-ic4'])
 def test_anything_but_a_module_name_is_refused_with_value_error(segment):
-    if segment == '':
-        assert joinModulePath('pkg', segment) == 'pkg.'      # as before: the caller's to refuse
-        return
     with pytest.raises(ValueError):
         joinModulePath('pkg', segment)
 

@@ -26,13 +26,29 @@ def test_the_colours_are_colour_sciences_within_one_level(gamma):
     assert worst <= 1, worst
 
 
-@pytest.mark.parametrize('value', [300, 359.9, 830.1, 1064, float('nan'), float('inf'), None, 'x'])
+@pytest.mark.parametrize('value', [300, 359.9, 780.1, 785, 808, 830, 1064, float('nan'),
+                                   float('inf'), None, 'x'])
 def test_outside_the_table_or_not_a_number_is_white_as_a_string(value):
     assert wavelengthToHex(value) == WHITE
 
 
-def test_the_ends_of_the_table_have_a_colour():
-    assert wavelengthToHex(360) != WHITE and wavelengthToHex(830) is not None
+def test_the_ends_of_the_visible_range_have_a_colour():
+    # colour-science accepted 360-780 nm; above it the old code gave white
+    assert wavelengthToHex(360) != WHITE and wavelengthToHex(780) != WHITE
+
+
+def test_a_comment_line_more_in_the_table_changes_nothing(tmp_path, monkeypatch):
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcommon.view.guitools import colorutils
+    original = (Path(dirtools.DataFileDirs.Root) / 'cie1931_2deg_cmf.csv').read_text(encoding='utf-8')
+    (tmp_path / 'cie1931_2deg_cmf.csv').write_text('# one more note\n' + original, encoding='utf-8')
+    before = wavelengthToHex(550)
+    monkeypatch.setattr(dirtools.DataFileDirs, 'Root', str(tmp_path))
+    colorutils._cmfs.cache_clear()
+    try:
+        assert wavelengthToHex(550) == before
+    finally:
+        colorutils._cmfs.cache_clear()
 
 
 def test_the_spectrum_runs_from_blue_to_red():

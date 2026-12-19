@@ -1,12 +1,13 @@
 """Colours for wavelengths: a laser's or a channel's colour in the GUI.
 
 The colour of a wavelength is the CIE 1931 2° standard observer's response
-(``imswitch/_data/cie1931_2deg_cmf.csv``, 1 nm steps from 360 to 830 nm,
-interpolated linearly), in sRGB (D65, sRGB encoding), clipped to the gamut,
-then brightened by ``** (1 / gamma)`` so that the ends of the spectrum stay
+(``imswitch/_data/cie1931_2deg_cmf.csv``, 1 nm steps, interpolated
+linearly), in sRGB (D65, sRGB encoding), clipped to the gamut, then
+brightened by ``** (1 / gamma)`` so that the ends of the spectrum stay
 visible. This is what colour-science's ``wavelength_to_XYZ`` and
-``XYZ_to_sRGB`` gave, within 1/255 per channel over 400-700 nm, without the
-dependency.
+``XYZ_to_sRGB`` gave, within 1/255 per channel, without the dependency.
+Like it, only 360-780 nm have a colour (the table goes on to 830 nm): a
+785 nm or 808 nm laser stays white, as before, rather than near-black.
 """
 import os
 from functools import lru_cache
@@ -15,8 +16,10 @@ import numpy as np
 
 from imswitch.imcommon.model import dirtools
 
-#: Returned for a wavelength outside the table, or not a number.
+#: Returned for a wavelength outside 360-780 nm, or not a number.
 WHITE = '#ffffff'
+#: The range colour-science's wavelength_to_XYZ accepted.
+VISIBLE_NM = (360.0, 780.0)
 
 # XYZ (D65) -> linear sRGB, IEC 61966-2-1.
 _XYZ_TO_SRGB = np.array([[3.2406, -1.5372, -0.4986],
@@ -27,7 +30,13 @@ _XYZ_TO_SRGB = np.array([[3.2406, -1.5372, -0.4986],
 @lru_cache(maxsize=1)
 def _cmfs():
     path = os.path.join(dirtools.DataFileDirs.Root, 'cie1931_2deg_cmf.csv')
-    table = np.loadtxt(path, delimiter=',', comments='#', skiprows=5)
+    rows = []
+    with open(path, encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if line and not line.startswith('#') and line[0].isdigit():
+                rows.append([float(v) for v in line.split(',')[:4]])
+    table = np.array(rows)
     return table[:, 0], table[:, 1:4]
 
 
@@ -38,13 +47,13 @@ def _srgbEncode(linear):
 
 def wavelengthToHex(wavelength: float, gamma: float = 2.4) -> str:
     """The colour of ``wavelength`` (nm) as ``'#rrggbb'``. White for a
-    wavelength outside 360-830 nm or one that is not a number."""
+    wavelength outside 360-780 nm or one that is not a number."""
     try:
         wavelength = float(wavelength)
     except (TypeError, ValueError):
         return WHITE
     nm, cmfs = _cmfs()
-    if not np.isfinite(wavelength) or not nm[0] <= wavelength <= nm[-1]:
+    if not np.isfinite(wavelength) or not VISIBLE_NM[0] <= wavelength <= VISIBLE_NM[1]:
         return WHITE
     xyz = np.array([np.interp(wavelength, nm, cmfs[:, k]) for k in range(3)])
     srgb = np.clip(_srgbEncode(_XYZ_TO_SRGB @ xyz), 0, 1)
