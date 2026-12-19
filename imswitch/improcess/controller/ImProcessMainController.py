@@ -48,6 +48,7 @@ class ImProcessMainController(MainController):
         # Connect view signals
         self.__mainView.sigClosing.connect(self.closeEvent)
         self.__mainView.sigLoadProcessorRequested.connect(self._load_runtime_processor)
+        self._connectNamedLayouts()
         if hasattr(self.__mainView, 'sigLoadReconstructorRequested'):
             self.__mainView.sigLoadReconstructorRequested.connect(
                 self._load_runtime_reconstructor
@@ -1291,6 +1292,40 @@ class ImProcessMainController(MainController):
             manager.closeAll()
         except Exception as e:
             self.__logger.warning(f'Failed to close the image windows: {e}')
+
+    # -- View > Layouts: named panel arrangements, per setup --------------------
+
+    def _connectNamedLayouts(self):
+        view = self.__mainView
+        if not hasattr(view, 'sigSaveLayoutAs'):
+            return
+        from imswitch.imcommon.model import named_layouts
+        from imswitch.improcess.model.processing_config import selected_setup_name
+
+        self._layoutsSetup = selected_setup_name() or '(ImProcess on its own)'
+        self._layoutsPath = named_layouts.layoutsFilePath(named_layouts.IMPROCESS_LAYOUTS_FILENAME)
+        view.sigSaveLayoutAs.connect(self.saveLayoutAs)
+        view.sigSwitchLayout.connect(self.switchLayout)
+        view.sigDeleteLayout.connect(self.deleteLayout)
+        self.refreshLayoutsMenu()
+
+    def refreshLayoutsMenu(self):
+        from imswitch.imcommon.controller import named_layouts_commands as layouts
+        layouts.refresh(self.__mainView, self._layoutsSetup, self._layoutsPath)
+
+    def saveLayoutAs(self):
+        from imswitch.imcommon.controller import named_layouts_commands as layouts
+        layouts.saveAs(self.__mainView, self._layoutsSetup, self.__logger, self._layoutsPath,
+                       getState=self.__mainView.getNamedLayoutState)
+
+    def switchLayout(self, name):
+        from imswitch.imcommon.controller import named_layouts_commands as layouts
+        layouts.switch(self.__mainView, self._layoutsSetup, name, self._layoutsPath,
+                       setState=self.__mainView.setNamedLayoutState)
+
+    def deleteLayout(self):
+        from imswitch.imcommon.controller import named_layouts_commands as layouts
+        layouts.delete(self.__mainView, self._layoutsSetup, self.__logger, self._layoutsPath)
 
     def closeEvent(self):
         # The windows go first: they reference the results and the viewer facade

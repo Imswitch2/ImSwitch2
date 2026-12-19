@@ -135,6 +135,10 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveCoeffs = QtCore.Signal()
     sigSaveCoeffsAll = QtCore.Signal()
     sigOpenFolderPreferences = QtCore.Signal()
+    # View > Layouts: named panel arrangements (imcommon/model/named_layouts.py)
+    sigSaveLayoutAs = QtCore.Signal()
+    sigSwitchLayout = QtCore.Signal(str)
+    sigDeleteLayout = QtCore.Signal()
     #: The user picked an image display in Preferences > Image display
     #: (``"napari"`` or ``"windows"``); it applies at the next start.
     sigImageDisplayChosen = QtCore.Signal(str)
@@ -752,6 +756,13 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         resetLayoutAction = QtWidgets.QAction('Reset layout', self)
         resetLayoutAction.triggered.connect(self.resetLayout)
         viewMenu.addAction(resetLayoutAction)
+        # Named layouts, as in ImControl: the saved names are put in by
+        # setNamedLayouts once the controller has read them.
+        from imswitch.imcommon.view.guitools.named_layouts_menu import MENU_TOOLTIP
+        self.layoutsMenu = viewMenu.addMenu('Layouts')
+        self.layoutsMenu.setToolTipsVisible(True)
+        self.layoutsMenu.setToolTip(MENU_TOOLTIP)
+        self.setNamedLayouts([])
 
         # Window menu: the open image windows plus Tile and Cascade. Built
         # always, shown only in window mode (setImageDisplayMode).
@@ -2316,6 +2327,51 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             # fall back to the default placement silently.
             pass
         self._applyStartupHiddenDocks()
+        self._syncDockVisibilityActions()
+
+    # --- View > Layouts ---------------------------------------------------------
+
+    def setNamedLayouts(self, names) -> None:
+        """Rebuild View > Layouts: save, the saved names, delete, default."""
+        from imswitch.imcommon.view.guitools.named_layouts_menu import fillLayoutsMenu
+        fillLayoutsMenu(
+            self.layoutsMenu, names,
+            onSave=self.sigSaveLayoutAs.emit, onSwitch=self.sigSwitchLayout.emit,
+            onDelete=self.sigDeleteLayout.emit, onDefault=self.resetLayout,
+            defaultToolTip='The panels as ImProcess starts with them for this setup (as Reset layout).')
+
+    def askLayoutName(self, message=''):
+        from imswitch.imcommon.view.guitools.named_layouts_menu import askLayoutName
+        return askLayoutName(self, message)
+
+    def askToReplaceLayout(self, name):
+        from imswitch.imcommon.view.guitools.named_layouts_menu import askToReplaceLayout
+        return askToReplaceLayout(self, name)
+
+    def askLayoutToDelete(self, names):
+        from imswitch.imcommon.view.guitools.named_layouts_menu import askLayoutToDelete
+        return askLayoutToDelete(self, names)
+
+    def showStatusLine(self, text, error=False) -> None:
+        """A layout saved, deleted or refused: an error stays until the next message."""
+        self.showStatusMessage(text, 0 if error else 6000)
+
+    def getNamedLayoutState(self) -> dict:
+        """What a named layout keeps: the layout state (dock arrangement and
+        the analysis tools opened at run time) and which panels are shown."""
+        state = self.getLayoutState()
+        state['shown'] = {title: not dock.isHidden() for title, dock in self.docks.items()}
+        return state
+
+    def setNamedLayoutState(self, state: dict) -> None:
+        """Arrange the panels as a named layout has them: the tools it had
+        open are opened, the docks arranged, and each panel it names shown or
+        hidden as it was (a panel it does not name keeps its place)."""
+        self.setLayoutState(state)
+        for title, shown in dict((state or {}).get('shown') or {}).items():
+            dock = self.docks.get(title)
+            if dock is not None:
+                setDockVisible(dock, bool(shown), raiseTab=False)
         self._syncDockVisibilityActions()
 
     def runtimeAnalysisToolIdsLoaded(self) -> list[str]:
