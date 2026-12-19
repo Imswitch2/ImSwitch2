@@ -40,7 +40,7 @@ def _trapezoid(volts, start, ticks, total):
             continue
         hi = min(s + t, total - 1)
         x = np.arange(s, hi + 1)
-        out.append(np.trapz(volts[s:hi + 1], x, axis=0) / (hi - s) if hi > s else volts[s])
+        out.append(np.trapezoid(volts[s:hi + 1], x, axis=0) / (hi - s) if hi > s else volts[s])
     return np.array(out)
 
 
