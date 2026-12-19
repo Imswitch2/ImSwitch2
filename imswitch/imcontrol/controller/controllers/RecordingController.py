@@ -636,10 +636,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self.refreshStorageProfiles()
 
     def snapSaveModeChanged(self):
+        """ Snaps sent only to the image display write no file, so the snap
+        format does not apply then; the recording format is not the snap's
+        and stays as the user set it. """
         saveMode = SaveMode(self._widget.getSnapSaveMode())
-        self._widget.setsaveFormatEnabled(saveMode != SaveMode.RAM)
-        if saveMode == SaveMode.RAM:
-            self._widget.setsaveFormat(SaveFormat.TIFF.value)
+        self._widget.setSaveSnapFormatEnabled(saveMode != SaveMode.RAM)
 
     def snapFromPanel(self):
         """ The Snap button: a snap refused in advance (storage profile,
@@ -5405,13 +5406,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def setRecFileFormat(self, fileFormat: str) -> None:
         """ Sets the file format recordings are saved in: 'HDF5', 'TIFF' or
         'ZARR' (any case) -- the Recording widget's "File format". Raises
-        ValueError for any other name, and RuntimeError while snaps are set
-        to go to the image display, which fixes the format to TIFF. """
-        if not self._widget.isSaveFormatEditable():
-            raise RuntimeError(
-                'The recording file format is fixed to TIFF while the snap '
-                'save mode sends snaps to the image display.'
-            )
+        ValueError for any other name. """
         if not self._widget.setSaveFormatByName(fileFormat):
             raise ValueError(
                 f'Unknown recording format {fileFormat!r}; use HDF5, TIFF or ZARR.'

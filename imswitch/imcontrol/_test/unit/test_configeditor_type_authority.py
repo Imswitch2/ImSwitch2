@@ -519,7 +519,8 @@ def test_the_corpus_is_what_the_plan_says():
     # 33: storm_mock_setup.json, the STORM mock (a camera in the SMLM modality).
     # 34: sted_slm_mock_setup.json, the STED mock with a simulated SLM.
     # 35: widefield_mock_setup.json, the complete widefield mock.
-    assert len(shipped_setups()) == 35
+    # 36: confocal_mock_setup.json, the confocal demo (no camera, no 561).
+    assert len(shipped_setups()) == 36
     # + the four scan engines, + the step-board positioner and laser managers;
     # + main's mock power meter, mock PAX, Thorlabs PM100 and PAX1000.
     assert len(generated_fixtures()) == 72

@@ -870,6 +870,13 @@ class EtSTEDInfo:
     invertY: bool = False
     """ Invert Y value before transforming coordinates of a detected event. """
 
+    triggeredScan: Optional[str] = None
+    """ A saved scan (a file the Scan panel's Save wrote) the EtSTED panel
+    starts with as the scan each event gets, so the Scan panel can keep its
+    own (an overview): a file name in the user's ``imcontrol_scans`` folder
+    (then the shipped one), or a path. ``null``/omitted: none until **Load
+    scan parameters** or **Load scan file…**. """
+
 
 @dataclass(frozen=True)
 class NidaqInfo:

@@ -252,8 +252,9 @@ class EtMonalisaWidget(Widget):
         self.scanInitiationPar.addItems(self.scanInitiation)
         self.scanInitiationPar.setCurrentIndex(0)
 
-    def updateCoordTransformCoeffPar(self):
-        """ Update dropdown list of available coordinate transform coefficient parameters. """
+    def updateCoordTransformCoeffPar(self, select=None):
+        """ Update dropdown list of available coordinate transform coefficient
+        parameters; ``select`` (a file just saved) is chosen when listed. """
         self.transformCoefs = list()
         self.transformCoefsPar.clear()
         for transform in os.listdir(self.transformDir):
@@ -262,7 +263,8 @@ class EtMonalisaWidget(Widget):
                     transform = transform.split('.')[0]
                     self.transformCoefs.append(transform)
         self.transformCoefsPar.addItems(self.transformCoefs)
-        self.transformCoefsPar.setCurrentIndex(0)
+        self.transformCoefsPar.setCurrentIndex(
+            self.transformCoefs.index(select) if select in self.transformCoefs else 0)
 
     def setEventScatterData(self, x, y):
         """ Updates scatter plot of detected coordinates with new data. """

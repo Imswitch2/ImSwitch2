@@ -1,6 +1,6 @@
 {
  "setupFormat": 2,
- "// description": "Hardware-free etSTED: a widefield arm and a STED arm on ONE virtual specimen, on a SIMULATED NI-DAQ with the ADVANCED scan panel (galvo scan designer). The specimen (virtual_samples/vimentin_beads.json) is the ATTO 647N vimentin cell with 100 nm multicolour beads around it. Widefield arm: the Camera (mock Hamamatsu, 512x512 px of 0.05 um, free-running) images it lit by 488 (EXC): only the beads show (ATTO 647N barely absorbs at 488 nm) -- plus a transient Gaussian spot about every 50th frame, somewhere in the field (mockSample.events), the activity to trigger on. The camera is mounted slightly rotated (1.5 deg) and shifted (0.6, -0.4 um) against the scan, as a real one is. STED arm: the APD scans the same specimen with 640 (EXC) and the 775 (STED) donut (virtual STED, pySTED's physics; simulated power calibrations sim-640exc/775sted, 20 uW and 350 mW at full range): vimentin and the beads. Workflow: image the beads on both (Camera at 488, a confocal scan at 640), register them in the Transform Calibration panel (Beads) to get cam_to_scan; then trigger on the camera's spots (EtSTED panel, or the Smart Pipeline etsted_cell_events.json) and STED a close-up where a spot falls on the cell the confocal segmented. Galvo range +-25 um (+-10 V at 2.5 um/V): the Scan panel opens with a 40 x 40 um overview of the whole cell (scan.defaultScan), and covers the camera's 25.6 um field.",
+ "// description": "Hardware-free etSTED: a widefield arm and a STED arm on ONE virtual specimen, on a SIMULATED NI-DAQ with the ADVANCED scan panel (galvo scan designer). The specimen (virtual_samples/vimentin_beads.json) is the ATTO 647N vimentin cell with 100 nm multicolour beads around it. Widefield arm: the Camera (mock Hamamatsu, 512x512 px of 0.05 um, free-running) images it lit by 488 (EXC): only the beads show (ATTO 647N barely absorbs at 488 nm) -- plus a transient Gaussian spot about every 50th frame, somewhere in the field (mockSample.events), the activity to trigger on. The camera is mounted slightly rotated (1.5 deg) and shifted (0.6, -0.4 um) against the scan, as a real one is. STED arm: the APD scans the same specimen with 640 (EXC) and the 775 (STED) donut (virtual STED, pySTED's physics; simulated power calibrations sim-640exc/775sted, 20 uW and 350 mW at full range): vimentin and the beads. Workflow: record the overview the Scan panel opens with (640 on: a 40 x 40 um scan of the whole cell, scan.defaultScan), snap the camera (488 on) and the APD in the Transform Calibration panel (Beads) and save cam_to_scan -- snaps and recordings give the same calibration, in scan um; then trigger on the camera's spots with the EtSTED panel (it starts on the 2 x 2 um STED close-up, etSTED.triggeredScan, and on cam_to_scan) or with the Smart Pipeline etsted_cell_events.json (only spots on the cell the overview shows). Galvo range +-25 um (+-10 V at 2.5 um/V), which covers the camera's 25.6 um field.",
  "detectors": {
   "Camera": {
    "analogChannel": null,
@@ -189,7 +189,8 @@
  "etSTED": {
   "swapXY": false,
   "invertX": false,
-  "invertY": false
+  "invertY": false,
+  "triggeredScan": "etsted_demo_sted_closeup.json"
  },
  "availableWidgets": [
   "Settings",
