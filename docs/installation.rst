@@ -117,6 +117,25 @@ Option B: Install from source (recommended for developers)
    pip install -e ".[test]" ruff
    pip install -r docs/requirements-readthedocs.txt
 
+.. _monalisa-dlls:
+
+**The classic MoNaLISA reconstruction's DLLs (Windows, optional).** The
+*Legacy DLL* preset of the MoNaLISA reconstruction calls five Windows DLLs
+(68 MB: ``GPU_acc_recon``, the CUDA 9 runtime, OpenCV 3.4). They are not in
+the package; the Windows installer carries them, and for any other install
+
+.. code-block:: bash
+
+   imswitch-monalisa-dlls fetch                  # downloads and checks them
+   imswitch-monalisa-dlls install --from <folder or .zip>   # without internet
+   imswitch-monalisa-dlls status
+
+puts them in ``ImSwitchConfig/libs/monalisa``. ``fetch`` takes them from the
+original ImSwitch repository at a pinned commit and refuses any file whose
+SHA-256 differs. Nothing else needs them: the default reconstruction and its
+``dll_python`` port are Python. ``IMSWITCH_MONALISA_DLL_DIR`` points to
+another folder that holds them.
+
 SLM support uses the separately released SLMCore package. The hardware
 extra installs the pinned Qt-enabled release. To add only SLMCore to an
 existing ImSwitch environment:
