@@ -7,10 +7,11 @@ a ``jerk_max`` it keeps the historical 1e-2 µs. That choice is what is tested
 here, through ``make_signal`` as the scan uses it. (This file replaces one
 that was written against an API that never existed and was always skipped.)
 
-What a jerk limit does to the sampled waveform depends on dt_fix against the
-sample interval: at 100 kHz (10 µs) a transition of 1 µs leaves the samples
-unchanged, and one long enough to matter can make the spline's knots
-non-increasing, which the designer refuses (last test).
+A longer transition reshapes the samples around each turn-around: on this
+scan (100 kHz, acc_max 0.05) jerk_max 0.05 (1 µs) moves about half the
+samples by up to 0.3 V, 0.02 (2.5 µs) by up to 1 V; from about 5 µs on the
+sample count can change by one; and one so long that the spline's knots stop
+increasing (10 µs) is refused (last test).
 """
 import numpy as np
 import pytest
@@ -59,6 +60,17 @@ def test_the_jerk_limit_does_not_change_the_image_geometry():
     assert list(positionsPlain) == list(positionsLimited)
     assert infoPlain['img_dims'] == infoLimited['img_dims']
     assert len(plain['X']) == len(limited['X'])
+
+
+def test_a_longer_transition_reshapes_the_turn_arounds_more():
+    _, plain, _, _ = _design()
+    change = {}
+    for jerk in (0.5, 0.05, 0.02):
+        _, limited, _, _ = _design(f',"jerk_max":{jerk}')
+        assert len(limited['X']) == len(plain['X'])
+        change[jerk] = float(np.abs(np.asarray(limited['X']) - np.asarray(plain['X'])).max())
+    assert 0 < change[0.5] < change[0.05] < change[0.02]
+    assert change[0.05] == pytest.approx(0.30, abs=0.02)      # volts, this scan
 
 
 def test_a_jerk_max_too_small_for_the_scan_is_refused_not_turned_into_a_bad_waveform():

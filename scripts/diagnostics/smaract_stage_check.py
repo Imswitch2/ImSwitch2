@@ -29,18 +29,19 @@ OK_to_run = None
 
 class TestSmarACTPositionManager(TestCase):
 
-    def setUp(self) -> None:
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Asked once, before any test connects to the stage; anything but
+        # "y" skips every test, whichever were named on the command line.
         global OK_to_run
         if OK_to_run is None:
-            print(
-                'WARNING!!! This is a hardware test. The stage will move in random directions. Only run this if that is safe')
-            answer = input('Continue? [n]')
-            if answer.lower() != 'y':
-                OK_to_run = False
-            else:
-                OK_to_run = True
-        elif OK_to_run is False:
-            raise RuntimeError('Cannot run test as running hasnt been confirmed')
+            print('WARNING: this is a hardware test. The SmarACT stage will move: each '
+                  'axis by one step, then every axis to 0. Only run this if that is safe.')
+            OK_to_run = input('Continue? [n] ').strip().lower() == 'y'
+        if not OK_to_run:
+            raise unittest.SkipTest('the stage may move only after a "y"')
+
+    def setUp(self) -> None:
         options, optionsDidNotExist = configfiletools.loadOptions()
         setupInfo = configfiletools.loadSetupInfo(options, ViewSetupInfo)
         p_info = setupInfo.positioners['SmarACT']
