@@ -1820,6 +1820,7 @@ class DeviceCanvas(QScrollArea):
             if custom_keys:
                 summary_parts.append(
                     f"{len(custom_keys)} custom propert{'y' if len(custom_keys) == 1 else 'ies'}"
+                    " (not read by ImSwitch)"
                 )
             if summary_parts:
                 summary_lbl = QLabel(
@@ -1832,7 +1833,9 @@ class DeviceCanvas(QScrollArea):
 
         hlay.addStretch()
 
-        if category_schema:
+        # Only where there is a setting ImSwitch reads, or keys to tidy away:
+        # an empty dialog that takes any key invited settings that do nothing.
+        if category_schema and (category_schema.get("fields") or category_values):
             settings_btn = QPushButton("⚙ Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
@@ -7295,10 +7298,13 @@ class MainWindow(QMainWindow):
         current = settings_root.get(cat)
         if not isinstance(current, dict):
             current = {}
+        # Keys no schema defines are read by nothing: shown so they can be
+        # removed, but no new ones are offered.
+        known = {field_def["key"] for field_def in schema.get("fields", [])}
         dlg = SectionEditorDialog(
             cat, schema, current, data, self,
             title_prefix="Edit category settings",
-            allow_custom_fields=True,
+            allow_custom_fields=any(key not in known for key in current),
         )
         if dlg.exec_() != QDialog.Accepted:
             return

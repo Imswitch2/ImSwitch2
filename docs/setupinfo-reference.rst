@@ -1721,15 +1721,18 @@ deviceCategorySettings
 
 Optional settings that apply to a whole device category rather than to one
 device, keyed by category name (``lasers``, ``positioners``, ...).  The config
-editor edits them with the **Settings** button in each category header.
+editor edits them with the **Settings** button in a category header, shown
+for a category ImSwitch reads settings of (``lasers``) or where the setup
+already holds keys for it.
 
 * ``lasers.powerMode`` (``"coupled"`` | ``"separated"``, default
   ``"coupled"``): ``coupled`` uses the current Live power during scans;
   ``separated`` keeps independent Live and Scan power settings.
 
-Any other key is kept as written: the editor's **Add property** button adds
-freeform keys (JSON values), and the Custom tab lists, edits and removes them.
-ImSwitch itself reads only the keys documented here.
+ImSwitch reads only the keys documented here. Any other key is kept as
+written but does nothing: the validator warns about it
+(``category.unread-key``), the category header counts it as "not read by
+ImSwitch", and the dialog lists it so it can be removed.
 
 **Example**:
 
