@@ -6905,6 +6905,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         self._data = {cat: {} for cat in DEVICE_CATS}
+        self.__dict__["_disk_state"] = None
         self._data["availableWidgets"] = []
         self._path = ""
         self._set_modified(False)
@@ -6952,6 +6953,7 @@ class MainWindow(QMainWindow):
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
             self._path = path
+            self._remember_disk_state(path)
             self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
@@ -7108,6 +7110,8 @@ class MainWindow(QMainWindow):
                 self._runtime_setup_path = None
             if was_current:
                 self._path = str(target)
+                if self.__dict__.get("_disk_state"):
+                    self._disk_state["path"] = str(Path(target).resolve())
             if was_compare:
                 self._compare_path = str(target)
             if old_resolved in self._saved_files:
@@ -7237,7 +7241,12 @@ class MainWindow(QMainWindow):
                 # Strip empty "others" dict to keep saved JSON clean
                 if "others" in data_to_write and not data_to_write["others"]:
                     del data_to_write["others"]
+            merged = self._merge_disk_changes(path, data_to_write)
+            if merged is None:
+                return                              # the user kept the disk's version
+            data_to_write, carried = merged
             _write_json_atomically(path, data_to_write)
+            self._remember_disk_state(path, written=data_to_write)
             if (state.get("_runtime_setup_path") and self._is_running_setup(path)
                     and self._runtime_documents.get("primary") is not self._data):
                 self._runtime_invalid_names.update(self._data.get("detectors", {}))
@@ -7255,9 +7264,63 @@ class MainWindow(QMainWindow):
             self._note_saved(path)
             if compare_mode:
                 self._refresh_compare_choices(auto_load=True)
-            self._status.setText(f"Saved: {path}")
+            if carried:
+                self._refresh_canvas()
+                self._status.setText(
+                    f"Saved: {path} (kept what ImSwitch saved meanwhile: "
+                    f"{', '.join(carried)})")
+            else:
+                self._status.setText(f"Saved: {path}")
         except Exception as e:
             QMessageBox.critical(self, "Save Error", describeError(e, "Save Error"))
+
+    @staticmethod
+    def _read_json_quietly(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _remember_disk_state(self, path, written=None):
+        """The file as it is on disk and the document as the Studio holds
+        it, now: what a later save compares against (disk_merge)."""
+        disk = copy.deepcopy(written) if written is not None else self._read_json_quietly(path)
+        self.__dict__["_disk_state"] = None if disk is None else {
+            "path": str(Path(path).resolve()), "disk": disk,
+            "studio": copy.deepcopy(self._data)}
+
+    def _merge_disk_changes(self, path, data_to_write):
+        """``(data, carried)``: ``data_to_write`` with what ImSwitch saved into
+        the file since the Studio read it, or None when both changed a
+        section and the user keeps the file's version."""
+        known = self.__dict__.get("_disk_state")
+        if not known or known["path"] != str(Path(path).resolve()):
+            return data_to_write, []
+        now = self._read_json_quietly(path)
+        if now is None or now == known["disk"]:
+            return data_to_write, []
+        from imswitch.imcontrol.model.configeditor.disk_merge import merge_disk_changes
+        merge = merge_disk_changes(known["disk"], now, known["studio"], self._data,
+                                   data_to_write)
+        if merge.conflicts:
+            answer = QMessageBox.question(
+                self, "The file changed on disk",
+                "Since this setup was opened, ImSwitch (or another program) changed "
+                f"these sections, which you changed too: {', '.join(merge.conflicts)}.\n\n"
+                "Save replaces them with your version. Cancel keeps the file as it "
+                "is; your changes stay open here.",
+                QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Save:
+                self._status.setText(f"Not saved: {path} changed on disk")
+                return None
+        for key in merge.carried:
+            if key in merge.data:
+                self._data[key] = copy.deepcopy(merge.data[key])
+            else:
+                self._data.pop(key, None)
+        return merge.data, merge.carried
 
     def _confirm_discard(self) -> bool:
         if not self._modified:
@@ -7892,6 +7955,7 @@ class MainWindow(QMainWindow):
         # An unsaved new config has no disk state to restore; reset it to the
         # same empty structure created by New without prompting a second time.
         self._data = {cat: {} for cat in DEVICE_CATS}
+        self.__dict__["_disk_state"] = None
         self._data["availableWidgets"] = []
         self._set_modified(False)
         self._refresh_canvas()
