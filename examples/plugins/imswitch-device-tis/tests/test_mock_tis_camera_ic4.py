@@ -49,6 +49,7 @@ def test_each_trigger_yields_a_distinct_frame(manager):
     Asserting the *count* alone would not catch it — duplicates still arrive.
     Distinctness is the assertion that discriminates.
     """
+    manager.startChunkConsumer('reader')  # a reader that needs every frame
     manager.startAcquisition()
     manager._camera.simulate_hardware_trigger(5)
 
@@ -62,6 +63,7 @@ def test_each_trigger_yields_a_distinct_frame(manager):
 def test_get_chunk_is_3d(manager):
     """readChunk does list.extend, which iterates axis 0 — 2-D silently
     decomposes one image into H row vectors and corrupts the recording."""
+    manager.startChunkConsumer('reader')  # a reader that needs every frame
     manager.startAcquisition()
     manager._camera.simulate_hardware_trigger(2)
 
@@ -83,6 +85,7 @@ def test_get_chunk_is_empty_without_triggers(manager):
 
 
 def test_get_chunk_drains(manager):
+    manager.startChunkConsumer('reader')  # a reader that needs every frame
     manager.startAcquisition()
     manager._camera.simulate_hardware_trigger(3)
 
@@ -93,6 +96,7 @@ def test_get_chunk_drains(manager):
 def test_get_latest_frame_does_not_drain(manager):
     """Live view polls this on a timer; it must not steal frames from a
     concurrent recording pulling through readChunk."""
+    manager.startChunkConsumer('reader')  # a reader that needs every frame
     manager.startAcquisition()
     manager._camera.simulate_hardware_trigger(2)
 
@@ -107,6 +111,7 @@ def test_live_view_survives_a_concurrent_recording_drain(manager):
     through readChunk. Reading 'latest' off the pending queue made every poll
     that landed after a drain return black — the live view flickered to black
     for exactly as long as a recording was running."""
+    manager.startChunkConsumer('reader')  # a reader that needs every frame
     manager.startAcquisition()
     manager._camera.simulate_hardware_trigger(3)
     before = manager.getLatestFrame()
@@ -139,6 +144,7 @@ def test_no_frames_produced_while_not_streaming(manager):
 def test_queue_is_bounded_and_drops_oldest():
     mgr = _makeManager(maxQueuedFrames=4)
     try:
+        mgr.startChunkConsumer('reader')  # a reader that needs every frame
         mgr.startAcquisition()
         mgr._camera.simulate_hardware_trigger(10)
 
@@ -320,6 +326,7 @@ def test_readchunk_distributes_whole_frames_to_each_consumer(manager):
     """End-to-end against the real base-class fan-out: BeadRec and recording
     poll the same detector concurrently and must each get whole (H, W) frames."""
     manager.startAcquisition()
+    manager.startChunkConsumer('recording')
     manager._camera.simulate_hardware_trigger(3)
 
     recFrames = manager.readChunk('recording')

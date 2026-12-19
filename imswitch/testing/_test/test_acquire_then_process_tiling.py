@@ -2,9 +2,9 @@
 against its own tiles, and the saved mosaic opened in ImProcess -- one run of the
 real program.
 
-The grid is the ground truth: 15 um steps over an 800 px (24 um) field at 0.03 um
-per pixel give tiles 500 px apart that overlap by 300 px, so the mosaic is
-500 + 800 = 1300 px each way, and the stage has to visit (0|15, 0|15) um. The
+The grid is the ground truth: 15 um steps over a 1024 px (30.7 um) field at 0.03 um
+per pixel give tiles 500 px apart that overlap by 524 px, so the mosaic is
+500 + 1024 = 1524 px each way, and the stage has to visit (0|15, 0|15) um. The
 virtual cell is the same wherever the stage looks, so neighbouring tiles must
 agree on their shared strip.
 
@@ -24,9 +24,9 @@ from ._acquire_then_process import needsRealViewer, story
 
 pytestmark = [pytest.mark.nohardware, needsRealViewer]
 
-STEP_UM, PIXEL_UM, FIELD_PX = 15.0, 0.03, 800
+STEP_UM, PIXEL_UM, FIELD_PX = 15.0, 0.03, 1024
 STEP_PX = round(STEP_UM / PIXEL_UM)            # 500
-MOSAIC_PX = STEP_PX + FIELD_PX                 # 1300
+MOSAIC_PX = STEP_PX + FIELD_PX                 # 1524
 
 SCRIPT = '''
 import json
@@ -120,7 +120,7 @@ def tile():
             tileShapes=sorted({tuple(t.shape) for t in tiles.values()}),
             files=sorted(os.listdir(folder)),
             agreement=agreement(manifest, tiles),
-            inPlace={f'{x}{y}': correlation(mosaic[py:py + 800, px:px + 800], tiles[(x, y)])
+            inPlace={f'{x}{y}': correlation(mosaic[py:py + %(field)d, px:px + %(field)d], tiles[(x, y)])
                      for (x, y), (px, py) in placed.items()},
             mosaicStd=float(mosaic.std()), mosaicMean=float(mosaic.mean()),
             mosaicEmptyFraction=float((mosaic <= 0).mean()),
@@ -154,11 +154,11 @@ rig.report(
     shipped=asShipped['report'], orientationShipped=orientationShipped,
     flipped=flipped['report'],
     current=current, made=made, layers=layers, offlineShape=list(offline.shape),
-    offlineVsLive=correlation(offline[:1290, :1290], mosaic[:1290, :1290]),
-    offlineInPlace={f'{x}{y}': correlation(offline[py:py + 800, px:px + 800], tiles[(x, y)])
+    offlineVsLive=correlation(offline[:%(crop)d, :%(crop)d], mosaic[:%(crop)d, :%(crop)d]),
+    offlineInPlace={f'{x}{y}': correlation(offline[py:py + %(field)d, px:px + %(field)d], tiles[(x, y)])
                     for (x, y), (px, py) in placed.items()},
 )
-''' % {'step': STEP_UM}
+''' % {'step': STEP_UM, 'field': FIELD_PX, 'crop': MOSAIC_PX - 10}
 
 
 @pytest.fixture(scope='module')
@@ -221,7 +221,7 @@ def test_improcess_stitches_the_saved_run_to_the_same_mosaic(r):
     mosaic = r['made'][0]
     assert mosaic['type'] == 'TilingMosaicResult' and mosaic['kind'] == 'image'
     # The offline pass refines the stage positions by cross-correlation; the camera noise moves a
-    # tile by a pixel or two from run to run (observed 1300..1302 per side), the exact stage does not.
+    # tile by a pixel or two from run to run (observed up to 2 px per side), the exact stage does not.
     assert mosaic['shape'] == r['offlineShape']
     assert all(MOSAIC_PX <= n <= MOSAIC_PX + 4 for n in mosaic['shape']), mosaic['shape']
     assert mosaic['axes'] == ['Y', 'X']

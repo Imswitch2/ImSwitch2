@@ -12,6 +12,7 @@
       "cameraPixelSizeUm": 1.5,
       "mockRandomSeed": 1,
       "mockSample": {},
+      "mockSensorSize": [],
       "useMockOnFailure": true
     }
   }

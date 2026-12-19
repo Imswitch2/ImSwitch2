@@ -37,7 +37,7 @@ def snap():
 
 
 def sharpness(image):
-    image = image[:512, :512]       # the panel's frame crop of the setup
+    image = image[256:768, 256:768]  # the panel's frame crop of the setup: the chip's centre
     return float(np.var(np.diff(image, axis=1)) + np.var(np.diff(image, axis=0)))
 
 

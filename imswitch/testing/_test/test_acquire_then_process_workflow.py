@@ -95,10 +95,10 @@ def test_a_shipped_drift_workflow_saves_a_registered_stack(r, name, saved):
     assert run['status'].endswith('wrote 1 file(s)'), run['status']
     assert len(run['files']) == 1 and run['files'][0].startswith('cell_rec_Camera_' + saved)
     # Same frames, same field of view, in the saved file and in the results list.
-    assert run['shape'] == [r['frames'], 800, 800]
+    assert run['shape'] == [r['frames'], 1024, 1024]
     listed = [entry for entry in run['made'] if entry['name'].split(':')[1].startswith('registered.out')]
     assert len(listed) == 1
-    assert listed[0]['shape'] == [r['frames'], 800, 800]
+    assert listed[0]['shape'] == [r['frames'], 1024, 1024]
     assert listed[0]['axes'] == ['T', 'Y', 'X']
     assert listed[0]['scales'] == pytest.approx([1.0, 0.03, 0.03])
     assert listed[0]['unit'] == 'um'

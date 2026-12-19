@@ -70,6 +70,14 @@
         "example:object"
       ]
     },
+    "mockSensorSize": {
+      "description": "Simulation only: the mock camera's full chip, ``[width, height]`` in pixels (the field of view is this times ``cameraPixelSizeUm``). Default ``[800, 800]``; the widefield demo uses ``[1024, 1024]``.",
+      "x-imswitch-kind": "array",
+      "x-imswitch-source": [
+        "code:default:array",
+        "code:optional(get)"
+      ]
+    },
     "useMockOnFailure": {
       "description": "Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.",
       "x-imswitch-kind": "boolean",

@@ -437,6 +437,7 @@ class ImConMainController(MainController):
         # The setup's default scan (scan.defaultScan), before the saved
         # states: a scan saved for this setup wins over it.
         self._applyDefaultScan()
+        self._applyEtSTEDTriggeredScan()
 
         # Auto-restore widget states after all controllers are ready
         try:
@@ -480,6 +481,35 @@ class ImConMainController(MainController):
             self._thread.finished.connect(self._serverWorker.stop)
             self._thread.start()
 
+    @staticmethod
+    def _scanFileCandidates(name):
+        """Where a scan named in a setup is looked for: a path as given, else
+        the user's ``imcontrol_scans`` folder, then the shipped one."""
+        from imswitch.imcommon.model import dirtools
+        name = os.path.expanduser(str(name))
+        return [name] if os.path.isabs(name) else [
+            os.path.join(folder, 'imcontrol_scans', name + suffix)
+            for folder in (dirtools.UserFileDirs.Root, dirtools.DataFileDirs.UserDefaults)
+            for suffix in ('', '.json')]
+
+    def _applyEtSTEDTriggeredScan(self):
+        """Give the EtSTED panel the setup's ``etSTED.triggeredScan`` as the
+        scan each event gets (the Scan panel keeps its own). Logged and
+        skipped when it cannot be read."""
+        name = getattr(getattr(self.__setupInfo, 'etSTED', None), 'triggeredScan', None)
+        panel = self.controllers.get('EtSTED')
+        if not name or panel is None or not callable(getattr(panel, 'loadScanParametersFromFile', None)):
+            return
+        candidates = self._scanFileCandidates(name)
+        path = next((c for c in candidates if os.path.isfile(c)), None)
+        if path is None or not panel.loadScanParametersFromFile(path):
+            message = (f'The setup\'s etSTED scan {name!r} was not loaded '
+                       f'(looked in {", ".join(candidates)}).')
+            self.__logger.warning(message)
+            self._reportStartupMessage(
+                'warning', 'etSTED scan', f'{name!r} not loaded; press Load scan parameters '
+                f'in the EtSTED panel', message, source='scan')
+
     def _applyDefaultScan(self):
         """Open the Scan panel on the setup's ``scan.defaultScan``: a file in
         the user's ``imcontrol_scans`` folder, else the shipped one, or a
@@ -488,12 +518,8 @@ class ImConMainController(MainController):
         scan = self.controllers.get('Scan')
         if not name or scan is None or not callable(getattr(scan, 'loadScanParamsFromFile', None)):
             return
-        from imswitch.imcommon.model import dirtools
         name = os.path.expanduser(str(name))
-        candidates = [name] if os.path.isabs(name) else [
-            os.path.join(folder, 'imcontrol_scans', name + suffix)
-            for folder in (dirtools.UserFileDirs.Root, dirtools.DataFileDirs.UserDefaults)
-            for suffix in ('', '.json')]
+        candidates = self._scanFileCandidates(name)
         path = next((c for c in candidates if os.path.isfile(c)), None)
         if path is None:
             message = (f'The setup\'s default scan {name!r} was not found '

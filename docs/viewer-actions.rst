@@ -8,6 +8,9 @@ The napari viewers of ImControl and ImProcess use the **right mouse button**
 * **Right-drag** draws a rectangle; on release the menu offers what applies to it.
 * **Shift + right-drag** draws a line.
 
+napari's own zoom on a right-drag is switched off in the 2D view for this; zoom
+with the mouse wheel. The 3D view keeps napari's mouse controls.
+
 In ImControl the menu offers, depending on what the setup has: *Move stage here*,
 *Copy position*, *Set camera ROI to this rectangle*, *Reset camera ROI*, the scan
 entries below (simple point scan), *Add smart-pipeline ROI*, *Line profile along

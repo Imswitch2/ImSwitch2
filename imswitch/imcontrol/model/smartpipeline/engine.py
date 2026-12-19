@@ -137,6 +137,24 @@ MODE_EFFECTS = {
 }
 
 
+def _masks_without_recording(workflow) -> list[str]:
+    """An ``in-mask`` step that has no overview recording and drops every
+    point without one: armed like that, the pipeline would watch, detect and
+    never act, every tick saying "0 point(s)". Refused at arm instead, with
+    what to set."""
+    problems = []
+    for step in workflow.steps:
+        if getattr(step, "processor", None) != "in-mask":
+            continue
+        params = dict(getattr(step, "params", None) or {})
+        if str(params.get("recording") or "").strip() or str(params.get("missing") or "drop") == "keep":
+            continue
+        problems.append(
+            f"{step.id}: no overview recording is set, so every point would be dropped and nothing would "
+            "be scanned; give it the confocal overview recording of the sample (HDF5 or Zarr)")
+    return problems
+
+
 class ArmError(RuntimeError):
     """The pipeline cannot be armed as asked; the message says why."""
 
@@ -462,6 +480,8 @@ class Engine:
             # A device an action names that the setup does not have (a flip
             # mirror, a laser, a setup mode): found at arm, not at the trigger.
             problems.extend(device_problems(self.workflow))
+        if effects["actions"] != "skip":
+            problems.extend(_masks_without_recording(self.workflow))
         hardware = [step for step in self._chain if self._hardware(step)]
         if effects["roles"] and hardware and not self.settings.arms_live:
             problems.append(
