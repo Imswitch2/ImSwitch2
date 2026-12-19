@@ -87,7 +87,7 @@ def test_the_setup_lists_every_panel_of_a_camera_rig_and_configures_each():
 def test_a_tiling_with_the_default_step_overlaps_and_covers_the_cell():
     data = _data()
     pixelUm = data['detectors']['Camera']['managerProperties']['cameraPixelSizeUm']
-    fieldUm = 800 * pixelUm                     # the mock camera's full chip
+    fieldUm = data['detectors']['Camera']['managerProperties']['mockSensorSize'][0] * pixelUm   # full chip
     tiling = data['tiling']
     step = tiling['defaultTileStepUm']
     assert step < fieldUm
@@ -98,7 +98,7 @@ def test_a_tiling_with_the_default_step_overlaps_and_covers_the_cell():
 def test_every_device_is_a_configured_mock(rig):
     assert rig.master.nidaqManager.isSimulated is True
     assert rig.camera.imagesVirtualSample
-    assert rig.camera.shape == (800, 800)
+    assert rig.camera.shape == (1024, 1024)
     assert set(rig.master.positionersManager[STAGE].position) == {'X', 'Y'}
     assert set(rig.master.positionersManager[FOCUS].position) == {'Z'}
 

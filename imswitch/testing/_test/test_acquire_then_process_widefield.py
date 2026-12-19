@@ -87,7 +87,7 @@ def test_a_recorded_stack_is_drift_corrected_by_the_stage_step_it_was_given(tmp_
     # The recording, as ImProcess reads it: axes and scales from the acquisition metadata.
     assert r['frames'] >= 8
     assert r['current']['dataset'] == 'Camera'
-    assert r['current']['shape'] == [r['frames'], 800, 800]
+    assert r['current']['shape'] == [r['frames'], 1024, 1024]
     assert r['current']['axes'] == ['T', 'Y', 'X']
     assert r['pixelUm'][1:] == [0.03, 0.03]
     assert r['current']['scales'][1:] == pytest.approx([0.03, 0.03])
@@ -124,8 +124,8 @@ def test_a_recorded_stack_is_drift_corrected_by_the_stage_step_it_was_given(tmp_
 
     # The chained projection drops T, keeps the pixel size, and is sharp.
     assert r['mean']['type'] == 'ProjectionResult'
-    assert r['mean']['shape'] == [800, 800] and r['mean']['axes'] == ['Y', 'X']
+    assert r['mean']['shape'] == [1024, 1024] and r['mean']['axes'] == ['Y', 'X']
     assert r['mean']['scales'] == pytest.approx([0.03, 0.03]) and r['mean']['unit'] == 'um'
     assert r['meanVsFirst'] > 0.97
     assert r['viewerAxes'] == ['Y', 'X']
-    assert [layer['shape'] for layer in r['layers'] if layer['visible']] == [[800, 800]]
+    assert [layer['shape'] for layer in r['layers'] if layer['visible']] == [[1024, 1024]]

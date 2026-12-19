@@ -131,8 +131,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # devices that PR moved from an automatic mock to an opt-in one.
     # On dev, with main's Hamamatsu camera identity (#107): cameraModel and cameraSerialNumber.
     # 293 with the virtual microscope: the AVManager's mockSample and
-    # mockRandomSeed (a mock camera images it).
-    assert report.keys == 291
+    # mockRandomSeed (a mock camera images it). 292: the AVManager's
+    # mockSensorSize (the widefield demo's 1024 x 1024 chip).
+    assert report.keys == 292
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -160,8 +161,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 223: the two calibrationId. 225: Marzhauser velocity/acceleration.
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    # 230: the AVManager's mockSample and mockRandomSeed.
-    assert report.optional == 228
+    # 230: the AVManager's mockSample and mockRandomSeed. 229: its mockSensorSize.
+    assert report.optional == 229
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -216,7 +217,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 206: the two calibrationId rows. 208: Marzhauser velocity/acceleration.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
     # 212: the AVManager's mockSample and mockRandomSeed rows.
-    assert (report.docs_agree, report.docs_documented) == (210, 210)
+    # 211: the AVManager's mockSensorSize card row.
+    assert (report.docs_agree, report.docs_documented) == (211, 211)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -235,7 +237,8 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # 136: the Swabian detector's measurement, read through str().
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 139
+    # 140: the AVManager's mockSensorSize, read with a list default.
+    assert report.typed_by_code == 140
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys

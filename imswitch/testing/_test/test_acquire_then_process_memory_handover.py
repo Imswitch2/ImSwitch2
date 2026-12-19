@@ -88,7 +88,7 @@ def test_a_recording_kept_in_memory_opens_as_current_data_without_a_file(r):
     assert current['name'] == 'opened_rec_Camera.hdf5'
     assert current['path'] is None
     assert current['dataset'] == 'Camera'
-    assert current['shape'] == [FRAMES, 800, 800]
+    assert current['shape'] == [FRAMES, 1024, 1024]
     assert current['axes'] == ['T', 'Y', 'X']
     assert current['scales'][1:] == pytest.approx([0.03, 0.03])
     assert current['unit'] == 'um'
@@ -96,13 +96,13 @@ def test_a_recording_kept_in_memory_opens_as_current_data_without_a_file(r):
     # View only published it, untouched, and the viewer shows it at that scale.
     assert len(r['results']) == 1
     assert r['results'][0]['type'] == 'ViewOnlyResult'
-    assert r['results'][0]['shape'] == [FRAMES, 800, 800]
-    assert [layer['shape'] for layer in r['layers'] if layer['type'] == 'Image'] == [[FRAMES, 800, 800]]
+    assert r['results'][0]['shape'] == [FRAMES, 1024, 1024]
+    assert [layer['shape'] for layer in r['layers'] if layer['type'] == 'Image'] == [[FRAMES, 1024, 1024]]
     assert r['layers'][0]['scale'][1:] == pytest.approx([0.03, 0.03])
 
 
 def test_the_pixels_that_arrive_in_memory_are_the_cell(r):
-    assert r['shape'] == [FRAMES, 800, 800] and r['dtype'] == 'uint16'
+    assert r['shape'] == [FRAMES, 1024, 1024] and r['dtype'] == 'uint16'
     assert r['bright'] > 3 * r['darkLevel']
     # Frames differ (camera noise), they are not one frame repeated.
     assert r['frameToFrame'] > 0

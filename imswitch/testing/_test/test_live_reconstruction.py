@@ -128,7 +128,7 @@ def test_the_live_result_exists_and_grows_while_the_recording_is_still_running(r
     assert r['watching'] and r['resultsBefore'] == 0
     assert r['files'] == ['lapse_rec_Camera.zarr']
     # 8 timepoints, 1.5 s apart: the recording runs most of 10 s.
-    assert r['rawShape'] == [TIMEPOINTS, 800, 800]
+    assert r['rawShape'] == [TIMEPOINTS, 1024, 1024]
     assert r['recordingEnded'] > (TIMEPOINTS - 1) * INTERVAL_S * 0.8
 
     # A result is listed before the recording ends, well before: the first timepoints
@@ -145,12 +145,12 @@ def test_the_live_result_exists_and_grows_while_the_recording_is_still_running(r
     assert len(set(filled)) >= 4
     # One entry, updated in place, with the whole recording's buffer from the start.
     assert r['listedDuring'] == [1]
-    assert [list(shape) for shape in r['shapesDuring']] == [[TIMEPOINTS, 1, 800, 800]]
+    assert [list(shape) for shape in r['shapesDuring']] == [[TIMEPOINTS, 1, 1024, 1024]]
 
 
 def test_the_finished_live_result_is_the_recorded_stack(r):
     assert r['liveFilled'] == TIMEPOINTS, (r['recordingEnded'], r['samples'][-6:])
-    assert r['liveShape'] == [TIMEPOINTS, 1, 800, 800]
+    assert r['liveShape'] == [TIMEPOINTS, 1, 1024, 1024]
     entry = r['liveEntry']
     assert entry['type'] == 'ViewOnlyResult' and entry['kind'] == 'image'
     # The live pass-through arranges frames as (timepoint, frame in stack, Y, X).
@@ -161,7 +161,7 @@ def test_the_finished_live_result_is_the_recorded_stack(r):
     assert r['liveVsRaw'] == [1.0] * TIMEPOINTS
     # The viewer shows it.
     visible = [layer for layer in r['layers'] if layer['visible']]
-    assert len(visible) == 1 and visible[0]['shape'] == [TIMEPOINTS, 1, 800, 800]
+    assert len(visible) == 1 and visible[0]['shape'] == [TIMEPOINTS, 1, 1024, 1024]
 
 
 def test_the_offline_reconstruction_of_the_finished_file_agrees_with_the_live_one(r):
@@ -172,7 +172,7 @@ def test_the_offline_reconstruction_of_the_finished_file_agrees_with_the_live_on
     assert r['current']['dataset'] == 'scan0/Camera'
     assert r['current']['axes'] == ['T', 'Y', 'X']
     assert r['offline']['type'] == 'TimeLapseResult'
-    assert r['offline']['shape'] == [TIMEPOINTS, 800, 800]
+    assert r['offline']['shape'] == [TIMEPOINTS, 1024, 1024]
     assert r['offline']['axes'] == ['T', 'Y', 'X']
     assert r['offline']['scales'] == pytest.approx([INTERVAL_S, 0.03, 0.03])
     assert r['offline']['unit'] == 'um'
