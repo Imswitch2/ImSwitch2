@@ -427,12 +427,21 @@ class NidaqScanEngine(ScanEngine):
                            'umPerVolt, a finite offsetUm, minVolt below maxVolt and a simulatedLagUs '
                            'of 0 or more.')
                 continue
+            # the card that plays the command: a counter's feedback task runs
+            # on its analog output's clock (an integer channel is on Dev1)
+            info = (getattr(self._setupInfo, 'positioners', {}) or {}).get(device)
+            played = getattr(info, 'analogChannel', None)
+            if isinstance(played, int) and not isinstance(played, bool):
+                card = 'Dev1'
+            else:
+                text = str(played or '').strip().lstrip('/')
+                card = text.split('/', 1)[0] if '/' in text else None
             command = props.get('conversionFactor')
             out.append({'device': device, 'column': row, 'channel': spec['channel'].strip(),
                         'um_per_volt': um_per_volt, 'offset_um': offset,
                         'min_volt': low, 'max_volt': high,
                         'command_um_per_volt': None if command is None else float(command),
-                        'simulated_lag_s': lag})
+                        'simulated_lag_s': lag, 'command_card': card})
         return out
 
     def _factor(self, device, report, feature):

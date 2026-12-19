@@ -16,9 +16,10 @@ detector -- and bins it (``scan_program.trajectory.GridAccumulator``):
   measurement too, in acquisition order: one row per recorded frame, kept
   with the scan that took it, with each window's integration time and
   commanded centre beside them;
-- with a scanner's position feedback (``trajectory['feedback']``, an analog
-  detector reading the feedback channels in its own task), each window at
-  its *measured* mean position instead of the commanded one, and, recorded,
+- with a scanner's position feedback (``trajectory['feedback']``: an analog
+  detector reads the feedback channels in its own task, the scan's counters
+  in one task they share, ``_position_feedback``), each window at its
+  *measured* mean position instead of the commanded one, and, recorded,
   every window's measured position per frame.
 
 The detector's worker keeps everything else of a scan: its task, its
@@ -66,9 +67,10 @@ class TrajectoryMeasurement:
         # Filled in place as windows are read; a window not read stays NaN.
         self.values = np.full(len(self.start), np.nan) if self.record else None
         #: The scanners read back (``feedback`` entries) by a detector that
-        #: reads them (``reads_feedback``: an analog one), and every window's
+        #: reads them (``reads_feedback``: an analog one in its own task, a
+        #: counter in the scan's shared feedback task), and every window's
         #: centre as binned: measured for those, the lagged command for the
-        #: others, NaN until the window is read. A counter reads none.
+        #: others, NaN until the window is read.
         self.feedback = list(info.get('feedback') or []) if reads_feedback else []
         self.measured_um = None
         if self.feedback:

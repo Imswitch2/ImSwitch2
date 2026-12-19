@@ -473,6 +473,10 @@ class NidaqManager(SignalInterface):
             # rather than the common analog/digital output fields.
             add_channel(managerProperties.get('ctrInputLine'))
             add_channel(managerProperties.get('analogInputLine'))
+            # A scanner's read-back position (positionFeedback) is an input too.
+            feedback = managerProperties.get('positionFeedback')
+            if isinstance(feedback, dict):
+                add_channel(feedback.get('channel'))
 
         add_channel(setupInfo.nidaq.getTimerCounterChannel())
 
@@ -488,6 +492,22 @@ class NidaqManager(SignalInterface):
                 getattr(scanInfo, 'frameEndClockLine', None), integerMeansDev1=True
             )
         return tuple(sorted(names, key=str.casefold))
+
+    def analogInputCardsOf(self, participants=None):
+        """The detectors with an analog input (``analogInputLine``) among
+        ``participants`` (every detector when None), each with the NI card
+        its input is on. A card runs one analog-input task at a time, so a
+        counter's position-feedback task cannot share a card with them."""
+        cards = {}
+        detectors = getattr(self.__setupInfo, 'detectors', None) or {}
+        for name, info in detectors.items():
+            if participants is not None and name not in participants:
+                continue
+            line = (getattr(info, 'managerProperties', None) or {}).get('analogInputLine')
+            text = str(line or '').strip().lstrip('/')
+            if '/' in text:
+                cards[name] = text.split('/', 1)[0]
+        return cards
 
     def _cacheDetectedDeviceNames(self):
         """Best-effort one-time NI-DAQmx board discovery for diagnostics.

@@ -59,7 +59,8 @@ def test_the_engine_tells_the_detectors_which_scanners_are_read_back():
     assert feedback == [{'device': 'X', 'column': 0, 'channel': 'Dev1/ai2', 'um_per_volt': 2.0,
                          'offset_um': 0.5, 'min_volt': -10.0, 'max_volt': 10.0,
                          'command_um_per_volt': float(factor),
-                         'simulated_lag_s': pytest.approx(LAG_US * 1e-6)}]
+                         'simulated_lag_s': pytest.approx(LAG_US * 1e-6),
+                         'command_card': 'Dev1'}]
     plain, plain_info = _engine(_setup_dict())
     compiled = plain.compile(program, setup_channels(plain_info), captured_um={'X': 0, 'Y': 0})
     assert 'feedback' not in compiled.scanInfoDict[TRAJECTORY_KEY]
