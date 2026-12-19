@@ -1647,11 +1647,16 @@ Frame modes saved in ImControl (*Add frame mode*) no longer go here: they go
 to the register on this computer, ``config/camera_roi_presets.json`` (see
 :doc:`user-folder`), so that saving one changes neither the setup nor its
 hash, nor stops a shipped demo from being updated. The presets here are
-offered beside the register's; a register preset of the same name wins.
-*Delete* removes a preset from wherever it is.
+offered beside the register's; where a camera has a register preset of the
+same name, that one. *Delete* removes a register preset only (a setup preset
+of the same name is offered again); a preset only the setup holds is removed
+from the setup file, and the dialog says so. A register that cannot be read,
+or is of a newer version, is not used and never overwritten.
 
 Each camera is offered the presets that fit its chip (``x + w`` and
-``y + h`` within the full frame), and of the register's those saved from it.
+``y + h`` within the full frame), and of the register's those saved from it
+(overwriting a setup preset makes one for every camera). A mode a camera is
+not offered shows as *Custom*.
 ``Full chip`` and ``Custom`` are the built-in modes and name no preset (one
 here of that name is skipped, with a warning in the log).
 

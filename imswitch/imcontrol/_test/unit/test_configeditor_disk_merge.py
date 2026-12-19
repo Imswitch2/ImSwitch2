@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from imswitch.imcontrol.model.configeditor.disk_merge import merge_disk_changes
+from imswitch.imcontrol.model.configeditor.disk_merge import label, merge_disk_changes, resolve
 
 pytest.importorskip("PyQt5")
 
@@ -24,15 +24,30 @@ def test_a_section_changed_on_disk_only_is_kept_one_changed_in_the_studio_is_wri
     merge = merge_disk_changes(opened, disk, opened, studio, studio)
     assert merge.data == {"lasers": {"L": 2}, "laserPresets": {"P": {"L": 5}},
                           "rois": {"A": 1}}                  # 'old' removed on disk
-    assert merge.carried == ["laserPresets", "old"] and merge.conflicts == []
+    assert merge.carried == [("laserPresets",), ("old",)] and merge.conflicts == []
 
 
-def test_a_section_both_changed_differently_is_a_conflict_the_same_change_is_not():
-    opened = {"rotators": {"HWP": {"namedPositions": {}}}}
-    disk = {"rotators": {"HWP": {"namedPositions": {"In": 10}}}}
-    studio = {"rotators": {"HWP": {"namedPositions": {}, "managerName": "M"}}}
+def test_changes_deep_in_a_section_merge_key_by_key():
+    # ImControl saves a rotator's positions; the Studio edits another rotator
+    opened = {"rotators": {"HWP": {"namedPositions": {}}, "QWP": {"steps": 1}}}
+    disk = {"rotators": {"HWP": {"namedPositions": {"In": 10}}, "QWP": {"steps": 1}}}
+    studio = {"rotators": {"HWP": {"namedPositions": {}}, "QWP": {"steps": 2}}}
     merge = merge_disk_changes(opened, disk, opened, studio, studio)
-    assert merge.conflicts == ["rotators"] and merge.data == studio
+    assert merge.conflicts == [] and merge.carried == [("rotators", "HWP")]
+    assert merge.data == {"rotators": {"HWP": {"namedPositions": {"In": 10}},
+                                       "QWP": {"steps": 2}}}
+
+
+def test_the_same_place_changed_both_ways_is_a_conflict_resolved_either_way():
+    opened = {"focusLock": {"frameCropX": 0, "gain": 1}}
+    disk = {"focusLock": {"frameCropX": 32, "gain": 1}}
+    studio = {"focusLock": {"frameCropX": 16, "gain": 2}}
+    merge = merge_disk_changes(opened, disk, opened, studio, studio)
+    assert merge.conflicts == [("focusLock", "frameCropX")] and label(merge.conflicts[0]) == \
+        "focusLock.frameCropX"
+    assert resolve(merge, keep_disk=True).data == {"focusLock": {"frameCropX": 32, "gain": 2}}
+    mine = resolve(merge_disk_changes(opened, disk, opened, studio, studio), keep_disk=False)
+    assert mine.data == studio
     same = merge_disk_changes(opened, disk, opened, disk, disk)
     assert same.conflicts == [] and same.carried == []
 
@@ -67,19 +82,39 @@ def test_saving_keeps_what_imcontrol_saved_meanwhile(tmp_path):
     assert json.loads(target.read_text(encoding="utf-8"))["lasers"]["L"]["x"] == 3
 
 
-@pytest.mark.parametrize("answer, expected", [("Cancel", 7), ("Save", 2)])
-def test_a_section_both_changed_is_written_only_if_the_user_says_so(tmp_path, monkeypatch,
-                                                                    answer, expected):
-    session, target = _opened(tmp_path, {"lasers": {"L": {"x": 1}}})
-    target.write_text(json.dumps({"lasers": {"L": {"x": 7}}}), encoding="utf-8")
+@pytest.mark.parametrize("answer, expected", [(None, 7), ("mine", 2), ("file", 7)])
+def test_a_place_both_changed_is_written_as_the_user_says(tmp_path, answer, expected):
+    session, target = _opened(tmp_path, {"lasers": {"L": {"x": 1, "y": 1}}})
+    target.write_text(json.dumps({"lasers": {"L": {"x": 7, "y": 1}}}), encoding="utf-8")
     session._data["lasers"]["L"]["x"] = 2
+    session._data["lasers"]["L"]["y"] = 5
     asked = []
-    monkeypatch.setattr(editor.QMessageBox, "question",
-                        lambda *a, **k: asked.append(a[2]) or getattr(editor.QMessageBox, answer))
+    session._ask_disk_conflict = lambda path, places: asked.append(places) or answer
     session._write_file(str(target))
-    assert asked and "lasers" in asked[0]
-    assert json.loads(target.read_text(encoding="utf-8"))["lasers"]["L"]["x"] == expected
-    assert session._data["lasers"]["L"]["x"] == 2          # the Studio's edit stays open
+    assert asked == [["lasers.L.x"]]
+    written = json.loads(target.read_text(encoding="utf-8"))["lasers"]["L"]
+    assert written["x"] == expected
+    assert written["y"] == (1 if answer is None else 5)    # the Studio's other change
+    if answer == "file":
+        assert session._data["lasers"]["L"] == {"x": 7, "y": 5}
+
+
+def test_the_compare_pane_keeps_what_imcontrol_saved_too(tmp_path):
+    target = tmp_path / "running.json"
+    target.write_text(json.dumps({"lasers": {}, "laserPresets": {}}), encoding="utf-8")
+    session = _Session()
+    session._data = {}
+    session._status = _Label()
+    session._compare_path = str(target)
+    session._compare_data = {"lasers": {}, "laserPresets": {}}
+    session._compare_pane = type("Pane", (), {"set_modified": lambda self, v: None})()
+    session._remember_disk_state(str(target), slot="compare")
+    target.write_text(json.dumps({"lasers": {}, "laserPresets": {"P": 1}}), encoding="utf-8")
+    session._compare_data["lasers"]["L"] = {"x": 1}
+    assert session._save_compare_file()
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "lasers": {"L": {"x": 1}}, "laserPresets": {"P": 1}}
+    assert session._compare_data["laserPresets"] == {"P": 1}
 
 
 def test_save_as_elsewhere_and_an_unchanged_file_are_written_as_they_are(tmp_path):

@@ -462,37 +462,61 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             self._widget_message('Add frame mode', refusal)
             return
 
-        alreadyExists = name in self._roiPresets
-        if alreadyExists and not guitools.askYesNoQuestion(
+        detectorName = self._master.detectorsManager.getCurrentDetectorName()
+        previous = self._roiPresets.get(name)
+        if previous is not None and not guitools.askYesNoQuestion(
                 self._widget,
                 'Frame mode already exists',
                 f'A frame mode with the name "{name}" already exists. Do you want to overwrite it?'):
             return
 
         # The register on this computer, never the setup: a saved frame mode
-        # does not change the setup (roi_presets).
-        detectorName = self._master.detectorsManager.getCurrentDetectorName()
+        # does not change the setup (roi_presets). A new one is for the camera
+        # it was saved from; an overwritten one keeps whom it was for (a
+        # setup's, or one for any camera, stays for any camera).
+        if previous is None:
+            detectors = [detectorName]
+        elif previous.source == 'setup' or not previous.detectors:
+            detectors = []
+        else:
+            detectors = sorted({*previous.detectors, detectorName})
         try:
-            self._roiPresets.save(name, x0, y0, width, height, detectors=[detectorName])
+            self._roiPresets.save(name, x0, y0, width, height, detectors=detectors)
         except (OSError, ValueError, RuntimeError) as error:
             self.__logger.error(f'Frame mode "{name}" was not saved: {error}')
             self._widget_message('Add frame mode', f'Frame mode "{name}" was not saved: {error}')
             return
 
-        # Offer it where it is for: the camera it was saved from
-        for detector, params in self.allParams.items():
-            newModeItems = [item for item in params.frameMode.opts['limits'] if item != name]
-            if detector == detectorName:
-                newModeItems.insert(len(newModeItems) - 1, name)
-            params.frameMode.setLimits(newModeItems)
-
+        self._refreshFrameModeLists()
         # Update selected ROI in GUI
-        self.getCurrentParams().frameMode.setValue(name)
+        with self._writebackSuppressed():
+            self.getCurrentParams().frameMode.setValue(name)
+
+    def _refreshFrameModeLists(self):
+        """Each camera's frame-mode list as the presets now are. A camera whose
+        mode is no longer offered shows Custom: its frame stays as it is."""
+        for detectorName, params in self.allParams.items():
+            try:
+                manager = self._master.detectorsManager[detectorName]
+            except Exception:
+                manager = None
+            names = list(self._roiPresetsFor(detectorName, manager))
+            current = params.frameMode.value()
+            with self._writebackSuppressed():
+                params.frameMode.setLimits(['Full chip', *names, 'Custom'])
+                self._showFrameMode(params, current)
+
+    @staticmethod
+    def _showFrameMode(params, name):
+        """Show ``name`` as the frame mode, or Custom where this camera is not
+        offered it (pyqtgraph would silently keep the old mode)."""
+        offered = params.frameMode.opts.get('limits') or []
+        params.frameMode.setValue(name if name in offered else 'Custom')
 
     def _roiPresetsFor(self, detectorName, detectorManager):
         """The frame presets offered for a camera: for it, and fitting its chip."""
         fullShape = getattr(detectorManager, 'fullShape', None)
-        return {name: self._roiPresets.get(name)
+        return {name: self._roiPresets.getFor(name, detectorName, fullShape)
                 for name in self._roiPresets.namesFor(detectorName, fullShape)}
 
     def _widget_message(self, title, text):
@@ -510,30 +534,31 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         if modeToDelete in RESERVED:
             return                      # built-in modes are no preset
 
-        confirmationResult = guitools.askYesNoQuestion(
-            self._widget,
-            'Delete frame mode?',
-            f'Are you sure you want to delete the mode "{modeToDelete}"?'
-        )
+        inRegister = modeToDelete in self._roiPresets.register
+        if inRegister:
+            shadows = modeToDelete in self._roiPresets.inline
+            question = (f'Delete the frame mode "{modeToDelete}" saved on this computer?' +
+                        (' The setup\'s own mode of that name is offered again.' if shadows else ''))
+        else:
+            question = (f'Delete the frame mode "{modeToDelete}"? It is defined in the setup '
+                        f'file, which is changed to remove it.')
+        if not guitools.askYesNoQuestion(self._widget, 'Delete frame mode?', question):
+            return
 
-        if confirmationResult:
-            # Remove in GUI
-            for params in self.allParams.values():
-                newModeItems = params.frameMode.opts['limits'].copy()
-                newModeItems = [value for value in newModeItems if value != modeToDelete]
-                params.frameMode.setLimits(newModeItems)
-
-            # From the register; a frame mode that still lives in the setup
-            # (saved before the register) is removed there, as before.
-            try:
-                _fromRegister, fromSetup = self._roiPresets.remove(modeToDelete)
-            except (OSError, RuntimeError) as error:
-                self.__logger.error(f'Frame mode "{modeToDelete}" was not deleted: {error}')
-                return
+        # From the register alone; a mode only the setup holds (saved before
+        # the register) is removed from the setup, as before.
+        try:
+            _fromRegister, fromSetup = self._roiPresets.remove(modeToDelete)
             if fromSetup:
                 self._setupInfo.removeROI(modeToDelete)
                 configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
                                               sections=['rois'])
+        except (OSError, RuntimeError) as error:
+            self.__logger.error(f'Frame mode "{modeToDelete}" was not deleted: {error}')
+            self._widget_message('Delete frame mode', f'Frame mode "{modeToDelete}" was not '
+                                                      f'deleted: {error}')
+            return
+        self._refreshFrameModeLists()
 
     def updateBinning(self):
         """ Update a new binning to the detector. """
@@ -766,7 +791,12 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                 params.width.setValue(fullChipShape[0])
                 params.height.setValue(fullChipShape[1])
             else:
-                roiInfo = self._roiPresets.get(frameMode)
+                roiInfo = self._roiPresets.getFor(frameMode, detector.name,
+                                                  getattr(detector, 'fullShape', None))
+                if roiInfo is None:
+                    self.__logger.warning(f'Frame mode "{frameMode}" is not offered for '
+                                          f'{detector.name}; its frame is left as it is.')
+                    return
                 params.x0.setValue(roiInfo.x)
                 params.y0.setValue(roiInfo.y)
                 params.width.setValue(roiInfo.w)
@@ -802,7 +832,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         for params in self.allParams.values():
             params.allDetectorsFrame.setValue(shouldSync)
             if shouldSync:
-                params.frameMode.setValue(currentParams.frameMode.value())
+                self._showFrameMode(params, currentParams.frameMode.value())
                 params.x0.setValue(currentParams.x0.value())
                 params.y0.setValue(currentParams.y0.value())
                 params.width.setValue(currentParams.width.value())
@@ -1293,8 +1323,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         return ([int(value) for value in coordinates]
                 if all(value is not None for value in coordinates) else None)
 
-    def _roiPresetNames(self):
-        return ['Full chip', *sorted(str(name) for name in self._roiPresets.all())]
+    def _roiPresetNames(self, detector=None):
+        if detector is None:
+            return ['Full chip', *sorted(str(name) for name in self._roiPresets.all())]
+        return ['Full chip', *self._roiPresets.namesFor(
+            detector.name, getattr(detector, 'fullShape', None))]
 
     def _roiBindingForCapture(self, detectorName, captured, previous=None, options=None):
         coords = self._roiCoordinates(captured)
@@ -1318,7 +1351,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         def reference(name):
             if name == 'Full chip':
                 return [0, 0, *detector.fullShape]
-            definition = self._roiPresets.get(name)
+            definition = self._roiPresets.getFor(name, detector.name,
+                                                 getattr(detector, 'fullShape', None))
             if definition is None:
                 raise ReferenceUnavailable(f'ROI preset "{name}" is unavailable')
             factor = int(binning if binning is not None else detector.binning)
@@ -1409,12 +1443,12 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             description='Detector selected as the current ImSwitch detector.',
             editor={'kind': 'enum', 'choices': detector_choices},
         )]
-        presetChoices = [{'label': name, 'value': name}
-                         for name in self._roiPresetNames()]
         for detectorName in self._master.detectorsManager.getAllDeviceNames():
             detector = self._master.detectorsManager[detectorName]
             if not getattr(detector, 'forAcquisition', False):
                 continue
+            presetChoices = [{'label': name, 'value': name}
+                             for name in self._roiPresetNames(detector)]
             section = str(detectorName)
             if getattr(detector, 'croppable', False):
                 items.append(SetupModeStateItemSpec(
@@ -1811,7 +1845,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                     if detector.croppable and frameMode is not None and frameRefusal is None:
                         try:
                             with self._writebackSuppressed():
-                                params.frameMode.setValue(frameMode)
+                                self._showFrameMode(params, frameMode)
                         except Exception as e:
                             warnings.append(f'Could not restore frame mode for {detectorName}: {e}')
                     # The hardware is already configured at this point, so a

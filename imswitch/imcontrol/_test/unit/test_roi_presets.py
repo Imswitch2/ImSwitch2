@@ -103,6 +103,7 @@ def frames(qapp, tmp_path, monkeypatch):
     controller = makeController([camera, small])
     controller._setupInfo.rois = {'Legacy': SimpleNamespace(x=0, y=0, w=64, h=64)}
     controller._setupInfo.removeROI = lambda name: controller._setupInfo.rois.pop(name, None)
+    controller._refreshFrameModeLists()
     return controller, path, saved
 
 
@@ -112,8 +113,8 @@ def _modes(controller, name):
 
 def test_image_frame_offers_each_camera_the_presets_that_fit_it(frames):
     controller, _, _ = frames
-    assert _modes(controller, 'Camera1') == ['Full chip', 'Wide', 'Custom']
-    assert _modes(controller, 'Small') == ['Full chip', 'Custom']
+    assert _modes(controller, 'Camera1') == ['Full chip', 'Legacy', 'Wide', 'Custom']
+    assert _modes(controller, 'Small') == ['Full chip', 'Legacy', 'Custom']
 
 
 def test_adding_a_frame_mode_writes_the_register_for_that_camera_not_the_setup(frames, monkeypatch):
@@ -145,7 +146,6 @@ def test_deleting_removes_a_register_preset_there_and_a_setup_one_from_the_setup
     from imswitch.imcontrol.view import guitools
     monkeypatch.setattr(guitools, 'askYesNoQuestion', lambda *a, **k: True)
     params = controller.getCurrentParams()
-    params.frameMode.setLimits(['Full chip', 'Legacy', 'Wide', 'Custom'])
     params.frameMode.setValue('Wide')
     controller.deleteMode()
     assert json.loads(open(path, encoding='utf-8').read())['presets'] == {} and saved == []
@@ -155,3 +155,81 @@ def test_deleting_removes_a_register_preset_there_and_a_setup_one_from_the_setup
     params.frameMode.setValue('Full chip')
     controller.deleteMode()                     # a built-in mode is no preset
     assert 'Full chip' in _modes(controller, 'Camera1')
+
+
+def test_a_register_that_cannot_be_read_is_never_replaced(tmp_path):
+    for text in ('{"format": "imswitch-camera-roi-presets", "version": 2, "presets": {"A": {}}}',
+                 '{"format": "imswitch-camera-roi-presets", "version": "x", "presets": {}}',
+                 '{"presets": {"A": {"x": 0,}}}'):
+        path = tmp_path / 'p.json'
+        path.write_text(text, encoding='utf-8')
+        store = RoiPresetStore.load({}, path=str(path))
+        assert store.readError and store.all() == {}
+        with pytest.raises(RuntimeError, match='not changed'):
+            store.save('C', 0, 0, 1, 1)
+        assert path.read_text(encoding='utf-8') == text
+
+
+def test_an_entry_of_the_wrong_shape_is_skipped_not_fatal(tmp_path):
+    path = _register(tmp_path / 'p.json', {'List': [0, 0, 4, 4], ' Ok ': {'x': 0, 'y': 0, 'w': 4, 'h': 4}})
+    store = RoiPresetStore.load({}, path=path)
+    assert list(store.all()) == ['Ok'] and 'List' in store.skipped
+
+
+def test_saving_keeps_what_another_imswitch_saved_meanwhile(tmp_path):
+    path = _register(tmp_path / 'p.json', {})
+    mine = RoiPresetStore.load({}, path=path)
+    theirs = RoiPresetStore.load({}, path=path)
+    theirs.save('Theirs', 0, 0, 8, 8)
+    mine.save('Mine', 0, 0, 4, 4)
+    assert set(json.loads(open(path, encoding='utf-8').read())['presets']) == {'Mine', 'Theirs'}
+    theirs.remove('Theirs')
+    mine.remove('Mine')
+    assert json.loads(open(path, encoding='utf-8').read())['presets'] == {}
+
+
+def test_a_cameras_own_preset_wins_and_others_keep_the_setups(tmp_path):
+    path = _register(tmp_path / 'p.json', {'X': {'x': 0, 'y': 0, 'w': 8, 'h': 8,
+                                                 'detectors': ['Camera1']}})
+    store = RoiPresetStore.load({'X': {'x': 4, 'y': 4, 'w': 16, 'h': 16}}, path=path)
+    assert store.getFor('X', 'Camera1').w == 8
+    assert store.getFor('X', 'Camera2').w == 16
+    assert store.namesFor('Camera2') == ['X']
+    assert store.getFor('X', 'Small', (10, 10)) is None
+
+
+def test_overwriting_a_setup_preset_keeps_it_for_every_camera(frames, monkeypatch):
+    controller, path, saved = frames
+    from imswitch.imcontrol.view import guitools
+    monkeypatch.setattr(guitools, 'askForTextInput', lambda *a, **k: 'Legacy')
+    monkeypatch.setattr(guitools, 'askYesNoQuestion', lambda *a, **k: True)
+    controller.saveMode()
+    preset = json.loads(open(path, encoding='utf-8').read())['presets']['Legacy']
+    assert 'detectors' not in preset and saved == []
+    assert 'Legacy' in _modes(controller, 'Small')
+
+
+def test_deleting_a_register_preset_offers_the_setups_again_and_leaves_the_setup(frames, monkeypatch):
+    controller, path, saved = frames
+    from imswitch.imcontrol.view import guitools
+    store = controller._roiPresets
+    store.save('Legacy', 0, 0, 32, 32, detectors=['Camera1'])
+    asked = []
+    monkeypatch.setattr(guitools, 'askYesNoQuestion', lambda *a, **k: asked.append(a[2]) or True)
+    controller._refreshFrameModeLists()
+    controller.getCurrentParams().frameMode.setValue('Legacy')
+    controller.deleteMode()
+    assert 'offered again' in asked[0] and saved == []
+    assert 'Legacy' in controller._setupInfo.rois and store.getFor('Legacy', 'Camera1').w == 64
+
+
+def test_a_mode_this_camera_is_not_offered_shows_as_custom(frames):
+    controller, _, _ = frames
+    params = controller.allParams['Small']
+    with controller._writebackSuppressed():
+        controller._showFrameMode(params, 'Wide')
+    assert params.frameMode.value() == 'Custom'
+    choices = {item.id: item.editor.get('choices') for item in controller.getSetupModeStateItems()
+               if item.id.endswith('/roi')}
+    assert [c['value'] for c in choices['detector/Small/roi']] == ['Full chip', 'Legacy']
+    assert [c['value'] for c in choices['detector/Camera1/roi']] == ['Full chip', 'Legacy', 'Wide']
