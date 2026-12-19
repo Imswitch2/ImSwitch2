@@ -121,3 +121,8 @@ def test_status_command_reports_and_exits_by_whether_they_are_there(fake_files, 
     assert nl.main(['status']) == 0
     assert 'Found in' in capsys.readouterr().out
     assert nl.main(['install', '--from', str(fake_files / 'nowhere')]) == 2
+
+
+def test_the_real_dlls_are_no_longer_in_the_package():
+    from imswitch.imcommon.model import dirtools
+    assert not list(Path(dirtools.DataFileDirs.Libs).glob('*.dll'))

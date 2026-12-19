@@ -211,6 +211,17 @@ def _selftest(expected_mode=None):
             raise RuntimeError(f'no default setups under {setups}')
         return f'{count} default setups'
 
+    def _monalisa_dlls():
+        # Windows bundles carry the optional MoNaLISA DLLs (MONALISA_DLL_DIR
+        # at build time); elsewhere they cannot load and are not shipped.
+        if os.name != 'nt':
+            return 'not applicable (Windows only)'
+        from imswitch.improcess.reconstructors.monalisa import native_libs
+        if not native_libs.complete(native_libs.packaged_dir()):
+            raise RuntimeError(f'not in {native_libs.packaged_dir()} (build with '
+                               'MONALISA_DLL_DIR set)')
+        return f'in {native_libs.packaged_dir()}'
+
     def _module_packages():
         # main() imports the enabled module packages by name.  Doing the same
         # here reaches the real manager and widget trees -- and through the
@@ -477,6 +488,7 @@ def _selftest(expected_mode=None):
     check('bundle flag', _bundle_flag)
     check('own distribution metadata', _own_metadata)
     check('data files', _data_files)
+    check('MoNaLISA DLLs', _monalisa_dlls)
     check('module packages', _module_packages)
     check('scipy.sparse.linalg', _scipy)
     check('hardware packages', _hardware_packages)
