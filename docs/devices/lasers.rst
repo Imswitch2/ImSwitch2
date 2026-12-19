@@ -99,7 +99,7 @@ power that falls as the drive rises, a repeated drive value, non-numbers,
 or a drive unit different from the laser's.
 
 The header fields that ``measureLaserPowerLut`` and
-``utility_scripts/aa_aotf_calibration.py`` write are read (laser,
+``scripts/utilities/aa_aotf_calibration.py`` write are read (laser,
 wavelength, setting unit, power unit — W for the former, mW for the latter
 — plane, meter, creation time, source run, notes).  When a file states no
 power unit, none is assumed: the laser still works in percent, but no
