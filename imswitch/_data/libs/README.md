@@ -8,4 +8,5 @@ DLLs. They are now an optional download:
 
 puts them in the user folder (`ImSwitchConfig/libs/monalisa`). A folder here
 that holds them is still used (a Windows bundle built with them, an older
-install). See `imswitch/improcess/reconstructors/monalisa/native_libs.py`.
+install, a developer's copy: `.gitignore` and `MANIFEST.in` keep it out of
+git and of every package). See `imswitch/improcess/reconstructors/monalisa/native_libs.py`.

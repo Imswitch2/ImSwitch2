@@ -632,8 +632,11 @@ OpenCV 3.4) are in neither the source tree nor the wheel any more: the
 Windows build fetches them (``imswitch-monalisa-dlls fetch --to <dir>``),
 ``MONALISA_DLL_DIR`` names that folder, the spec bundles it into
 ``imswitch/_data/libs``, and ``--bundle-selftest`` fails without them. The
-workflow and ``create_installer_windows.bat`` do this; a local build without
-``MONALISA_DLL_DIR`` makes a bundle without them and says so.
+workflow (which caches them by the pinned table) and
+``create_installer_windows.bat`` do this; on Windows the spec stops when
+``MONALISA_DLL_DIR`` is not set or does not hold all five. Copies kept in a
+checkout's ``imswitch/_data/libs`` stay out of the sdist and wheel
+(``MANIFEST.in``).
 
 
 Not yet verified by hand

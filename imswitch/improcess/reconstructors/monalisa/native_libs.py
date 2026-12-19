@@ -15,8 +15,11 @@ Where they are looked for, first complete folder wins:
    or an older install).
 
 They are the files ImSwitch has always used, byte for byte: those of the
-upstream ImSwitch repository (GPL-3.0) at commit ``94dddff1`` (2021-06-30),
-``imswitch/_data/libs``. ``fetch`` downloads them from there, file by file,
+upstream ImSwitch repository at commit ``94dddff1`` (2021-06-30),
+``imswitch/_data/libs``. Their licences are their makers': OpenCV 3.4 is
+BSD-3-Clause, ``cudart64_90.dll`` is NVIDIA's CUDA runtime (redistributable
+under the CUDA Toolkit EULA), and ``GPU_acc_recon.dll`` came with ImSwitch
+(GPL-3.0); see ``licenses/`` and ACKNOWLEDGMENTS. ``fetch`` downloads them from there, file by file,
 and refuses any whose SHA-256 differs. Nothing is ever downloaded without
 being asked::
 
@@ -115,18 +118,25 @@ def availability() -> str:
     return f'MoNaLISA DLLs: {folder}'
 
 
-def load():
-    """Load the CUDA runtime and ``GPU_acc_recon.dll``; returns the latter.
-    Windows only."""
+def require() -> Path:
+    """The folder that holds the DLLs; raises before any work starts if there
+    is none (``MissingNativeLibs``, with what to do) or this is not Windows."""
     if os.name != 'nt':
-        raise RuntimeError('This module does unfortunately currently not support non-Windows'
-                           ' operating systems.')
+        raise RuntimeError('The Legacy DLL reconstruction runs on Windows only.')
     folder = find()
     if folder is None:
         raise MissingNativeLibs(how_to_get())
+    return folder
+
+
+def load():
+    """Load the CUDA runtime and ``GPU_acc_recon.dll``; returns the latter.
+    Windows only."""
+    folder = require()
     import ctypes
-    # Since Python 3.8 PATH no longer finds a DLL's dependencies; the folder
-    # must be added for the OpenCV DLLs GPU_acc_recon needs.
+    # The folder is also added to the DLL search path, for the OpenCV DLLs
+    # that GPU_acc_recon.dll links against (PATH has not been searched for a
+    # DLL's dependencies since Python 3.8).
     add = getattr(os, 'add_dll_directory', None)
     if add is not None:
         add(str(folder))
@@ -136,14 +146,24 @@ def load():
 
 # -- getting them ------------------------------------------------------------
 
+def _is_expected(path: Path, name: str) -> bool:
+    sha, size = FILES[name]
+    return path.is_file() and path.stat().st_size == size and _sha256(path) == sha
+
+
 def _place(sources: Dict[str, Callable[[Path], None]], target: Path) -> Path:
     """Write each file through ``sources[name](path)`` into a temporary folder
-    beside ``target``, check every SHA-256, then move them into ``target``.
-    Nothing reaches ``target`` unless all five are right."""
+    inside ``target``, check every SHA-256, then move them into ``target``.
+    Nothing reaches ``target`` unless all five are right; a file already
+    there and right is kept (so a second run, or DLLs in use, are fine)."""
     target.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix='.monalisa-dlls-', dir=target.parent))
+    needed = [name for name in FILES if not _is_expected(target / name, name)]
+    if not needed:
+        return target
+    staging = Path(tempfile.mkdtemp(prefix='.staging-', dir=target))
     try:
-        for name, (sha, size) in FILES.items():
+        for name in needed:
+            sha, size = FILES[name]
             path = staging / name
             sources[name](path)
             if not path.is_file():
@@ -153,7 +173,7 @@ def _place(sources: Dict[str, Callable[[Path], None]], target: Path) -> Path:
                 raise MissingNativeLibs(
                     f'{name} is not the expected file (SHA-256 {got}, expected {sha}); '
                     'nothing was installed.')
-        for name in FILES:
+        for name in needed:
             os.replace(staging / name, target / name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -169,36 +189,63 @@ def fetch(target: Optional[Path] = None, url: str = UPSTREAM_URL,
 
     def download(name):
         def write(path):
-            with open_url(url.format(name=name), timeout=120) as response, \
-                    open(path, 'wb') as out:
-                shutil.copyfileobj(response, out, 1 << 20)
+            address = url.format(name=name)
+            limit = FILES[name][1] + 1      # one byte more shows a wrong file
+            try:
+                with open_url(address, timeout=120) as response, open(path, 'wb') as out:
+                    while limit > 0:
+                        block = response.read(min(1 << 20, limit))
+                        if not block:
+                            break
+                        out.write(block)
+                        limit -= len(block)
+            except MissingNativeLibs:
+                raise
+            except Exception as error:      # URLError, HTTPError, timeouts, resets
+                raise MissingNativeLibs(
+                    f'Could not download {name} from {address} ({error}); nothing was '
+                    f'installed. Behind a proxy, set HTTPS_PROXY; from a mirror, pass '
+                    f'--url; without internet, get the five files on another computer '
+                    f'("{COMMAND} fetch --to <folder>") and run "{COMMAND} install '
+                    f'--from <folder or zip>" here.') from error
         return write
 
     return _place({name: download(name) for name in FILES}, Path(target or user_dir()))
 
 
 def install(source: Path, target: Optional[Path] = None) -> Path:
-    """Copy the five DLLs from a folder, or from a zip (only those five
-    members, by their base name; nothing else is extracted)."""
+    """Copy the five DLLs from a folder, or from a zip (only members named
+    like one of the five and of its size are read; nothing else is
+    extracted)."""
     source = Path(source)
+    target = Path(target or user_dir())
     if source.is_dir():
         sources = {name: (lambda path, name=name: shutil.copyfile(source / name, path))
                    for name in FILES if (source / name).is_file()}
-    elif zipfile.is_zipfile(source):
-        archive = zipfile.ZipFile(source)
-        members = {Path(info.filename).name: info for info in archive.infolist()
-                   if not info.is_dir() and Path(info.filename).name in FILES}
+        missing = sorted(set(FILES) - set(sources))
+        if missing:
+            raise MissingNativeLibs(
+                f'{source} lacks {", ".join(missing)}; nothing was installed.')
+        return _place(sources, target)
+    if not zipfile.is_zipfile(source):
+        raise MissingNativeLibs(f'{source} is neither a folder nor a zip file.')
+    with zipfile.ZipFile(source) as archive:
+        members = {}
+        for info in archive.infolist():
+            name = Path(info.filename).name
+            if not info.is_dir() and name in FILES and info.file_size == FILES[name][1]:
+                members.setdefault(name, info)
 
         def extract(path, name):
             with archive.open(members[name]) as member, open(path, 'wb') as out:
                 shutil.copyfileobj(member, out, 1 << 20)
-        sources = {name: (lambda path, name=name: extract(path, name)) for name in members}
-    else:
-        raise MissingNativeLibs(f'{source} is neither a folder nor a zip file.')
-    missing = sorted(set(FILES) - set(sources))
-    if missing:
-        raise MissingNativeLibs(f'{source} lacks {", ".join(missing)}; nothing was installed.')
-    return _place(sources, Path(target or user_dir()))
+        missing = sorted(set(FILES) - set(members))
+        if missing:
+            raise MissingNativeLibs(
+                f'{source} lacks {", ".join(missing)} (by name and size); '
+                'nothing was installed.')
+        return _place({name: (lambda path, name=name: extract(path, name))
+                       for name in members}, target)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -129,22 +129,27 @@ for package in DATA_PACKAGES:
 #
 # The classic MoNaLISA reconstruction's five DLLs (68 MB) are no longer in
 # the source tree or the wheel (imswitch-monalisa-dlls fetches them). A
-# Windows bundle carries them when MONALISA_DLL_DIR names a folder that holds
-# them (the bundle workflow fetches them there first); the bundle's
-# self-test then finds them in imswitch/_data/libs.
+# Windows bundle must carry them, as it always did: MONALISA_DLL_DIR names
+# the folder that holds them (the bundle workflow and the .bat fetch them
+# there first), and the bundle's self-test checks them. native_libs is loaded
+# by its path, like __init__.py above, so the spec imports no imswitch code.
 if IS_WINDOWS:
+    import importlib.util as _ilu
+    _nl_spec = _ilu.spec_from_file_location('_monalisa_native_libs', str(
+        PROJECT_ROOT / 'imswitch' / 'improcess' / 'reconstructors' / 'monalisa'
+        / 'native_libs.py'))
+    _nl = _ilu.module_from_spec(_nl_spec)
+    _nl_spec.loader.exec_module(_nl)
     _monalisa = os.environ.get('MONALISA_DLL_DIR')
-    if _monalisa:
-        from imswitch.improcess.reconstructors.monalisa import native_libs as _nl
-        _missing = [n for n in _nl.FILES if not os.path.isfile(os.path.join(_monalisa, n))]
-        if _missing:
-            raise SystemExit(f'[imswitch.spec] MONALISA_DLL_DIR={_monalisa} lacks {_missing}')
-        datas += [(os.path.join(_monalisa, n), os.path.join('imswitch', '_data', 'libs'))
-                  for n in _nl.FILES]
-        print(f'[imswitch.spec] bundling the {len(_nl.FILES)} MoNaLISA DLLs from {_monalisa}')
-    else:
-        print('[imswitch.spec] MONALISA_DLL_DIR is not set: this bundle has no MoNaLISA '
-              'DLLs (imswitch-monalisa-dlls fetch --to <dir>, then set it)')
+    if not _monalisa:
+        raise SystemExit('[imswitch.spec] set MONALISA_DLL_DIR to a folder that holds the '
+                         'MoNaLISA DLLs: imswitch-monalisa-dlls fetch --to <folder>')
+    if not _nl.complete(Path(_monalisa)):
+        raise SystemExit(f'[imswitch.spec] MONALISA_DLL_DIR={_monalisa} does not hold all '
+                         f'of {sorted(_nl.FILES)} at their sizes')
+    datas += [(os.path.join(_monalisa, n), os.path.join('imswitch', '_data', 'libs'))
+              for n in _nl.FILES]
+    print(f'[imswitch.spec] bundling the {len(_nl.FILES)} MoNaLISA DLLs from {_monalisa}')
 if not IS_WINDOWS:
     _kept, _dropped = [], []
     for entry in datas:

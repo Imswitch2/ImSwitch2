@@ -199,6 +199,7 @@ class LegacyMonalisaReconstructor(Reconstructor):
         return coeffs
 
     def process(self, data_obj, params: dict, context=None) -> MonalisaProcessingResult:
+        self._extractor()       # the DLL first: MissingNativeLibs says what to do
         scan_params = params.get("scan_params")
         if scan_params is None:
             raise ValueError("classic MoNaLISA requires scan_params in params")

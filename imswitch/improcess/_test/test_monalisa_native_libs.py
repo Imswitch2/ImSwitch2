@@ -77,7 +77,7 @@ def test_a_wrong_or_missing_file_installs_nothing(fake_files):
     short = {k: v for k, v in FAKE.items() if k != 'cudart64_90.dll'}
     with pytest.raises(nl.MissingNativeLibs, match='lacks cudart64_90.dll'):
         nl.install(_folder(fake_files / 'short', short))
-    assert not list(nl.user_dir().parent.glob('.monalisa-dlls-*'))   # staging cleaned up
+    assert not list(nl.user_dir().glob('.staging-*'))   # staging cleaned up
 
 
 def test_fetch_downloads_each_file_from_the_pinned_url_and_checks_it(fake_files):
@@ -107,6 +107,77 @@ def test_fetch_downloads_each_file_from_the_pinned_url_and_checks_it(fake_files)
     assert not any(nl.user_dir().glob('*.dll'))
 
 
+def test_a_second_fetch_downloads_nothing_and_keeps_files_in_use(fake_files):
+    _folder(nl.user_dir())
+
+    def opener(url, timeout):
+        raise AssertionError('nothing should be downloaded')
+    assert nl.fetch(opener=opener) == nl.user_dir()
+
+
+def test_a_failed_download_says_what_to_do_and_installs_nothing(fake_files):
+    import urllib.error
+
+    def offline(url, timeout):
+        raise urllib.error.URLError('no route to host')
+    with pytest.raises(nl.MissingNativeLibs) as caught:
+        nl.fetch(opener=offline)
+    message = str(caught.value)
+    assert 'Could not download' in message and nl.UPSTREAM_URL.split('{')[0] in message
+    assert 'HTTPS_PROXY' in message and 'install --from' in message
+    assert not any(nl.user_dir().glob('*.dll'))
+
+
+def test_a_download_is_read_only_one_byte_past_its_size(fake_files):
+    class _Endless(io.RawIOBase):
+        read_bytes = 0
+
+        def readable(self):
+            return True
+
+        def read(self, n=-1):
+            _Endless.read_bytes += n
+            return b'x' * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    with pytest.raises(nl.MissingNativeLibs, match='not the expected file'):
+        nl.fetch(opener=lambda url, timeout: _Endless())
+    assert _Endless.read_bytes == len(FAKE['cudart64_90.dll']) + 1
+
+
+def test_a_zip_member_of_the_wrong_size_is_skipped(fake_files):
+    archive = fake_files / 'dlls.zip'
+    with zipfile.ZipFile(archive, 'w') as zf:
+        zf.writestr('a/GPU_acc_recon.dll', b'x' * 10_000)      # same name, wrong size
+        for name, data in FAKE.items():
+            zf.writestr(f'b/{name}', data)
+    nl.install(archive)
+    assert nl.complete(nl.user_dir())
+    with zipfile.ZipFile(archive, 'w') as zf:
+        zf.writestr('GPU_acc_recon.dll', b'x' * 10_000)
+    with pytest.raises(nl.MissingNativeLibs, match='by name and size'):
+        nl.install(archive, fake_files / 'elsewhere')
+
+
+def test_legacy_dll_stops_before_localization_without_the_dlls(monkeypatch):
+    from types import SimpleNamespace
+
+    from imswitch.improcess.reconstructors.monalisa.reconstructor import (
+        PRESET_LEGACY, MonalisaReconstructor)
+
+    def missing():
+        raise nl.MissingNativeLibs(nl.how_to_get())
+    monkeypatch.setattr(nl, 'require', missing)
+    reconstructor = MonalisaReconstructor()
+    monkeypatch.setattr(reconstructor, 'localize', lambda *a, **k: pytest.fail('localized'))
+    with pytest.raises(nl.MissingNativeLibs, match='fetch'):
+        reconstructor.process(SimpleNamespace(name='raw'), {'preset': PRESET_LEGACY})
+
+
 def test_without_the_dlls_loading_says_how_to_get_them(fake_files, monkeypatch):
     monkeypatch.setattr(nl.os, 'name', 'nt')
     with pytest.raises(nl.MissingNativeLibs, match='imswitch-monalisa-dlls fetch'):
@@ -123,6 +194,16 @@ def test_status_command_reports_and_exits_by_whether_they_are_there(fake_files, 
     assert nl.main(['install', '--from', str(fake_files / 'nowhere')]) == 2
 
 
-def test_the_real_dlls_are_no_longer_in_the_package():
-    from imswitch.imcommon.model import dirtools
-    assert not list(Path(dirtools.DataFileDirs.Libs).glob('*.dll'))
+def test_the_real_dlls_are_no_longer_tracked_or_packaged():
+    # By git and MANIFEST.in, not by the folder: a developer may keep a copy
+    # there (it is still searched, and .gitignore hides it).
+    import subprocess
+    root = Path(__file__).resolve().parents[3]
+    try:
+        tracked = subprocess.run(
+            ['git', 'ls-files', 'imswitch/_data/libs'], cwd=root, check=True,
+            capture_output=True, text=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip('not a git checkout')
+    assert not [name for name in tracked if name.lower().endswith('.dll')]
+    assert 'recursive-exclude imswitch/_data/libs *.dll' in (root / 'MANIFEST.in').read_text()

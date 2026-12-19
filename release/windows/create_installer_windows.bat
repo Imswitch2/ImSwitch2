@@ -88,7 +88,7 @@ REM ---------------------------------------------------------------------------
 if not defined MONALISA_DLL_DIR (
     set "MONALISA_DLL_DIR=%BUILD_ROOT%\monalisa-dlls"
     echo ^>^>^> Fetching the MoNaLISA DLLs
-    python -m imswitch.improcess.reconstructors.monalisa.native_libs fetch --to "%BUILD_ROOT%\monalisa-dlls" || exit /b 1
+    imswitch-monalisa-dlls fetch --to "%BUILD_ROOT%\monalisa-dlls" || exit /b 1
 )
 
 REM ---------------------------------------------------------------------------

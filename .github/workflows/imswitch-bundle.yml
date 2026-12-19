@@ -119,6 +119,15 @@ jobs:
       # the folder MONALISA_DLL_DIR names, and --bundle-selftest checks they
       # arrived. Fetched from upstream ImSwitch at a pinned commit, each file
       # checked against its SHA-256 (native_libs.py).
+      # Cached by the pinned commit, so a build needs upstream only once;
+      # fetch keeps files that are already right.
+      - name: Cache the MoNaLISA DLLs
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/monalisa-dlls
+          key: monalisa-dlls-${{ hashFiles('imswitch/improcess/reconstructors/monalisa/native_libs.py') }}
+
       - name: Fetch the MoNaLISA DLLs
         if: runner.os == 'Windows'
         shell: bash

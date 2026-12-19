@@ -912,6 +912,10 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self.outputBox.setVisible(not fast and not legacy and not dll)
         self._update_sharpening_enabled()
         self.legacyBox.setVisible(legacy)
+        status = getattr(self, 'legacyDllStatus', None)
+        if legacy and status is not None:   # they may have been fetched meanwhile
+            from .native_libs import availability
+            status.setText(availability())
         self.updateReconstructionButton.setVisible(fast)
         # Spot width is useful for Legacy too; fitting is Gaussian-only.
         self.spotModeCombo.setVisible(not legacy)
