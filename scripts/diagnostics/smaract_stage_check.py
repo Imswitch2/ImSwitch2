@@ -1,3 +1,14 @@
+"""SmarACT stage check on the rig: reads the position, moves each axis once
+and moves every axis to 0, through ImSwitch's SmarACTPositionerManager and
+the positioner named "SmarACT" in your current setup.
+
+The stage moves. It asks before it does (answer "y"); run it only when that
+is safe:
+
+    python scripts/diagnostics/smaract_stage_check.py
+"""
+import unittest
+
 import numpy as np
 
 from imswitch.imcontrol.model import configfiletools
@@ -12,7 +23,8 @@ logger = logging.getLogger('test stage')
 logging.basicConfig(level=logging.INFO)
 
 
-OK_to_run=True
+# None: ask before the first test; True: run without asking; False: refuse.
+OK_to_run = None
 
 
 class TestSmarACTPositionManager(TestCase):
@@ -82,3 +94,5 @@ class TestSmarACTPositionManager(TestCase):
                 logger.info(f'Final position: {self.drive.position}')
 
 
+if __name__ == '__main__':
+    unittest.main()
