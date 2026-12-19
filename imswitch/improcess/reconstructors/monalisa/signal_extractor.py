@@ -1,10 +1,11 @@
 import ctypes
-import os
 import time
 
 import numpy as np
 
-from imswitch.imcommon.model import dirtools, initLogger
+from imswitch.imcommon.model import initLogger
+
+from . import native_libs
 
 
 class SignalExtractor:
@@ -15,20 +16,10 @@ class SignalExtractor:
 
     def __init__(self):
         self.__logger = initLogger(self)
-
-        if os.name != 'nt':
-            raise RuntimeError('This module does unfortunately currently not support non-Windows'
-                               ' operating systems.')
-
-        # TODO: Support non-Windows OS
-        # This is needed by the DLL containing CUDA code.
-        # ctypes.cdll.LoadLibrary(os.environ['CUDA_PATH_V9_0'] + '\\bin\\cudart64_90.dll')
-        ctypes.cdll.LoadLibrary(
-            os.path.join(dirtools.DataFileDirs.Libs, 'cudart64_90.dll')
-        )
-        self.ReconstructionDLL = ctypes.cdll.LoadLibrary(
-            os.path.join(dirtools.DataFileDirs.Libs, 'GPU_acc_recon.dll')
-        )
+        # The DLLs are an optional download (native_libs): Windows only,
+        # found in the user folder, IMSWITCH_MONALISA_DLL_DIR or the package;
+        # a missing one raises MissingNativeLibs saying how to get it.
+        self.ReconstructionDLL = native_libs.load()
 
     def make3dPtrArray(self, inData):
         assert len(np.shape(inData)) == 3, \

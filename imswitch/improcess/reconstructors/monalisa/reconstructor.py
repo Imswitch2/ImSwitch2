@@ -44,6 +44,7 @@ from .scan_frame import ORIENTATIONS
 from .params_widget import MonalisaParamsWidget
 from .pattern_finder import PatternFinder
 from .canonical_result import MonalisaResult
+from .native_libs import MissingNativeLibs
 from .signal_extractor import SignalExtractor
 from .session_registry import MonalisaSessionRegistry, detector_identity
 
@@ -242,6 +243,8 @@ class MonalisaReconstructor(StreamingReconstructor):
         if self._signal_extractor is None:
             try:
                 self._signal_extractor = SignalExtractor()
+            except MissingNativeLibs:
+                raise                       # its message says how to get them
             except RuntimeError as e:
                 raise RuntimeError(
                     f'SignalExtractor initialization failed: {e}. '
