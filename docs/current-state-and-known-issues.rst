@@ -189,8 +189,9 @@ commitment.
 
 * **Scanning.** A line-step axis in the FLIM image (above);
   a jerk-limited raster in place of the fixed acceleration points
-  (``test_galvo_jerk_limit.py`` is skipped: it was written against an API
-  that does not exist); galvo position-feedback pixel binning, a sinusoidal
+  (``jerk_max`` only sets the spline's transition time today, which at a
+  10 µs sample interval leaves the samples unchanged until it is long enough
+  to be refused; ``test_galvo_jerk_limit.py``); galvo position-feedback pixel binning, a sinusoidal
   fast axis and an automatic lag calibration; a DAQ safety layer (voltage
   limits enforced, scan parameters validated in ``SetupInfo``, recovery from
   DAQ failures).
