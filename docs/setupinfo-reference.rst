@@ -1639,8 +1639,21 @@ napari plugin adapters that results can be sent to; see :doc:`improcess-napari-p
 rois
 ----
 
-Optional map of ROI preset names to :class:`ROIInfo` objects.
-Additional detector ROI presets available in the detector settings widget.
+Optional map of frame preset names to :class:`ROIInfo` objects: frame modes
+the setup itself offers in Image frame (and, read-only, in the focus lock's
+camera settings), under these names.
+
+Frame modes saved in ImControl (*Add frame mode*) no longer go here: they go
+to the register on this computer, ``config/camera_roi_presets.json`` (see
+:doc:`user-folder`), so that saving one changes neither the setup nor its
+hash, nor stops a shipped demo from being updated. The presets here are
+offered beside the register's; a register preset of the same name wins.
+*Delete* removes a preset from wherever it is.
+
+Each camera is offered the presets that fit its chip (``x + w`` and
+``y + h`` within the full frame), and of the register's those saved from it.
+``Full chip`` and ``Custom`` are the built-in modes and name no preset (one
+here of that name is skipped, with a warning in the log).
 
 Key fields (per ROI):
 
@@ -1654,12 +1667,6 @@ Key fields (per ROI):
 .. code-block:: json
 
    "rois": {
-       "Full chip": {
-           "x": 0,
-           "y": 0,
-           "w": 2448,
-           "h": 2048
-       },
        "Center 200x200": {
            "x": 1124,
            "y": 924,
