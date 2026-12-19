@@ -587,8 +587,9 @@ the status line says where the old one went (its layouts are not in the menu;
 repair the copy and rename it back to get them again).
 
 In ImProcess, **View → Layouts** works the same way and is kept in
-``config/improcess_layouts.json``, per setup (or under *ImProcess on its own*
-when it runs without ImControl).  An ImProcess layout also keeps which panels
+``config/improcess_layouts.json``, under the setup whose ``processing``
+block ImProcess uses (under *ImProcess on its own* when it is started with
+``--modules improcess``).  An ImProcess layout also keeps which panels
 were shown and the analysis tools that were open (FRC, Graph, the ROI tools,
 …): switching to it opens them again.  *Default layout* is **Reset layout**.
 

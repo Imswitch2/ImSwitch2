@@ -68,3 +68,41 @@ def test_a_layout_that_cannot_be_read_says_so(path):
     view = FakeView()
     assert not layouts.switch(view, None, 'gone', path)
     assert view.lines[-1] == ('The layout “gone” could not be read.', True)
+
+
+# ---- ImProcess: background tabs count as shown ------------------------------------
+
+def test_a_tab_behind_another_is_saved_as_shown(qtbot):
+    """A pyqtgraph tab behind another is Qt-hidden; a layout must still
+    keep it, or switching to the layout would remove the tab."""
+    from types import SimpleNamespace
+    from imswitch.imcommon.view.guitools.dockarea import StableDockArea, isDockShown
+    from imswitch.imcommon.view.guitools.docks import Dock
+    from imswitch.improcess.view.ImProcessMainView import ImProcessMainView
+
+    area = StableDockArea()
+    qtbot.addWidget(area)
+    front, behind = Dock('Graph'), Dock('Profile')
+    area.addDock(behind)
+    area.addDock(front, 'above', behind)
+    area.show()
+    assert behind.isHidden() and isDockShown(behind)
+    fake = SimpleNamespace(docks={'Graph': front, 'Profile': behind},
+                           getLayoutState=lambda: {'dock_area': {}})
+    state = ImProcessMainView.getNamedLayoutState(fake)
+    assert state['shown'] == {'Graph': True, 'Profile': True}
+
+
+def test_switching_registers_and_wires_the_tools_a_layout_opens():
+    """Switching to an ImProcess layout restores its tools as a session restore
+    does: processors registered, choices refreshed, docks made, then wired."""
+    from imswitch.improcess.controller.ImProcessMainController import _restoreLayoutWithTools
+
+    calls = []
+    controller = SimpleNamespace(
+        _restore_runtime_processor=lambda tool: calls.append(('register', tool)),
+        _refresh_runtime_processor_choices=lambda: calls.append(('refresh',)),
+        _wire_runtime_result_processors=lambda: calls.append(('wire',)))
+    _restoreLayoutWithTools(controller, {'runtime_analysis_tool_ids': ['frc', 'graph']},
+                            lambda state: calls.append(('apply',)))
+    assert calls == [('register', 'frc'), ('register', 'graph'), ('refresh',), ('apply',), ('wire',)]

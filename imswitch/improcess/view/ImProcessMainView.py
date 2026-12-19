@@ -2354,13 +2354,14 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def showStatusLine(self, text, error=False) -> None:
         """A layout saved, deleted or refused: an error stays until the next message."""
-        self.showStatusMessage(text, 0 if error else 6000)
+        self.showStatusMessage(f'⚠ {text}' if error else text, 0 if error else 6000)
 
     def getNamedLayoutState(self) -> dict:
         """What a named layout keeps: the layout state (dock arrangement and
         the analysis tools opened at run time) and which panels are shown."""
         state = self.getLayoutState()
-        state['shown'] = {title: not dock.isHidden() for title, dock in self.docks.items()}
+        # isDockShown: a tab behind another is Qt-hidden but shown
+        state['shown'] = {title: bool(isDockShown(dock)) for title, dock in self.docks.items()}
         return state
 
     def setNamedLayoutState(self, state: dict) -> None:

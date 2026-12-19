@@ -48,7 +48,10 @@ class ImProcessMainController(MainController):
         # Connect view signals
         self.__mainView.sigClosing.connect(self.closeEvent)
         self.__mainView.sigLoadProcessorRequested.connect(self._load_runtime_processor)
-        self._connectNamedLayouts()
+        try:
+            self._connectNamedLayouts()
+        except Exception as error:  # noqa: BLE001 - a menu never stops ImProcess starting
+            self.__logger.warning(f'View > Layouts is not available: {error}')
         if hasattr(self.__mainView, 'sigLoadReconstructorRequested'):
             self.__mainView.sigLoadReconstructorRequested.connect(
                 self._load_runtime_reconstructor
@@ -1321,7 +1324,8 @@ class ImProcessMainController(MainController):
     def switchLayout(self, name):
         from imswitch.imcommon.controller import named_layouts_commands as layouts
         layouts.switch(self.__mainView, self._layoutsSetup, name, self._layoutsPath,
-                       setState=self.__mainView.setNamedLayoutState)
+                       setState=lambda state: _restoreLayoutWithTools(
+                           self, state, self.__mainView.setNamedLayoutState))
 
     def deleteLayout(self):
         from imswitch.imcommon.controller import named_layouts_commands as layouts
@@ -1475,6 +1479,29 @@ class _ROIManagerStateAdapter:
         return []
 
 
+def _restoreLayoutWithTools(controller, state, apply) -> None:
+    """Apply a layout state with ``apply`` the way a session restore does:
+    the processors of the analysis tools it names re-registered first (so
+    their docks come back on a live registry entry), the processor choices
+    refreshed, the state applied (which recreates the docks), then the result
+    processors and panels wired. Each step but ``apply`` is best-effort."""
+    if controller is not None and isinstance(state, dict):
+        for tool_id in state.get('runtime_analysis_tool_ids', []) or []:
+            try:
+                controller._restore_runtime_processor(tool_id)
+            except Exception:
+                # The view-side restore still brings the dock back even if
+                # the processor cannot be re-registered.
+                pass
+        controller._refresh_runtime_processor_choices()
+    apply(state)
+    if controller is not None:
+        try:
+            controller._wire_runtime_result_processors()
+        except Exception:
+            pass
+
+
 class _GuiLayoutStateAdapter:
     """Persistence adapter for ImProcess's passive dock layout state."""
 
@@ -1494,24 +1521,7 @@ class _GuiLayoutStateAdapter:
         the view to recreate the matching widget docks (via setLayoutState
         → ensureRuntimeAnalysisWidget) before applying the DockArea state.
         """
-        controller = self._main_controller
-        if controller is not None and isinstance(state, dict):
-            tool_ids = state.get('runtime_analysis_tool_ids', []) or []
-            for tool_id in tool_ids:
-                try:
-                    controller._restore_runtime_processor(tool_id)
-                except Exception:
-                    # The hook is best-effort; the view-side widget restore
-                    # below will still bring the dock back even if the
-                    # processor cannot be re-registered.
-                    pass
-            controller._refresh_runtime_processor_choices()
-        self._view.setLayoutState(state)
-        if controller is not None:
-            try:
-                controller._wire_runtime_result_processors()
-            except Exception:
-                pass
+        _restoreLayoutWithTools(self._main_controller, state, self._view.setLayoutState)
 
     def getStateSchemaVersion(self) -> int:
         """Return the GUI layout persistence schema version."""

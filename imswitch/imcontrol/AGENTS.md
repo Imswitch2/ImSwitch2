@@ -33,7 +33,6 @@ Paths below are relative to this package.
 | `model/storage_profile_editor.py` | what the Storage combo and Preferences > Storage profiles… need: `profile_choices`, `ProfileEditor` (Qt-free) |
 | `model/metadata_template.py` | the lab's metadata template (a JSON file in the user config folder): fields under Session notes, written as `notes:<key>`; `refusal` for empty required fields (Qt-free) |
 | `model/recording_actions.py`, `model/recording_copy.py`, `model/recording_action_runner.py`, `controller/controllers/AfterRecordingController.py` | after-recording actions (Preferences > After recording…), Qt-free: the action list in the user config folder (after_recording_actions.json), verified copy worker, runner (scripts, copies and opening held while anything acquires, merged per action), and the API-only controller that follows `RecordingManager.sigFilesWritten`; dialog `view/AfterRecordingDialog.py` |
-| `model/named_layouts.py` | View > Layouts: named dock layouts per setup (gui_layouts.json in the user config folder); menu and prompts in `view/ImConMainView.py`, methods in `controller/ImConMainController.py` |
 | `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/` |
 | `view/configeditor/editor.py` | the Config Studio (standalone-capable PyQt5 script) |
 | `model/autoroi/` | Auto ROI panel's Qt-free core: proposer, tracker, learner (scikit-learn optional), teacher (questions, agreement, auto-accept gate), profiles, advisor (suggestions only), session; design in `docs/auto-roi.rst` |

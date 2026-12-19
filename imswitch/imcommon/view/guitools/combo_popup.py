@@ -6,11 +6,12 @@ panel) shows its entries cut off -- the Line Profile panel's *Fit* choices,
 for one. :func:`installComboPopupWidening` installs one event filter on the
 application: whenever a combo box's list is shown it is widened to its longest
 entry (never narrowed) and moved back onto the screen if that pushed it off.
-The closed box keeps the size its layout gives it.
+The closed box keeps the size its layout gives it. Where Qt animates the
+opening (Windows), the list is widened once it is shown, after the animation.
 """
 from __future__ import annotations
 
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 #: Qt's private class of the frame that holds a combo box's list.
 _CONTAINER_CLASS = 'QComboBoxPrivateContainer'
@@ -38,7 +39,10 @@ def widenPopup(combo: QtWidgets.QComboBox, container: QtWidgets.QWidget) -> int:
     if geometry.width() >= needed:
         return geometry.width()
     geometry.setWidth(needed)
-    screen = (combo.screen() if hasattr(combo, 'screen') else None) or QtWidgets.QApplication.primaryScreen()
+    # the screen the combo is on (a window can span two), not the window's
+    screen = (QtGui.QGuiApplication.screenAt(combo.mapToGlobal(combo.rect().center()))
+              or (combo.screen() if hasattr(combo, 'screen') else None)
+              or QtWidgets.QApplication.primaryScreen())
     if screen is not None:
         available = screen.availableGeometry()
         if geometry.right() > available.right():
@@ -57,7 +61,7 @@ class _ComboPopupWidener(QtCore.QObject):
                 combo = obj.parentWidget()
                 if isinstance(combo, QtWidgets.QComboBox):
                     widenPopup(combo, obj)
-        except RuntimeError:  # a widget deleted while its list opened
+        except Exception:  # noqa: BLE001 - it sees every event: never let one fail
             pass
         return False
 

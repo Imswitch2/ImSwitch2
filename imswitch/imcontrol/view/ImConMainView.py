@@ -210,11 +210,8 @@ class ImConMainView(QtWidgets.QMainWindow):
         # setNamedLayouts once the controller has read them.
         self.layoutsMenu = view.addMenu('Layouts')
         self.layoutsMenu.setToolTipsVisible(True)
-        self.layoutsMenu.setToolTip(
-            'Save the way the panels are arranged under a name, and switch between'
-            ' saved arrangements. Kept per hardware setup on this computer; never'
-            ' touches hardware.'
-        )
+        from imswitch.imcommon.view.guitools.named_layouts_menu import MENU_TOOLTIP
+        self.layoutsMenu.setToolTip(MENU_TOOLTIP)
         self.setNamedLayouts([])
 
         # Imported by class, not through the lazy ``widgets`` namespace: once
