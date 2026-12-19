@@ -4,8 +4,7 @@
     "managerName": "LantzLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "digitalPorts": [],
-      "useMockOnFailure": true
+      "ports": []
     }
   }
 }

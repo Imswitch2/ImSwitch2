@@ -55,7 +55,7 @@ expert_widget_module = importlib.import_module(
     'imswitch.imcontrol.view.widgets.ScanWidgetExpert')
 
 CAMERA = {'managerName': 'HamamatsuManager',
-          'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {
+          'managerProperties': {'index': 'mock', 'cameraSettings': {
               'trigger_source': 2, 'subarray_hsize': 32, 'subarray_vsize': 32}},
           'digitalLine': 'Dev1/port0/line7', 'analogChannel': None, 'forAcquisition': True}
 
@@ -469,7 +469,7 @@ def test_a_power_level_runs_on_the_lasers_analog_channel(qtbot, monkeypatch):
 #: The simulated board on the protocol: a 10 µs grid, one DAC, four lines.
 STEP_BOARD = {'managerName': 'StepProtocolScanEngine', 'managerProperties': {
     'port': 'simulated',
-    'simulatedBoard': {'gridNs': 10_000, 'dacs': {'0': [0, 10]}, 'ttlLines': 4}}}
+    'simulatedBoard': {'timingGridNs': 10_000, 'dacs': {'0': [0, 10]}, 'digitalLineCount': 4}}}
 
 
 @pytest.fixture
@@ -563,9 +563,9 @@ def test_the_panel_runs_one_program_on_a_leader_and_its_follower(qtbot):
             'clockAccuracyPpm': 20.0}},
         'follow': {'managerName': 'StepProtocolScanEngine', 'triggerInput': 'lead/ttl3',
                    'managerProperties': {'port': 'simulated', 'simulatedBoard': {
-                       'gridNs': 10_000, 'dacs': {'0': [0, 10]}, 'ttlLines': 2,
+                       'timingGridNs': 10_000, 'dacs': {'0': [0, 10]}, 'digitalLineCount': 2,
                        'triggerIn': True, 'triggerLatencyTicks': 2, 'triggerMinTicks': 1,
-                       'clockPpm': 20.0}}}}
+                       'clockAccuracyPpm': 20.0}}}}
     setup['positioners']['Z']['analogChannel'] = 'follow/dac0'
     first, second = list(setup['lasers'])[:2]
     setup['lasers'][first]['digitalLine'] = 'lead/ttl0'
@@ -698,7 +698,7 @@ def test_the_apd_images_the_sample_along_a_spiral(rig):
     rig.scan.setProgram(_spiral(rig))
     report = rig.widget.reportText()
     assert '50000 measurement windows of 20 µs' in report
-    assert 'X: peak' in report and '(vel_max 0.1)' in report and '(acc_max 0.0001)' in report
+    assert 'X: peak' in report and '(maxVelocityUmPerUs 0.1)' in report and '(maxAccelerationUmPerUs2 0.0001)' in report
     assert rig.run()
     apd = rig.master.detectorsManager['APD']
     image = np.squeeze(np.array(apd._image, float))

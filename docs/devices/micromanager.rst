@@ -519,7 +519,7 @@ others. A State device's state ``N`` is Micro-Manager's state index ``N``.
        "WhiteLight": {
            "managerName": "micromanager.flip-mirror",
            "managerProperties": {"rs232device": "MMCore", "label": "White Light Shutter"},
-           "state_names": {"0": "Closed", "1": "Open"}
+           "stateNames": {"0": "Closed", "1": "Open"}
        }
    }
 
@@ -543,16 +543,16 @@ others. A State device's state ``N`` is Micro-Manager's state index ``N``.
        labels or indices) used as logical states 0 and 1; default: position 0 is state 0 and position 1
        is state 1. It only orders the two positions; refused for a Shutter (use ``invert``).
 
-``invert``, ``initial_state`` and ``state_names`` are fields of the flip-mirror entry itself (as for the
+``invert``, ``initialState`` and ``stateNames`` are fields of the flip-mirror entry itself (as for the
 Thorlabs MFF), not of ``managerProperties``:
 
 - ``invert`` (default ``false``) swaps logical states 0 and 1 against the device. It is meaningful for
   two-state devices.
-- ``initial_state`` (``0``, ``1`` or ``null``): the state to move to at startup;
+- ``initialState`` (``0``, ``1`` or ``null``): the state to move to at startup;
   ``null`` leaves the device where it is. A number the device does not have is refused at startup with
   the device's position count. A move that fails at startup is a connection error of this manager. A
   reconnect never replays it: it only observes where the device is.
-- ``state_names`` names the positions, keyed ``"0"`` and ``"1"``. A state it does not name is called what
+- ``stateNames`` names the positions, keyed ``"0"`` and ``"1"``. A state it does not name is called what
   Micro-Manager calls the position: its state label, or ``Closed`` / ``Open`` for a Shutter. The names
   describe the physical position, so for a two-state device they swap along with ``invert``. The widget
   reads them when the panel is built; a device that was not connected then names the states ``0``
@@ -656,7 +656,7 @@ analog keyed laser the Micro-Manager enable may not be the real gate. A light wh
 ``power`` property are the same property of the same device is a setup error naming both (writing the power
 would switch emission on); the light is switched off and read back before the error is raised. A State device
 used as a flip mirror is only observed, never moved by adoption. A flip mirror on a Shutter whose
-``initial_state`` would open the shutter at startup is a setup error ("remove initial_state") unless the hub
+``initialState`` would open the shutter at startup is a setup error ("remove initialState") unless the hub
 has ``allowStartupMotion: true``. Restoring a saved state at startup is the controllers' job and they never
 move a flip mirror or switch a light on then. Only devices a light manager maps are switched off:
 **devices in the ``.cfg`` that no light manager maps are never switched off.**

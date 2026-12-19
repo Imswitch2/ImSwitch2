@@ -1868,7 +1868,7 @@ not connect, the panel is greyed out.
   **Z velocity [um/s]** that of Z (0–2000, starting at 300).  A value applies
   when you press Enter or leave the field.
 * Under **Set absolute position [um]**, enter **X**, **Y** and **Z** and press
-  **Move to pos**.  Each target is clamped to ``0``–``travelRangeUm``.
+  **Move to pos**.  Each target is clamped to ``0``–``rangeUm[1]``.
 * **Stop movement** halts all three axes immediately.
 * **X position [µm]**, **Y position [µm]** and **Z position [µm]** are read
   from the controller ten times a second.
@@ -1974,7 +1974,7 @@ file's ``flipMirrors`` section (see :doc:`setupinfo-reference`); without that
 section it shows only its header.
 
 * **Name** is the entry's name in the setup file.
-* **State** has two buttons, labelled with the entry's ``state_names``
+* **State** has two buttons, labelled with the entry's ``stateNames``
   (``0`` and ``1`` if it has none); the highlighted one is the current
   position.
 * **Follow** and **Master** link mirrors: choose a mirror under **Master** and
@@ -1986,7 +1986,7 @@ section it shows only its header.
   connection is reconnected from the Hardware status panel; that leaves it
   where it is and does not move its followers.
 
-Apart from an entry's ``initial_state``, nothing moves when ImSwitch2 starts:
+Apart from an entry's ``initialState``, nothing moves when ImSwitch2 starts:
 a mirror found in a different position from the saved state is only reported
 in the log, and links are not restored.  A setup mode that includes the flip
 mirrors does move them and restores the links (see
@@ -2231,7 +2231,7 @@ starts again each time it ends, until **Repeat** is unticked.  **Stop** (beside
 starts no further one; a second click ends the scan at once: every laser line
 goes to its off level, a laser's analog power to its off, and the scanners
 return to where the scan started, no faster than their positioners'
-``vel_max`` and ``acc_max`` allow (a positioner that declares neither stays
+``maxVelocityUmPerUs`` and ``maxAccelerationUmPerUs2`` allow (a positioner that declares neither stays
 where the stop found it, and the log says so).  The frame in progress is then
 dropped; a recording keeps the frames completed before it and its file says it
 stopped early (``recording:completion_outcome``).  Unticking **Repeat** instead
@@ -3311,7 +3311,7 @@ neighbour; 0 = the overview's own pixel), grown by ``margin_px`` scan pixels,
 regions under ``min_region_px`` pixels are dropped, lines run along
 ``fast_axis`` (``auto``: each region's longer side) at ``pixel_um / dwell_s``;
 ``laser`` fires during lines only, ``record_measurements`` keeps every window.
-The scanners' ``vel_max`` / ``acc_max`` and reachable range are read from the
+The scanners' ``maxVelocityUmPerUs`` / ``maxAccelerationUmPerUs2`` and reachable range are read from the
 positioners' ``managerProperties`` as the scan engine reads them (range =
 ``minVolt`` / ``maxVolt`` times ``conversionFactor``). The action is refused,
 with the reason, when the scan panel is not the Expert panel, the mask has no

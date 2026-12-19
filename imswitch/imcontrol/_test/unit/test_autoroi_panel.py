@@ -19,7 +19,7 @@ controllerModule = importlib.import_module('imswitch.imcontrol.controller.contro
 profilesModule = importlib.import_module('imswitch.imcontrol.model.autoroi.profiles')
 
 SIZE = 256
-TRANSFORM = {"displayRotation": "90", "displayFlipX": "True"}
+TRANSFORM = {"displayRotation": 90, "displayFlipX": True}   # DetectorInfo fields (setup format 2)
 
 
 class _Overlay:
@@ -40,7 +40,7 @@ def panel(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(profilesModule, 'profile_dir', lambda root=None: str(tmp_path / 'profiles'))
     detectors = FakeDetectorsManager([FakeDetector(shape=(SIZE, SIZE), binning=1, frameStart=(0, 0))])
     master = SimpleNamespace(detectorsManager=detectors)
-    setupInfo = SimpleNamespace(detectors={'Camera': SimpleNamespace(managerProperties=TRANSFORM)})
+    setupInfo = SimpleNamespace(detectors={'Camera': SimpleNamespace(managerProperties={}, **TRANSFORM)})
     commChannel = _CommChannel()
     widget = AutoRoiWidget(None)
     widget.overlay = _Overlay()
@@ -74,10 +74,10 @@ def test_proposals_are_drawn_on_the_displayed_image(panel):
     assert shown.name == 'Camera' and len(shown.ids) >= 4 and set(shown.states) == {'unsure'}
     # rotated 90 degrees and mirrored: a box near the top-left of the camera is not drawn there
     view = panel.controller._lastResult.proposals[0]
-    from imswitch.imcontrol.controller.display_transform import display_transform_from_properties
+    from imswitch.imcontrol.controller.display_transform import display_transform_of
     from imswitch.imcontrol.model.smartpipeline.roi_set import display_polygon_to_detector
 
-    back = display_polygon_to_detector(shown.polygons[0], img.shape, display_transform_from_properties(TRANSFORM))
+    back = display_polygon_to_detector(shown.polygons[0], img.shape, display_transform_of(SimpleNamespace(**TRANSFORM)))
     np.testing.assert_allclose(back.min(axis=0), np.array(view.box[:2]) - 0.5, atol=1e-6)
     assert 'proposals' in panel.widget.statusLabel.text() and 'ms per frame' in panel.widget.statusLabel.text()
 

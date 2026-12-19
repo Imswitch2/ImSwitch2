@@ -1,11 +1,11 @@
-"""An AV camera's detector settings start at the setup's ``avcam`` values."""
+"""An AV camera's detector settings start at the setup's ``cameraSettings`` values."""
 from imswitch.imcontrol.model import DetectorInfo
 from imswitch.imcontrol.model.managers.detectors.AVManager import AVManager
 
 
 def _manager(avcam):
     info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='AVManager',
-                        managerProperties={'cameraListIndex': 'mock', 'avcam': avcam,
+                        simulate='always', managerProperties={'cameraSettings': avcam,
                                            'cameraPixelSizeUm': 0.1},
                         forAcquisition=True)
     return AVManager(info, 'Camera')

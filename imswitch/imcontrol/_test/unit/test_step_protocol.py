@@ -538,7 +538,7 @@ def test_trigger_arrivals_are_only_a_simulated_boards():
         board = None
 
         def __init__(self):
-            self.inner = SimulatedTransport(simulated_board({'gridNs': GRID_NS, 'ttlLines': 3,
+            self.inner = SimulatedTransport(simulated_board({'timingGridNs': GRID_NS, 'digitalLineCount': 3,
                                                              'dacs': {0: [-10, 10],
                                                                       1: [-10, 10]}}))
 
@@ -630,14 +630,17 @@ def test_the_runner_says_what_a_board_lacks():
     ({}, 'managerProperties.port is required'),
     ({'port': 'COM3'}, 'baudrate and replyTimeoutS are required on a serial port'),
     ({'port': 'COM3', 'baudrate': 115200}, 'replyTimeoutS is required on a serial port'),
-    ({'port': 'simulated'}, 'simulatedBoard is required'),
-    ({'port': 'simulated', 'simulatedBoard': {}}, 'simulatedBoard.gridNs is required'),
-    ({'port': 'simulated', 'simulatedBoard': {'gridNs': 1000, 'triggerIn': True}},
+    ({'simulate': 'always'}, 'simulatedBoard is required'),
+    ({'simulate': 'always', 'simulatedBoard': {}}, 'simulatedBoard.timingGridNs is required'),
+    ({'simulate': 'always', 'simulatedBoard': {'timingGridNs': 1000, 'triggerIn': True}},
      'needs its latency'),
 ])
 def test_what_the_engine_needs_is_required(props, message):
+    props = dict(props)
+    simulate = props.pop('simulate', None)
     with pytest.raises(ValueError, match=message):
-        StepProtocolScanEngine(SimpleNamespace(managerProperties=props), name='Board')
+        StepProtocolScanEngine(SimpleNamespace(simulate=simulate, managerProperties=props),
+                               name='Board')
 
 
 def test_a_port_that_does_not_open_leaves_the_engine_unknown(monkeypatch):
@@ -703,3 +706,29 @@ def test_the_serial_link_reassembles_lines_split_by_its_timeout(monkeypatch):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_simulate_always_runs_the_simulated_board_and_opens_no_port(monkeypatch):
+    class Serial:
+        def __init__(self, *a, **k):
+            raise AssertionError('no port may be opened')
+
+    monkeypatch.setitem(sys.modules, 'serial', SimpleNamespace(Serial=Serial))
+    engine = StepProtocolScanEngine(SimpleNamespace(simulate='always', managerProperties={
+        'simulatedBoard': {'timingGridNs': 1000, 'dacs': {'0': [0, 10]}, 'digitalLineCount': 2}}),
+        name='Board')
+    assert engine.board is not None
+
+
+def test_format_1_simulated_board_keys_are_renamed_by_the_upgrade():
+    from imswitch.imcontrol.model.SetupInfo import ScanEngineInfo
+    info = ScanEngineInfo(managerName='StepProtocolScanEngine', managerProperties={
+        'port': 'simulated',
+        'simulatedBoard': {'gridNs': 1000, 'ttlLines': 3, 'clockPpm': 20.0,
+                           'dacs': {'0': [0, 10]}}})
+    props = info.managerProperties
+    assert props['simulatedBoard'] == {'timingGridNs': 1000, 'digitalLineCount': 3,
+                                       'clockAccuracyPpm': 20.0, 'dacs': {'0': [0, 10]}}
+    board = simulated_board(props['simulatedBoard'])
+    assert board.caps.grid_ns == 1000 and board.caps.ttl_lines == 3
+    assert board.caps.clock_ppm == 20.0

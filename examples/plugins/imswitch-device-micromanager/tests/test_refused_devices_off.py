@@ -48,8 +48,8 @@ def light(hub, label=WHITE, enable=None, power=None, hi=10, **extra):
 
 
 def mirror(hub, label=WHITE, initial_state=None):
-    info = FlipMirrorInfo(managerName="micromanager.flip-mirror", invert=False, initial_state=initial_state,
-                          state_names={}, managerProperties={"rs232device": "MMCore", "label": label})
+    info = FlipMirrorInfo(managerName="micromanager.flip-mirror", invert=False, initialState=initial_state,
+                          stateNames={}, managerProperties={"rs232device": "MMCore", "label": label})
     return MicroManagerFlipMirrorManager(info, "M", rs232sManager={"MMCore": hub})
 
 

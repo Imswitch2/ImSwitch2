@@ -459,7 +459,7 @@ def test_require_backend_names_the_device_and_the_remedy():
         device._requireBackend()
     text = str(excinfo.value)
     assert "Allied Vision camera 3" in text and "camera 3 not found" in text
-    assert "useMockOnFailure" in text
+    assert 'simulate setting to "onFailure"' in text
 
     mocked = _Device()
     mocked._installBackend(_raise(OSError("x")), lambda: object(), label="m",
@@ -468,20 +468,20 @@ def test_require_backend_names_the_device_and_the_remedy():
 
 
 @pytest.mark.parametrize("managerName, props", [
-    ("AVManager", {"cameraListIndex": 7, "av": {}}),
-    ("PiCamManager", {"cameraHost": "192.0.2.1", "cameraPort": 1, "picam": {}}),
+    ("AVManager", {"index": 7, "av": {}}),
+    ("PiCamManager", {"host": "192.0.2.1", "port": 1, "cameraSettings": {}}),
 ])
 def test_camera_without_mock_opt_in_fails_with_a_device_named_error(managerName, props):
-    props = dict(props, useMockOnFailure=False)
     if managerName == "AVManager":
         from imswitch.imcontrol.model.managers.detectors.AVManager import AVManager as cls
     else:
         from imswitch.imcontrol.model.managers.detectors.PiCamManager import PiCamManager as cls
-    info = SimpleNamespace(managerProperties=props, managerName=managerName, forAcquisition=True)
+    info = SimpleNamespace(managerProperties=props, managerName=managerName, forAcquisition=True,
+                           simulate="off")
     with pytest.raises(DeviceNotConnectedError) as excinfo:
         cls(info, "cam")
     assert "could not be started" in str(excinfo.value)
-    assert "useMockOnFailure" in str(excinfo.value)
+    assert 'simulate setting to "onFailure"' in str(excinfo.value)
 
 
 # -------------------------------------------------------- Hamamatsu SLM USB
@@ -491,8 +491,13 @@ def _hamamatsu_usb(monkeypatch, dll_factory, **properties):
     from imswitch.imcontrol.model.managers.slms import HamamatsuSLMusbManager as module
 
     monkeypatch.setattr(ctypes, "CDLL", dll_factory)
+    from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+    entry, _ = upgradeDeviceEntry({"managerName": "HamamatsuSLMusbManager",
+                                   "managerProperties": {"dll": "x.dll", **properties}})
     info = SimpleNamespace(serial_number="123", width=4, height=4, pixelSize=1.0,
-                           managerProperties={"dll": "x.dll", **properties})
+                           managerProperties=entry["managerProperties"],
+                           simulate=entry.get("simulate"))
     return module.HamamatsuSLMusbManager(info, "slm")
 
 
@@ -558,3 +563,19 @@ def test_hamamatsu_usb_mock_is_an_explicit_reported_opt_in(monkeypatch):
     assert manager.mockermode is True and manager.dll is None
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     assert manager.connectionState is DeviceConnectionState.ERROR
+
+
+def test_simulate_always_takes_the_mock_for_the_pi_camera_without_connecting(monkeypatch):
+    from imswitch.imcontrol.model.managers.detectors.PiCamManager import PiCamManager
+
+    def _fail(self, host, port):
+        raise AssertionError('the real camera must not be opened')
+
+    monkeypatch.setattr(PiCamManager, '_getPiCamObj', _fail)
+    info = SimpleNamespace(managerProperties={"host": "192.0.2.1", "port": 1,
+                                              "cameraSettings": {}},
+                           managerName="PiCamManager", forAcquisition=True, forFocusLock=False,
+                           simulate="always")
+    manager = PiCamManager(info, "cam")
+    assert manager.runtimeMode.name == "MOCK"
+    assert manager.connectionState is not DeviceConnectionState.ERROR

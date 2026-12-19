@@ -1,6 +1,6 @@
 {
   "properties": {
-    "cameraListIndex": {
+    "index": {
       "description": "Optional 0-based DCAM index, used directly or as fallback if identity matching fails. Leave empty for identity-only selection. Explicit mock strings force simulation.",
       "type": [
         "integer",
@@ -18,17 +18,17 @@
     "cameraModel": {
       "type": "string"
     },
-    "cameraSerialNumber": {
+    "serial": {
       "type": "string"
     }
   },
   "anyOf": [
     {
       "required": [
-        "cameraListIndex"
+        "index"
       ],
       "properties": {
-        "cameraListIndex": {
+        "index": {
           "anyOf": [
             {
               "type": "integer"
@@ -54,10 +54,10 @@
     },
     {
       "required": [
-        "cameraSerialNumber"
+        "serial"
       ],
       "properties": {
-        "cameraSerialNumber": {
+        "serial": {
           "type": "string",
           "pattern": "\\S"
         }

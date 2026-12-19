@@ -9,6 +9,17 @@ Lasers switch through one (``PulseGeneratorLaserManager``, :doc:`lasers`),
 and a scan program's digital part runs on one (``PulseGeneratorScanEngine``,
 :doc:`scan_engines`).
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 The contract every generator implements is
 ``imswitch.imcontrol.model.managers.pulsegen.PulseGeneratorManager``; see
 :doc:`/how-to/add-pulse-generator-backend` to write one.
@@ -32,7 +43,7 @@ setup can have several generators and a generator joins by its plugin.
         },
         "streamer": {
             "managerName": "PulseStreamerManager",
-            "managerProperties": {"ipAddress": "192.168.1.100"}
+            "managerProperties": {"host": "192.168.1.100"}
         }
     },
     "scanEngines": {
@@ -73,15 +84,12 @@ does not take is refused by name.
    * - ``port``
      - str or null
      - Serial port, e.g. ``COM7`` or ``/dev/ttyACM0``.
-   * - ``baud``
+   * - ``baudrate``
      - int
      - Baud rate.
    * - ``pinMap``
      - dict
      - Name-to-channel mapping, a convenience for scripts.
-   * - ``useMockOnFailure``
-     - bool
-     - Fall back to an in-process mock when the port cannot be opened.
    * - ``mockNChannels``
      - int
      - Channels the mock declares when the device is unavailable.
@@ -111,6 +119,6 @@ all: the ``pulseStreamer`` section has no effect.
    * - Field
      - Type
      - Meaning
-   * - ``ipAddress``
+   * - ``host``
      - str or null
      - IP address of the Pulse Streamer on the network.

@@ -2,6 +2,7 @@ import pytest
 from contextlib import contextmanager
 
 from imswitch.imcontrol.model.SetupInfo import DetectorInfo
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
 from imswitch.imcontrol.model.devices import (
     DeviceConnectionState, DeviceRuntimeMode, HardwareDeviceId,
 )
@@ -85,14 +86,16 @@ class _LifecycleHost:
         self.clearedFaults.append(detectorName)
 
 
-def _info(camera_id=0, *, width=2048, height=2048):
+def _info(camera_id=0, *, width=2048, height=2048, simulate=None, legacy=False):
+    """``legacy`` spells the properties with their format 1 names, which
+    ``DetectorInfo`` upgrades (``cameraListIndex: "mock"`` also sets ``simulate``)."""
     return DetectorInfo(
         analogChannel=None,
         digitalLine=None,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': camera_id,
-            'hamamatsu': {
+            'cameraListIndex' if legacy else 'index': camera_id,
+            'hamamatsu' if legacy else 'cameraSettings': {
                 'subarray_hsize': width,
                 'subarray_vsize': height,
             },
@@ -100,6 +103,7 @@ def _info(camera_id=0, *, width=2048, height=2048):
         },
         forAcquisition=True,
         forFocusLock=False,
+        simulate=simulate,
     )
 
 
@@ -545,13 +549,13 @@ def test_settings_from_another_thread_are_refused_while_replacing(monkeypatch):
 
 @pytest.mark.parametrize('selectors, expected, enumerate_calls', [
     ({}, 0, 0),
-    ({'cameraModel': '', 'cameraSerialNumber': '  '}, 0, 0),
+    ({'cameraModel': '', 'serial': '  '}, 0, 0),
     ({'cameraModel': 'Model-A'}, 1, 1),
-    ({'cameraSerialNumber': '00123'}, 1, 1),
-    ({'cameraModel': 'Model-A', 'cameraSerialNumber': '00123'}, 1, 1),
+    ({'serial': '00123'}, 1, 1),
+    ({'cameraModel': 'Model-A', 'serial': '00123'}, 1, 1),
     ({'cameraModel': 'wrong'}, 0, 1),
-    ({'cameraSerialNumber': 'wrong'}, 0, 1),
-    ({'cameraModel': 'Model-B', 'cameraSerialNumber': '00123'}, 0, 1),
+    ({'serial': 'wrong'}, 0, 1),
+    ({'cameraModel': 'Model-B', 'serial': '00123'}, 0, 1),
 ])
 def test_hamamatsu_startup_identity_selection(monkeypatch, selectors, expected, enumerate_calls):
     from imswitch.imcontrol.model.interfaces import hamamatsu
@@ -591,7 +595,7 @@ def test_hamamatsu_reconnect_resolves_identity_again(monkeypatch):
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
     info = _info()
-    info.managerProperties['cameraSerialNumber'] = '001'
+    info.managerProperties['serial'] = '001'
     manager = HamamatsuManager(info, 'Orca')
     host = _LifecycleHost()
     manager._bindDetectorLifecycleHost(host, 'Orca')
@@ -618,7 +622,7 @@ def test_hamamatsu_identity_query_error_falls_back_then_mock_if_open_fails(monke
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', fail_enumeration)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', fail_open)
     info = _info(camera_id=1)
-    info.managerProperties['cameraSerialNumber'] = '001'
+    info.managerProperties['serial'] = '001'
     manager = HamamatsuManager(info, 'Orca')
     try:
         assert opened == [1]
@@ -636,8 +640,8 @@ def test_hamamatsu_explicit_mock_bypasses_identity_selection(monkeypatch):
 
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', unexpected)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', unexpected)
-    info = _info(camera_id='mock')
-    info.managerProperties.update(cameraModel='A', cameraSerialNumber='001')
+    info = _info(camera_id='mock', legacy=True)
+    info.managerProperties.update(cameraModel='A', serial='001')
     manager = HamamatsuManager(info, 'Orca')
     try:
         assert isinstance(manager._camera, MockHamamatsu)
@@ -647,13 +651,13 @@ def test_hamamatsu_explicit_mock_bypasses_identity_selection(monkeypatch):
 
 @pytest.mark.parametrize('selectors, expected_index, method', [
     ({'cameraModel': 'B'}, 1, 'Model'),
-    ({'cameraSerialNumber': '002'}, 1, 'Serial number'),
-    ({'cameraModel': 'B', 'cameraSerialNumber': '002'}, 1, 'Model + serial number'),
-    ({'cameraListIndex': 0}, 0, 'Camera list index'),
-    ({'cameraListIndex': '1'}, 1, 'Camera list index'),
-    ({'cameraListIndex': '', 'cameraModel': 'B'}, 1, 'Model'),
-    ({'cameraListIndex': None, 'cameraSerialNumber': '002'}, 1, 'Serial number'),
-    ({'cameraListIndex': 0, 'cameraSerialNumber': 'wrong'}, 0, 'Camera list index (fallback)'),
+    ({'serial': '002'}, 1, 'Serial number'),
+    ({'cameraModel': 'B', 'serial': '002'}, 1, 'Model + serial number'),
+    ({'index': 0}, 0, 'Camera list index'),
+    ({'index': '1'}, 1, 'Camera list index'),
+    ({'index': '', 'cameraModel': 'B'}, 1, 'Model'),
+    ({'index': None, 'serial': '002'}, 1, 'Serial number'),
+    ({'index': 0, 'serial': 'wrong'}, 0, 'Camera list index (fallback)'),
 ])
 def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors, expected_index, method):
     from imswitch.imcontrol.model.interfaces import hamamatsu
@@ -673,7 +677,7 @@ def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors,
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
     info = _info()
-    del info.managerProperties['cameraListIndex']
+    del info.managerProperties['index']
     info.managerProperties.update(selectors)
     manager = HamamatsuManager(info, 'Orca')
     try:
@@ -694,7 +698,7 @@ def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors,
         assert identity.camera_id == inventory[expected_index][2]
         assert identity.serial_number == inventory[expected_index][2][5:]
         assert ('using Config Studio' in status.details) == bool(
-            identity.config_updates(selectors.get('cameraModel'), selectors.get('cameraSerialNumber'))
+            identity.config_updates(selectors.get('cameraModel'), selectors.get('serial'))
         )
     finally:
         manager.close()
@@ -702,8 +706,8 @@ def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors,
 
 
 @pytest.mark.parametrize('selectors', [
-    {}, {'cameraListIndex': '   '}, {'cameraModel': 'wrong'},
-    {'cameraSerialNumber': 'wrong'}, {'cameraListIndex': None, 'cameraModel': 'wrong'},
+    {}, {'index': '   '}, {'cameraModel': 'wrong'},
+    {'serial': 'wrong'}, {'index': None, 'cameraModel': 'wrong'},
     {'cameraModel': 'A'},  # ambiguous
 ])
 def test_hamamatsu_no_index_does_not_guess(monkeypatch, selectors):
@@ -712,7 +716,7 @@ def test_hamamatsu_no_index_does_not_guess(monkeypatch, selectors):
     opened = []
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', lambda index: opened.append(index))
     info = _info()
-    del info.managerProperties['cameraListIndex']
+    del info.managerProperties['index']
     info.managerProperties.update(selectors)
     manager = HamamatsuManager(info, 'Orca')
     try:
@@ -737,8 +741,8 @@ def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monke
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
     info = _info()
-    del info.managerProperties['cameraListIndex']
-    info.managerProperties['cameraSerialNumber'] = '001'
+    del info.managerProperties['index']
+    info.managerProperties['serial'] = '001'
     manager = HamamatsuManager(info, 'Orca')
     manager._bindDetectorLifecycleHost(_LifecycleHost(), 'Orca')
     try:
@@ -754,7 +758,7 @@ def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monke
         assert not manager.getDeviceLifecycle().reconnect().success
         assert manager.runtimeMode is DeviceRuntimeMode.MOCK
         assert 'DCAM list index:' not in manager.connectionStatusDetails
-        assert 'no fallback cameraListIndex configured' in manager.connectionStatusDetails
+        assert 'no fallback index configured' in manager.connectionStatusDetails
         assert manager.currentCameraIdentity is None
     finally:
         manager.close()
@@ -851,7 +855,7 @@ def _serial_world(monkeypatch, inventory):
 
 def _serial_manager(serial, *, index=1, model=None, name='Orca'):
     info = _info(camera_id=index)
-    info.managerProperties['cameraSerialNumber'] = serial
+    info.managerProperties['serial'] = serial
     if model:
         info.managerProperties['cameraModel'] = model
     return HamamatsuManager(info, name)
@@ -885,7 +889,7 @@ def test_startup_falls_back_to_the_index_and_warns_in_plain_words(monkeypatch, i
         text = warnings[0]
         for part in ("'Orca'", "serial '009'", "model 'Model-B'", 'was not found',
                      'DCAM list index 1', 'model Model-B', 'serial S/N: 002',
-                     "recorded under the name 'Orca'", 'cameraSerialNumber',
+                     "recorded under the name 'Orca'", 'serial',
                      'hamamatsu_cam_order.py', 'power and cable'):
             assert part in text, part
         assert manager.connectionStatusWarning == text
@@ -1031,9 +1035,117 @@ def test_a_model_only_selection_keeps_its_own_fallback_and_wording(monkeypatch, 
         assert manager.connectionStatusWarning is None
         assert 'Camera list index (fallback)' in manager.connectionStatusDetails
         records = [r.getMessage() for r in imswitch_log.records if r.levelno == logging.WARNING]
-        assert any('Identity selection failed' in r and 'falling back to configured cameraListIndex' in r
+        assert any('Identity selection failed' in r and 'falling back to configured index' in r
                    for r in records)
         assert not any('recorded under the name' in r for r in records)
         assert 'Serial mismatch' not in manager.recordingAttributes
     finally:
         manager.close()
+
+
+def test_hamamatsu_simulate_always_chooses_the_mock_sensor_by_the_upgraded_index(monkeypatch):
+    """The old index "mock" becomes an explicit full-size mock sensor,
+    "mock-512" the one sized by the properties; the index sentinel is gone and
+    neither touches the real driver."""
+    def _fail(self):
+        raise AssertionError('the real camera must not be opened')
+
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera', _fail)
+    full = HamamatsuManager(_info('mock', width=512, height=512, legacy=True), 'ham')
+    sized = HamamatsuManager(_info('mock-512', width=512, height=512, legacy=True), 'ham')
+    assert tuple(full.fullShape) == (2048, 2048)
+    assert tuple(sized.fullShape) == (512, 512)
+    for manager in (full, sized):
+        assert manager._cameraId == ''
+        assert manager.runtimeMode.name == 'MOCK'
+        assert manager._configuredForMock
+
+    explicit = _info(0, width=640, height=480, simulate='always')
+    assert tuple(HamamatsuManager(explicit, 'ham').fullShape) == (640, 480)
+
+
+def test_hamamatsu_simulate_off_does_not_become_a_mock(monkeypatch):
+    import pytest
+    from imswitch.imcontrol.model.devices import DeviceNotConnectedError
+
+    def _fail(self):
+        raise RuntimeError('no camera')
+
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera', _fail)
+    info = _info(0, simulate='off')
+    with pytest.raises(DeviceNotConnectedError, match='Hamamatsu camera 0 could not be started'):
+        HamamatsuManager(info, 'ham')
+
+
+def _old_mock_sensor_shape(index, cameraSettings):
+    """The mock sensor of a format 1 ``index: "mock..."`` as the code before
+    the sentinel was removed chose it: exactly "mock" (any case) the default
+    2048 x 2048, any other "mock..." value the size of ``cameraSettings``."""
+    if str(index).lower() == 'mock':
+        return (2048, 2048)
+    return HamamatsuManager._configuredMockSensorShape(cameraSettings)
+
+
+@pytest.mark.parametrize('index', ['mock', 'MOCK', 'Mock', 'mock-512', 'mock_small', 'MOCK-1', 'mocked'])
+@pytest.mark.parametrize('settings', [{}, {'subarray_hsize': 640, 'subarray_vsize': 480},
+                                      {'image_width': 300, 'image_height': 200}])
+def test_hamamatsu_mock_index_values_upgrade_to_the_same_mock(monkeypatch, index, settings):
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera',
+                        lambda self: (_ for _ in ()).throw(AssertionError('real camera')))
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='HamamatsuManager',
+                        managerProperties={'cameraListIndex': index, 'hamamatsu': dict(settings)},
+                        forAcquisition=True, forFocusLock=False)
+    assert info.simulate == 'always' and 'index' not in info.managerProperties
+    manager = HamamatsuManager(info, 'ham')
+    assert tuple(manager.fullShape) == _old_mock_sensor_shape(index, settings)
+    # the upgrade is stable: a second pass changes nothing
+    again, changes = upgradeDeviceEntry(
+        {'managerName': 'HamamatsuManager', 'simulate': 'always',
+         'managerProperties': dict(info.managerProperties)}, 'detectors')
+    assert again['managerProperties'] == info.managerProperties and not changes
+
+
+def test_hamamatsu_mock_index_is_kept_when_the_device_is_not_simulated_always():
+    entry, _ = upgradeDeviceEntry(
+        {'managerName': 'HamamatsuManager', 'simulate': 'off',
+         'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {}}}, 'detectors')
+    assert entry['managerProperties']['index'] == 'mock'
+
+
+def test_hamamatsu_explicit_mock_sensor_size_beats_the_camera_settings(monkeypatch):
+    info = _info(0, width=640, height=480, simulate='always')
+    props = dict(info.managerProperties, mockSensorSizePx=[1024, 768])
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='HamamatsuManager',
+                        managerProperties=props, forAcquisition=True, forFocusLock=False,
+                        simulate='always')
+    assert tuple(HamamatsuManager(info, 'ham').fullShape) == (1024, 768)
+
+
+def test_shipped_hamamatsu_mock_setups_keep_their_mock_sensor_shape(monkeypatch):
+    """Every shipped setup whose Hamamatsu camera always simulates: the file
+    was converted from ``index: "mock..."`` (format 1), and the sensor is the
+    one the old sentinel gave -- ``mockSensorSizePx`` where the old value was
+    exactly "mock" (2048 x 2048), else sized from ``cameraSettings``."""
+    import json
+    from pathlib import Path
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera',
+                        lambda self: (_ for _ in ()).throw(AssertionError('real camera')))
+    root = Path(__file__).resolve().parents[3] / '_data' / 'user_defaults' / 'imcontrol_setups'
+    checked = 0
+    for path in sorted(root.rglob('*.json')):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        for name, entry in (data.get('detectors') or {}).items():
+            if entry.get('managerName') != 'HamamatsuManager' or entry.get('simulate') != 'always':
+                continue
+            props = entry.get('managerProperties') or {}
+            assert 'index' not in props and 'cameraListIndex' not in props, path.name
+            expected = (tuple(props['mockSensorSizePx']) if 'mockSensorSizePx' in props
+                        else HamamatsuManager._configuredMockSensorShape(props.get('cameraSettings', {})))
+            info = DetectorInfo(**{k: v for k, v in entry.items()})
+            manager = HamamatsuManager(info, name)
+            try:
+                assert tuple(manager.fullShape) == expected, path.name
+            finally:
+                manager.close()
+            checked += 1
+    assert checked >= 5

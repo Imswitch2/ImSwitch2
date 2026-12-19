@@ -3,8 +3,7 @@
   "device": {
     "managerName": "SQUIDStageManager",
     "managerProperties": {
-      "rs232device": "example",
-      "useMockOnFailure": true
+      "rs232device": "example"
     }
   }
 }

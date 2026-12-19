@@ -27,7 +27,7 @@ class ESP32Manager(DeviceManagerStatusMixin):
             self._host = None
 
         try:
-            self._serialport = rs232Info.managerProperties['serialport']
+            self._serialport = rs232Info.managerProperties['port']
         except KeyError:
             self._serialport = None
 

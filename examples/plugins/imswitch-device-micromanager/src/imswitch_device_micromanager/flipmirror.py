@@ -15,7 +15,7 @@ There is no flip-mirror base class in ImSwitch2. ``FlipMirrorsManager`` instanti
 ``move_to(state)``, ``get_state()``, ``get_state_names()``, ``is_connected()``,
 ``get_cached_state()``, ``get_last_error()`` and ``finalize()``; ``FlipMirrorWidget`` draws one button
 per position (a drop-down above its button limit). ``ThorlabsMFF`` is the precedent for ``invert``,
-``initial_state`` and ``state_names``, which are fields of ``FlipMirrorInfo`` (not of
+``initialState`` and ``stateNames``, which are fields of ``FlipMirrorInfo`` (not of
 ``managerProperties``).
 
 Manager properties (``schemas/micromanager_flip_mirror.schema.json``):
@@ -47,7 +47,7 @@ that was not connected then names the states ``"0"`` and ``"1"`` (and any furthe
 names). The number of positions is whatever the device has now: after a reconnect, or when a device
 that was absent at startup is adopted, the names are read again and ``FlipMirrorController`` rebuilds
 the widget row when they differ (a ten-position wheel replaces the two placeholder buttons). The setup
-fields that depend on the count (``invert``, ``initial_state``, ``state_names``) are checked against
+fields that depend on the count (``invert``, ``initialState``, ``stateNames``) are checked against
 the new count and a clash is an error of this manager.
 
 Failure convention (the ThorlabsMFF one, which the controller expects). ``move_to`` and ``get_state``
@@ -57,7 +57,7 @@ waiting) and **read back**: a device that does not show the new position is a fa
 successful one. The reason of the last failure is :meth:`get_last_error`. A refused command does not
 change the connection status.
 
-``initial_state`` is applied once, at startup, when the device is there; it must be a position of the
+``initialState`` is applied once, at startup, when the device is there; it must be a position of the
 device (``0`` to ``N-1``). A move that fails then is a connection error of this manager (the mirror is
 in an unknown place); nothing replays it on reconnect: the controller's contract is that a reconnect
 only observes the mirror.
@@ -90,7 +90,7 @@ TWO_STATE = 2
 KIND_STATE = 'state'
 KIND_SHUTTER = 'shutter'
 
-#: What a Shutter's two slots are called when ``state_names`` does not say. Micro-Manager's own
+#: What a Shutter's two slots are called when ``stateNames`` does not say. Micro-Manager's own
 #: words: ``getShutterOpen`` is a boolean, *closed* is slot 0 and *open* is slot 1.
 SHUTTER_LABELS = ('Closed', 'Open')
 
@@ -131,8 +131,8 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         properties = dict(flipMirrorInfo.managerProperties or {})
         self._bridge_identify(properties, name, self.__logger)
         self.invert = bool(flipMirrorInfo.invert)
-        self.initial_state = self._parse_initial_state(flipMirrorInfo.initial_state)
-        self._configured_names = self._parse_state_names(flipMirrorInfo.state_names)
+        self.initial_state = self._parse_initial_state(flipMirrorInfo.initialState)
+        self._configured_names = self._parse_state_names(flipMirrorInfo.stateNames)
         self._states = self._parse_states(properties.get('states'))
         self._bridge_attach(properties, lowLevelManagers)
 
@@ -160,11 +160,11 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         return f"flip_mirror {self._setupName!r}"
 
     def _parse_initial_state(self, value) -> Optional[int]:
-        """The shape of ``initial_state``; checking it against the device's position count needs the device."""
+        """The shape of ``initialState``; checking it against the device's position count needs the device."""
         if value is None:
             return None
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise ValueError(f"{self._where()}: initial_state must be a state number (0, 1, ...) or null, got {value!r}")
+            raise ValueError(f"{self._where()}: initialState must be a state number (0, 1, ...) or null, got {value!r}")
         return int(value)
 
     def _parse_state_names(self, names) -> Dict[int, str]:
@@ -173,12 +173,12 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         if not names:
             return {}
         if not isinstance(names, dict):
-            raise ValueError(f"{self._where()}: state_names must be an object like {{\"0\": \"..\", \"1\": \"..\"}}")
+            raise ValueError(f"{self._where()}: stateNames must be an object like {{\"0\": \"..\", \"1\": \"..\"}}")
         parsed: Dict[int, str] = {}
         for key, text in names.items():
             if isinstance(key, bool) or not (isinstance(key, int) or (isinstance(key, str) and key.isdigit())):
                 raise ValueError(
-                    f"{self._where()}: state_names has the key {key!r}; the keys are state numbers "
+                    f"{self._where()}: stateNames has the key {key!r}; the keys are state numbers "
                     f"(\"0\", \"1\", ...)")
             parsed[int(key)] = str(text)
         return parsed
@@ -280,21 +280,21 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         if self.invert and count != TWO_STATE:
             raise ValueError(
                 f"{self._where()}: invert swaps the two states of a two-state device; {label!r} has {count} "
-                f"positions. Remove invert (state_names renames positions)")
+                f"positions. Remove invert (stateNames renames positions)")
         if self.initial_state is not None and self.initial_state >= count:
             raise ValueError(
-                f"{self._where()}: initial_state {self.initial_state} is not a position of {label!r}, which "
+                f"{self._where()}: initialState {self.initial_state} is not a position of {label!r}, which "
                 f"has {count} positions (0 to {count - 1})")
         if (adopted.kind == KIND_SHUTTER and self.initial_state is not None
                 and self._to_slot(self.initial_state) == 1 and not self._host.allow_startup_motion):
             raise ValueError(
-                f"{self._where()}: initial_state {self.initial_state} would open the Shutter {label!r} when the "
-                f"setup starts (a shutter lets light through). Remove initial_state: a shutter is closed when it is "
+                f"{self._where()}: initialState {self.initial_state} would open the Shutter {label!r} when the "
+                f"setup starts (a shutter lets light through). Remove initialState: a shutter is closed when it is "
                 f"adopted and opened from the panel; or set managerProperties.allowStartupMotion to true on the hub")
         beyond = sorted(state for state in self._configured_names if state >= count)
         if beyond:
             raise ValueError(
-                f"{self._where()}: state_names has the key {str(beyond[0])!r}; {label!r} has {count} positions, "
+                f"{self._where()}: stateNames has the key {str(beyond[0])!r}; {label!r} has {count} positions, "
                 f"the states {[str(i) for i in range(count)]}")
 
     def _position_of(self, ref, labels: List[str], count: int) -> int:
@@ -330,7 +330,7 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         return 1 - int(slot) if self.invert else int(slot)
 
     def get_state_names(self) -> Dict[int, str]:
-        """``{state: text}`` for every position: the setup's ``state_names``, else Micro-Manager's own words."""
+        """``{state: text}`` for every position: the setup's ``stateNames``, else Micro-Manager's own words."""
         adopted = self._adopted
         if adopted is None:
             # Not adopted: the count is unknown. The two classic states, plus any the setup names.
@@ -376,7 +376,7 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
 
         What the shutter was doing before ImSwitch2 met it (a ``.cfg`` that opened it) is not trusted.
         A State device is only observed, never moved here. ``False`` when the shutter does not read
-        back closed: the manager is then in ERROR and not ready, and ``initial_state`` is not applied.
+        back closed: the manager is then in ERROR and not ready, and ``initialState`` is not applied.
         """
         if adopted.kind != KIND_SHUTTER:
             return True
@@ -416,10 +416,10 @@ class MicroManagerFlipMirrorManager(MicroManagerDeviceMixin, DeviceManagerStatus
         try:
             self.move_to(self.initial_state)
         except Exception as exc:                          # noqa: BLE001 - the mirror is in an unknown place
-            self.__logger.error('Flip mirror %s: moving to initial_state %s failed: %s',
+            self.__logger.error('Flip mirror %s: moving to initialState %s failed: %s',
                                 self._setupName, self.initial_state, exc)
             self._setConnectionError(
-                exc, summary=f'{self._label}: initial_state {self.initial_state} could not be applied')
+                exc, summary=f'{self._label}: initialState {self.initial_state} could not be applied')
 
     # ----------------------------------------------------- flip-mirror contract
     def is_connected(self) -> bool:

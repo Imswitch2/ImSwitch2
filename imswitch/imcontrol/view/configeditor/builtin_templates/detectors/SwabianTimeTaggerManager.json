@@ -16,9 +16,6 @@
     {"key": "t0_ps",                "label": "T0 Offset (ps)",      "default": 0,       "req": false, "grp": "TCSPC",    "tip": "IRF peak position in ps — applied via setInputDelay on click channel", "opts": []},
     {"key": "min_counts_per_pixel", "label": "Min Counts/Pixel",    "default": 20,      "req": false, "grp": "TCSPC",    "tip": "",                                                        "opts": []},
     {"key": "fit_method",           "label": "Fit Method",          "type": "select", "default": "moment","req": false, "grp": "TCSPC",       "tip": "",                                                                              "opts": ["moment","phasor","exp1"]},
-    {"key": "laser_rep_rate_mhz",   "label": "Laser Rep. Rate (MHz)", "default": 80.0, "req": false, "grp": "TCSPC",    "tip": "Sets the phasor fit's period and the default histogram window", "opts": []},
-    {"key": "displayRotation", "label": "Display Rotation", "type": "select", "default": 0, "req": false, "grp": "Display", "tip": "Display-only live image rotation.", "opts": [0, 90, 180, 270]},
-    {"key": "displayFlipX", "label": "Mirror X", "type": "bool", "default": false, "req": false, "grp": "Display", "tip": "Display-only horizontal mirror.", "opts": []},
-    {"key": "displayFlipY", "label": "Mirror Y", "type": "bool", "default": false, "req": false, "grp": "Display", "tip": "Display-only vertical mirror.", "opts": []}
+    {"key": "laser_rep_rate_mhz",   "label": "Laser Rep. Rate (MHz)", "default": 80.0, "req": false, "grp": "TCSPC",    "tip": "Sets the phasor fit's period and the default histogram window", "opts": []}
   ]
 }

@@ -134,8 +134,8 @@ Parameters Reference
 Safety Features
 ---------------
 
-- Z positions are clamped to the positioner's range (``_posRangeUm``, or
-  0–100 µm for a positioner that does not declare one). Planes beyond the
+- Z positions are clamped to the positioner's range (the manager's ``rangeUm``, or
+  0–100 µm for a positioner that has none). Planes beyond the
   range are clamped to its edge, so the stack can contain repeated planes
 - Stage is returned to the centre position after acquisition
 - Cleanup is attempted even if acquisition fails

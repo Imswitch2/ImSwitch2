@@ -10,7 +10,7 @@
       "cam": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "ThorCamTSIManager",
-        "managerProperties": {"flushFrameLimit": 5000000000, "cameraSerial": "26925"}
+        "managerProperties": {"flushFrameLimit": 5000000000, "serial": "26925"}
       }
     }
   }

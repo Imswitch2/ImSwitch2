@@ -2,6 +2,7 @@
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
@@ -11,9 +12,14 @@ class KinesisRotatorManager(RotatorManager):
     Supports both real hardware (via pylablib) and headless mock operation.
     
     Manager properties:
-        - snr (str, required): Device serial number.
-        - unitsPerDegree (float, default 136533.33): Encoder units per degree.
+        - serial (str, required): Device serial number.
+        - countsPerDeg (float, default 136533.33): Encoder units per degree.
         - homeOnInit (bool, default False): If True, home the motor on init.
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a motor that
+    cannot be opened not connected; ``"onFailure"`` runs a reported mock
+    then; ``"always"`` runs the mock without touching the hardware (``serial``
+    is then only a label).
     """
 
     capabilities = RotatorCapabilities(positionReadback=True)
@@ -25,22 +31,21 @@ class KinesisRotatorManager(RotatorManager):
         if rotatorInfo is None:
             return
 
-        self._snr = rotatorInfo.managerProperties['snr']
-        self._units_per_dg = rotatorInfo.managerProperties.get('unitsPerDegree', 136533.33)
+        self._snr = rotatorInfo.managerProperties['serial']
+        self._units_per_dg = rotatorInfo.managerProperties.get('countsPerDeg', 136533.33)
         home_on_init = rotatorInfo.managerProperties.get('homeOnInit', False)
 
-        properties = rotatorInfo.managerProperties
-        is_mock = str(self._snr).upper().startswith('MOCK')
+        simulate = simulationOf(rotatorInfo)
+        self._simulate = simulate
         open_motor = lambda: self._getMotorObj(self._snr, self._units_per_dg)
         self._installBackend(
             open_motor,
-            # A MOCK_ serial is a configured mock, opened by the same factory
-            # (which returns the mock for it); the fallback mock is separate.
-            open_motor if is_mock else (
+            # A configured mock is opened by the same factory (which returns
+            # the mock for it); the fallback mock is separate.
+            open_motor if simulate == SIMULATE_ALWAYS else (
                 lambda: self._getMockMotorObj(self._snr, self._units_per_dg)),
             label=f'Kinesis rotator {self._snr}',
-            configured_mock=is_mock,
-            use_mock_on_failure=bool(properties.get('useMockOnFailure', False)),
+            simulate=simulate,
             transient=bool(getattr(rotatorInfo, 'transient', False)),
             connect_on_startup=bool(getattr(rotatorInfo, 'connectOnStartup', False)),
         )
@@ -89,7 +94,7 @@ class KinesisRotatorManager(RotatorManager):
 
     def _getMotorObj(self, snr: str, units_per_dg: float):
         """Open the real motor driver; raises when the hardware is absent."""
-        if str(snr).upper().startswith('MOCK'):
+        if self._simulate == SIMULATE_ALWAYS:
             return self._getMockMotorObj(snr, units_per_dg)
         from imswitch.imcontrol.model.interfaces.kinesisrotator import KinesisMotor
         motor = KinesisMotor(snr, units_per_dg)

@@ -47,6 +47,8 @@ from imswitch.imcontrol.model.devices.lifecycle import (
     DeviceLifecycleResult,
 )
 from imswitch.imcontrol.model.devices.status import DeviceId
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .LaserManager import LaserManager, normalise_ports
 from .cobolt0601_protocols import (
     AUTO_SELECTION_ORDER,
@@ -61,21 +63,6 @@ from ._protocol import (
 
 LEGACY_PROFILE_ID = 'cobolt.legacy'
 SCPI_PROFILE_ID = 'cobolt.scpi-compatible'
-
-
-def _as_bool(value) -> bool:
-    """Interpret a managerProperties flag as a bool.
-
-    JSON gives a real bool, but hand-edited setups and the config editor can
-    produce strings. Anything unrecognised is False, which is the safe default
-    for ``simulation``: an unparseable value must not silently disable real
-    hardware.
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ('1', 'true', 'yes', 'on')
-    return bool(value)
 
 
 def _synchronized_io(method):
@@ -145,7 +132,7 @@ class Cobolt0601NewLaserManager(LaserManager):
 
     Manager properties:
 
-    - ``digitalPorts`` -- a string array containing the COM ports to connect
+    - ``ports`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``.
     - ``modulationPowerMw`` -- power (mW) preloaded into the modulation
       setpoint at startup, so that if external TTL is wired the laser
@@ -166,13 +153,13 @@ class Cobolt0601NewLaserManager(LaserManager):
       firmware/configurations that expose SCPI setpoints in watts. Retained
       for compatibility; it is expected to become a profile distinction once
       the hardware inventory verifies which controllers need watts.
-    - ``simulation`` -- ``true`` to use the mock driver instead of opening the
-      port. Defaults to ``false``.
-    - ``useMockOnFailure`` -- when a real connection cannot be opened, use the
-      in-process mock (reported as a mock). Defaults to ``false``: a laser
-      that is not there is left absent -- reported, its commands refused --
-      and Hardware status reconnects it without a restart. A mock laser on a
-      real rig would let the user believe light is on.
+
+    ``simulate`` (device setting): ``"off"`` (default): a laser that is not
+    there is left absent -- reported, its commands refused -- and Hardware
+    status reconnects it without a restart. A mock laser on a real rig would
+    let the user believe light is on. ``"onFailure"``: when a real connection
+    cannot be opened, use the in-process mock (reported as a mock).
+    ``"always"``: use the mock driver instead of opening the port.
     """
 
     def __init__(self, laserInfo, name, **_lowLevelManagers):
@@ -190,7 +177,7 @@ class Cobolt0601NewLaserManager(LaserManager):
             self.__logger.error(f'Failed to import PyCoboltManager library: {e}')
             raise
 
-        self._port = normalise_ports(laserInfo.managerProperties['digitalPorts'])[0]
+        self._port = normalise_ports(laserInfo.managerProperties['ports'])[0]
         self._modulation_power_mw = float(
             laserInfo.managerProperties.get('modulationPowerMw', 5.0)
         )
@@ -206,15 +193,12 @@ class Cobolt0601NewLaserManager(LaserManager):
                 f'defaulting to 0 ms.'
             )
             self._scan_resume_settle_s = 0.0
-        # ``simulation`` explicitly skips the real transport.  A separate
-        # fallback flag preserves the long-standing behaviour for unavailable
-        # ports without making every normal startup a simulation.
-        self._simulation = _as_bool(
-            laserInfo.managerProperties.get('simulation', False)
-        )
-        self._use_mock_on_failure = _as_bool(
-            laserInfo.managerProperties.get('useMockOnFailure', False)
-        )
+        # ``simulate`` "always" explicitly skips the real transport; "onFailure"
+        # is the fallback for an unavailable port, without making every normal
+        # startup a simulation.
+        simulate = simulationOf(laserInfo)
+        self._simulation = simulate == SIMULATE_ALWAYS
+        self._use_mock_on_failure = simulate == SIMULATE_ON_FAILURE
         self._absent = False
         self._label = f'Cobolt laser {name!r} on {self._port}'
         self._protocol_profile = laserInfo.managerProperties.get('protocolProfile')
@@ -304,7 +288,7 @@ class Cobolt0601NewLaserManager(LaserManager):
                         f'Cobolt laser {name!r} could not be opened on '
                         f'{self._port}: {exc}. The laser is left absent; '
                         f'reconnect it from Hardware status. Set '
-                        f'managerProperties.useMockOnFailure to true for a '
+                        f'simulate to "onFailure" for a '
                         f'mock instead.'
                     )
                     self._installAbsent(exc)
@@ -312,7 +296,7 @@ class Cobolt0601NewLaserManager(LaserManager):
                     self.__logger.warning(
                         f'Cobolt laser {name!r} could not be opened on '
                         f'{self._port}: {exc}. Falling back to MockCobolt06 '
-                        f'(useMockOnFailure is true).'
+                        f'(simulate is "onFailure").'
                     )
                     self._start_mock()
                     self._mock_fallback = True
@@ -635,7 +619,7 @@ class Cobolt0601NewLaserManager(LaserManager):
             f'be powered off, unplugged, on the wrong port, or in an '
             f'error state. Refusing to guess a command set for an '
             f'unidentified device. To run without hardware, set '
-            f'managerProperties.simulation to true.'
+            f'simulate to "always".'
         )
 
     def _validate_profile_capabilities(self) -> None:

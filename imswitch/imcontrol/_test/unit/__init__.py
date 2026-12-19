@@ -6,8 +6,8 @@ detectorInfosBasic = {
         digitalLine=3,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'readout_speed': 3,
                 'trigger_global_exposure': 5,
                 'trigger_active': 2,
@@ -33,8 +33,8 @@ detectorInfosMulti = {
         digitalLine=5,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'readout_speed': 3,
                 'trigger_global_exposure': 5,
                 'trigger_active': 2,
@@ -59,8 +59,8 @@ detectorInfosNonSquare = {
         digitalLine=3,
         managerName='HamamatsuManager',
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'readout_speed': 3,
                 'trigger_global_exposure': 5,
                 'trigger_active': 2,

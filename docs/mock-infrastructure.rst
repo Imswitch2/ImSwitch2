@@ -14,6 +14,16 @@ the *test policy* around hardware-free runs; this page documents the
    a hardware safety layer and it is not a physics simulation of a real
    microscope. Synthetic data is plausible, not accurate.
 
+.. note::
+
+   Since setup format 2 (:doc:`setup-format`) every device takes one setting,
+   ``"simulate"``: ``"off"``, ``"onFailure"`` or ``"always"``. Where this page
+   names a format 1 switch, read it through that table: ``useMockOnFailure:
+   true`` is ``"onFailure"``, ``useMockOnFailure: false`` is ``"off"``, and a
+   ``MOCK_`` serial or port, a ``mock`` camera index or host, ``simulation:
+   true`` or ``mockermode: true`` is ``"always"``. Old files are converted
+   when they load.
+
 Why mocks exist
 ----------------
 
@@ -76,33 +86,31 @@ Detectors
      - Trigger-aware?
    * - ``AVManager``
      - ``MockCameraTIS`` (``imswitch.imcontrol.model.interfaces.tiscamera_mock``)
-     - A ``cameraListIndex`` starting with ``mock`` configures the mock (the
-       camera the shipped no-hardware setups use). A real camera that fails
-       to open falls back to the mock unless ``useMockOnFailure`` is
-       ``false``; then startup reports a device-named error and the camera is
-       left out.
+     - ``"simulate": "always"`` configures the mock (the camera the shipped
+       no-hardware setups use). A real camera that fails to open falls back
+       to the mock with ``"onFailure"`` (the default); with ``"off"`` startup
+       reports a device-named error and the camera is left out.
      - No (free-runs).
    * - ``PiCamManager``
      - ``MockCameraTIS``
-     - Same rule as ``AVManager``: a ``cameraHost`` starting with ``mock``, or
-       a failed real camera with ``useMockOnFailure`` true (the default).
+     - Same rule as ``AVManager`` (``simulate``, default ``"onFailure"``).
      - No (free-runs).
    * - ``TISManager``
      - ``MockCameraTIS``
      - Automatic fallback: loaded whenever the real camera fails to
-       initialize, for example with ``"cameraListIndex": "mock"``.
+       initialize, or directly with ``"simulate": "always"``.
      - No (free-runs).
    * - ``HamamatsuManager``
      - ``MockHamamatsu`` (``imswitch.imcontrol.model.interfaces.hamamatsu_mock``)
-     - Same fallback pattern; ``"cameraListIndex": "mock"``.
+     - Same fallback pattern; ``"simulate": "always"``.
      - Yes. ``mockTrigger(n)`` queues externally-triggered frames;
        ``getFrames()`` drains the queue in external-trigger mode and only
        free-runs on wall-clock in internal-trigger mode. Emits ``uint16``.
    * - ``PhotometricsManager``
      - ``MockPhotometrics`` (``imswitch.imcontrol.model.interfaces.photometrics_mock``)
-     - ``"cameraListIndex": "mock"`` configures it; a real camera that fails
-       to open falls back to it unless ``useMockOnFailure`` is ``false`` (then
-       a device-named startup error, camera left out).
+     - ``"simulate": "always"`` configures it; a real camera that fails to
+       open falls back to it with ``"onFailure"`` (the default); with
+       ``"off"`` a device-named startup error, camera left out.
      - Not in a simulated scan. The mock itself queues frames with
        ``mockTrigger(n)`` in either external trigger mode and free-runs on
        wall-clock at the exposure cadence with the internal trigger, but
@@ -612,7 +620,9 @@ Limitations
 
 These are current, real gaps — not aspirational — as of 2026-09-25:
 
-* **No unified mock contract.** Enablement conventions differ per family:
+* **No unified mock contract** (setup format 2 settled this: one ``simulate``
+  setting per device, see :doc:`setup-format`; the list below is the format 1
+  history the converter reads). Enablement conventions differed per family:
   ``cameraListIndex: "mock"`` (cameras), automatic try/except fallback
   (rotators, stands, some lasers/stages), an explicit ``mockermode``
   property (SLM), a ``MOCK_``-prefixed serial string (ThorCam TSI plugin),

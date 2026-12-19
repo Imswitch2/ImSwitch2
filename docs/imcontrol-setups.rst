@@ -287,6 +287,27 @@ Hardware Control.
 
 .. _config-editor-system-sections:
 
+One device setting in every setup
+=================================
+
+A COM port, a serial number or a calibration factor belongs to the device,
+not to one setup file. To change it everywhere, set it in one setup, then
+right-click the field (its label, or the field itself) in the Config Studio
+and choose **Use this value in other setups…**. Edits not yet applied are
+applied first. The Config Studio looks through every setup in the setup
+folder and its subfolders for the same device: the same manager and the same
+device name, or the same ``serial``, ``host`` or ``index``; a device that only
+has the old value of the setting (a stage still on the old COM port, under
+another name) is listed but not ticked. Each row says how it was found and
+what it holds now; tick the ones to change and press **Write to N
+setup(s)**.
+
+Only that device's entry changes in each file; the rest keeps its layout
+and key order. A format 1 entry that uses old setting
+names is written in format 2 for that device only, as ImSwitch reads it
+(the row says so). A file of a newer format is listed and left alone. The
+setup open in the editor is not saved by this; save it as usual.
+
 System sections in the config editor
 ====================================
 
@@ -509,7 +530,7 @@ Minimal example: a single Cobolt 06-01 laser on COM11:
            "Cobolt405nm": {
                "managerName": "Cobolt0601LaserManager",
                "managerProperties": {
-                   "digitalPorts": ["COM11"]
+                   "ports": ["COM11"]
                },
                "valueRangeMin": 0,
                "valueRangeMax": 200,
@@ -521,7 +542,7 @@ Minimal example: a single Cobolt 06-01 laser on COM11:
        ]
    }
 
-``digitalPorts`` is a property specific to ``Cobolt0601LaserManager``
+``ports`` is a property specific to ``Cobolt0601LaserManager``
 — each manager defines its own keys.
 
 

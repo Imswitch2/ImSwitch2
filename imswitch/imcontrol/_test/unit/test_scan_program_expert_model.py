@@ -59,7 +59,7 @@ SETUP = SetupInfo.from_json(json.dumps({
                'Teensy405': _laser('3')},
     'detectors': {
         'Camera': {'managerName': 'HamamatsuManager',
-                   'managerProperties': {'cameraListIndex': 'mock', 'hamamatsu': {}},
+                   'managerProperties': {'index': 'mock', 'cameraSettings': {}},
                    'digitalLine': 'Dev1/port0/line2', 'analogChannel': None,
                    'forAcquisition': True},
         'APD': {'managerName': 'APDManager',

@@ -160,7 +160,8 @@ class DeviceManagerStatusMixin:
         return it. ``open_real()`` raises when the hardware is absent;
         ``make_mock()`` builds the simulation (used only for a configured
         mock or the ``use_mock_on_failure`` opt-in). Rules:
-        ``configured_mock``, ``use_mock_on_failure``, ``transient``,
+        ``simulate`` (the device's setting, see ``setup_migration.simulationOf``;
+        it replaces the next two), ``configured_mock``, ``use_mock_on_failure``, ``transient``,
         ``connect_on_startup``, ``close(backend)``.
 
         A real device that is not there gets an absent stand-in: every use
@@ -187,7 +188,7 @@ class DeviceManagerStatusMixin:
                 f"{holder.label} could not be started: "
                 f"{self.connectionStatusSummary or 'not connected'}"
                 f"{f' ({details})' if details else ''}. Connect the device, or "
-                f"set useMockOnFailure to run on a mock instead.")
+                f"set its simulate setting to \"onFailure\" to run on a mock instead.")
 
     @property
     def backendHolder(self):
@@ -378,11 +379,18 @@ class BackendHolder:
 
     def __init__(self, manager, *, label, open_real, make_mock=None,
                  configured_mock=False, use_mock_on_failure=False,
-                 transient=False, connect_on_startup=False, close=None) -> None:
+                 simulate=None, transient=False, connect_on_startup=False,
+                 close=None) -> None:
         self.manager = manager
         self.label = label
         self.open_real = open_real
         self.make_mock = make_mock
+        if simulate is not None:
+            # The device's ``simulate`` setting (setup format 2) in place of
+            # the two flags: "always" is a configured mock, "onFailure" the
+            # opt-in fallback, "off" neither.
+            configured_mock = simulate == 'always'
+            use_mock_on_failure = simulate in ('always', 'onFailure')
         self.configured_mock = bool(configured_mock)
         self.use_mock_on_failure = bool(use_mock_on_failure)
         self.transient = bool(transient)

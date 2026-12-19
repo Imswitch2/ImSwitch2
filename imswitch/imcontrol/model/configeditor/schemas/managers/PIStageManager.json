@@ -11,7 +11,7 @@
         "docs:string"
       ]
     },
-    "runtime_timeout_ms": {
+    "runtimeTimeoutMs": {
       "description": "Positive runtime command timeout in milliseconds, applied to both",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
@@ -19,21 +19,13 @@
         "code:optional(get)"
       ]
     },
-    "usb_description": {
+    "usbDescription": {
       "description": "Optional explicit USB description string.  If omitted the",
       "x-imswitch-kind": "string",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
         "code:optional(get)",
         "docs:string"
-      ]
-    },
-    "useMockOnFailure": {
-      "description": "A stage that cannot be opened (or loses its USB link) is reported",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
       ]
     }
   },

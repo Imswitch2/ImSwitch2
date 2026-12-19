@@ -1,14 +1,12 @@
 {
-  "__comment__": "The confocal demo (python -m imswitch --demo confocal): a hardware-free confocal point-scanning microscope, one APD and two lasers, everything simulated. The APD (counter-input detector on a SIMULATED NIDAQ, nidaq.simulation = true) images a synthetic sample of cells (membranes, nuclei, microtubules, vesicles) and beads from the galvo waveforms (mockSample; its excitation block makes each channel's laser TTL light the sample, with a weaker response to 405 than to 488 nm), driven by the SimplePointScan panel: an overview (Size slider, default 60 um), a region drawn in the viewer, pixel size and dwell sliders, and the gated lasers in channels; the Advanced scan panel is one switch away. X/Y are galvo-like smooth axes reaching 100 um (5 um/V over +-10 V, vel_max 0.1 um/us, acc_max 1e-4 um/us^2); Z is a piezo-like stepped axis from -10 to +10 um with the focus at 0, so a z-stack can go through the sample. It is simple_mock_setup.json (the default setup) without its camera and its 561 nm laser, which image nothing in a confocal: the camera stays in the default setup for the camera-to-scan calibration. The lasers have a simulated analog power line (0-5 V) as well as their TTL and start off at 0 V: raise one in the Laser widget (or turn on channel power in the scan panel) before the first overview, or it shows dark counts only (the log says so).",
+  "setupFormat": 2,
+  "// description": "The confocal demo (python -m imswitch --demo confocal): a hardware-free confocal point-scanning microscope, one APD and two lasers, everything simulated. The APD (counter-input detector on a SIMULATED NIDAQ, nidaq.simulation = true) images a synthetic sample of cells (membranes, nuclei, microtubules, vesicles) and beads from the galvo waveforms (mockSample; its excitation block makes each channel's laser TTL light the sample, with a weaker response to 405 than to 488 nm), driven by the SimplePointScan panel: an overview (Size slider, default 60 um), a region drawn in the viewer, pixel size and dwell sliders, and the gated lasers in channels; the Advanced scan panel is one switch away. X/Y are galvo-like smooth axes reaching 100 um (5 um/V over +-10 V, maxVelocityUmPerUs 0.1 um/us, maxAccelerationUmPerUs2 1e-4 um/us^2); Z is a piezo-like stepped axis from -10 to +10 um with the focus at 0, so a z-stack can go through the sample. It is simple_mock_setup.json (the default setup) without its camera and its 561 nm laser, which image nothing in a confocal: the camera stays in the default setup for the camera-to-scan calibration. The lasers have a simulated analog power line (0-5 V) as well as their TTL and start off at 0 V: raise one in the Laser widget (or turn on channel power in the scan panel) before the first overview, or it shows dark counts only (the log says so).",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
         "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False",
         "mockSample": {
           "axes": {
             "X": 5.0,
@@ -27,7 +25,10 @@
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -59,8 +60,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -76,8 +77,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -93,9 +94,9 @@
         "conversionFactor": 1.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
-        "smoothScan": false
+        "smoothScan": false,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0
       },
       "axes": [
         "Z"

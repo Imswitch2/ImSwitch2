@@ -87,7 +87,7 @@ def test_the_scan_pixel_resamples_the_mask_nearest_neighbour_and_the_margin_dila
 def test_limits_and_bounds_are_what_the_engine_reads():
     limits, bounds = scanner_limits(SETUP, ('X', 'Y'))
     props = SETUP_DICT['positioners']['X']['managerProperties']
-    assert limits['X'] == {'vel_max': props['vel_max'], 'acc_max': props['acc_max']}
+    assert limits['X'] == {'maxVelocityUmPerUs': props['maxVelocityUmPerUs'], 'maxAccelerationUmPerUs2': props['maxAccelerationUmPerUs2']}
     assert bounds['X'] == (props['minVolt'] * props['conversionFactor'], props['maxVolt'] * props['conversionFactor'])
     with pytest.raises(ScanRegionsError, match='no positioner'):
         scanner_limits(SETUP, ('X', 'Q'))
@@ -98,13 +98,13 @@ def test_refusals_carry_their_reasons():
         plan_from_overview(np.zeros((8, 8), np.uint8), CALIBRATION, devices=('Y', 'X'), setup_info=SETUP, dwell_s=DWELL)
     with pytest.raises(ScanRegionsError, match='2-D'):
         mask_of(np.ones((2, 3, 4)))
-    with pytest.raises(ScanRegionsError, match='vel_max'):     # the planner's own message passes through
+    with pytest.raises(ScanRegionsError, match='maxVelocityUmPerUs'):     # the planner's own message passes through
         _plan(dwell_s=1e-7)
     with pytest.raises(ScanRegionsError, match='beyond what the scanners may reach'):
         narrow = json.loads(json.dumps(SETUP_DICT))
         for name in ('X', 'Y'):
             narrow['positioners'][name]['managerProperties'].update(minVolt=-4, maxVolt=4)    # +-20 um
-        _plan(setup_info=SetupInfo.from_json(json.dumps(narrow), infer_missing=True))   # overshoot ~ speed^2 / acc_max
+        _plan(setup_info=SetupInfo.from_json(json.dumps(narrow), infer_missing=True))   # overshoot ~ speed^2 / maxAccelerationUmPerUs2
     with pytest.raises(ScanRegionsError, match='not an affine'):
         class Curved:
             id, source_frame, target_frame = 'curved', CAMERA, GALVO

@@ -100,7 +100,8 @@ def test_a_recording_after_replay_carries_its_provenance(report):
 def test_new_metadata_is_recorded_without_sensitive_values(report):
     attrs = report['sourceAttrs']
     assert attrs['metadata:schema_version'] in (1, '1')
-    assert attrs['setup:hash'].startswith('sha256:')
+    # A setup read as format 2 tags its hash with the format (replay.setupHashesComparable).
+    assert attrs['setup:hash'].startswith('sha256-f2:')
     assert attrs['Laser:488 (EXC):Units'] == 'V'
     inventory = attrs['setup:inventory']
     assert inventory['lasers']['488 (EXC)']['wavelength'] == 488

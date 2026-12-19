@@ -15,6 +15,8 @@ from imswitch.imcontrol.model.interfaces.elliptecbus import (
     _SharedElliptecBus,
     isElliptecCommunicationError,
 )
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
@@ -93,11 +95,13 @@ class ElliptecRotatorManager(RotatorManager):
         - scale (str or float, default "stage"): pylablib scale parameter.
         - homeOnInit (bool, default False): home during initial startup only
           (and only when the mount answers; a reconnect never homes).
-        - useMockOnFailure (bool, default False): a mount that does not answer
-          is reported not connected and refuses moves with its name
-          (reconnect from Hardware status; the bus then re-reads positions
-          and moves nothing). ``true`` runs a reported mock that moves
-          virtually.
+
+    ``simulate`` (device setting): ``"off"`` (default) reports a mount that
+    does not answer as not connected and refuses moves with its name
+    (reconnect from Hardware status; the bus then re-reads positions and
+    moves nothing). ``"onFailure"`` runs a reported mock that moves
+    virtually instead. ``"always"`` runs that mock without opening the port
+    (mounts naming the same port still share one simulated bus).
     """
 
     capabilities = RotatorCapabilities(positionReadback=True)
@@ -112,16 +116,11 @@ class ElliptecRotatorManager(RotatorManager):
 
         if rotatorInfo is None:
             return
-        useMock = rotatorInfo.managerProperties.get("useMockOnFailure", False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ("1", "true", "yes", "on")
-        self._useMockOnFailure = bool(useMock)
-        # A ``MOCK_`` port is a configured mock (the shipped no-hardware
-        # setups), not a failure: it runs on virtual positions, as a mock.
-        self._configuredMock = str(
-            rotatorInfo.managerProperties["port"]).upper().startswith("MOCK")
-        if self._configuredMock:
-            self._useMockOnFailure = True
+        simulate = simulationOf(rotatorInfo)
+        self._useMockOnFailure = simulate in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS)
+        # A configured mock (``simulate: always``) runs on virtual positions,
+        # as a mock, without opening the port.
+        self._configuredMock = simulate == SIMULATE_ALWAYS
 
         self._port = str(rotatorInfo.managerProperties["port"])
         self._addr = int(rotatorInfo.managerProperties["address"])
@@ -133,7 +132,8 @@ class ElliptecRotatorManager(RotatorManager):
         # Scale conflicts are configuration errors and intentionally propagate.
         # Hardware-open/address failures, by contrast, are absorbed by the
         # stable bus resource as mock fallback state.
-        self._bus = _SharedElliptecBus.get_bus(self._port, self._scale)
+        self._bus = _SharedElliptecBus.get_bus(
+            self._port, self._scale, simulated=self._configuredMock)
         self._bus.acquire(self, self._addr)
         self._lifecycle = _ElliptecRotatorLifecycle(self)
 

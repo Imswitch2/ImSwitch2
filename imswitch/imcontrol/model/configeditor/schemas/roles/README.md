@@ -4,7 +4,7 @@ Hand-written, like `overrides/`: the generator never touches this directory.
 
 A *role* is a set of `managerProperties` keys read not by the device's manager
 but by whichever consumer drives the device -- `GalvoScanDesigner` reads
-`vel_max`/`acc_max` from every real scanning positioner. No manager schema lists them, and whether they are
+`maxVelocityUmPerUs`/`maxAccelerationUmPerUs2` from every real scanning positioner. No manager schema lists them, and whether they are
 required depends on the consumer's own exemptions (the galvo designer skips
 axes whose *name* contains `mock`; 13 shipped mock positioners scan with no
 properties at all). So a role is a **diagnostic rule** evaluated by the shared
@@ -25,10 +25,10 @@ One file per role:
   "when": {"all": [{"setup": "scan.scanDesigner", "equals": "GalvoScanDesigner"},
                    {"field": "forScanning", "equals": true},
                    {"name": {"not_contains": "mock"}}]},
-  "requires": ["vel_max", "acc_max"],
-  "reads": [{"key": "conversionFactor", "fallback": "what the consumer assumes"}, {"key": "jerk_max"}],
+  "requires": ["maxVelocityUmPerUs", "maxAccelerationUmPerUs2"],
+  "reads": [{"key": "conversionFactor", "fallback": "what the consumer assumes"}, {"key": "maxJerkUmPerUs3"}],
   "message": "the consumer's own error text; {names} is the device",
-  "properties": {"vel_max": {"x-imswitch-kind": "number", "description": "..."}}
+  "properties": {"maxVelocityUmPerUs": {"x-imswitch-kind": "number", "description": "..."}}
 }
 ```
 

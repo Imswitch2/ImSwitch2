@@ -10,17 +10,16 @@
         "example:string"
       ]
     },
-    "recv_termination": {
+    "receiveTermination": {
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
-        "code:required",
+        "code:optional(get)",
         "example:string"
       ]
     }
   },
   "required": [
-    "port",
-    "recv_termination"
+    "port"
   ],
   "title": "RS232Manager managerProperties",
   "type": "object",

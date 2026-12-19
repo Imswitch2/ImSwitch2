@@ -77,9 +77,9 @@ def test_kdc101_positioner_uses_configured_position_units(monkeypatch):
     manager = KDC101PositionerManager(
         _positioner_info({
             'port': 'COM15',
-            'posConvFac': 10,
-            'velConvFac': 2,
-            'accConvFac': 4,
+            'countsPerUnit': 10,
+            'velocityCountsPerUnit': 2,
+            'accelerationCountsPerUnit': 4,
             'positionUnit': 'deg',
         }),
         'Rotation stage',
@@ -98,9 +98,9 @@ def test_kdc101_positioner_rejects_multiple_axes():
         KDC101PositionerManager(
             _positioner_info({
                 'port': 'COM15',
-                'posConvFac': 10,
-                'velConvFac': 2,
-                'accConvFac': 4,
+                'countsPerUnit': 10,
+                'velocityCountsPerUnit': 2,
+                'accelerationCountsPerUnit': 4,
             }, axes=['X', 'Y']),
             'KDC',
         )
@@ -115,13 +115,13 @@ def test_kdc101_positioner_rejects_zero_position_scaling(monkeypatch):
         ),
     )
 
-    with pytest.raises(ValueError, match='posConvFac'):
+    with pytest.raises(ValueError, match='countsPerUnit'):
         KDC101PositionerManager(
             _positioner_info({
                 'port': 'COM15',
-                'posConvFac': 0,
-                'velConvFac': 2,
-                'accConvFac': 4,
+                'countsPerUnit': 0,
+                'velocityCountsPerUnit': 2,
+                'accelerationCountsPerUnit': 4,
             }),
             'KDC',
         )
@@ -138,9 +138,9 @@ def test_kdc101_positioner_exposes_legacy_velocity_helpers(monkeypatch):
     manager = KDC101PositionerManager(
         _positioner_info({
             'port': 'COM15',
-            'posConvFac': 10,
-            'velConvFac': 2,
-            'accConvFac': 4,
+            'countsPerUnit': 10,
+            'velocityCountsPerUnit': 2,
+            'accelerationCountsPerUnit': 4,
         }),
         'KDC',
     )
@@ -185,8 +185,8 @@ def test_kdc101_positioner_that_cannot_open_is_absent_refuses_commands_and_recon
     state = _failing_then_working(monkeypatch, device)
 
     manager = KDC101PositionerManager(
-        _positioner_info({'port': 'COM15', 'posConvFac': 10, 'velConvFac': 2,
-                          'accConvFac': 4, 'homeOnInit': True}),
+        _positioner_info({'port': 'COM15', 'countsPerUnit': 10, 'velocityCountsPerUnit': 2,
+                          'accelerationCountsPerUnit': 4, 'homeOnInit': True}),
         'Rotation stage',
     )
 
@@ -255,11 +255,63 @@ def test_kdc101_mock_port_is_a_configured_mock_not_a_failure():
     from imswitch.imcontrol.model.devices import DeviceConnectionState, DeviceRuntimeMode
 
     manager = KDC101PositionerManager(
-        _positioner_info({'port': 'MOCK_COM15', 'posConvFac': 10, 'velConvFac': 2,
-                          'accConvFac': 4}),
+        _positioner_info({'port': 'MOCK_COM15', 'countsPerUnit': 10, 'velocityCountsPerUnit': 2,
+                          'accelerationCountsPerUnit': 4}),
         'Rotation stage',
     )
     assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE and manager.isUsable
     manager.setPosition(12.5, 'R')
     assert manager.position['R'] == 12.5
+
+
+def test_kdc101_simulate_always_never_opens_the_port(monkeypatch):
+    from imswitch.imcontrol.model.devices import DeviceConnectionState, DeviceRuntimeMode
+
+    info = _positioner_info({'port': 'COM15', 'countsPerUnit': 10, 'velocityCountsPerUnit': 2,
+                             'accelerationCountsPerUnit': 4})
+    import dataclasses
+    info = dataclasses.replace(info, simulate='always')
+    manager = KDC101PositionerManager(info, 'Rotation stage')
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE and manager.isUsable
+    manager.setPosition(12.5, 'R')
+    assert manager.position['R'] == 12.5
+
+
+def test_rs232_kdc101_acceleration_uses_the_acceleration_factor():
+    """rs232/KDC101Manager divided encoder acceleration by the velocity
+    factor; it must use its own acceleration factor, as it multiplies by it."""
+    from imswitch.imcontrol.model.managers.rs232.KDC101Manager import KDC101Manager
+    manager = KDC101Manager.__new__(KDC101Manager)
+    manager._velConvFac = 10.0
+    manager._accConvFac = 4.0
+    assert manager._toAccelerationInUnits(manager._toEncAcceleration(2.0)) == 2.0
+    assert manager._toAccelerationInUnits(8) == 2.0
+
+
+def test_kdc101_velocity_and_acceleration_factors_are_optional(monkeypatch):
+    device = _FakeKDC101(initial_position=0)
+    monkeypatch.setattr(KDC101PositionerManager, '_getDeviceObj', lambda self, port: device)
+
+    manager = KDC101PositionerManager(
+        _positioner_info({'port': 'COM15', 'countsPerUnit': 10}), 'Rotation stage')
+
+    manager.setPosition(2, 'R')
+    assert device.move_absolute_calls == [20]
+    with pytest.raises(ValueError, match='velocityCountsPerUnit'):
+        manager.setJogVelocityInUnits(1.0)
+    with pytest.raises(ValueError, match='accelerationCountsPerUnit'):
+        manager.setMoveAccelerationInUnits(1.0)
+
+
+def test_kdc101_given_velocity_factor_still_scales_the_setter(monkeypatch):
+    device = _FakeKDC101(initial_position=0)
+    monkeypatch.setattr(KDC101PositionerManager, '_getDeviceObj', lambda self, port: device)
+    manager = KDC101PositionerManager(
+        _positioner_info({'port': 'COM15', 'countsPerUnit': 10, 'velConvFac': 2,
+                          'accConvFac': 4}), 'Rotation stage')   # format 1 spellings
+    manager.setMoveVelocityInUnits(3.0)
+    manager.setJogAccelerationInUnits(2.0)
+    assert device.velparams['max_velocity'] == 6
+    assert device.jogparams['acceleration'] == 8

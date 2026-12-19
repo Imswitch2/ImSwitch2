@@ -5,12 +5,18 @@ from imswitch.imcontrol.model.resources import (
     get_resource_registry, rotator_key, ResourceReservedError, ReservationExpiredError,
 )
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import simulationOf
 from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
 class StandaRotatorManager(RotatorManager):
     """ StandaMotorManager that deals with a Standa-branded motor controller,
-    for example 8SMC5 for a motorized rotation mount. 
+    for example 8SMC5 for a motorized rotation mount.
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a motor that
+    cannot be opened not connected; ``"onFailure"`` runs a reported mock
+    then; ``"always"`` runs the mock without touching the library or the
+    controller.
     """
     capabilities = RotatorCapabilities(
         positionReadback=True, setZero=True, setSpeed=True,
@@ -25,18 +31,17 @@ class StandaRotatorManager(RotatorManager):
 
         if rotatorInfo is None:
             return
-        self._device_id = rotatorInfo.managerProperties['motorListIndex']
+        self._device_id = rotatorInfo.managerProperties['index']
         self._lib_loc = rotatorInfo.managerProperties['ximcLibLocation']
         self._steps_per_turn = rotatorInfo.managerProperties['stepsPerTurn']
         self._microsteps_per_step = rotatorInfo.managerProperties['microstepsPerStep']
 
-        properties = rotatorInfo.managerProperties
         self._installBackend(
             lambda: self._getMotorObj(self._device_id, self._lib_loc,
                                       self._steps_per_turn, self._microsteps_per_step),
             lambda: self._getMockMotorObj(self._lib_loc),
             label=f'Standa motor {self._device_id}',
-            use_mock_on_failure=bool(properties.get('useMockOnFailure', False)),
+            simulate=simulationOf(rotatorInfo),
             transient=bool(getattr(rotatorInfo, 'transient', False)),
             connect_on_startup=bool(getattr(rotatorInfo, 'connectOnStartup', False)),
         )

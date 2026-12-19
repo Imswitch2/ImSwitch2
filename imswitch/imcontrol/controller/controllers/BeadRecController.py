@@ -11,7 +11,7 @@ from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, Com
 from ..display_transform import (
     DisplayTransform,
     apply_display_transform,
-    display_transform_from_properties,
+    display_transform_of,
 )
 from tifffile import imread
 from imswitch.imcontrol.model.bead_rec_io import (
@@ -435,9 +435,7 @@ class BeadRecController(ImConWidgetController, StatefulComponentMixin):
             info = self._setupInfo.detectors.get(name)
         except Exception:
             return DisplayTransform()
-        return display_transform_from_properties(
-            info.managerProperties if info is not None else None
-        )
+        return display_transform_of(info)
 
     def _toDisplayedFrames(self, frames: Sequence[np.ndarray]) -> Sequence[np.ndarray]:
         transform = self._currentDisplayTransform()

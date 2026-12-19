@@ -3,9 +3,9 @@
   "additionalProperties": true,
   "description": "The top-level keys of a flip_mirror entry in a setup file, as imswitch.imcontrol.model.SetupInfo.FlipMirrorInfo declares them. managerProperties is described per manager under managers/. Keys the dataclass does not declare are kept but not read.",
   "properties": {
-    "initial_state": {
+    "initialState": {
       "default": null,
-      "description": "Optional state to move to at startup. ``None`` keeps the current state.",
+      "description": "Optional state to move to at startup. ``None`` keeps the current state (format 1: ``initial_state``).",
       "type": [
         "integer",
         "null"
@@ -13,7 +13,7 @@
       "x-imswitch-kind": "integer",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
-        "dataclass:FlipMirrorInfo.initial_state: Optional[int]"
+        "dataclass:FlipMirrorInfo.initialState: Optional[int]"
       ]
     },
     "invert": {
@@ -42,9 +42,9 @@
         "dataclass:FlipMirrorInfo.managerProperties: Dict[str, Any]"
       ]
     },
-    "serial_number": {
+    "serial": {
       "default": null,
-      "description": "Serial number used by hardware managers to find the device.",
+      "description": "Serial number used by hardware managers to find the device (format 1: ``serial_number``).",
       "type": [
         "string",
         "null"
@@ -52,16 +52,16 @@
       "x-imswitch-kind": "string",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
-        "dataclass:FlipMirrorInfo.serial_number: Optional[str]"
+        "dataclass:FlipMirrorInfo.serial: Optional[str]"
       ]
     },
-    "state_names": {
+    "stateNames": {
       "default": {},
-      "description": "Optional display names for logical states 0 and 1.",
+      "description": "Optional display names for logical states 0 and 1 (format 1: ``state_names``).",
       "type": "object",
       "x-imswitch-kind": "object",
       "x-imswitch-source": [
-        "dataclass:FlipMirrorInfo.state_names: Dict[str, str]"
+        "dataclass:FlipMirrorInfo.stateNames: Dict[str, str]"
       ]
     }
   },

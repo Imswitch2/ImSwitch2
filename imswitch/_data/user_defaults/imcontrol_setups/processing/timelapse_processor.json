@@ -1,4 +1,5 @@
 {
+    "setupFormat": 2,
     "// title": "Time-lapse analysis",
     "// description": "Open a saved camera or scan time lapse as one stack along time, correct its drift, subtract the background, crop a range of timepoints, project over time and measure regions of interest. No hardware is needed.",
 

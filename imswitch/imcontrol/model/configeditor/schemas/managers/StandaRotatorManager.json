@@ -2,16 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "microstepsPerStep": {
-      "description": "Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.",
+    "index": {
+      "description": "Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:required",
         "example:integer"
       ]
     },
-    "motorListIndex": {
-      "description": "Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.",
+    "microstepsPerStep": {
+      "description": "Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.",
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:required",
@@ -26,14 +26,6 @@
         "example:integer"
       ]
     },
-    "useMockOnFailure": {
-      "description": "Optional, default ``false``: install a simulation when the library or controller cannot be opened, instead of leaving the mount not connected (the default: the error shows in Hardware status, Reconnect brings it back). libximc's own virtual controller (opened when no controller is found) counts as not connected.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
-    },
     "ximcLibLocation": {
       "description": "Filesystem path to the bundled XIMC vendor library.  Often a network drive — if the path becomes unreachable the manager falls back to the mock.",
       "x-imswitch-kind": "string",
@@ -44,8 +36,8 @@
     }
   },
   "required": [
+    "index",
     "microstepsPerStep",
-    "motorListIndex",
     "stepsPerTurn",
     "ximcLibLocation"
   ],

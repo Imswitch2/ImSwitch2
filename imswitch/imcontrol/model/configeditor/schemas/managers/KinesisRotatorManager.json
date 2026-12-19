@@ -2,6 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
+    "countsPerDeg": {
+      "description": "Encoder counts per degree.  Override only if your firmware revision drifts from the stock K10CR1 value.",
+      "x-imswitch-kind": "number",
+      "x-imswitch-source": [
+        "code:default:number",
+        "code:optional(get)"
+      ]
+    },
     "homeOnInit": {
       "description": "If true, home the motor at startup before reading the initial position.",
       "x-imswitch-kind": "boolean",
@@ -10,33 +18,17 @@
         "code:optional(get)"
       ]
     },
-    "snr": {
+    "serial": {
       "description": "Kinesis serial number printed on the device (e.g. ``\"55000194\"``).",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
         "code:required",
         "example:string"
       ]
-    },
-    "unitsPerDegree": {
-      "description": "Encoder counts per degree.  Override only if your firmware revision drifts from the stock K10CR1 value.",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:optional(get)"
-      ]
-    },
-    "useMockOnFailure": {
-      "description": "When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [
-    "snr"
+    "serial"
   ],
   "title": "KinesisRotatorManager managerProperties",
   "type": "object",

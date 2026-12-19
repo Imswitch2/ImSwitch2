@@ -2,6 +2,7 @@
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from .PositionerManager import PositionerManager
 
 
@@ -41,16 +42,22 @@ class KDC101PositionerManager(PositionerManager):
 
     Manager properties:
         - port (str, required): Serial port, e.g. "COM15".
-        - posConvFac (float, required): Encoder counts per ImSwitch position unit.
-        - velConvFac (float, required): Encoder velocity conversion factor.
-        - accConvFac (float, required): Encoder acceleration conversion factor.
+        - countsPerUnit (float, required): Encoder counts per ImSwitch position unit.
+        - velocityCountsPerUnit (float, optional): Encoder velocity conversion
+          factor; only the ``set*Velocity*InUnits`` setters need it (they raise
+          ``ValueError`` without it).
+        - accelerationCountsPerUnit (float, optional): Encoder acceleration
+          conversion factor; only the ``set*Acceleration*InUnits`` setters need it.
         - positionUnit (str, default "um"): Unit label shown in the positioner UI.
         - homeOnInit (bool, default False): If true, home during construction
           (only when the stage is connected then; a reconnect never homes).
 
-    A stage that cannot be opened (``thorlabs_apt_device`` missing, the port
-    held by another program) is left absent: reported not connected, every
-    command refused with its name, reconnectable from Hardware status.
+    ``simulate`` (device setting): ``"off"`` (default) leaves a stage that
+    cannot be opened (``thorlabs_apt_device`` missing, the port held by
+    another program) absent: reported not connected, every command refused
+    with its name, reconnectable from Hardware status. ``"onFailure"`` runs a
+    reported mock then; ``"always"`` runs the mock without touching the port
+    (``port`` is then only a label).
     """
 
     def __init__(self, positionerInfo, name: str, **lowLevelManagers):
@@ -70,19 +77,23 @@ class KDC101PositionerManager(PositionerManager):
 
         self._axis = axis
         properties = positionerInfo.managerProperties
-        self.positionUnit = properties.get('positionUnit', properties.get('unit', 'um'))
-        self._port = properties['port']
-        self._posConvFac = float(properties['posConvFac'])
-        self._velConvFac = float(properties['velConvFac'])
-        self._accConvFac = float(properties['accConvFac'])
+        self.positionUnit = properties.get('positionUnit', 'um')
+        self._simulate = simulationOf(positionerInfo)
+        self._port = properties.get('port', '') if self._simulate == SIMULATE_ALWAYS \
+            else properties['port']
+        self._posConvFac = float(properties['countsPerUnit'])
+        velocity = properties.get('velocityCountsPerUnit')
+        acceleration = properties.get('accelerationCountsPerUnit')
+        self._velConvFac = None if velocity is None else float(velocity)
+        self._accConvFac = None if acceleration is None else float(acceleration)
 
         if self._posConvFac == 0:
-            raise ValueError('posConvFac must be non-zero.')
+            raise ValueError('countsPerUnit must be non-zero.')
 
         self._installBackend(
             lambda: self._getDeviceObj(self._port), _MockKDC101,
             label=f'KDC101 positioner {name} on {self._port}',
-            configured_mock=str(self._port).upper().startswith('MOCK'),
+            simulate=self._simulate,
             close=lambda device: device.close() if hasattr(device, 'close') else None,
         )
 
@@ -186,24 +197,35 @@ class KDC101PositionerManager(PositionerManager):
     def _toPositionInUnits(self, encPosition: float) -> float:
         return encPosition / self._posConvFac
 
+    def _velocityFactor(self) -> float:
+        if self._velConvFac is None:
+            raise ValueError('velocityCountsPerUnit is not set for this positioner.')
+        return self._velConvFac
+
+    def _accelerationFactor(self) -> float:
+        if self._accConvFac is None:
+            raise ValueError('accelerationCountsPerUnit is not set for this positioner.')
+        return self._accConvFac
+
     def _toEncVelocity(self, unitsPerS: float) -> int:
-        return int(unitsPerS * self._velConvFac)
+        return int(unitsPerS * self._velocityFactor())
 
     def _toVelocityInUnits(self, encVelocity: float) -> float:
-        return encVelocity / self._velConvFac
+        return encVelocity / self._velocityFactor()
 
     def _toEncAcceleration(self, unitsPerSS: float) -> int:
-        return int(unitsPerSS * self._accConvFac)
+        return int(unitsPerSS * self._accelerationFactor())
 
     def _toAccelerationInUnits(self, encAcceleration: float) -> float:
-        return encAcceleration / self._accConvFac
+        return encAcceleration / self._accelerationFactor()
 
     def _getDeviceObj(self, port: str):
         """Open the vendor device; raises when it cannot be opened (the
         backend holder records that as the device not being connected).
-        A ``MOCK_`` port is a configured mock (the shipped no-hardware
-        setups): a stateful in-process stand-in, reported as a mock."""
-        if str(port).upper().startswith('MOCK'):
+        With ``simulate`` ``"always"`` (the shipped no-hardware setups) it is
+        a stateful in-process stand-in, reported as a mock, and the port is
+        never opened."""
+        if self._simulate == SIMULATE_ALWAYS:
             return _MockKDC101()
         try:
             from thorlabs_apt_device.devices.kdc101 import KDC101

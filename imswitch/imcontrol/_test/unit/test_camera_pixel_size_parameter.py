@@ -58,7 +58,7 @@ def test_omitted_key_uses_default_and_says_so(monkeypatch):
     lands in every file's PhysicalSize looking like a calibration -- so it is
     named once at startup rather than passed off silently."""
     messages = _warnings(monkeypatch)
-    param = DetectorManager.makeCameraPixelSizeParameter(_info({'cameraListIndex': 0}))
+    param = DetectorManager.makeCameraPixelSizeParameter(_info({'index': 0}))
     assert param.value == pytest.approx(0.15)
     assert len(messages) == 1
     assert 'not declared' in messages[0] and '0.15' in messages[0]
@@ -124,7 +124,7 @@ class _Camera(DetectorManager):
 @pytest.mark.parametrize('managerProperties, configured', [
     ({'cameraPixelSizeUm': 0.082}, True),
     ({'cameraPixelSizeUm': '0.082'}, True),
-    ({'cameraListIndex': 0}, False),
+    ({'index': 0}, False),
     # A misspelled or unparseable value means the running value is the 0.15
     # default, not a calibration -- so it stays the user's to set and persist.
     ({'camerapixelsizeum': 0.082}, False),

@@ -164,7 +164,10 @@ class TestTopLevelFields:
         assert fields["resetOnClose"].default is False
         assert fields["analogChannel"].type == "text" and fields["analogChannel"].nullable
         assert fields["physicalActuator"].type == "text" and fields["physicalActuator"].default is None, "the dataclass default"
-        assert all(f.location == "top" and f.group == "Device" for f in fields.values())
+        assert all(f.location == "top" for f in fields.values())
+        # Device unless the kind names another tab (kinds.FIELD_GROUPS: simulate is Basic).
+        assert all(f.group == "Device" for k, f in fields.items() if k != "simulate")
+        assert fields["simulate"].group == "Basic" and fields["simulate"].type == "select"
         assert fields["forScanning"].tooltip == "Whether the positioner is used for scanning."
 
     def test_a_template_top_field_is_refined_by_the_kind(self):
@@ -198,7 +201,7 @@ GALVO = {
     "scan": {"scanDesigner": "GalvoScanDesigner"},
     "positioners": {
         "ND-GalvoX": {"managerName": "NidaqPositionerManager", "axes": ["X"], "forScanning": True,
-                      "managerProperties": {"conversionFactor": 17.0, "vel_max": 0.1, "acc_max": 0.0001}},
+                      "managerProperties": {"conversionFactor": 17.0, "maxVelocityUmPerUs": 0.1, "maxAccelerationUmPerUs2": 0.0001}},
         "ND-GalvoY": {"managerName": "NidaqPositionerManager", "axes": ["Y"], "forScanning": True,
                       "managerProperties": {"conversionFactor": 17.0}},
         "Mock Z": {"managerName": "MockPositionerManager", "axes": ["Z"], "forScanning": True, "managerProperties": {}},
@@ -237,8 +240,8 @@ class TestRolePredicates:
         findings = {f.name: f for f in roles_module.evaluate(_galvo_role(), GALVO)}
         assert set(findings) == {"ND-GalvoX", "ND-GalvoY", "Bare"}, "mock and non-scanning axes are exempt"
         assert findings["ND-GalvoX"].missing_required == ()
-        assert findings["ND-GalvoY"].missing_required == ("vel_max", "acc_max")
-        assert [(r.key, r.fallback is not None) for r in findings["Bare"].missing_reads] == [("conversionFactor", True), ("jerk_max", False)]
+        assert findings["ND-GalvoY"].missing_required == ("maxVelocityUmPerUs", "maxAccelerationUmPerUs2")
+        assert [(r.key, r.fallback is not None) for r in findings["Bare"].missing_reads] == [("conversionFactor", True), ("maxJerkUmPerUs3", False)]
         other = copy.deepcopy(GALVO)
         other["scan"]["scanDesigner"] = "BetaScanDesigner"
         assert roles_module.evaluate(_galvo_role(), other) == []
@@ -287,7 +290,7 @@ class TestRoleDiagnostics:
         errors = {d.path[1]: d for d in _codes(report, "role.missing-required")}
         assert set(errors) == {"ND-GalvoY", "Bare"}
         assert errors["ND-GalvoY"].severity == "error"
-        assert "GalvoScanDesigner requires 'vel_max'" in errors["ND-GalvoY"].message
+        assert "GalvoScanDesigner requires 'maxVelocityUmPerUs'" in errors["ND-GalvoY"].message
         assert "['ND-GalvoY']" in errors["ND-GalvoY"].message
         notes = _codes(report, "role.missing-read")
         assert [d.path for d in notes] == [("positioners", "Bare", "managerProperties", "conversionFactor")]
@@ -336,7 +339,7 @@ class TestKindDiagnostics:
 
 class TestSmoothScanDecidesTheGalvoRole:
     """``smoothScan`` decides whether an axis is swept, and so whether it needs
-    ``vel_max``/``acc_max``; the device-name heuristic applies only when the key
+    ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2``; the device-name heuristic applies only when the key
     is absent. The role rule the validator applies and the designer's own
     check must agree on every combination."""
 

@@ -176,7 +176,9 @@ def test_the_longest_interval_is_the_drift_rule_itself(scale):
 
 
 def _drop_aux_clock(setup):
-    setup['scanEngines']['aux']['managerProperties']['simulatedBoard'].pop('clockPpm')
+    board = setup['scanEngines']['aux']['managerProperties']['simulatedBoard']
+    board.pop('clockAccuracyPpm', None)
+    board.pop('clockPpm', None)
 
 
 def test_an_undeclared_clock_leaves_the_pulse_interval_unknown_by_name():
@@ -200,6 +202,7 @@ def test_a_device_on_no_engine_takes_part_in_no_scan():
 
 
 def _unplugged(setup):
+    setup['scanEngines']['aux'].pop('simulate', None)
     setup['scanEngines']['aux']['managerProperties'] = {
         'port': '/dev/imswitch-no-such-port', 'baudrate': 115200, 'replyTimeoutS': 0.1}
 

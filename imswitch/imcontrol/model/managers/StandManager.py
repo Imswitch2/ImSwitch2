@@ -4,23 +4,32 @@ from abc import ABC
 import importlib
 
 from imswitch.imcontrol.model.plugins.registry import get_default_registry
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 
 
 class StandManager(ABC):
-    """ StandManager interface for dealing with microscope stand managers. """
+    """ StandManager interface for dealing with microscope stand managers.
+
+    ``simulate`` (device setting of the ``microscopeStand`` entry): ``"off"``
+    (default) makes a stand class that cannot be loaded an error that names
+    it; ``"onFailure"`` loads the ``_mock`` twin then (reported as a
+    fallback); ``"always"`` loads the ``_mock`` twin without trying the real
+    class (reported as a configured mock). """
     def __init__(self, deviceInfo, **lowLevelManagers):
         self.__logger = initLogger(self)
         self.mocker = True
         self._subManager = None
         currentPackage = '.'.join(__name__.split('.')[:-1])
         if deviceInfo:
-            useMock = (getattr(deviceInfo, 'managerProperties', None) or {}).get(
-                'useMockOnFailure', False)
-            if isinstance(useMock, str):
-                useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
-            # The keyword is passed only for the opt-in, so a resolver that
-            # predates it (a test double, a plugin subclass) keeps working.
-            options = {'useMockOnFailure': True} if useMock else {}
+            simulate = simulationOf(deviceInfo)
+            # The keywords are passed only when set, so a resolver that
+            # predates them (a test double, a plugin subclass) keeps working.
+            options = {}
+            if simulate == SIMULATE_ON_FAILURE:
+                options['useMockOnFailure'] = True
+            elif simulate == SIMULATE_ALWAYS:
+                options['alwaysMock'] = True
             manager, is_mock = self._resolveStandManagerClass(
                 currentPackage,
                 deviceInfo.managerName,
@@ -29,7 +38,7 @@ class StandManager(ABC):
             )
             self._subManager = manager(deviceInfo, **lowLevelManagers)
             self.mocker = is_mock
-            if is_mock:
+            if is_mock and simulate != SIMULATE_ALWAYS:
                 # The supervisor reports the sub-manager, not this wrapper:
                 # mark the fallback there, or it looks like a configured mock.
                 reason = (f"Stand manager '{deviceInfo.managerName}' unavailable; "
@@ -42,11 +51,30 @@ class StandManager(ABC):
 
     @classmethod
     def _resolveStandManagerClass(cls, currentPackage, managerName, logger,
-                                  useMockOnFailure=False):
+                                  useMockOnFailure=False, alwaysMock=False):
         """Resolve a stand manager class. A class that cannot be loaded is an
         error that names it (the stand is then reported as failed), unless
-        ``managerProperties.useMockOnFailure`` opts in to the ``_mock`` twin."""
+        ``useMockOnFailure`` (``simulate: onFailure``) opts in to the ``_mock``
+        twin. ``alwaysMock`` (``simulate: always``) takes the twin without
+        loading the real class."""
         registry = get_default_registry()
+
+        if alwaysMock:
+            manager = registry.load_manager_class("stand", managerName)
+            if manager is not None and cls._managerNameLooksMock(managerName, manager):
+                return manager, True
+            mockName = f'{managerName}_mock'
+            manager = registry.load_manager_class("stand", mockName)
+            if manager is not None:
+                return manager, True
+            try:
+                return cls._resolveLegacyMockManagerClass(
+                    currentPackage, managerName
+                ), True
+            except (ImportError, AttributeError, ValueError) as mock_error:
+                raise ImportError(
+                    registry.format_resolution_error("stand", managerName)
+                ) from mock_error
 
         manager = registry.load_manager_class("stand", managerName)
         if manager is not None:
@@ -66,7 +94,7 @@ class StandManager(ABC):
             if not useMockOnFailure:
                 raise ImportError(
                     registry.format_resolution_error("stand", managerName)
-                    + " Set managerProperties.useMockOnFailure to true to run a "
+                    + " Set simulate to \"onFailure\" to run a "
                       "mock stand instead.") from legacy_error
             mockName = f'{managerName}_mock'
             manager = registry.load_manager_class("stand", mockName)

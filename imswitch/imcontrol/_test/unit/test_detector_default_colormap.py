@@ -139,9 +139,9 @@ def test_a_setup_without_the_field_loads_with_no_colormap():
 def test_the_detector_manager_exposes_the_configured_colormap(qapp):
     manager = DetectorsManager(
         {'A': DetectorInfo(managerName='AVManager', forAcquisition=True, colormap='hot',
-                           managerProperties={'cameraListIndex': 'mock', 'avcam': {'exposure': 100, 'gain': 1}}),
+                           managerProperties={'index': 'mock', 'cameraSettings': {'exposure': 100, 'gain': 1}}),
          'B': DetectorInfo(managerName='AVManager', forAcquisition=True,
-                           managerProperties={'cameraListIndex': 'mock', 'avcam': {'exposure': 100, 'gain': 1}})},
+                           managerProperties={'index': 'mock', 'cameraSettings': {'exposure': 100, 'gain': 1}})},
         updatePeriod=100)
     try:
         assert manager['A'].colormap == 'hot'

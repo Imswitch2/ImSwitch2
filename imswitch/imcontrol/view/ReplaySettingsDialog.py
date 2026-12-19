@@ -201,6 +201,8 @@ class ReplaySettingsDialog(QtWidgets.QDialog):
         elif plan.sameSetup is False:
             parts.append('<b>a different setup configuration</b> '
                          f'(now: "{plan.snapshot.setupName or "?"}")')
+        elif getattr(plan, 'setupNote', ''):
+            parts.append(f'{plan.setupNote}; devices matched by name')
         else:
             parts.append('the file does not identify its setup; devices matched by name')
         return ', '.join(parts) + '.'

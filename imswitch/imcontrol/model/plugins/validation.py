@@ -415,6 +415,7 @@ def _validate_manager_resolution(
                     kind=kind,
                     manager_name=manager_name,
                     manager_properties=device_entry.get("managerProperties", {}),
+                    simulate=device_entry.get("simulate"),
                 )
             )
     
@@ -430,8 +431,15 @@ def _validate_device_manager(
     device_name: str | None,
     manager_name: str,
     manager_properties: dict,
+    simulate=None,
 ) -> list[SetupDiagnostic]:
-    """Validate a single device's manager resolution and schema."""
+    """Validate a single device's manager resolution and schema.
+
+    A device that always simulates (``"simulate": "always"``) connects to
+    nothing, so the schema's top-level ``anyOf`` -- the identity selectors a
+    connection needs, as in HamamatsuManager's index/cameraModel/serial -- is
+    not required of it.
+    """
     diagnostics = []
     contribution = registry.resolve(kind, manager_name)
     resolved_via = None
@@ -469,6 +477,11 @@ def _validate_device_manager(
     # Schema validation: the contribution's own schema, else the generated
     # one -- for registered and legacy-scanned managers alike.
     schema = schema_for(kind, manager_name, contribution)
+    if schema is not None and "anyOf" in schema:
+        from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, normalizeSimulate
+
+        if normalizeSimulate(simulate) == SIMULATE_ALWAYS:
+            schema = {key: value for key, value in schema.items() if key != "anyOf"}
     field_path = (section_name, device_name, "managerProperties") if device_name else (section_name, "managerProperties")
     if schema is not None and jsonschema is not None:
         for error_msg in validate_manager_properties(schema, manager_properties):

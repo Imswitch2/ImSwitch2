@@ -84,7 +84,7 @@ SCAN_REGIONS = ActionSpec(
                 "columns. The mask is resampled (nearest neighbour) to 'pixel_um' (0 = the overview's own pixel), "
                 "grown by 'margin_px' scan pixels, regions under 'min_region_px' are left out; lines run along "
                 "'fast_axis' (auto = each region's longer side) at pixel_um / dwell_s; 'laser' (optional) is on "
-                "during lines only; 'record_measurements' keeps every window. vel_max/acc_max and the reachable "
+                "during lines only; 'record_measurements' keeps every window. maxVelocityUmPerUs/maxAccelerationUmPerUs2 and the reachable "
                 "range come from the positioners' managerProperties as the scan engine reads them. Not scanned "
                 "pixels of the image are NaN. Refused, with the reason, when the panel is not the Expert panel, the "
                 "mask has no region, the planner or the engine refuses the path. The panel's program is put back "

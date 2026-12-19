@@ -2,6 +2,8 @@ import threading
 from weakref import WeakKeyDictionary, WeakSet
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, simulationOf)
 from .LaserManager import LaserManager
 from imswitch.imcontrol.model.devices.graph import (
     HardwareDeviceId, sharedRs232ComponentSpec,
@@ -209,43 +211,49 @@ class CoolLEDLaserManager(LaserManager):
     Manager properties:
 
     - ``rs232device`` -- configured RS232 communication resource
-    - ``channel_index`` -- laser channel (A to H)
-    - ``useMockOnFailure`` -- default ``false``: a controller whose serial port
-      did not open is reported as not connected, its commands are refused, and
-      Hardware status reconnects it (all channels come back OFF). ``true``
-      runs the channels as a reported mock instead.
+    - ``channel`` -- laser channel (A to H)
+
+    ``simulate`` (device setting): ``"off"`` (default): a controller whose
+    serial port did not open is reported as not connected, its commands are
+    refused, and Hardware status reconnects it (all channels come back OFF).
+    ``"onFailure"`` runs the channels as a reported mock instead;
+    ``"always"`` runs that mock without looking for the controller.
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
         self._rs232manager = None
         self._rs232Name = laserInfo.managerProperties['rs232device']
-        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
-        self._useMockOnFailure = bool(useMock)
+        simulate = simulationOf(laserInfo)
+        self._useMockOnFailure = simulate != SIMULATE_OFF
 
-        try:
-            self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
-            self.__channel_index = laserInfo.managerProperties['channel_index']
+        if simulate == SIMULATE_ALWAYS:
+            # The configured mock: the controller is not looked for.
+            self._setMockActive('CoolLED: simulation configured')
+            self.__channel_index = laserInfo.managerProperties.get('channel', 'A')
             self.__digital_mod = False
-        except Exception as exc:
-            if not self._useMockOnFailure:
-                raise RuntimeError(
-                    f'CoolLED {name!r}: RS232 device {self._rs232Name!r} is not '
-                    f'available ({exc}). Define it in rs232devices, or set '
-                    f'useMockOnFailure to true for a mock.') from exc
-            self.__logger.warning(
-                f'Failed to initialize CoolLED hardware, running in mock mode: {exc}'
-            )
-            self._rs232manager = None
-            self._setConnectionError(
-                exc,
-                summary="CoolLED initialization failed; mock fallback active",
-                mock_active=True,
-            )
-            self.__channel_index = laserInfo.managerProperties.get('channel_index', 'A')
-            self.__digital_mod = False
+        else:
+            try:
+                self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
+                self.__channel_index = laserInfo.managerProperties['channel']
+                self.__digital_mod = False
+            except Exception as exc:
+                if not self._useMockOnFailure:
+                    raise RuntimeError(
+                        f'CoolLED {name!r}: RS232 device {self._rs232Name!r} is not '
+                        f'available ({exc}). Define it in rs232devices, or set '
+                        f'simulate to "onFailure" for a mock.') from exc
+                self.__logger.warning(
+                    f'Failed to initialize CoolLED hardware, running in mock mode: {exc}'
+                )
+                self._rs232manager = None
+                self._setConnectionError(
+                    exc,
+                    summary="CoolLED initialization failed; mock fallback active",
+                    mock_active=True,
+                )
+                self.__channel_index = laserInfo.managerProperties.get('channel', 'A')
+                self.__digital_mod = False
 
         frequencyRange = (
             laserInfo.freqRangeMin,
@@ -274,7 +282,7 @@ class CoolLEDLaserManager(LaserManager):
 
     @property
     def _isMock(self):
-        """An explicit mock (``useMockOnFailure``) standing in for the
+        """An explicit mock (``simulate`` "onFailure" or "always") standing in for the
         controller; dynamic, so a reconnect can replace it with the real one."""
         if not self._useMockOnFailure:
             return False

@@ -36,8 +36,8 @@ class SmarACTPositionerManager(PositionerManager):
       "SmarACT": {
           "managerName": "SmarACTPositionerManager",
           "managerProperties": {
-            "holdTime": 60000,
-            "axis_lookup_table": {"X":0, "Y":2, "Z":1}
+            "holdTimeMs": 60000,
+            "axisLookupTable": {"X":0, "Y":2, "Z":1}
           },
           "axes": ["X", "Y", "Z"],
           "forScanning": false,
@@ -57,10 +57,10 @@ class SmarACTPositionerManager(PositionerManager):
     def __init__(self, positionerInfo, name, **lowLevelManagers):
 
 
-        if 'holdTime' in positionerInfo.managerProperties:
-            self.holdTime_ms = positionerInfo.managerProperties['holdTime']
-        if 'axis_lookup_table' in positionerInfo.managerProperties:
-            self.axis_lookup_table = positionerInfo.managerProperties['axis_lookup_table']
+        if 'holdTimeMs' in positionerInfo.managerProperties:
+            self.holdTime_ms = positionerInfo.managerProperties['holdTimeMs']
+        if 'axisLookupTable' in positionerInfo.managerProperties:
+            self.axis_lookup_table = positionerInfo.managerProperties['axisLookupTable']
         # generate the inverse looup table for later use
         self.reverse_axis_lookup_table = {}
         for key, value in self.axis_lookup_table.items():

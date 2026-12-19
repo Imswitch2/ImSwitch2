@@ -64,14 +64,6 @@
         "code:required",
         "docs:string"
       ]
-    },
-    "useMockOnFailure": {
-      "description": "Defaults to ``false``: after an initialization failure (a best-effort",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [

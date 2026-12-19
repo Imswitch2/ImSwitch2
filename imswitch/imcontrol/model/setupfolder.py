@@ -17,6 +17,7 @@ and the tests can use it freely.
 """
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 
 from imswitch.imcommon.model import dirtools
@@ -59,6 +60,11 @@ def setupFolderSetting(folder) -> str:
     return folder
 
 
+#: ``rig.v1.json``: the original the Config Studio keeps when it saves an
+#: older file in the current setup format (not a setup to start).
+_FORMAT_BACKUP = re.compile(r'\.v\d+(-\d+)?\.json$', re.IGNORECASE)
+
+
 def _isSkippedFolder(name) -> bool:
     return name.startswith('.') or name == '__pycache__'
 
@@ -88,7 +94,8 @@ def listSetupFiles(folder) -> list:
         else:
             dirs[:] = [d for d in dirs if not _isSkippedFolder(d)]
         for file in files:
-            if file.lower().endswith('.json') and not file.startswith('.'):
+            if (file.lower().endswith('.json') and not file.startswith('.')
+                    and not _FORMAT_BACKUP.search(file)):
                 names.append((Path(current) / file).relative_to(root).as_posix())
     return sorted(names, key=_sortKey)
 

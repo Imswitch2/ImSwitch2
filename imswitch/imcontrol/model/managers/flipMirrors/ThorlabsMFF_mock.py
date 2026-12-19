@@ -12,24 +12,12 @@ class MockThorlabsMFFManager:
         self._connected = True
         self._last_error = None
 
-        initial_state = self._read_info("initial_state", None)
-        if initial_state is not None:
-            self._state = int(initial_state)
+        if deviceInfo.initialState is not None:
+            self._state = int(deviceInfo.initialState)
 
-        self.state_names = self._normalize_state_names(
-            self._read_info("state_names", None)
-        )
+        self.state_names = self._normalize_state_names(deviceInfo.stateNames)
 
         self.__logger.info(f"{self.name}: using mock ThorlabsMFF")
-
-    def _read_info(self, key, default=None):
-        if hasattr(self.deviceInfo, key):
-            value = getattr(self.deviceInfo, key)
-            if value is not None:
-                return value
-
-        manager_properties = getattr(self.deviceInfo, "managerProperties", None) or {}
-        return manager_properties.get(key, default)
 
     def _normalize_state_names(self, state_names):
         default = {0: "0", 1: "1"}

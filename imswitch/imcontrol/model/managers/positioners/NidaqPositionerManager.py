@@ -7,9 +7,27 @@ class NidaqPositionerManager(PositionerManager):
 
     Manager properties:
 
-    - ``conversionFactor`` -- float value
+    - ``conversionFactor`` -- float value (µm per volt)
     - ``minVolt`` -- minimum voltage
     - ``maxVolt`` -- maximum voltage
+    - ``defaultReferenceVoltage`` -- optional, volts the axis goes to on
+      ``reference()``; must lie within ``minVolt``..``maxVolt``
+
+    Read by the scan layer, not by this manager (all optional):
+
+    - ``maxVelocityUmPerUs`` (µm/µs), ``maxAccelerationUmPerUs2`` (µm/µs²),
+      ``maxJerkUmPerUs3`` (µm/µs³; optional) -- the axis limits of a swept
+      scan; ``GalvoScanDesigner``, the scan-stop ramps and the expert scan
+      limits check them. Format 1 called them ``vel_max``/``acc_max``/``jerk_max``.
+    - ``smoothScan`` -- bool, whether ``GalvoScanDesigner`` sweeps the axis
+      smoothly (galvo-like, needs the limits above) or steps it. Absent: swept
+      unless the device name contains "mock".
+    - ``settleTimeS`` -- seconds the axis needs to settle after a step; the
+      designer's dwell and the slice pause use it.
+    - ``returnToCenterAfterScan`` (bool, default false) and
+      ``returnToCenterAfterScanAxis`` (default: the positioner's first axis)
+      -- whether, and for which axis, the scan controller moves the axis back
+      to its centre when a scan ends.
     """
 
     requiresReference: bool = True

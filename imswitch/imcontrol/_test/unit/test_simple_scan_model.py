@@ -83,7 +83,7 @@ def test_the_overview_size_defaults_to_60_um_within_the_scanners_reach(limits):
 def test_the_shortest_dwell_is_samples_or_scanner_speed_whichever_is_longer(limits):
     # two samples at 100 kHz
     assert limits.min_dwell_s('X', 0.5) == pytest.approx(20e-6)
-    # 5 µm pixels at vel_max 0.1 µm/µs need 50 µs
+    # 5 µm pixels at maxVelocityUmPerUs 0.1 µm/µs need 50 µs
     assert limits.min_dwell_s('X', 5.0) == pytest.approx(50e-6)
     # a stepped fast axis has no speed limit
     assert limits.min_dwell_s('Z', 5.0) == pytest.approx(20e-6)

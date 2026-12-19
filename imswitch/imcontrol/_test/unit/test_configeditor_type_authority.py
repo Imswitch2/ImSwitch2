@@ -49,9 +49,9 @@ class TestAssertJsonIdentical:
         assert_json_identical(copy.deepcopy(doc), doc)
 
     def test_the_message_names_the_path(self):
-        with pytest.raises(AssertionError, match=r"\$\.managerProperties\.hamamatsu\.speed: expected integer 3, got number 3\.0"):
-            assert_json_identical({"managerProperties": {"hamamatsu": {"speed": 3.0}}},
-                                  {"managerProperties": {"hamamatsu": {"speed": 3}}})
+        with pytest.raises(AssertionError, match=r"\$\.managerProperties\.cameraSettings\.speed: expected integer 3, got number 3\.0"):
+            assert_json_identical({"managerProperties": {"cameraSettings": {"speed": 3.0}}},
+                                  {"managerProperties": {"cameraSettings": {"speed": 3}}})
         with pytest.raises(AssertionError, match=r"\$\.managerProperties: keys differ; missing \['b'\], unexpected \['a'\]"):
             assert_json_identical({"managerProperties": {"a": 1}}, {"managerProperties": {"b": 1}})
 
@@ -219,36 +219,39 @@ class TestMaterialize:
         props = {f["key"]: f for f in form["props"]}
         assert {k: f["type"] for k, f in props.items()} == {
             # A number since example_no_hardware's mock TSI camera declares one.
-            "cameraPixelSizeUm": "float", "cameraSerial": "text",
+            "cameraPixelSizeUm": "float", "serial": "text",
             "dllLocation": "text", "flushFrameLimit": "int",
             # The SDK ring depth, declared when the audit made it settable.
             "frameBufferDepth": "int",
             # Reconnect 2.0: the fallback mock is an explicit (here: default) opt-in.
-            "useMockOnFailure": "bool",
         }
         # ``defaults`` is an object with declared members: a field per member.
-        assert {f["key"] for f in form["nested"]["defaults"]} == {
-            "exposure_us", "frame_rate", "gain", "operation_mode", "trigger_polarity"}
-        assert props["cameraSerial"]["nullable"] is True
-        assert props["cameraSerial"]["tip"].startswith("Camera serial number")
+        assert {f["key"] for f in form["nested"]["cameraSettings"]} == {
+            "exposureUs", "frameRateHz", "gain", "operationMode", "triggerPolarity"}
+        assert props["serial"]["nullable"] is True
+        assert props["serial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
             "analogChannel", "colormap", "digitalLine", "forAcquisition", "forFocusLock",
             "preparation", "ttlActiveLevel",
+            # The display orientation is a detector field, not a manager property.
+            "displayRotation", "displayFlipX", "displayFlipY",
             # Every device can be declared transient (device-reconnect-2.0 P-2).
             "transient", "connectOnStartup",
+            # One simulation setting for every device (setup format 2).
+            "simulate",
         }
 
     def test_a_union_kind_gets_the_text_box_even_over_a_template_int(self):
         form = editor._schema_for_manager("HamamatsuManager")
-        [field] = [f for f in form["props"] if f["key"] == "cameraListIndex"]
+        [field] = [f for f in form["props"] if f["key"] == "index"]
         assert field["type"] == "text"
 
-    def test_apd_alias_spellings_are_one_field(self):
-        form = editor._schema_for_manager("APDManager")
+    def test_swabian_alias_spelling_is_one_field(self):
+        form = editor._schema_for_manager("SwabianTimeTaggerManager")
         props = {f["key"]: f for f in form["props"]}
-        assert props["mockPhotonCountMean"]["type"] == "float"
-        assert props["mockPhotonCountMean"]["aliases"] == ["mock_photon_count_mean"]
-        assert "mock_photon_count_mean" not in props
+        assert props["photon_input"]["type"] == "text"
+        assert props["photon_input"]["aliases"] == ["click_role"]
+        # The template also lists click_role as its own (select) field; the alias is carried regardless.
 
 
 # ── build_default_device: what a new device carries ───────────────────────
@@ -392,28 +395,28 @@ class TestOmittedStaysOmitted:
 
 class TestSpellingIsPreserved:
     def _device(self, **props):
-        return {"managerName": "APDManager", "managerProperties": {"ctrInputLine": "Dev1/ctr0", "terminal": "PFI0", **props}}
+        return {"managerName": "SwabianTimeTaggerManager", "managerProperties": {**props}}
 
     def test_the_alias_spelling_is_loaded_and_written_back(self, property_editor):
-        device = self._device(mock_photon_count_mean=400)
-        assert_json_identical(_round_trip(property_editor, "detectors", "apd", device), device)
-        property_editor.load_device("detectors", "apd", copy.deepcopy(device))
-        fw = property_editor._field_widgets[("props", "mockPhotonCountMean")]
-        assert fw._w.text() == "400", "shown under the canonical field"
-        _type(fw, "800")
+        device = self._device(click_role="photons")
+        assert_json_identical(_round_trip(property_editor, "detectors", "tt", device), device)
+        property_editor.load_device("detectors", "tt", copy.deepcopy(device))
+        fw = property_editor._field_widgets[("props", "photon_input")]
+        assert fw._w.text() == "photons", "shown under the canonical field"
+        _type(fw, "input2")
         props = _apply(property_editor)["managerProperties"]
-        assert props["mock_photon_count_mean"] == 800 and "mockPhotonCountMean" not in props
+        assert props["click_role"] == "input2" and "photon_input" not in props
 
     def test_the_canonical_spelling_is_used_for_a_key_the_file_never_had(self, property_editor):
-        property_editor.load_device("detectors", "apd", self._device())
-        _type(property_editor._field_widgets[("props", "mockPhotonCountMean")], "800")
+        property_editor.load_device("detectors", "tt", self._device())
+        _type(property_editor._field_widgets[("props", "photon_input")], "input2")
         props = _apply(property_editor)["managerProperties"]
-        assert props["mockPhotonCountMean"] == 800 and "mock_photon_count_mean" not in props
+        assert props["photon_input"] == "input2" and "click_role" not in props
 
     def test_both_spellings_survive_and_neither_is_shown_as_unknown(self, property_editor):
-        device = self._device(mockPhotonCountMean=400.0, mock_photon_count_mean=800.0)
-        assert_json_identical(_round_trip(property_editor, "detectors", "apd", device), device)
-        assert ("raw_prop", "mock_photon_count_mean") not in property_editor._field_widgets
+        device = self._device(photon_input="photons", click_role="input2")
+        assert_json_identical(_round_trip(property_editor, "detectors", "tt", device), device)
+        assert ("raw_prop", "click_role") not in property_editor._field_widgets
 
 
 class TestRawTabOnlyForUnknownKeys:
@@ -432,12 +435,12 @@ class TestRawTabOnlyForUnknownKeys:
 class TestNothingAWidgetCannotHoldIsLost:
     def test_a_union_key_keeps_each_of_its_kinds(self, property_editor):
         for value in (0, "mock"):
-            device = {"managerName": "HamamatsuManager", "managerProperties": {"cameraListIndex": value, "hamamatsu": {}}}
+            device = {"managerName": "HamamatsuManager", "managerProperties": {"index": value, "cameraSettings": {}}}
             assert_json_identical(_round_trip(property_editor, "detectors", "cam", device), device)
-            fw = property_editor._field_widgets[("props", "cameraListIndex")]
+            fw = property_editor._field_widgets[("props", "index")]
             assert isinstance(fw._w, QLineEdit) and fw._w.validator() is None
-        _type(property_editor._field_widgets[("props", "cameraListIndex")], "mock2")
-        assert _apply(property_editor)["managerProperties"]["cameraListIndex"] == "mock2"
+        _type(property_editor._field_widgets[("props", "index")], "mock2")
+        assert _apply(property_editor)["managerProperties"]["index"] == "mock2"
 
     def test_nothing_is_clamped_or_rounded(self, property_editor):
         device = {"managerName": "ThorCamTSIManager", "managerProperties": {"flushFrameLimit": 5_000_000_000}}
@@ -449,7 +452,7 @@ class TestNothingAWidgetCannotHoldIsLost:
         assert _apply(property_editor)["managerProperties"]["frequencyMHz"] == 87.987654321
 
     def test_a_stale_select_string_stays_a_string_until_picked(self, property_editor):
-        device = {"managerName": "RS232Manager", "managerProperties": {"port": "COM3", "baudrate": "9600", "recv_termination": "\n"}}
+        device = {"managerName": "RS232Manager", "managerProperties": {"port": "COM3", "baudrate": "9600", "receiveTermination": "\n"}}
         assert_json_identical(_round_trip(property_editor, "rs232devices", "r", device), device)
         fw = property_editor._field_widgets[("props", "baudrate")]
         fw._w.setCurrentIndex(1)
@@ -458,7 +461,7 @@ class TestNothingAWidgetCannotHoldIsLost:
 
     def test_a_nested_container_with_nothing_the_form_knows_comes_back_as_it_was(self, property_editor):
         for container in ({}, None, {"vendor_only": 1}, "odd"):
-            device = {"managerName": "TISManager", "managerProperties": {"cameraListIndex": 0, "tis": container}}
+            device = {"managerName": "TISManager", "managerProperties": {"index": 0, "cameraSettings": container}}
             assert_json_identical(_round_trip(property_editor, "detectors", "cam", device), device)
 
 
@@ -481,11 +484,11 @@ class TestSchemaToFormToApplyToNewDevice:
         device = editor._build_default_device("ThorCamTSIManager")
         assert_json_identical(_round_trip(property_editor, "detectors", "new", device), device)
         property_editor.load_device("detectors", "new", copy.deepcopy(device))
-        _type(property_editor._field_widgets[("props", "cameraSerial")], "26925")
+        _type(property_editor._field_widgets[("props", "serial")], "26925")
         _type(property_editor._field_widgets[("props", "flushFrameLimit")], "10")
         applied = _apply(property_editor)
-        assert applied["managerProperties"] == {"cameraSerial": "26925", "flushFrameLimit": 10}
-        assert isinstance(applied["managerProperties"]["cameraSerial"], str)
+        assert applied["managerProperties"] == {"serial": "26925", "flushFrameLimit": 10}
+        assert isinstance(applied["managerProperties"]["serial"], str)
         assert isinstance(applied["managerProperties"]["flushFrameLimit"], int)
 
 
@@ -565,33 +568,34 @@ def test_generated_schemas_are_what_the_editor_reads():
 
 # ── review of PR #35: a widget preference is not a constraint ────────────
 class TestNumericEditsAreKeptAsTyped:
-    """BSC203's travelRangeUm is integer-*kind* (its default is 8000) but the
-    manager accepts a fraction; the keystroke validator turned a typed
-    "8000.5" into 80005 and Apply saved it."""
+    """An integer-*kind* field (BSC203's travelRangeUm when this was found;
+    now PIStageManager's runtimeTimeoutMs, since format 2 made that range a
+    [min, max] list) is still saved as typed: the keystroke validator turned
+    a typed "8000.5" into 80005 and Apply saved it."""
 
-    DEVICE = {"managerName": "BSC203StageManager", "axes": ["X"],
-              "managerProperties": {"port": "COM9", "travelRangeUm": 8000}}
+    DEVICE = {"managerName": "PIStageManager", "axes": ["X"],
+              "managerProperties": {"runtimeTimeoutMs": 8000}}
 
     def test_a_fraction_typed_into_an_integer_kind_field_is_saved(self, property_editor):
-        form = editor._schema_for_manager("BSC203StageManager")
-        assert {f["key"]: f["type"] for f in form["props"]}["travelRangeUm"] == "int"
+        form = editor._schema_for_manager("PIStageManager")
+        assert {f["key"]: f["type"] for f in form["props"]}["runtimeTimeoutMs"] == "int"
         property_editor.load_device("positioners", "stage", copy.deepcopy(self.DEVICE))
-        _type(property_editor._field_widgets[("props", "travelRangeUm")], "8000.5")
+        _type(property_editor._field_widgets[("props", "runtimeTimeoutMs")], "8000.5")
         applied = _apply(property_editor)
-        assert applied["managerProperties"]["travelRangeUm"] == 8000.5
+        assert applied["managerProperties"]["runtimeTimeoutMs"] == 8000.5
         assert property_editor._val_lbl.text() == ""
 
     def test_text_that_is_not_a_number_is_saved_as_typed_and_named(self, property_editor):
         property_editor.load_device("positioners", "stage", copy.deepcopy(self.DEVICE))
-        _type(property_editor._field_widgets[("props", "travelRangeUm")], "8000,5")
+        _type(property_editor._field_widgets[("props", "runtimeTimeoutMs")], "8000,5")
         applied = _apply(property_editor)
-        assert applied["managerProperties"]["travelRangeUm"] == "8000,5"
+        assert applied["managerProperties"]["runtimeTimeoutMs"] == "8000,5"
         assert "'8000,5' is not a number" in property_editor._val_lbl.text()
 
     def test_an_untouched_string_under_a_numeric_key_is_not_reported(self, property_editor):
         """Not an edit: validation's to report, not Apply's."""
         device = copy.deepcopy(self.DEVICE)
-        device["managerProperties"]["travelRangeUm"] = "wide"
+        device["managerProperties"]["runtimeTimeoutMs"] = "wide"
         assert_json_identical(_round_trip(property_editor, "positioners", "stage", device), device)
         assert property_editor._val_lbl.text() == ""
 
@@ -719,64 +723,64 @@ class TestTemplateNestedContainers:
     def test_the_real_hamamatsu_without_its_dict(self, property_editor):
         """The reviewer's case: the dict is written, empty -- the manager iterates it."""
         applied = _round_trip(property_editor, "detectors", "cam",
-                              {"managerName": "HamamatsuManager", "managerProperties": {"cameraListIndex": 0}})
-        assert applied["managerProperties"] == {"cameraListIndex": 0, "hamamatsu": {}}
+                              {"managerName": "HamamatsuManager", "managerProperties": {"index": 0}})
+        assert applied["managerProperties"] == {"index": 0, "cameraSettings": {}}
         # The template marks two of its fields as the ones to fill.
-        assert "(hamamatsu)" in property_editor._val_lbl.text()
+        assert "(cameraSettings)" in property_editor._val_lbl.text()
         applied = _round_trip(property_editor, "detectors", "cam",
-                              {"managerName": "TISManager", "managerProperties": {"cameraListIndex": 0}})
-        assert applied["managerProperties"] == {"cameraListIndex": 0, "tis": {}}
+                              {"managerName": "TISManager", "managerProperties": {"index": 0}})
+        assert applied["managerProperties"] == {"index": 0, "cameraSettings": {}}
 
 
 def test_hamamatsu_identity_fields_round_trip_as_strings(property_editor):
     device = {'managerName': 'HamamatsuManager', 'managerProperties': {
-        'cameraListIndex': 0, 'hamamatsu': {},
-        'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123',
+        'index': 0, 'cameraSettings': {},
+        'cameraModel': 'C13440-20CU', 'serial': '00123',
     }}
     assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
-    for key in ('cameraModel', 'cameraSerialNumber'):
+    for key in ('cameraModel', 'serial'):
         assert ('props', key) in property_editor._field_widgets
         assert ('raw_prop', key) not in property_editor._field_widgets
-    _type(property_editor._field_widgets[('props', 'cameraSerialNumber')], '00042')
-    assert _apply(property_editor)['managerProperties']['cameraSerialNumber'] == '00042'
+    _type(property_editor._field_widgets[('props', 'serial')], '00042')
+    assert _apply(property_editor)['managerProperties']['serial'] == '00042'
 
 
 @pytest.mark.parametrize('selectors, valid', [
-    ({'cameraListIndex': 0}, True),
-    ({'cameraListIndex': 'mock'}, True),
+    ({'index': 0}, True),
+    ({'index': 'mock'}, True),
     ({'cameraModel': 'C13440-20CU'}, True),
-    ({'cameraSerialNumber': '00123'}, True),
-    ({'cameraListIndex': '', 'cameraSerialNumber': '00123'}, True),
-    ({'cameraListIndex': None, 'cameraModel': 'C13440-20CU'}, True),
-    ({'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123'}, True),
+    ({'serial': '00123'}, True),
+    ({'index': '', 'serial': '00123'}, True),
+    ({'index': None, 'cameraModel': 'C13440-20CU'}, True),
+    ({'cameraModel': 'C13440-20CU', 'serial': '00123'}, True),
     ({}, False),
-    ({'cameraListIndex': '', 'cameraModel': '  ', 'cameraSerialNumber': ''}, False),
+    ({'index': '', 'cameraModel': '  ', 'serial': ''}, False),
 ])
 def test_hamamatsu_requires_one_selector(property_editor, selectors, valid):
     from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
     schema = editor._plugin_schema_for_manager('HamamatsuManager')
-    props = {'hamamatsu': {}, **selectors}
+    props = {'cameraSettings': {}, **selectors}
     assert (not validate_manager_properties(schema, props)) == valid
     device = {'managerName': 'HamamatsuManager', 'managerProperties': props}
     assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
     warning = property_editor._val_lbl.text()
     assert ('at least one of Camera List Index' not in warning) == valid
     assert 'Required: Camera List Index' not in warning
-    field = property_editor._field_defs[('props', 'cameraListIndex')]
+    field = property_editor._field_defs[('props', 'index')]
     assert not field['req']
-    if 'cameraListIndex' not in selectors:
-        assert not property_editor._field_widgets[('props', 'cameraListIndex')]._w.text()
+    if 'index' not in selectors:
+        assert not property_editor._field_widgets[('props', 'index')]._w.text()
 
 
 def test_hamamatsu_clear_index_in_editor(property_editor):
     from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
     device = {'managerName': 'HamamatsuManager', 'managerProperties': {
-        'cameraListIndex': 0, 'cameraSerialNumber': '00123', 'hamamatsu': {},
+        'index': 0, 'serial': '00123', 'cameraSettings': {},
     }}
     _round_trip(property_editor, 'detectors', 'cam', device)
-    fw = property_editor._field_widgets[('props', 'cameraListIndex')]
+    fw = property_editor._field_widgets[('props', 'index')]
     fw._w.selectAll()
     QTest.keyClick(fw._w, Qt.Key_Backspace)
     props = _apply(property_editor)['managerProperties']
-    assert props.get('cameraListIndex') in (None, '')
+    assert props.get('index') in (None, '')
     assert not validate_manager_properties(editor._plugin_schema_for_manager('HamamatsuManager'), props)

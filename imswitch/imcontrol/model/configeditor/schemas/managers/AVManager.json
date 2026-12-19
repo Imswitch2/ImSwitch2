@@ -2,7 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "avcam": {
+    "cameraPixelSizeUm": {
+      "x-imswitch-kind": "number",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "example:number"
+      ]
+    },
+    "cameraSettings": {
       "additionalProperties": true,
       "description": "Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup; the mock accepts and ignores them.",
       "properties": {
@@ -36,20 +44,12 @@
         "example:object"
       ]
     },
-    "cameraListIndex": {
-      "description": "Accepted for compatibility; ``\"mock\"`` states what every value does.",
-      "x-imswitch-kind": "string",
+    "index": {
+      "description": "Accepted for compatibility (default ``0``); no Allied Vision driver is bundled, so every value opens the mock. Format 1 files wrote ``\"mock\"`` here; that is read as ``\"simulate\": \"always\"``.",
+      "x-imswitch-kind": "integer",
       "x-imswitch-source": [
-        "code:required",
-        "example:string"
-      ]
-    },
-    "cameraPixelSizeUm": {
-      "x-imswitch-kind": "number",
-      "x-imswitch-nullable": true,
-      "x-imswitch-source": [
-        "code:optional(get)",
-        "example:number"
+        "code:default:integer",
+        "code:optional(get)"
       ]
     },
     "mockRandomSeed": {
@@ -70,26 +70,17 @@
         "example:object"
       ]
     },
-    "mockSensorSize": {
+    "mockSensorSizePx": {
       "description": "Simulation only: the mock camera's full chip, ``[width, height]`` in pixels (the field of view is this times ``cameraPixelSizeUm``). Default ``[800, 800]``; the widefield demo uses ``[1024, 1024]``.",
       "x-imswitch-kind": "array",
       "x-imswitch-source": [
         "code:default:array",
         "code:optional(get)"
       ]
-    },
-    "useMockOnFailure": {
-      "description": "Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [
-    "avcam",
-    "cameraListIndex"
+    "cameraSettings"
   ],
   "title": "AVManager managerProperties",
   "type": "object",

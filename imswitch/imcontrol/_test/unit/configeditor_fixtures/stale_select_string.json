@@ -4,7 +4,7 @@
     "rs232devices": {
       "stage": {
         "managerName": "RS232Manager",
-        "managerProperties": {"port": "COM3", "baudrate": "9600", "recv_termination": "\n"}
+        "managerProperties": {"port": "COM3", "baudrate": "9600", "receiveTermination": "\n"}
       }
     },
     "detectors": {

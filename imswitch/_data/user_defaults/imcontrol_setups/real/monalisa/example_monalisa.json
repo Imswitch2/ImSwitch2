@@ -1,12 +1,13 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Green": {
             "analogChannel": null,
             "digitalLine": "Dev1/port0/line4",
             "managerName": "HamamatsuManager",
             "managerProperties": {
-                "cameraListIndex": 0,
-                "hamamatsu": {
+                "index": 0,
+                "cameraSettings": {
                     "readout_speed": 3,
                     "trigger_global_exposure": 5,
                     "trigger_active": 2,
@@ -27,8 +28,8 @@
             "digitalLine": "Dev1/port0/line5",
             "managerName": "HamamatsuManager",
             "managerProperties": {
-                "cameraListIndex": 1,
-                "hamamatsu": {
+                "index": 1,
+                "cameraSettings": {
                     "readout_speed": 3,
                     "trigger_global_exposure": 5,
                     "trigger_active": 2,
@@ -51,7 +52,7 @@
             "digitalLine": "Dev1/port0/line3",
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM12"
                 ]
             },
@@ -64,7 +65,7 @@
             "digitalLine": "Dev1/port0/line1",
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM4"
                 ]
             },
@@ -77,7 +78,7 @@
             "digitalLine": "Dev1/port0/line2",
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM11"
                 ]
             },

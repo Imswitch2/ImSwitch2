@@ -55,18 +55,13 @@ def _num(value: Any) -> Any:
 def _positionerAxisRanges(manager: Any, axes) -> Dict[str, list]:
     """Travel limits a positioner's configuration declares, per axis.
 
-    There is no common range property on positioner managers; this reads the
-    managerProperties the shipped managers that enforce a range use. Unknown
-    ranges are simply left out (the dialog then says the range is unknown)."""
-    info = _get(manager, '_positionerInfo') or _get(manager, 'positionerInfo')
-    props = dict(_get(info, 'managerProperties', None) or {})
-    if not props:
-        return {}
+    Read from the manager's ``rangeUm`` property (``[minUm, maxUm]``). Managers
+    without a range are simply left out (the dialog then says the range is
+    unknown)."""
+    rng = _get(manager, 'rangeUm')
     limits = None
-    if isinstance(props.get('posRangeUm'), (list, tuple)) and len(props['posRangeUm']) == 2:
-        limits = [_num(props['posRangeUm'][0]), _num(props['posRangeUm'][1])]
-    elif _num(props.get('travelRangeUm')) is not None:
-        limits = [0.0, _num(props.get('travelRangeUm'))]
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        limits = [_num(rng[0]), _num(rng[1])]
     if limits is None or None in limits:
         return {}
     return {axis: list(limits) for axis in axes}
@@ -160,7 +155,7 @@ def buildInventory(master: Any, setupInfo: Any = None,
         info = flipInfos.get(name)
         inventory['flipMirrors'][name] = {
             'managerClass': type(mirror).__name__,
-            'stateNames': dict(_get(info, 'state_names', None) or {}),
+            'stateNames': dict(_get(info, 'stateNames', None) or {}),
         }
 
     pulse = _get(master, 'pulseGeneratorManager')

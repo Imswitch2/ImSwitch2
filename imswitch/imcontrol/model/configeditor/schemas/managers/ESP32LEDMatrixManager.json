@@ -7,7 +7,7 @@
         "code:optional(in)"
       ]
     },
-    "n_leds": {
+    "nLeds": {
       "x-imswitch-kind": "integer",
       "x-imswitch-source": [
         "code:default:integer",

@@ -67,7 +67,7 @@ def _setup_sted_like():
             forScanning=True,
             managerProperties={
                 "conversionFactor": conv, "minVolt": minv, "maxVolt": maxv,
-                "vel_max": vel, "acc_max": acc,
+                "maxVelocityUmPerUs": vel, "maxAccelerationUmPerUs2": acc,
             },
         )
 

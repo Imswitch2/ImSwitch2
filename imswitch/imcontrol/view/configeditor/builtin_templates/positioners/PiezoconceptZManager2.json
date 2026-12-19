@@ -10,6 +10,6 @@
   ],
   "props": [
     {"key": "rs232device", "label": "RS232 Device", "default": "pczpiezo", "req": true,  "grp": "Basic", "tip": "", "opts": []},
-    {"key": "range_um",    "label": "Range (um)",   "type": "int",  "default": 300,        "req": false, "grp": "Basic", "tip": "", "opts": []}
+    {"key": "rangeUm", "label": "Range (um)", "default": [0, 300], "req": false, "grp": "Basic", "tip": "Travel [min, max] in micrometres; the stage moves to the middle at start-up.", "opts": []}
   ]
 }

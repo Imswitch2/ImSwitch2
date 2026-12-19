@@ -18,6 +18,26 @@
       "x-imswitch-source": [
         "dataclass:RS232Info.managerProperties: Dict[str, Any]"
       ]
+    },
+    "simulate": {
+      "default": null,
+      "description": "``\"off\"``, ``\"onFailure\"`` or ``\"always\"``, as for every device (``DeviceInfo.simulate``). ``null``: the manager's default; for ``RS232Manager`` that is ``\"onFailure\"``.",
+      "enum": [
+        "off",
+        "onFailure",
+        "always",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-group": "Basic",
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:RS232Info.simulate: Optional[str]"
+      ]
     }
   },
   "required": [

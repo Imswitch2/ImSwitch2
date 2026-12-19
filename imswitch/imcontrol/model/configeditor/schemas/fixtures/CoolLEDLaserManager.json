@@ -4,9 +4,8 @@
     "managerName": "CoolLEDLaserManager",
     "managerProperties": {
       "calibCsvPath": "example",
-      "channel_index": "example",
-      "rs232device": "example",
-      "useMockOnFailure": true
+      "channel": "example",
+      "rs232device": "example"
     }
   }
 }

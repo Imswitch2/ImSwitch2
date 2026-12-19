@@ -20,6 +20,26 @@
         "dataclass:ScanEngineInfo.managerProperties: Dict[str, Any]"
       ]
     },
+    "simulate": {
+      "default": null,
+      "description": "Whether the device runs on its simulation: ``\"off\"``, ``\"onFailure\"`` or ``\"always\"``; ``null`` uses the manager's default. See ``DeviceInfo.simulate``.",
+      "enum": [
+        "off",
+        "onFailure",
+        "always",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-group": "Basic",
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:ScanEngineInfo.simulate: Optional[str]"
+      ]
+    },
     "triggerInput": {
       "default": null,
       "description": "The line, driven by the engine the scan panel runs on, that this engine's trigger input is wired to. It then follows that engine step by step in a program that uses its devices (a pulse at every step).",

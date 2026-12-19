@@ -1420,3 +1420,11 @@ def test_build_facade_reads_rotator_presets_from_manager_properties():
 
     assert facade.rotator_hwp.presets == RotatorPresets(h_deg=12.5, v_deg=102.5)
     assert facade.rotator_qwp.presets == RotatorPresets(h_deg=12.5, v_deg=102.5)
+
+
+def test_z_stage_facade_reads_the_managers_range_um_with_a_0_100_fallback():
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.workflows.facade import ZStageConFacade
+    assert ZStageConFacade(SimpleNamespace(rangeUm=[0, 300])).pos_range_um == (0.0, 300.0)
+    assert ZStageConFacade(SimpleNamespace(rangeUm=None)).pos_range_um == (0.0, 100.0)
+    assert ZStageConFacade(SimpleNamespace()).pos_range_um == (0.0, 100.0)

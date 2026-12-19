@@ -49,16 +49,18 @@ try:
     if case == "detector_absent":
         for detector in data["detectors"].values():
             detector["managerName"] = "AVManager"
-            detector["managerProperties"] = {
-                "cameraListIndex": 99, "avcam": {}, "useMockOnFailure": False}
+            detector["simulate"] = "off"
+            detector["managerProperties"] = {"index": 99, "cameraSettings": {}}
     if case in ("detector_default", "everything_fails"):
         for detector in data["detectors"].values():
             detector["managerName"] = "AVManager"
-            detector["managerProperties"] = {"cameraListIndex": 99, "avcam": {}}
+            detector.pop("simulate", None)
+            detector["managerProperties"] = {"index": 99, "cameraSettings": {}}
     if case in ("stages_absent", "everything_fails"):
         for positioner in data["positioners"].values():
             positioner["managerName"] = "KinesisStageManager"
-            positioner["managerProperties"] = {"snr": "REAL_DOES_NOT_EXIST"}
+            positioner.pop("simulate", None)
+            positioner["managerProperties"] = {"serial": "REAL_DOES_NOT_EXIST"}
 
     if case == "lasers_and_rotators_absent":
         # Real lasers and rotators that are not there: absent, reported, and
@@ -67,12 +69,12 @@ try:
         data["lasers"] = {
             "L-new": {"analogChannel": None, "digitalLine": None,
                       "managerName": "Cobolt0601NewLaserManager",
-                      "managerProperties": {"digitalPorts": ["COM_NOT_THERE_1"]},
+                      "managerProperties": {"ports": ["COM_NOT_THERE_1"]},
                       "wavelength": 488, "valueRangeMin": 0.0, "valueRangeMax": 100.0,
                       "valueRangeStep": 1.0},
             "L-old": {"analogChannel": None, "digitalLine": None,
                       "managerName": "Cobolt0601LaserManager",
-                      "managerProperties": {"digitalPorts": ["COM_NOT_THERE_2"]},
+                      "managerProperties": {"ports": ["COM_NOT_THERE_2"]},
                       "wavelength": 405, "valueRangeMin": 0.0, "valueRangeMax": 100.0,
                       "valueRangeStep": 1.0},
         }

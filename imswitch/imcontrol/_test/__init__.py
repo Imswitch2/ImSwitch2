@@ -43,7 +43,7 @@ SETUP_INFO_BASIC_JSON = """
             "digitalLine": 0,
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM9"
                 ]
             },
@@ -56,7 +56,7 @@ SETUP_INFO_BASIC_JSON = """
             "digitalLine": 1,
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM4",
                     "COM14"
                 ]
@@ -216,7 +216,7 @@ SETUP_INFO_WITHOUT_WIDGETS_JSON = """
             "digitalLine": 0,
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM9"
                 ]
             },
@@ -229,7 +229,7 @@ SETUP_INFO_WITHOUT_WIDGETS_JSON = """
             "digitalLine": 1,
             "managerName": "Cobolt0601LaserManager",
             "managerProperties": {
-                "digitalPorts": [
+                "ports": [
                     "COM4",
                     "COM14"
                 ]

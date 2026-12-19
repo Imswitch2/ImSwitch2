@@ -3,8 +3,8 @@
   "device": {
     "managerName": "SmarACTPositionerManager",
     "managerProperties": {
-      "axis_lookup_table": {},
-      "holdTime": 1
+      "axisLookupTable": {},
+      "holdTimeMs": 1
     }
   }
 }

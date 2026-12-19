@@ -13,6 +13,17 @@ libraries.  Four managers have no card here yet:
 ``SQUIDStageManager``: an absolute move (``setPosition``) is sent as a
 non-blocking relative move by the difference to the tracked position.
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``. A stage is never silently simulated, so a move cannot be believed to have happened.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`; to wrap a driver from another project see
 :doc:`/how-to/port-from-third-party`.
@@ -74,6 +85,16 @@ defines ``move`` and ``setPosition`` as abstract, plus a no-op
 ``finalize``.  It does **not** define ``jog_start`` / ``jog_stop`` —
 those are an optional extension implemented by individual managers.
 
+Travel range
+------------
+
+Every positioner that enforces a travel range names it ``rangeUm``,
+``[minUm, maxUm]`` (a single number ``x`` is read as ``[0, x]``): Jena,
+BSC203 and Piezoconcept2.  The manager exposes it as the ``rangeUm``
+property of ``PositionerManager`` (``None`` for a manager without one), which
+the z-stack and defocus workflows (clamping, 0-100 µm when there is none) and
+the recording inventory read.
+
 Choosing between Piezoconcept variants
 --------------------------------------
 
@@ -81,9 +102,9 @@ Choosing between Piezoconcept variants
 Piezoconcept Z-piezo over RS-232 using the identical command set
 (``MOVRZ`` / ``MOVEZ`` / ``GET_Z``) and identical reply parsing.  The
 only behavioural differences in the source are at construction time:
-``PiezoconceptZManager2`` reads an additional ``range_um``
-``managerProperty`` and centers the stage to ``range_um // 2`` on
-startup; ``PiezoconceptZManager`` does not.  ``PiezoconceptZManager2``'s
+``PiezoconceptZManager2`` reads an additional ``rangeUm``
+``managerProperty`` (``[minUm, maxUm]``) and centers the stage to
+``(min + max) // 2`` on startup; ``PiezoconceptZManager`` does not.  ``PiezoconceptZManager2``'s
 docstring describes it as "Adapted to new Firmware as of 2026."
 
 
@@ -102,8 +123,8 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
             "managerName": "BSC203StageManager",
             "managerProperties": {
                 "port": "COM9",
-                "home": false,
-                "travelRangeUm": 8000
+                "homeOnInit": false,
+                "rangeUm": [0, 8000]
             },
             "axes": ["X", "Y", "Z"],
             "forPositioning": true,
@@ -125,14 +146,14 @@ Thorlabs BSC203 three-channel benchtop stepper controller (driving a
      - str
      - ``"COM9"``
      - Serial port of the BSC203 controller.
-   * - ``home``
+   * - ``homeOnInit``
      - bool
      - ``false``
      - When ``true``, perform an APT homing operation on startup.  Homing parks each axis at its end-stop (position 0).
-   * - ``travelRangeUm``
-     - int or float
-     - ``8000``
-     - Full travel per axis in µm (``8000`` for DRV208 8 mm actuators).  Absolute coordinates run ``0..travelRangeUm`` and every move is clamped to that range.
+   * - ``rangeUm``
+     - list[float]
+     - ``[0, 8000]``
+     - Travel per axis in µm, ``[min, max]`` (``[0, 8000]`` for DRV208 8 mm actuators; a single number ``x`` means ``[0, x]``).  Absolute coordinates run ``0..max`` and every move is clamped to that range (the minimum is always 0: the firmware's position field is unsigned).  Format 1 called it ``travelRangeUm``.
    * - ``invertJogAxes``
      - list[str]
      - ``[]``
@@ -153,7 +174,7 @@ end-stop at full speed ("the negative direction runs away").  This fires for
 target alone never fixed it.  The jog command takes a positive size and an
 explicit direction, which the firmware handles correctly both ways.
 
-The target is pre-clamped to ``[0, travelRangeUm]`` so a jog can never drive
+The target is pre-clamped to ``[0, rangeUm[1]]`` so a jog can never drive
 past an end-stop, and the displacement is taken from the *live* encoder so
 repeated moves self-correct.  A forward jog is assumed to increase the encoder
 (so ``+target`` increases the displayed position); if an axis moves the wrong
@@ -213,7 +234,7 @@ Jena piezo Z-stage driven over RS-232.
             "managerName": "JenaPiezoZManager",
             "managerProperties": {
                 "rs232device": "JenaCOM",
-                "posRangeUm": [0, 100],
+                "rangeUm": [0, 100],
                 "waitForSettle": true,
                 "settleToleranceUm": 0.1,
                 "settleTimeoutS": 1.0
@@ -238,11 +259,11 @@ Jena piezo Z-stage driven over RS-232.
      - str
      - **required**
      - Name of the RS-232 channel registered in ``rs232sManager``.
-   * - ``posRangeUm``
+   * - ``rangeUm``
      - list[float]
      - ``[0, 100]``
      - Allowed position range in µm, ``[min, max]``.  ``setPosition``
-       refuses values outside this range.
+       refuses values outside this range.  Format 1 called it ``posRangeUm``.
    * - ``waitForSettle``
      - bool
      - ``true``
@@ -307,9 +328,7 @@ rotator.
             "managerName": "KDC101PositionerManager",
             "managerProperties": {
                 "port": "COM15",
-                "posConvFac": 1919.6418578623391,
-                "velConvFac": 1.0,
-                "accConvFac": 1.0,
+                "countsPerUnit": 1919.6418578623391,
                 "positionUnit": "deg",
                 "homeOnInit": false
             },
@@ -335,18 +354,21 @@ rotator.
      - str
      - **required**
      - Serial port for the KDC101 controller.
-   * - ``posConvFac``
+   * - ``countsPerUnit``
      - float
      - **required**
      - Encoder counts per ImSwitch position unit.
-   * - ``velConvFac``
+   * - ``velocityCountsPerUnit``
      - float
-     - **required**
-     - Encoder velocity conversion factor.
-   * - ``accConvFac``
+     - optional
+     - Encoder velocity conversion factor.  Only the jog/move velocity
+       setters (``setJogVelocityInUnits``, ``setMoveVelocityInUnits``) use
+       it; without it they raise ``ValueError``.  Positioning does not need it.
+   * - ``accelerationCountsPerUnit``
      - float
-     - **required**
-     - Encoder acceleration conversion factor.
+     - optional
+     - Encoder acceleration conversion factor.  Only the acceleration setters
+       use it; without it they raise ``ValueError``.
    * - ``positionUnit``
      - str
      - ``"um"``
@@ -403,7 +425,7 @@ plugin's class instead of this one, and a warning in the log says so; see
         "MLS203": {
             "managerName": "KinesisStageManager",
             "managerProperties": {
-                "snr": "12345678",
+                "serial": "12345678",
                 "scale": "MLS203",
                 "isRackSystem": true,
                 "homeOnInit": false,
@@ -425,7 +447,7 @@ plugin's class instead of this one, and a warning in the log says so; see
      - Type
      - Default
      - Meaning
-   * - ``snr``
+   * - ``serial``
      - str
      - **required**
      - Kinesis serial number of the device.
@@ -441,10 +463,6 @@ plugin's class instead of this one, and a warning in the log says so; see
      - bool
      - ``false``
      - If true, home both axes during construction.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).
    * - ``driverUnitsPerPositionUnit``
      - float
      - ``1.0``
@@ -452,11 +470,6 @@ plugin's class instead of this one, and a warning in the log says so; see
        accepted/reported by the pylablib driver. Keep at ``1.0`` when pylablib
        recognizes the stage scale. Set only when pylablib falls back to raw
        internal units.
-   * - ``unitsPerUm``
-     - float
-     - ``1.0``
-     - **Deprecated** spelling of ``driverUnitsPerPositionUnit``; still read
-       when the new key is absent, with a warning at startup.
 
 **PositionerInfo fields used**
 
@@ -621,12 +634,6 @@ Marzhauser XY stage driven over RS-232.
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required (subscripted, no default).
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -763,10 +770,25 @@ Beta scan designers also read ``minVolt`` / ``maxVolt`` of each scanned
 positioner and refuse a scan whose signal would leave that range
 (*Signal voltages outside scanner ranges*).
 
-``settleTimeS`` (seconds, optional) is read by the galvo scan designer, not
-by this manager: on a slice axis, every slice of a 3-D scan starts after it
-(the longest declaration wins; :doc:`../setupinfo-reference`). Absent, no
-slice pause.
+The scan layer reads these optional keys from the same ``managerProperties``
+(this manager ignores them; they are documented by their readers, not in the
+table above):
+
+- ``maxVelocityUmPerUs``, ``maxAccelerationUmPerUs2`` (float): axis limits in
+  µm/µs and µm/µs².  Required on an axis that ``GalvoScanDesigner`` sweeps
+  smoothly; they also bound the scan-stop ramp and expert scan paths.  Format 1
+  called them ``vel_max`` / ``acc_max``.
+- ``maxJerkUmPerUs3`` (float): optional jerk limit in µm/µs³ (format 1:
+  ``jerk_max``).
+- ``smoothScan`` (bool): sweep the axis smoothly (galvo) or step it (``false``
+  for a piezo or stage).  Absent: swept unless the device name contains
+  ``mock``.
+- ``settleTimeS`` (float): seconds the axis needs to settle; every slice of a
+  3-D scan starts after it (the longest declaration wins;
+  :doc:`../setupinfo-reference`).  Absent, no slice pause.
+- ``returnToCenterAfterScan`` (bool), ``returnToCenterAfterScanAxis`` (str):
+  move the axis back to its centre when a scan ends (default ``false``; axis
+  default: the positioner's first axis).
 
 **PositionerInfo fields used**
 
@@ -812,8 +834,8 @@ optional analog joystick (e.g. C-819.20).
             "managerName": "PIStageManager",
             "managerProperties": {
                 "device": "C-663.11",
-                "usb_description": null,
-                "runtime_timeout_ms": 500
+                "usbDescription": null,
+                "runtimeTimeoutMs": 500
             },
             "axes": ["X", "Y"],
             "forPositioning": true,
@@ -837,26 +859,18 @@ optional analog joystick (e.g. C-819.20).
      - **required**
      - PI controller model identifier (e.g. ``"C-663.11"``).  If
        missing the manager raises ``ValueError``.
-   * - ``usb_description``
+   * - ``usbDescription``
      - str or null
      - *(none — auto-detected)*
      - Optional explicit USB description string.  If omitted the
        manager calls ``EnumerateUSB`` and picks the first device
        whose description matches ``device`` (or its prefix before
        the dot).
-   * - ``runtime_timeout_ms``
+   * - ``runtimeTimeoutMs``
      - int
      - ``500``
      - Positive runtime command timeout in milliseconds, applied to both
        daisy-chain axes after PI startup completes.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - A stage that cannot be opened (or loses its USB link) is reported
-       **not connected**: it keeps its last known position, moves are refused
-       with the stage's name, and a reconnect from Hardware status brings the
-       real stage back without moving it. ``true`` runs a reported mock that
-       does move.
 
 **PositionerInfo fields used**
 
@@ -927,12 +941,6 @@ Piezoconcept Z-piezo over RS-232 (original firmware).
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -980,7 +988,7 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
             "managerName": "PiezoconceptZManager2",
             "managerProperties": {
                 "rs232device": "PiezoCOM",
-                "range_um": 300
+                "rangeUm": [0, 300]
             },
             "axes": ["Z"],
             "forPositioning": true,
@@ -1001,23 +1009,19 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
-   * - ``range_um``
-     - number
-     - Total travel range in µm.  Required for the auto-centering
-       step on init; if missing or if the centering write fails the
+   * - ``rangeUm``
+     - list[float]
+     - Travel range in µm, ``[min, max]``; a single number ``x`` means
+       ``[0, x]``.  Moves outside it are refused.  Required for the
+       auto-centering step on init, which moves once to
+       ``(min + max) // 2``; if missing or if the centering write fails the
        manager logs a warning and continues without centering.
 
 **PositionerInfo fields used**
 
 * ``axes`` — must have length 1 (otherwise ``RuntimeError``).
 * ``managerProperties['rs232device']`` and
-  ``managerProperties['range_um']``.
+  ``managerProperties['rangeUm']``.
 
 **Axes**
 
@@ -1079,12 +1083,6 @@ that exposes a ``_squid`` attribute with ``move_x_usteps`` /
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``. When the ``rs232device`` cannot be looked
-       up, ``false`` makes that an error that names it (the stage is
-       reported as failed in Hardware status); ``true`` runs the stage on a
-       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -1138,8 +1136,8 @@ ctypes wrapper.
         "SmarACT": {
             "managerName": "SmarACTPositionerManager",
             "managerProperties": {
-                "holdTime": 60000,
-                "axis_lookup_table": { "X": 0, "Y": 2, "Z": 1 }
+                "holdTimeMs": 60000,
+                "axisLookupTable": { "X": 0, "Y": 2, "Z": 1 }
             },
             "axes": ["X", "Y", "Z"],
             "forPositioning": true,
@@ -1158,12 +1156,12 @@ ctypes wrapper.
      - Type
      - Default
      - Meaning
-   * - ``holdTime``
+   * - ``holdTimeMs``
      - int
      - ``60000``
      - Closed-loop hold time in milliseconds after each move, passed
        as the ``holdTime`` argument to ``SA_GotoPositionAbsolute_S``.
-   * - ``axis_lookup_table``
+   * - ``axisLookupTable``
      - dict[str, int]
      - ``{"X": 0, "Y": 2, "Z": 1}``
      - Mapping from axis label to MCS channel index.
@@ -1174,7 +1172,7 @@ defaults shown above.
 
 **PositionerInfo fields used**
 
-* ``managerProperties`` — for ``holdTime`` and ``axis_lookup_table``.
+* ``managerProperties`` — for ``holdTimeMs`` and ``axisLookupTable``.
 * The class hard-codes initial positions to ``{'X': 0, 'Y': 0, 'Z': 0}``
   rather than deriving them from ``positionerInfo.axes``.
 
