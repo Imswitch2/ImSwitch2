@@ -1,8 +1,8 @@
 """Every third-party package that ImSwitch imports at module level is declared.
 
 Walks the package's modules (tests excluded) for ``import`` statements at
-module level -- not those inside a function, which are optional and load
-on demand -- maps each top-level module to the distribution that provides it
+module level -- not those inside a function, ``try`` or ``if``, which are
+optional and load on demand -- maps each top-level module to the distribution that provides it
 in this environment (``importlib.metadata.packages_distributions``), and
 reports the ones that are neither in ``install_requires`` nor the standard
 library nor imswitch itself.
@@ -24,14 +24,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
-#: Imported at module level only under a guard (``try: import x``) or for
-#: type checking, or provided by the platform: not dependencies.
+#: Optional packages that these files import at module level (outside any
+#: ``try``), each reached only through a lazy import of the file: module ->
+#: the files allowed to. Anywhere else the import is reported. A test checks
+#: that every entry is still needed.
 OPTIONAL_AT_MODULE_LEVEL = {
-    'nidaqmx', 'pylablib', 'pyvisa', 'pyvcam', 'thorlabs_tsi_sdk', 'pycromanager',
-    'imagej', 'scyjava', 'jpype', 'uc2rest', 'pulsestreamer', 'TimeTagger', 'pymmcore',
-    'microscope', 'clr', 'win32api', 'win32con', 'pywintypes', 'cv2', 'torch',
-    'napari_storm', 'comet', 'numba', 'pystackreg', 'umap', 'dask', 'hdf5plugin',
-    'serial_asyncio', 'ctypes', 'slmcore',
+    # the 'hardware' extra; drivers loaded only by the managers that use them
+    'pyvisa': {'imswitch/imcontrol/model/interfaces/RS232Driver.py',
+               'imswitch/imcontrol/model/lantzdrivers/cobolt/cobolt0601.py'},
+    'slmcore': {'imswitch/imcontrol/controller/controllers/slm_host_bridge.py'},
+    # the optional denoiser; Denoiser imports UNet inside a function
+    'torch': {'imswitch/improcess/model/UNet.py', 'imswitch/improcess/model/UNetRCAN.py',
+              'imswitch/improcess/model/unet_layers.py'},
 }
 
 
@@ -55,12 +59,9 @@ def declared() -> set:
     return names
 
 
-def _guarded(node, parents) -> bool:
-    return any(isinstance(p, (ast.Try, ast.If, ast.FunctionDef, ast.AsyncFunctionDef,
-                              ast.ClassDef, ast.With)) for p in parents)
-
-
 def module_level_imports():
+    """Top-level module -> the files (repository paths) that import it at
+    module level, outside any ``try`` or ``if``."""
     found = {}
     for path in sorted((REPO / 'imswitch').rglob('*.py')):
         rel = path.relative_to(REPO).as_posix()
@@ -77,7 +78,7 @@ def module_level_imports():
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 names = [node.module]
             for name in names:
-                found.setdefault(name.split('.')[0], rel)
+                found.setdefault(name.split('.')[0], set()).add(rel)
     return found
 
 
@@ -86,14 +87,24 @@ def missing():
     providers = metadata.packages_distributions()
     have = declared()
     out = {}
-    for module, where in module_level_imports().items():
-        if module in stdlib or module == 'imswitch' or module.startswith('_') \
-                or module in OPTIONAL_AT_MODULE_LEVEL or module == '__future__':
+    for module, files in module_level_imports().items():
+        if module in stdlib or module == 'imswitch' or module.startswith('_'):
+            continue
+        files = files - OPTIONAL_AT_MODULE_LEVEL.get(module, set())
+        if not files:
             continue
         dists = [ALIASES[module]] if module in ALIASES else (providers.get(module) or [module])
         if not any(_norm(d) in have for d in dists):
-            out[module] = (sorted(set(dists)), where)
+            out[module] = (sorted(set(dists)), min(files))
     return out
+
+
+def unneeded_exemptions():
+    """(module, file) pairs of OPTIONAL_AT_MODULE_LEVEL that no longer import
+    the module at module level."""
+    found = module_level_imports()
+    return sorted((module, path) for module, paths in OPTIONAL_AT_MODULE_LEVEL.items()
+                  for path in paths if path not in found.get(module, set()))
 
 
 def main() -> int:

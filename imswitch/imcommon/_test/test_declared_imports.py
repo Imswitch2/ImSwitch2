@@ -27,3 +27,21 @@ def test_the_declared_names_are_read_from_setup_cfg():
     declared = _tool().declared()
     assert {'napari', 'numpy', 'pandas', 'imageio', 'scikit-image'} <= declared
     assert 'colour-science' not in declared and 'pint' not in declared
+
+
+@pytest.mark.skipif(not TOOL.is_file(), reason='a source checkout only')
+def test_every_optional_exemption_is_still_needed():
+    assert _tool().unneeded_exemptions() == []
+
+
+@pytest.mark.skipif(not TOOL.is_file(), reason='a source checkout only')
+def test_an_exemption_covers_only_its_own_files(monkeypatch):
+    tool = _tool()
+    monkeypatch.setattr(tool, 'module_level_imports', lambda: {
+        'torch': {'imswitch/improcess/model/UNet.py'},                  # exempt there
+        'slmcore': {'imswitch/imcontrol/controller/controllers/slm_host_bridge.py',
+                    'imswitch/imcontrol/model/new_core_file.py'},      # not there
+        'numpy': {'imswitch/a.py'},                                     # declared
+    })
+    assert set(tool.missing()) == {'slmcore'}
+    assert tool.missing()['slmcore'][1] == 'imswitch/imcontrol/model/new_core_file.py'
