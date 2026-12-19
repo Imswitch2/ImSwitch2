@@ -69,6 +69,20 @@ def selected_setup_path() -> Path | None:
     except (ImportError, OSError, AttributeError):
         return None
 
+def selected_setup_name() -> str | None:
+    """The active ImControl setup's file name as ImControl's options name it
+    (``mock/x.json``), or ``None`` when ImProcess runs without one: the key
+    ImProcess's named layouts are kept under."""
+    if hardware_setup_excluded():
+        return None
+    try:
+        from imswitch.imcontrol.model import configfiletools
+
+        options, _ = configfiletools.loadOptions()
+        return str(getattr(options, "setupFileName", "") or "") or None
+    except (ImportError, OSError, AttributeError, ValueError):
+        return None
+
 #: Every key ImProcess reads from the ``processing`` block. The config editor's
 #: ImProcess section must offer exactly these (a test holds both directions),
 #: and a new flag belongs here the moment a reader for it is written.
