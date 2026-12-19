@@ -318,7 +318,8 @@
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
    "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
    "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0",
-   "a9446c98e2a20ecc299e5de5165e5e129f08b092dc705a3f8d2171116e28b510"
+   "a9446c98e2a20ecc299e5de5165e5e129f08b092dc705a3f8d2171116e28b510",
+   "d2040848c2218c3abe4489fe10ff01ec5f745173f2fc437b4c7ec8f2e02443b4"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "1a6a493cf52c637c3784c6c000918111333f7f40c5b3b037c271d6e9dcf3d3eb",

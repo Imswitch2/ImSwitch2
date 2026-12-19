@@ -648,8 +648,10 @@ goes dark within a few frames, and blinks -- at 25 % (the demo reference)
 events of 77 ms over four frames, at 100 % of 19 ms in one or two, some 60
 molecules on at a time over the whole cell. Raise the 405 nm laser when the
 frames get sparse. Record a few thousand frames and localise them in
-ImProcess (``smlm-localizer``; the setup loads the SMLM processors): the
-localisations have about 3800 photons and trace the microtubules. Or watch
+ImProcess (``smlm-localizer``; the setup loads the SMLM processors and the
+SMLM render panel, nothing else -- open FRC, Graph or the ROI tools from
+*Tools* and *Load processor* when you want them): the localisations have about
+3800 photons and trace the microtubules. Or watch
 them appear while the camera runs: the setup has the Live Reconstruction
 panel (*Free-running*, **Live**). The
 camera logs at start-up what it runs on::
