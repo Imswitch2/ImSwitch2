@@ -629,7 +629,12 @@ class LaserModule(QtWidgets.QWidget):
             freqRangeMin, freqRangeMax, initialFrequency = frequencyRange
             # laser modulation widgets
             # enable button
-            self.modulationEnable = guitools.BetterPushButton("ON")
+            # Says the modulation's state, like the emission switch: "ON"
+            # on an unchecked button read as a state that was not true.
+            self.modulationEnable = guitools.BetterPushButton("Off")
+            self.modulationEnable.toggled.connect(
+                lambda on: self.modulationEnable.setText('On' if on else 'Off'))
+            self.modulationEnable.setToolTip('Switch frequency modulation on or off')
             self.modulationEnable.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
                                             QtWidgets.QSizePolicy.Expanding)
             self.modulationEnable.setCheckable(True)
@@ -794,6 +799,8 @@ class LaserModule(QtWidgets.QWidget):
             self.modulationEnable.setChecked(bool(enabled))
         finally:
             self.modulationEnable.blockSignals(False)
+        # toggled was blocked: keep the On/Off text with the state.
+        self.modulationEnable.setText('On' if self.modulationEnable.isChecked() else 'Off')
 
     def setActive(self, active, emitSignal=True):
         """ Sets whether the laser is powered on.

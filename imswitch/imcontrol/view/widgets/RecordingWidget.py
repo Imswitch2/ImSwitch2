@@ -385,6 +385,18 @@ class RecordingWidget(Widget):
 
         self.snapTIFFButton.clicked.connect(self.sigSnapRequested)
         self.recButton.toggled.connect(self.sigRecToggled)
+
+        # A mode's "n /" progress shows only while that mode is chosen: four
+        # idle "0 /" read as four counters that had not started.
+        for radio, counter in ((self.specifyFrames, self.currentFrame),
+                               (self.specifyTime, self.currentTime),
+                               (self.recTimelapseBtn, self.currentTimelapseFrame),
+                               (self.recScanLapseBtn, self.currentLapse)):
+            policy = counter.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            counter.setSizePolicy(policy)
+            counter.setVisible(radio.isChecked())
+            radio.toggled.connect(counter.setVisible)
         self.timeLapseEdit.editingFinished.connect(
             self.sigScanSeriesSettingsEdited.emit
         )
