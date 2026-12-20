@@ -16,7 +16,11 @@ cp = cupy_module()
 cupyx = None
 _CP_GAUSSIAN = False
 if cp is not None:
-    import cupyx
+    try:
+        import cupyx
+    except Exception:       # CuPy without its cupyx half: treat as no CuPy
+        cp = None
+if cp is not None:
     # Optional: cupyx.scipy.ndimage.gaussian_filter for separable Gaussian smoothing
     try:
         from cupyx.scipy.ndimage import gaussian_filter as cp_gaussian_filter

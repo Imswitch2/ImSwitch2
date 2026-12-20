@@ -217,8 +217,14 @@ On a Mac the default PyTorch already has MPS (macOS 14 or later).
 FFT and its inverse must match NumPy), and otherwise runs on the CPU and
 says why; *gpu* reports why it cannot run instead. The result records where
 it ran. GPU work is float32 (Apple's GPU has no float64), so CPU and GPU
-results agree to float32 rounding. ``IMSWITCH_COMPUTE_DEVICE=cpu`` makes
-*Auto* use the CPU everywhere; ``=gpu`` makes it insist on the GPU.
+results agree to float32 rounding. Each step also checks its own GPU code
+once against the CPU on a small input, and a GPU run whose result fails a
+sanity check (deconvolution keeps the total intensity) is redone on the CPU.
+``IMSWITCH_COMPUTE_DEVICE=cpu`` makes *Auto* use the CPU everywhere (the FFT
+panel included); ``=gpu`` makes it insist on the GPU. A workflow saved with
+*gpu* stops with the reason on a computer without a usable GPU; one saved
+with *Auto* runs anywhere. On a Mac, GPU steps take turns (PyTorch's MPS
+backend is used from one thread at a time).
 
 MoNaLISA's device solve and SNOUTY deskew use CuPy instead, on NVIDIA only:
 ``pip install "imswitch2[gpu-cupy]"`` (``cupy-cuda11x`` for CUDA 11).

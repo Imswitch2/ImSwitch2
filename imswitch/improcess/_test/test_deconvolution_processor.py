@@ -11,6 +11,15 @@ from imswitch.improcess.processors.deconvolution import (
 )
 
 PIXEL_NM = 65.0
+
+
+@pytest.fixture(autouse=True)
+def _cpu_unless_asked(monkeypatch):
+    """The algorithm tests run on the CPU even where PyTorch finds a GPU;
+    the tests of where it runs pass their device explicitly."""
+    from imswitch.imcommon.compute import backend
+
+    monkeypatch.setenv(backend.ENV_VAR, "cpu")
 WAVELENGTH_NM = 520.0
 NA = 1.4
 
@@ -244,5 +253,54 @@ def test_the_processor_records_where_it_ran(_compute_reset):
 
 def test_gpu_batches_stay_within_their_budget():
     assert rl_module.gpu_batch_planes((2048, 2048)) == 1
+    assert rl_module.gpu_batch_planes((4096, 4096)) == 0           # does not fit 1 GiB
     small = rl_module.gpu_batch_planes((256, 256))
     assert small > 1 and small * 4 * 256 * 256 * rl_module._GPU_BYTES_PER_MIRRORED_PIXEL <= rl_module.GPU_BATCH_BYTES
+
+
+def test_a_plane_too_large_for_the_gpu_is_refused_before_any_work(monkeypatch):
+    pytest.importorskip("torch")
+    monkeypatch.setattr(rl_module, "memory_budget", lambda device, default: 1 << 20)
+    with pytest.raises(MemoryError, match="GiB of GPU memory; 0.0 GiB is available"):
+        rl_module.richardson_lucy_torch(np.ones((1, 256, 256), np.float32), _otf_for((256, 256)), 1, "cpu")
+
+
+def test_a_batch_that_runs_out_of_memory_is_halved(monkeypatch):
+    pytest.importorskip("torch")
+    stack = _stack_with_an_empty_plane((48, 52))
+    otf = _otf_for((48, 52))
+    sizes = []
+    real = rl_module._rl_torch_batch
+
+    def tight(torch, chunk, *args):
+        sizes.append(chunk.shape[0])
+        if chunk.shape[0] > 1:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+        return real(torch, chunk, *args)
+    monkeypatch.setattr(rl_module, "_rl_torch_batch", tight)
+    out = rl_module.richardson_lucy_torch(stack, otf, 3, "cpu", batch=3)
+    assert sizes == [3, 1, 1, 1]          # 3 failed, halved to 1, then one plane each
+    np.testing.assert_allclose(out, np.stack([richardson_lucy_2d(p, otf, 3) for p in stack]),
+                               rtol=2e-4, atol=1e-3)
+
+
+def test_a_wrong_gpu_result_fails_the_intensity_check(monkeypatch):
+    pytest.importorskip("torch")
+    monkeypatch.setattr(rl_module, "GPU_FLUX_TOLERANCE", -1.0)
+    with pytest.raises(RuntimeError, match="intensity check"):
+        rl_module.richardson_lucy_torch(_stack_with_an_empty_plane((48, 52)), _otf_for((48, 52)), 2, "cpu")
+
+
+def test_the_richardson_lucy_self_check_passes_on_a_correct_device():
+    torch = pytest.importorskip("torch")
+    ok, detail = rl_module._rl_self_check(torch, "cpu")
+    assert ok, detail
+    assert "richardson-lucy" in compute_backend._CHECKS
+
+
+def test_the_richardson_lucy_self_check_catches_a_wrong_device(monkeypatch):
+    torch = pytest.importorskip("torch")
+    real = rl_module.richardson_lucy_torch
+    monkeypatch.setattr(rl_module, "richardson_lucy_torch", lambda *a, **k: real(*a, **k) * 1.01)
+    ok, detail = rl_module._rl_self_check(torch, "cpu")
+    assert not ok and "differs from the CPU" in detail

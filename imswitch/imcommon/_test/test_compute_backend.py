@@ -148,3 +148,59 @@ def test_the_fft_self_check_catches_a_wrong_round_trip():
         )
     ok, detail = backend._check_fft(WrongFFT(), "cpu")
     assert not ok and "self-check" in detail
+
+
+def test_concurrent_callers_run_each_self_check_once(monkeypatch):
+    import threading
+    import time
+
+    _install(monkeypatch, _fake_torch(cuda=True))
+    runs = []
+
+    def slow(_torch, _device):
+        runs.append(1)
+        time.sleep(0.05)
+        return True, "ok"
+    monkeypatch.setitem(backend._CHECKS, "fft", slow)
+    threads = [threading.Thread(target=backend.resolve, args=("auto",)) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert runs == [1]
+
+
+def test_a_registered_check_is_asked_for_by_name(monkeypatch):
+    _install(monkeypatch, _fake_torch(cuda=True))
+    monkeypatch.setitem(backend._CHECKS, "my-step", lambda _torch, _device: (False, "my-step is wrong on cuda"))
+    assert backend.resolve("auto", needs=("fft",)).device == "cuda"
+    assert backend.resolve("auto", needs=("fft", "my-step")).reason == "auto: my-step is wrong on cuda"
+    assert backend.self_check("my-step") == (False, "my-step is wrong on cuda")
+    with pytest.raises(ValueError, match="No self-check"):
+        backend.resolve("auto", needs=("unknown",))
+
+
+def test_only_mps_work_is_serialised():
+    assert backend.device_lock("mps") is backend.device_lock("mps")
+    with backend.device_lock("mps"):
+        with backend.device_lock("mps"):        # re-entrant: a check may call step code
+            pass
+    assert backend.device_lock("cuda") is not backend.device_lock("cuda")
+
+
+def test_memory_budget_falls_back_without_a_device_answer(monkeypatch):
+    _install(monkeypatch, _fake_torch())
+    assert backend.memory_budget("cuda", 123) == 123
+    torch = _fake_torch(mps=True)
+    torch.mps = types.SimpleNamespace(recommended_max_memory=lambda: 10_000, driver_allocated_memory=lambda: 2_000)
+    torch.cuda.mem_get_info = lambda: (8_000, 16_000)
+    _install(monkeypatch, torch)
+    assert backend.memory_budget("mps") == 4_000
+    assert backend.memory_budget("cuda") == 4_000
+
+
+def test_describe_without_probing_reports_a_failed_check_without_running_one(monkeypatch):
+    _install(monkeypatch, _fake_torch(mps=True), check=(False, "FFT on mps failed its self-check"))
+    backend.resolve("auto")
+    monkeypatch.setitem(backend._CHECKS, "fft", lambda *_a: pytest.fail("ran a check"))
+    assert backend.describe(probe=False) == "Auto uses the CPU: FFT on mps failed its self-check"

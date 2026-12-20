@@ -53,7 +53,8 @@ def main(argv=None) -> int:
     if not target.is_gpu:
         print("No usable GPU: nothing more to compare.")
         return 1
-    print("FFT self-check:", backend._checks.get((target.device, "fft"), (None, "not run"))[1])
+    print("FFT self-check:", backend.self_check("fft")[1])
+    print("Richardson-Lucy self-check:", backend.self_check("richardson-lucy")[1])
 
     rng = np.random.default_rng(0)
     n = int(args.size)

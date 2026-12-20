@@ -26,6 +26,7 @@ CuPy (CUDA only) stays available to the code that is written for it
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -50,6 +51,8 @@ _INSTALL_HINT = (
 )
 
 _lock = threading.Lock()
+_check_lock = threading.Lock()      # each self-check runs once, in one thread
+_mps_lock = threading.RLock()       # MPS work runs one thread at a time
 _torch: Any = None          # the module, False once its import failed
 _torch_error = ""
 _cupy: Any = None
@@ -131,16 +134,19 @@ def gpu_device():
     global _gpu
     if _gpu is None:
         torch = torch_module()
-        device = False
-        if torch is not None:
-            try:
-                if torch.cuda.is_available():
-                    device = "cuda"
-                elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
-                    device = "mps"
-            except Exception:
-                device = False
-        _gpu = device
+        with _check_lock:
+            if _gpu is not None:
+                return _gpu or None
+            device = False
+            if torch is not None:
+                try:
+                    if torch.cuda.is_available():
+                        device = "cuda"
+                    elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+                        device = "mps"
+                except Exception:
+                    device = False
+            _gpu = device
     return _gpu or None
 
 
@@ -192,33 +198,84 @@ def _gpu_problem(needs) -> str | None:
 
 def _check(device: str, capability: str) -> tuple[bool, str]:
     key = (device, capability)
-    if key not in _checks:
-        check = _CHECKS.get(capability)
-        if check is None:
-            raise ValueError(f"No self-check for GPU capability {capability!r}")
-        try:
-            _checks[key] = check(torch_module(), device)
-        except Exception as error:
-            _checks[key] = (False, f"{capability} on {device} failed its self-check: "
-                                   f"{type(error).__name__}: {error}")
-        if not _checks[key][0]:
-            _log().warning(_checks[key][1])
+    if key in _checks:
+        return _checks[key]
+    with _check_lock:
+        if key not in _checks:
+            check = _CHECKS.get(capability)
+            if check is None:
+                raise ValueError(f"No self-check for GPU capability {capability!r}")
+            try:
+                with device_lock(device):
+                    _checks[key] = check(torch_module(), device)
+            except Exception as error:
+                _checks[key] = (False, f"{capability} on {device} failed its self-check: "
+                                       f"{type(error).__name__}: {error}")
+            if not _checks[key][0]:
+                _log().warning(_checks[key][1])
+            else:
+                _log().info(_checks[key][1])
     return _checks[key]
 
 
+def register_check(capability: str, check) -> None:
+    """Add a self-check: ``check(torch, device) -> (ok, detail)``, run once
+    per device before a step that names ``capability`` in ``needs`` uses it.
+    A check should run the step's own GPU code on a small input and compare
+    it with the CPU's, so a device that computes wrongly (rather than
+    failing) is caught."""
+    _CHECKS[capability] = check
+
+
+def self_check(capability: str = "fft"):
+    """``(ok, detail)`` of ``capability``'s self-check on the GPU, running it
+    if it has not run; ``None`` without a GPU."""
+    device = gpu_device()
+    return None if device is None else _check(device, capability)
+
+
+def device_lock(device: str):
+    """Context manager around GPU work on ``device``: on MPS one thread at a
+    time (PyTorch's MPS backend shares one command queue between threads);
+    on CUDA and the CPU it does nothing."""
+    return _mps_lock if str(device) == "mps" else contextlib.nullcontext()
+
+
+def memory_budget(device: str, default: int = 1 << 30) -> int:
+    """Bytes a step may plan to use on ``device``: half the free CUDA memory,
+    or half of what Metal recommends minus what it holds on MPS (unified
+    memory: beyond it the Mac swaps rather than failing); ``default`` when
+    the device does not say."""
+    torch = torch_module()
+    try:
+        if str(device).startswith("cuda"):
+            free, _total = torch.cuda.mem_get_info()
+            return max(1, int(free) // 2)
+        if str(device) == "mps":
+            recommended = int(torch.mps.recommended_max_memory())
+            held = int(torch.mps.driver_allocated_memory())
+            return max(1, (recommended - held) // 2)
+    except Exception:
+        pass
+    return int(default)
+
+
 def _check_fft(torch, device: str) -> tuple[bool, str]:
-    """A real 2D FFT and its inverse on the device, against NumPy, on an odd
-    and an even axis."""
+    """Real 2D FFTs and their inverses on the device, against NumPy: a small
+    grid with an odd and an even axis, and a larger one (MPS's FFT error has
+    been seen to grow with size)."""
     rng = np.random.default_rng(0)
-    data = rng.random((48, 37), dtype=np.float32)
-    tensor = torch.as_tensor(data, device=device)
-    spectrum = torch.fft.rfft2(tensor)
-    back = torch.fft.irfft2(spectrum, s=data.shape).cpu().numpy()
-    expected = np.fft.rfft2(data.astype(np.float64))
-    got = spectrum.cpu().numpy()
-    spectrum_error = float(np.max(np.abs(got - expected)) / np.max(np.abs(expected)))
-    round_trip_error = float(np.max(np.abs(back - data)) / np.max(np.abs(data)))
-    error = max(spectrum_error, round_trip_error)
+    error = 0.0
+    for shape in ((48, 37), (512, 384)):
+        data = rng.random(shape, dtype=np.float32)
+        tensor = torch.as_tensor(data, device=device)
+        spectrum = torch.fft.rfft2(tensor)
+        back = torch.fft.irfft2(spectrum, s=data.shape).cpu().numpy()
+        expected = np.fft.rfft2(data.astype(np.float64))
+        got = spectrum.cpu().numpy()
+        spectrum_error = float(np.max(np.abs(got - expected)) / np.max(np.abs(expected)))
+        round_trip_error = float(np.max(np.abs(back - data)) / np.max(np.abs(data)))
+        error = max(error, spectrum_error, round_trip_error)
     if error > FFT_CHECK_TOLERANCE:
         return False, (f"PyTorch {torch.__version__}'s FFT on {device} failed its self-check "
                        f"(relative error {error:.2g}); the CPU is used instead")
@@ -247,16 +304,19 @@ def to_host(array) -> np.ndarray:
 
 
 def release_memory() -> None:
-    """Hand cached GPU memory back (PyTorch's caches, CuPy's pools)."""
+    """Hand cached GPU memory back (PyTorch's caches and cuFFT plans, CuPy's
+    pools)."""
     torch = _torch or None
     if torch is not None:
         try:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+                torch.backends.cuda.cufft_plan_cache.clear()
             mps = getattr(torch, "mps", None)
             if mps is not None and getattr(torch.backends, "mps", None) is not None \
                     and torch.backends.mps.is_available():
-                mps.empty_cache()
+                with device_lock("mps"):
+                    mps.empty_cache()
         except Exception:
             pass
     cupy = _cupy or None
@@ -283,13 +343,19 @@ def describe(*, probe: bool = True) -> str:
     thread): until PyTorch has been loaded by a run it only says whether it
     is installed.
     """
-    if not probe and _torch is None:
+    if not probe:
         import importlib.util
 
         if default_choice() == "cpu":
             return f"Auto uses the CPU ({ENV_VAR}=cpu)."
-        if importlib.util.find_spec("torch") is None:
+        if _torch is False or (_torch is None and importlib.util.find_spec("torch") is None):
             return f"Auto uses the CPU: PyTorch is not installed; {_INSTALL_HINT}."
+        device = _gpu or None
+        if _gpu is False:
+            return "Auto uses the CPU: PyTorch sees no CUDA or MPS GPU."
+        failed = [detail for (where, _), (ok, detail) in list(_checks.items()) if where == device and not ok]
+        if failed:
+            return f"Auto uses the CPU: {failed[0]}"
         return "Auto uses a GPU if PyTorch finds one that passes its self-check, else the CPU."
     try:
         target = resolve("auto")

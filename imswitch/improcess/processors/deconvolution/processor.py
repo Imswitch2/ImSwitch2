@@ -28,6 +28,9 @@ from imswitch.imcommon.compute import (
     DEVICE_CHOICES,
     GpuUnavailable,
     describe,
+    device_lock,
+    memory_budget,
+    register_check,
     release_memory,
     resolve,
     torch_module,
@@ -52,10 +55,20 @@ PSF_MODELS = ("airy", "gaussian")
 #: 1819-1829 (2007), Table 1 (2D widefield, paraxial).
 ZHANG_2007_WIDEFIELD_SIGMA_PER_LAMBDA_OVER_NA = 0.21
 
-#: GPU memory one batch of planes may take: about ten float32 arrays the size
-#: of a mirrored plane each.
+#: GPU memory a batch of planes may take when the device does not say how much
+#: is free (:func:`imswitch.imcommon.compute.memory_budget`).
 GPU_BATCH_BYTES = 1 << 30
+#: Peak GPU bytes per pixel of a mirrored plane: observed, estimate, the
+#: half spectrum (complex64, half the pixels), blurred / correction, ratio,
+#: and the FFT library's workspace, with headroom.
 _GPU_BYTES_PER_MIRRORED_PIXEL = 40
+#: Largest relative change of a plane's total intensity a GPU run may show:
+#: Richardson-Lucy keeps the total (the OTF is 1 at zero frequency), so a
+#: larger change means the device computed wrongly.
+GPU_FLUX_TOLERANCE = 1e-3
+#: The tiny run, compared with the CPU, that a GPU must pass before
+#: Richardson-Lucy uses it (:func:`_rl_self_check`).
+_RL_CHECK_TOLERANCE = 1e-4
 
 #: FWHM = 2 sqrt(2 ln 2) sigma for a Gaussian.
 _FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
@@ -215,6 +228,8 @@ class RichardsonLucyProcessor(Processor):
         device_status.setWordWrap(True)
         device_status.setObjectName("deviceStatus")
         layout.addRow("", device_status)
+        device_combo.currentIndexChanged.connect(
+            lambda _index: device_status.setText(describe(probe=False)))
 
         def get_values():
             return {
@@ -237,7 +252,7 @@ class RichardsonLucyProcessor(Processor):
         na = float(params.get('na', 1.4))
         fwhm_nm = float(params.get('fwhm_nm', 0.0))
         pixel_size_nm = float(params.get('pixel_size_nm', 0.0))
-        device = str(params.get('device', 'auto'))
+        device = str(params.get('device') or 'auto')
         if iterations < 1:
             raise ValueError(f"Richardson-Lucy needs at least 1 iteration, got {iterations}")
 
@@ -430,7 +445,7 @@ def richardson_lucy_stack(stack: np.ndarray, otf: np.ndarray, iterations: int,
 
     from imswitch.imcommon.model.cancellation import OperationCancelled
 
-    target = resolve(device, needs=("fft",))
+    target = resolve(device, needs=("fft", "richardson-lucy"))
     if target.is_gpu:
         try:
             return richardson_lucy_torch(stack, otf, iterations, target.device), target
@@ -449,19 +464,27 @@ def richardson_lucy_stack(stack: np.ndarray, otf: np.ndarray, iterations: int,
     return out, target
 
 
-def gpu_batch_planes(shape) -> int:
-    """Planes per GPU batch for planes of ``shape``: within
-    :data:`GPU_BATCH_BYTES`, at least one."""
+def gpu_batch_planes(shape, budget: int = GPU_BATCH_BYTES) -> int:
+    """Planes of ``shape`` per GPU batch within ``budget`` bytes; 0 when one
+    plane does not fit."""
     per_plane = 4 * int(shape[-2]) * int(shape[-1]) * _GPU_BYTES_PER_MIRRORED_PIXEL
-    return max(1, GPU_BATCH_BYTES // per_plane)
+    return int(budget) // per_plane
+
+
+def _is_out_of_memory(error) -> bool:
+    return "out of memory" in str(error).lower() or type(error).__name__ == "OutOfMemoryError"
 
 
 def richardson_lucy_torch(stack: np.ndarray, otf: np.ndarray, iterations: int,
                           device: str, *, batch: int | None = None) -> np.ndarray:
     """:func:`richardson_lucy_2d` on a PyTorch device, ``batch`` planes at a
-    time (the same mirroring, start, clipping and float32 arithmetic)."""
-    from imswitch.imcommon.model import checkpoint
+    time (the same mirroring, start, clipping and float32 arithmetic).
 
+    The batch defaults to what :func:`memory_budget` allows; a batch that
+    runs out of memory is halved and retried. Each plane's total intensity
+    is checked against the data's (:data:`GPU_FLUX_TOLERANCE`), so a device
+    that computes wrongly raises instead of returning a wrong image.
+    """
     torch = torch_module()
     if torch is None:
         raise GpuUnavailable("PyTorch is not installed")
@@ -469,29 +492,91 @@ def richardson_lucy_torch(stack: np.ndarray, otf: np.ndarray, iterations: int,
     shape = (2 * h, 2 * w)
     if otf.shape != (shape[0], shape[1] // 2 + 1):
         raise ValueError(f"OTF shape {otf.shape} does not fit a mirrored plane {shape}")
-    otf_t = torch.as_tensor(np.ascontiguousarray(otf, dtype=np.complex64), device=device)
-    otf_adjoint = torch.conj(otf_t).resolve_conj()
-    batch = int(batch or gpu_batch_planes((h, w)))
+    if batch is None:
+        budget = memory_budget(device, GPU_BATCH_BYTES)
+        batch = gpu_batch_planes((h, w), budget)
+        if batch < 1:
+            raise MemoryError(
+                f"one {h}x{w} plane needs about "
+                f"{4 * h * w * _GPU_BYTES_PER_MIRRORED_PIXEL / 2**30:.1f} GiB of GPU memory; "
+                f"{budget / 2**30:.1f} GiB is available"
+            )
     out = np.empty((planes, h, w), dtype=np.float32)
-    with torch.inference_mode():
-        for start in range(0, planes, batch):
-            chunk = np.ascontiguousarray(stack[start:start + batch], dtype=np.float32)
-            observed = torch.as_tensor(chunk, device=device).clamp_min(0.0)
-            observed = torch.cat([observed, observed.flip(-2)], dim=-2)
-            observed = torch.cat([observed, observed.flip(-1)], dim=-1)
-            mean = observed.mean(dim=(-2, -1), keepdim=True)
-            estimate = mean.expand_as(observed).clone()
-            zero = torch.zeros((), dtype=observed.dtype, device=device)
-            for _ in range(int(iterations)):
-                checkpoint()
-                blurred = torch.fft.irfft2(torch.fft.rfft2(estimate) * otf_t, s=shape)
-                ratio = torch.where(blurred > 0, observed / blurred, zero)
-                correction = torch.fft.irfft2(torch.fft.rfft2(ratio) * otf_adjoint, s=shape)
-                estimate = estimate * correction.clamp_min(0.0)
-            # A plane without signal stays zero, as on the CPU.
-            result = torch.where(mean > 0, estimate[..., :h, :w], zero)
-            out[start:start + chunk.shape[0]] = result.cpu().numpy()
+    with device_lock(device), torch.inference_mode():
+        otf_t = torch.as_tensor(np.ascontiguousarray(otf, dtype=np.complex64), device=device)
+        otf_adjoint = torch.conj(otf_t).resolve_conj()
+        start, batch = 0, max(1, int(batch))
+        while start < planes:
+            chunk = stack[start:start + batch]
+            try:
+                out[start:start + chunk.shape[0]] = _rl_torch_batch(
+                    torch, chunk, otf_t, otf_adjoint, iterations, device, shape)
+            except Exception as error:
+                if batch > 1 and _is_out_of_memory(error):
+                    batch //= 2
+                    release_memory()
+                    continue
+                raise
+            start += chunk.shape[0]
     return out
+
+
+def _rl_torch_batch(torch, chunk, otf_t, otf_adjoint, iterations, device, shape) -> np.ndarray:
+    from imswitch.imcommon.model import checkpoint
+
+    h, w = chunk.shape[-2:]
+    observed = torch.as_tensor(np.ascontiguousarray(chunk, dtype=np.float32), device=device)
+    observed = observed.clamp_min(0.0)
+    observed = torch.cat([observed, observed.flip(-2)], dim=-2)
+    observed = torch.cat([observed, observed.flip(-1)], dim=-1)
+    mean = observed.mean(dim=(-2, -1), keepdim=True)
+    estimate = mean.expand_as(observed).clone()
+    for _ in range(int(iterations)):
+        checkpoint()
+        ratio = torch.fft.irfft2(torch.fft.rfft2(estimate) * otf_t, s=shape)    # blurred
+        invalid = ~(ratio > 0)      # as the CPU's where=blurred > 0 (NaN too)
+        torch.div(observed, ratio, out=ratio)
+        ratio.masked_fill_(invalid, 0.0)
+        del invalid
+        correction = torch.fft.irfft2(torch.fft.rfft2(ratio) * otf_adjoint, s=shape)
+        del ratio
+        estimate.mul_(correction.clamp_min_(0.0))
+        del correction
+    signal = mean.reshape(-1) > 0
+    total = observed.sum(dim=(-2, -1))
+    kept = estimate.sum(dim=(-2, -1))
+    drift = torch.abs(kept / torch.where(signal, total, torch.ones_like(total)) - 1.0)
+    if not bool(torch.isfinite(estimate).all()) or bool((drift[signal] > GPU_FLUX_TOLERANCE).any()):
+        worst = float(drift[signal].max()) if bool(signal.any()) else float("nan")
+        raise RuntimeError(
+            f"the {device} result failed the intensity check (total changed by {worst:.2g}, "
+            f"or values are not finite)"
+        )
+    result = estimate[..., :h, :w]
+    result[~signal] = 0.0           # a plane without signal stays zero, as on the CPU
+    return result.cpu().numpy()
+
+
+def _rl_self_check(torch, device: str) -> tuple[bool, str]:
+    """Two small planes (one odd-sized, one empty), three iterations, on the
+    device against the CPU loop: the operations Richardson-Lucy uses beyond
+    the FFT (complex products, conjugate, flips, masked division)."""
+    rng = np.random.default_rng(1)
+    shape = (21, 34)
+    stack = np.stack([rng.poisson(80, shape).astype(np.float32) - 3.0,
+                      np.zeros(shape, dtype=np.float32)])
+    otf = theoretical_otf(_mirrored_shape(shape), (65.0, 65.0), model="airy",
+                          wavelength_nm=520.0, na=1.4)
+    cpu = np.stack([richardson_lucy_2d(plane, otf, 3) for plane in stack])
+    gpu = richardson_lucy_torch(stack, otf, 3, device, batch=2)
+    error = float(np.max(np.abs(cpu - gpu)) / np.max(np.abs(cpu)))
+    if not error <= _RL_CHECK_TOLERANCE:
+        return False, (f"Richardson-Lucy on {device} differs from the CPU by {error:.2g} of the "
+                       f"maximum in its self-check; the CPU is used instead")
+    return True, f"richardson-lucy on {device}: relative error {error:.2g}"
+
+
+register_check("richardson-lucy", _rl_self_check)
 
 
 __all__ = [

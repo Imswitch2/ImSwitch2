@@ -14,7 +14,7 @@ import logging
 
 import numpy as np
 
-from imswitch.imcommon.compute import GpuUnavailable, resolve, torch_module
+from imswitch.imcommon.compute import GpuUnavailable, device_lock, resolve, torch_module
 
 
 def log_magnitude_cpu(image) -> np.ndarray:
@@ -26,7 +26,7 @@ def log_magnitude_cpu(image) -> np.ndarray:
 def log_magnitude_torch(image, device: str) -> np.ndarray:
     """The same on a PyTorch device, in float32."""
     torch = torch_module()
-    with torch.inference_mode():
+    with device_lock(device), torch.inference_mode():
         frame = torch.as_tensor(np.ascontiguousarray(image, dtype=np.float32), device=device)
         spectrum = torch.log10(torch.abs(torch.fft.fft2(frame)))
         return torch.fft.fftshift(spectrum, dim=(-2, -1)).cpu().numpy()
