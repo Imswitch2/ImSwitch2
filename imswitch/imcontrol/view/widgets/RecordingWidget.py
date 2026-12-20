@@ -140,6 +140,7 @@ class RecordingWidget(Widget):
                                           QtWidgets.QSizePolicy.Expanding)
         self.recButton = _RecButton('REC', icon=instrumentIcon('record'))
         self.recButton.setStyleSheet("font-size:16px")
+        self.recButton.setProperty('recordAction', 'rec')  # midnight.qss: fill while recording
         self.recButton.setCheckable(True)
         self.recButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                      QtWidgets.QSizePolicy.Expanding)

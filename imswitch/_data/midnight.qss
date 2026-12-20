@@ -108,3 +108,10 @@ QSlider::handle:vertical {
     background-color: @{text}; border: 1px solid @{handle-border};
 }
 QSlider::handle:vertical:disabled { background-color: @{handle-disabled}; }
+
+/* REC while recording: the destructive-state fill, so a running recording
+   reads from across the room (RecordingWidget sets recordAction). */
+QPushButton[recordAction="rec"]:checked {
+    color: @{text-strong}; background-color: @{danger-fill}; border-color: @{danger-fill-border};
+}
+QPushButton[recordAction="rec"]:checked:hover:enabled { background-color: @{danger-fill-hover}; }

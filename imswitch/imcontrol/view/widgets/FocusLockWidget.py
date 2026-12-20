@@ -77,6 +77,8 @@ class FocusLockWidget(Widget):
         self.twoFociBox = QtWidgets.QCheckBox('Two foci')
 
         self.lockStateLabel = QtWidgets.QLabel('Unlocked')
+        self.lockStateLabel.setProperty('lockState', 'neutral')
+        self.lockStateLabel.setStyleSheet(self._LOCK_STATE_CHIP['neutral'])
         self.lockStateLabel.setToolTip(
             'Focus-lock state. "Suspended" means a scan currently owns the '
             'focus axis; "Reacquiring" means it is waiting for the focus '
@@ -311,7 +313,9 @@ class FocusLockWidget(Widget):
 
     def _buildStatusLine(self):
         """State, confidence, the reason and recovery / clearing actions."""
-        self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+        # Maximum: a chip as wide as its text, never wider; word-wrapped, so
+        # a long state does not widen the panel.
+        self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Maximum,
                                           QtWidgets.QSizePolicy.Preferred)
         self.lockStateLabel.setWordWrap(True)
         self.confidenceLabel = QtWidgets.QLabel('Confidence: –')
@@ -338,7 +342,8 @@ class FocusLockWidget(Widget):
 
         line = QtWidgets.QHBoxLayout()
         line.setSpacing(_SPACING)
-        line.addWidget(self.lockStateLabel, 1)
+        line.addWidget(self.lockStateLabel)
+        line.addStretch(1)
         line.addWidget(self.relockButton)
         line.addWidget(self.clearLockButton)
         detail = QtWidgets.QHBoxLayout()
@@ -1078,21 +1083,34 @@ class FocusLockWidget(Widget):
         reacquisition can have failed. Without this the operator has no way to
         tell those apart from the button.
         """
-        text, colour = self._LOCK_STATE_DISPLAY.get(state, (state, 'gray'))
+        text, kind = self._LOCK_STATE_DISPLAY.get(state, (state, 'neutral'))
         self.lockStateLabel.setText(text)
-        self.lockStateLabel.setStyleSheet(f'color: {colour};')
+        self.lockStateLabel.setProperty('lockState', kind)
+        self.lockStateLabel.setStyleSheet(self._LOCK_STATE_CHIP[kind])
         self._setLockActions(state)
 
+    # The state as a chip: a fill per kind, so locked / needs attention /
+    # lost read at a glance, not only from the word.
     _LOCK_STATE_DISPLAY = {
-        'unlocked': ('Unlocked', 'gray'),
-        'locked': ('Locked', 'limegreen'),
-        'suspended': ('Suspended (scan)', 'orange'),
-        'reacquiring': ('Reacquiring…', 'orange'),
-        'reacquire-failed': ('Lock lost after scan', 'red'),
-        'holding': ('Holding Z (frames untrusted)', 'orange'),
-        'lost': ('Lost — setpoint kept', 'red'),
-        'paused': ('Paused', 'orange'),
-        'relocking': ('Relocking…', 'orange'),
+        'unlocked': ('Unlocked', 'neutral'),
+        'locked': ('Locked', 'ok'),
+        'suspended': ('Suspended (scan)', 'warn'),
+        'reacquiring': ('Reacquiring…', 'warn'),
+        'reacquire-failed': ('Lock lost after scan', 'danger'),
+        'holding': ('Holding Z (frames untrusted)', 'warn'),
+        'lost': ('Lost — setpoint kept', 'danger'),
+        'paused': ('Paused', 'warn'),
+        'relocking': ('Relocking…', 'warn'),
+    }
+    _LOCK_STATE_CHIP = {
+        kind: f'QLabel {{ background-color: {fill}; color: {text};'
+              ' border-radius: 3px; padding: 2px 8px; font-weight: bold; }'
+        for kind, fill, text in (
+            ('neutral', tokens.NEUTRAL_FILL, tokens.TEXT),
+            ('ok', tokens.OK_FILL, tokens.BACKGROUND),
+            ('warn', tokens.WARN_FILL, tokens.TEXT_STRONG),
+            ('danger', tokens.DANGER_FILL, tokens.TEXT_STRONG),
+        )
     }
 
     def showCalibrationCurve(self, data):
