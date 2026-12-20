@@ -1,5 +1,6 @@
 import numpy as np
 
+from imswitch.imcommon.algorithms.spectrum import LogMagnitudeSpectrum
 from imswitch.imcommon.framework import Signal, Thread, Worker, Mutex
 from imswitch.imcontrol.view import guitools
 from ..basecontrollers import LiveUpdatedController
@@ -112,6 +113,9 @@ class FFTController(LiveUpdatedController):
             super().__init__()
             self._numQueuedImages = 0
             self._numQueuedImagesMutex = Mutex()
+            # A GPU through PyTorch when there is a working one, else NumPy;
+            # PyTorch is imported here, in the worker thread, on the first frame.
+            self._spectrum = LogMagnitudeSpectrum("auto")
 
         def computeFFTImage(self):
             """ Compute FFT of an image. """
@@ -119,7 +123,7 @@ class FFTController(LiveUpdatedController):
                 if self._numQueuedImages > 1:
                     return  # Skip this frame in order to catch up
 
-                fftImage = np.fft.fftshift(np.log10(abs(np.fft.fft2(self._image))))
+                fftImage = self._spectrum(self._image)
                 self.sigFftImageComputed.emit(fftImage)
             finally:
                 self._numQueuedImagesMutex.lock()
