@@ -7,6 +7,7 @@ v0.4.1 (Unreleased)
 
 **Changes**
 
+- **Hardware status with nothing to list says what to do** ("No devices to show yet. They are listed once a setup has loaded; press Refresh to check again.") instead of an empty box above ten empty detail rows.
 - **Clearer wording.** The setup picker's button says **Open setup** (was *OK*). A laser's frequency-modulation button says its state, *On* or *Off* (it said *ON* whether or not modulation was on). The Recording panel shows a mode's ``n /`` progress only while that mode is chosen, instead of four idle ``0 /``.
 - **Focus lock state and recording read at a glance.** The Focus lock panel's state is a coloured chip (grey *Unlocked*, green *Locked*, amber for suspended/holding/reacquiring, red for lost), not coloured text. **REC** turns dark red while a recording runs.
 - **Which lasers are on is always in view (simulated only).** The top right of ImControl's menu bar shows *Lasers off*, or *Laser on:* with each laser that is on (a dot in its line colour) in an amber frame, from the Laser panel's shared *Enabled* state: panel, presets, scripts and scans, and a refused switch put back. It is the commanded state, not a hardware reading (said in its tooltip). In the Laser panel the on/off switch moves from the right end of each row to beside the laser's name, so a narrow panel no longer scrolls it out of view. See :ref:`emission-indicator`.

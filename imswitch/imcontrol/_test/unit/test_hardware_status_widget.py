@@ -322,3 +322,16 @@ def test_start_up_messages_can_be_dismissed_selected_or_all(qtbot):
 
     widget.setStartupMessages([rows[0]])
     assert widget.startupList.count() == 1 and not widget.dismissButton.isEnabled()
+
+
+def test_an_empty_list_says_what_to_do_and_hides_the_details(qtbot):
+    widget = HardwareStatusWidget(None)
+    qtbot.addWidget(widget)
+    assert not widget.emptyLabel.isHidden() and 'Refresh' in widget.emptyLabel.text()
+    assert widget.tree.isHidden() and widget.detailsGroup.isHidden()
+    widget.setStatuses([_status("laser", "488", DeviceConnectionState.CONNECTED,
+                                DeviceRuntimeMode.REAL)])
+    assert widget.emptyLabel.isHidden()
+    assert not widget.tree.isHidden() and not widget.detailsGroup.isHidden()
+    widget.setStatuses([])
+    assert not widget.emptyLabel.isHidden() and widget.tree.isHidden()
