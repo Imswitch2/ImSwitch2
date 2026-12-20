@@ -4,6 +4,7 @@ from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.shortcut import shortcut
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class _ElidedLabel(QtWidgets.QLabel):
@@ -40,7 +41,7 @@ class _ElidedLabel(QtWidgets.QLabel):
 
 #: Text colour of the status line by level, the colours the scan panels use
 #: for their own error and warning lines (the style sheet has no roles).
-_STATUS_COLOURS = {'error': '#d9534f', 'warning': '#d98c10'}
+_STATUS_COLOURS = {'error': tokens.DANGER, 'warning': tokens.WARN}
 
 
 def _breakablePath(text):
@@ -130,7 +131,7 @@ class RecordingWidget(Widget):
         self.filenameEdit = QtWidgets.QLineEdit('Current time')
         self.scanFilenameSuffixLabel = _ElidedLabel()
         self.scanFilenameSuffixLabel.setVisible(False)
-        self.scanFilenameSuffixLabel.setStyleSheet('color: #d98c10;')
+        self.scanFilenameSuffixLabel.setStyleSheet(tokens.statusStyle('warn'))
 
         # Snap and recording buttons
         self.snapTIFFButton = guitools.BetterPushButton('Snap', icon=instrumentIcon('camera'))

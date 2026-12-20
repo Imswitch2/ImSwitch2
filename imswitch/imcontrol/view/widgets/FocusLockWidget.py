@@ -10,6 +10,7 @@ from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 from .DetectorSettingsTree import DetectorSettingsTree
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 # Layout constants (px). The panel works in a tall narrow dock and a wide short one.
@@ -190,7 +191,7 @@ class FocusLockWidget(Widget):
             label.setAlignment(right)
         for edit in (self.kpEdit, self.kiEdit):
             edit.setMinimumWidth(_MIN_EDIT_WIDTH)
-        self.calibrationSummaryLabel.setStyleSheet('color: gray;')
+        self.calibrationSummaryLabel.setStyleSheet(tokens.statusStyle('muted'))
         self.calibrationSummaryLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                                    QtWidgets.QSizePolicy.Preferred)
         self._showGains()
@@ -470,7 +471,7 @@ class FocusLockWidget(Widget):
             label.setToolTip(tip)
             if bool(edit.property('wrongSign')) != away:
                 edit.setProperty('wrongSign', away)
-                edit.setStyleSheet('QLineEdit { color: red; }' if away else '')
+                edit.setStyleSheet(f'QLineEdit {{ color: {tokens.DANGER}; }}' if away else '')
 
     def _onGainEdited(self, *_):
         """The user typed a gain: keep it in the loop's units."""

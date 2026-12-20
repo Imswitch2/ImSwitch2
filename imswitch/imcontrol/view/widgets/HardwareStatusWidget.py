@@ -12,6 +12,7 @@ from imswitch.imcontrol.model.devices import (
     DeviceRuntimeMode,
 )
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 _CATEGORY_LABELS = {
@@ -39,11 +40,11 @@ _CATEGORY_ORDER = {
 }
 
 _HEALTH_COLORS = {
-    "ok": "#2e7d32",
-    "issue": "#c62828",
-    "mixed": "#ef6c00",
-    "warning": "#ef6c00",
-    "neutral": "#757575",
+    "ok": tokens.OK,
+    "issue": tokens.DANGER,
+    "mixed": tokens.WARN,
+    "warning": tokens.WARN,
+    "neutral": tokens.MUTED,
 }
 
 _HEALTH_LABELS = {

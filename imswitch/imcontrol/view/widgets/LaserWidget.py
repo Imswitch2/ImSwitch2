@@ -4,6 +4,7 @@ from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class LaserWidget(Widget):
@@ -100,8 +101,8 @@ class LaserWidget(Widget):
         self.scanEditingLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.scanEditingLabel.setStyleSheet(
             'font-weight: bold; padding: 5px 12px; '
-            'border: 1px solid #a8832f; border-radius: 4px; '
-            'background-color: #d6b15d; color: #2f2818;'
+            f'border: 1px solid {tokens.WARN}; border-radius: 4px; '
+            f'background-color: {tokens.WARN_FILL}; color: {tokens.TEXT_STRONG};'
         )
         self.scanEditingLabel.setToolTip(
             'Scan power values are being edited. Changes are stored for acquisition '
@@ -599,7 +600,8 @@ class LaserModule(QtWidgets.QWidget):
         # row then runs on raw units, and must say so.
         self.calibrationIndicator = QtWidgets.QLabel('calibration not loaded')
         self.calibrationIndicator.setStyleSheet(
-            'color: #ffffff; background-color: #b3261e; padding: 1px 4px; border-radius: 3px;')
+            f'color: {tokens.TEXT_STRONG}; background-color: {tokens.DANGER_FILL}; '
+            'padding: 1px 4px; border-radius: 3px;')
         self.calibrationIndicator.hide()
         self.calibrationState = 'raw'
         self.powerGrid.addWidget(self.calibrationIndicator, 0, 5, 2, 1)
