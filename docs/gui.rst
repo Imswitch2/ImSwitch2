@@ -603,12 +603,20 @@ mean different things on different microscopes.  A layout is the same state
 that is saved when ImSwitch2 closes.  Switching to one that lacks a panel the
 setup has gained puts that panel where a fresh layout would; one that names a
 panel the setup no longer has is restored without it.  Layouts only move
-docks; they never touch hardware.  ImProcess has no named layouts yet.  When
+docks; they never touch hardware.  ImProcess has the same **View → Layouts**
+(below).  When
 ``gui_layouts.json`` cannot be read (damaged by hand, a disk error), saving a
 layout does not overwrite it: the file is renamed to
 ``gui_layouts.json.bad-<date-time>`` next to it, a new file is started, and
 the status line says where the old one went (its layouts are not in the menu;
 repair the copy and rename it back to get them again).
+
+In ImProcess, **View → Layouts** works the same way and is kept in
+``config/improcess_layouts.json``, under the setup whose ``processing``
+block ImProcess uses (under *ImProcess on its own* when it is started with
+``--modules improcess``).  An ImProcess layout also keeps which panels
+were shown and the analysis tools that were open (FRC, Graph, the ROI tools,
+…): switching to it opens them again.  *Default layout* is **Reset layout**.
 
 
 .. _session-notes:
