@@ -252,6 +252,17 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
+        # Laser emission indicator (top right of the menu bar): follows the
+        # Laser panel's shared 'Enabled' attributes; it switches nothing.
+        self.emissionIndicatorBridge = None
+        indicator = getattr(self.__mainView, 'emissionIndicator', None)
+        if 'Laser' in self.controllers and indicator is not None:
+            from .emission_indicator import EmissionIndicatorBridge
+            self.emissionIndicatorBridge = EmissionIndicatorBridge(
+                self.__commChannel.sharedAttrs, self.__setupInfo, indicator,
+                parent=self.__mainView)
+            indicator.show()
+
         # Right-click actions of the live view; the panels are looked up when
         # the menu is built, so none is needed here.
         self.viewerActions = None

@@ -24,6 +24,7 @@ from .StorageProfilesDialog import StorageProfilesDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
 from .ReplaySettingsDialog import ReplaySettingsDialog
 from .SetupFolderDialog import SetupFolderDialog
+from imswitch.imcontrol.view.emission_indicator import EmissionIndicator
 
 
 # The dock area and its containers are shared with the other module windows
@@ -109,6 +110,12 @@ class ImConMainView(QtWidgets.QMainWindow):
         #                  imcontrol_options.json; MultiModuleWindow appends
         #                  the application-wide ones, and the Help menu.
         menuBar = self.menuBar()
+        # Laser emission, top right of the menu bar: visible whatever panels
+        # are open or scrolled. Shown once the controller wires it (setups
+        # with a Laser panel); see controller/emission_indicator.py.
+        self.emissionIndicator = EmissionIndicator()
+        menuBar.setCornerWidget(self.emissionIndicator, QtCore.Qt.TopRightCorner)
+        self.emissionIndicator.hide()
         file = menuBar.addMenu('&File')
         hardware = menuBar.addMenu('&Hardware')
         transforms = menuBar.addMenu('&Transforms')

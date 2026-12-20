@@ -685,6 +685,10 @@ class LaserModule(QtWidgets.QWidget):
         self.layout = QtWidgets.QHBoxLayout()
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.setLayout(self.layout)
+        # The emission switch comes first, beside the laser's name: in a
+        # narrow dock the power controls scroll sideways, the switch never
+        # does.
+        self.layout.addWidget(self.enableButton, 0, QtCore.Qt.AlignVCenter)
         self.layout.addWidget(powerFrame)
 
         self.secondaryFrame = QtWidgets.QWidget()
@@ -719,7 +723,6 @@ class LaserModule(QtWidgets.QWidget):
             sizePolicy.setRetainSizeWhenHidden(True)
             powerFrame.setSizePolicy(sizePolicy)
             powerFrame.hide()
-        self.layout.addWidget(self.enableButton)
 
         # Connect signals
         self.enableButton.toggled.connect(self.sigEnableChanged)

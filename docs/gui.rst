@@ -23,6 +23,22 @@ panel…** (see :ref:`adding-panels`).
    :doc:`how-to/auto-screenshots`.
 
 
+.. _emission-indicator:
+
+Laser emission indicator
+========================
+
+The top right of ImControl's menu bar says which lasers are on: *Lasers off*
+in grey, or *Laser on:* and each laser's name with a dot in its line colour,
+in an amber frame. It follows every way a laser is switched -- the Laser
+panel, a preset, a script, a scan that arms a laser -- and goes back when a
+device refuses a switch. It shows what the software asked for, not a reading
+from the hardware: check the laser itself before working near the beam path.
+It appears in setups with a Laser panel.
+
+In the Laser panel, each laser's on/off switch sits next to its name, so it
+stays in view when a narrow panel scrolls the power controls sideways.
+
 .. _common-stop:
 
 Stop
