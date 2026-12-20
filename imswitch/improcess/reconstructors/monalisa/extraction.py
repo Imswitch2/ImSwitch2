@@ -30,17 +30,19 @@ from scipy.optimize import minimize_scalar
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
-try:
-    import cupy as cp
-    import cupyx.scipy.sparse as cusparse
-    import cupyx.scipy.sparse.linalg as cusparse_linalg
+from imswitch.imcommon.compute import cupy_module
 
-    CUPY_AVAILABLE = True
-except ImportError:
-    CUPY_AVAILABLE = False
-    cp = None
-    cusparse = None
-    cusparse_linalg = None
+# CuPy (CUDA) for the device solve; the shared backend decides whether it
+# imports.
+cp = cupy_module()
+cusparse = cusparse_linalg = None
+if cp is not None:
+    try:
+        import cupyx.scipy.sparse as cusparse
+        import cupyx.scipy.sparse.linalg as cusparse_linalg
+    except Exception:
+        cp = None
+CUPY_AVAILABLE = cp is not None
 
 BACKGROUND_MODELS = ("none", "constant", "constant+haze")
 

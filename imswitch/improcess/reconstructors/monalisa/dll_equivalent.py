@@ -261,9 +261,8 @@ class DllFastExtractionOperator:
         values = self._extract(frames)
         amp, bg = values[0], (values[1] if len(values) > 1 else None)
         if str(device).lower() == "gpu":
-            from .extraction import CUPY_AVAILABLE
+            from .extraction import CUPY_AVAILABLE, cp
             if CUPY_AVAILABLE:
-                import cupy as cp
                 return cp.asarray(amp), (None if bg is None else cp.asarray(bg)), None
         return amp, bg, None
 
