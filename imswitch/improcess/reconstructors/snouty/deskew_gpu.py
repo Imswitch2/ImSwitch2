@@ -6,27 +6,24 @@ Requires CuPy; imports are guarded at module level.
 """
 
 from __future__ import annotations
-from typing import TYPE_CHECKING
 
 import numpy as np
 
-# Guard CuPy imports — module must load on non-CUDA systems
-try:
-    import cupy as cp
-    import cupyx
-    _CUPY_AVAILABLE = True
-except ImportError:
-    _CUPY_AVAILABLE = False
-    if not TYPE_CHECKING:
-        cp = None  # type: ignore
-        cupyx = None  # type: ignore
+from imswitch.imcommon.compute import cupy_module
 
-# Optional: cupyx.scipy.ndimage.gaussian_filter for separable Gaussian smoothing
-try:
-    from cupyx.scipy.ndimage import gaussian_filter as cp_gaussian_filter
-    _CP_GAUSSIAN = True
-except ImportError:
-    _CP_GAUSSIAN = False
+# CuPy (CUDA) through the shared backend; the module loads without it.
+cp = cupy_module()
+cupyx = None
+_CP_GAUSSIAN = False
+if cp is not None:
+    import cupyx
+    # Optional: cupyx.scipy.ndimage.gaussian_filter for separable Gaussian smoothing
+    try:
+        from cupyx.scipy.ndimage import gaussian_filter as cp_gaussian_filter
+        _CP_GAUSSIAN = True
+    except ImportError:
+        pass
+_CUPY_AVAILABLE = cp is not None
 
 
 def cupy_available() -> bool:
