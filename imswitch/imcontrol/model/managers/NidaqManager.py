@@ -503,7 +503,11 @@ class NidaqManager(SignalInterface):
         for name, info in detectors.items():
             if participants is not None and name not in participants:
                 continue
-            line = (getattr(info, 'managerProperties', None) or {}).get('analogInputLine')
+            props = getattr(info, 'managerProperties', None) or {}
+            line = props.get('analogInputLine')
+            if isinstance(line, int) and not isinstance(line, bool):
+                # an integer line is on the detector's own card, as PMTManager reads it
+                line = f"{props.get('deviceName', 'Dev1')}/ai{line}"
             text = str(line or '').strip().lstrip('/')
             if '/' in text:
                 cards[name] = text.split('/', 1)[0]

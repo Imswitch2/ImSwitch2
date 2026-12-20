@@ -211,6 +211,17 @@ def test_the_nidaq_manager_names_the_analog_detectors_taking_part_and_their_card
     assert manager.analogInputCardsOf(['APD', 'PMT B']) == {'PMT B': 'Dev2'}
 
 
+def test_an_integer_analog_input_line_is_on_the_detectors_own_card():
+    # PMTManager reads analogInputLine 0 as "<deviceName or Dev1>/ai0": the
+    # counters must see that card as taken, or they open a second AI task on it
+    from .test_scan_clock_configurable import _manager
+    manager = _manager(100_000)
+    manager._NidaqManager__setupInfo = SimpleNamespace(detectors={
+        'PMT': SimpleNamespace(managerProperties={'analogInputLine': 0}),
+        'PMT B': SimpleNamespace(managerProperties={'analogInputLine': 1, 'deviceName': 'Dev2'})})
+    assert manager.analogInputCardsOf(None) == {'PMT': 'Dev1', 'PMT B': 'Dev2'}
+
+
 @pytest.mark.parametrize('channel, card', [('Dev1/ao0', 'Dev1'), ('/Dev2/ao0', 'Dev2'), (0, 'Dev1')])
 def test_the_engine_says_which_card_plays_each_read_back_scanners_command(channel, card):
     setup = _with_feedback(_setup_dict(), channel='Dev2/ai2')
