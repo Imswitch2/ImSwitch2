@@ -252,14 +252,17 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
-        # Laser emission indicator (top right of the menu bar): follows the
-        # Laser panel's shared 'Enabled' attributes; it switches nothing.
+        # Laser emission indicator (top right of the menu bar): the shared
+        # 'Enabled' attributes and the scan lifecycle; it switches nothing.
+        # Built for every setup with lasers, Laser panel or not: a panel added
+        # later publishes its lasers then, and until a laser has published a
+        # state the indicator says "unknown", never "off".
         self.emissionIndicatorBridge = None
         indicator = getattr(self.__mainView, 'emissionIndicator', None)
-        if 'Laser' in self.controllers and indicator is not None:
+        if getattr(self.__setupInfo, 'lasers', None) and indicator is not None:
             from .emission_indicator import EmissionIndicatorBridge
             self.emissionIndicatorBridge = EmissionIndicatorBridge(
-                self.__commChannel.sharedAttrs, self.__setupInfo, indicator,
+                self.__commChannel, self.__setupInfo, indicator,
                 parent=self.__mainView)
             indicator.show()
 

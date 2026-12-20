@@ -2,67 +2,82 @@
 
 Sits in the top-right corner of the menu bar, so it is visible whatever
 panels are open or scrolled. Passive: :class:`EmissionIndicatorBridge` in the
-controller feeds it.
+controller feeds it. What each state means is in
+``imswitch/imcontrol/model/emission_state.py``.
 """
-
-import html
 
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 _TOOLTIP = (
-    'Lasers the software has switched on: from the Laser panel, a preset, '
-    'a script or a scan. This is the commanded state, not a reading from '
-    'the hardware.'
+    'Lasers the software has switched on from the Laser panel, a preset or a '
+    'script. While a scan runs it says so instead: a scan switches its own '
+    'lasers. "Unknown" means a laser has not reported a state (for instance '
+    'its switch-off at start-up failed). This is the commanded state, not a '
+    'reading from the hardware.'
 )
+
+_FRAME = {
+    'off': (None, tokens.BORDER, tokens.MUTED),
+    'on': (tokens.NEUTRAL_FILL, tokens.WARN, tokens.TEXT_STRONG),
+    'scan': (tokens.WARN_FILL, tokens.WARN, tokens.TEXT_STRONG),
+    'unknown': (tokens.NEUTRAL_FILL, tokens.WARN, tokens.TEXT_STRONG),
+}
 
 
 class EmissionIndicator(QtWidgets.QFrame):
-    """Says which lasers are on, each with a dot in its line colour, in an
-    amber frame; "Lasers off" in muted text otherwise."""
+    """A line of text plus, for the lasers that are on, a swatch in each
+    line colour (with a light ring, so a dark line such as 405 nm shows)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('emissionIndicator')
         self.setToolTip(_TOOLTIP)
         self.setAccessibleName('Laser emission')
-        layout = QtWidgets.QHBoxLayout(self)
-        layout.setContentsMargins(6, 1, 6, 1)
-        layout.setSpacing(4)
+        self._layout = QtWidgets.QHBoxLayout(self)
+        self._layout.setContentsMargins(6, 1, 6, 1)
+        self._layout.setSpacing(4)
         self._label = QtWidgets.QLabel()
-        self._label.setTextFormat(QtCore.Qt.RichText)
-        layout.addWidget(self._label)
+        self._label.setTextFormat(QtCore.Qt.PlainText)
+        self._layout.addWidget(self._label)
+        self._swatches = []
+        self._kind = None
         self._lasers = []
-        self.setLasers([])
+        self.setState('off', [], 'Lasers off')
 
-    def setLasers(self, lasers, summary=None):
-        """Show ``[(name, colourHex or None), ...]`` as on."""
-        self._lasers = list(lasers)
-        if not self._lasers:
-            self._label.setText('Lasers off')
-            self.setStyleSheet(
-                f'QFrame#emissionIndicator {{ border: 2px solid {tokens.BORDER};'
-                ' border-radius: 3px; }'
-                f' QLabel {{ color: {tokens.MUTED}; font-size: 12px; }}')
-            self.setAccessibleDescription('All lasers off')
-            return
-        if summary is not None and len(self._lasers) > 3:
-            self._label.setText(f'<b>{html.escape(summary)}</b>')
-        else:
-            chips = []
-            for name, colour in self._lasers:
-                swatch = colour or tokens.TEXT
-                chips.append(f'<span style="color:{swatch}; font-size: 14px">&#9679;</span>&nbsp;<b>{html.escape(name)}</b>')
-            self._label.setText('Laser on: ' + '&nbsp;&nbsp;'.join(chips))
-        # Neutral fill and an amber frame: a red fill would hide a red line's
-        # dot (640 nm), and amber is the colour of laser warning signs.
+    def setState(self, kind, onLasers, summary, details=''):
+        """``kind``: off / on / scan / unknown; ``onLasers``: ``[(name,
+        colourHex or None), ...]``; ``summary``: the short line shown;
+        ``details``: the full sentence, put first in the tooltip."""
+        self._kind = kind
+        self._lasers = list(onLasers)
+        for swatch in self._swatches:
+            self._layout.removeWidget(swatch)
+            swatch.deleteLater()
+        self._swatches = []
+        for name, colour in self._lasers:
+            swatch = QtWidgets.QLabel()
+            swatch.setObjectName('emissionSwatch')
+            swatch.setFixedSize(10, 10)
+            swatch.setToolTip(name)
+            swatch.setStyleSheet(
+                f'QLabel#emissionSwatch {{ background-color: {colour or tokens.TEXT};'
+                f' border: 1px solid {tokens.TEXT}; border-radius: 5px; }}')
+            self._layout.insertWidget(len(self._swatches), swatch)
+            self._swatches.append(swatch)
+        self._label.setText(summary)
+        fill, border, text = _FRAME.get(kind, _FRAME['unknown'])
+        background = f' background-color: {fill};' if fill else ''
         self.setStyleSheet(
-            f'QFrame#emissionIndicator {{ background-color: {tokens.NEUTRAL_FILL};'
-            f' border: 2px solid {tokens.WARN}; border-radius: 3px; }}'
-            f' QLabel {{ color: {tokens.TEXT_STRONG}; font-size: 12px; }}')
-        self.setAccessibleDescription(
-            'On: ' + ', '.join(name for name, _ in self._lasers))
+            f'QFrame#emissionIndicator {{{background} border: 2px solid {border};'
+            ' border-radius: 3px; }'
+            f' QLabel {{ color: {text}; font-size: 12px; font-weight: bold; }}')
+        self.setToolTip(f'{details}\n\n{_TOOLTIP}' if details else _TOOLTIP)
+        self.setAccessibleDescription(details or summary)
+
+    def kind(self):
+        return self._kind
 
     def lasers(self):
         return list(self._lasers)

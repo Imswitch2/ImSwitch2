@@ -9,7 +9,7 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.model import SharedAttributes
 from imswitch.imcommon.view.guitools import theme_tokens as tokens
-from imswitch.imcontrol.controller.emission_indicator import EmissionIndicatorBridge
+from imswitch.imcontrol.controller.emission_indicator import EmissionIndicatorBridge, laserColours
 from imswitch.imcontrol.model import Options
 from imswitch.imcontrol.model.emission_state import EmissionState
 from imswitch.imcontrol.view.emission_indicator import EmissionIndicator
@@ -22,76 +22,140 @@ def _key(name):
 
 # --- EmissionState (Qt-free) ----------------------------------------------
 
+def _offState(names=('405', '488', '640')):
+    state = EmissionState([(n, None) for n in names])
+    state.load({_key(n): False for n in names})
+    return state
+
+
 def test_state_follows_enabled_in_setup_order():
     state = EmissionState([('405', '#8000ff'), ('488', '#00ffff'), ('640', '#ff0000')])
-    assert state.summary() == 'Lasers off'
+    state.load({_key(n): False for n in ('405', '488', '640')})
+    assert state.summary() == 'Lasers off' and state.kind() == 'off'
     assert state.update(_key('640'), True)
     assert state.update(_key('405'), True)
     assert state.onLasers() == [('405', '#8000ff'), ('640', '#ff0000')]
-    assert state.summary() == 'On: 405, 640'
+    assert state.summary() == 'Lasers on: 405, 640'
     assert not state.update(_key('405'), True)            # no change
     assert state.update(_key('405'), False)
-    assert state.onLasers() == [('640', '#ff0000')]
+    assert state.summary() == 'Laser on: 640'
+
+
+def test_a_laser_that_never_reported_is_unknown_not_off():
+    # LaserController publishes no Enabled for a laser whose start-up
+    # switch-off failed (_laserStateUnknown), nor without a Laser panel.
+    state = EmissionState([('405', None), ('488', None)])
+    state.update(_key('488'), False)
+    assert state.kind() == 'unknown'
+    assert state.summary() == 'Laser state unknown: 405'
+    state.update(_key('405'), False)
+    assert state.summary() == 'Lasers off'
+
+
+def test_a_running_scan_is_its_own_state_whatever_enabled_says():
+    # Scans switch their lasers through the managers without publishing
+    # Enabled; separated mode even publishes False just before arming.
+    state = _offState()
+    assert state.setScanRunning(True)
+    assert state.kind() == 'scan'
+    assert state.summary() == 'Scan running'
+    assert 'switches its own lasers' in state.details()
+    state.update(_key('488'), True)
+    assert 'Switched on: 488' in state.details()
+    assert state.setScanRunning(False)
+    assert state.kind() == 'on'
 
 
 def test_state_ignores_other_attributes():
-    state = EmissionState([('488', None)])
+    state = _offState(('488',))
     assert not state.update(('Laser', '488', 'Value'), 50)
     assert not state.update(('Detector', 'cam', 'Enabled'), True)
     assert not state.update(('ScanStage', 'x'), True)
-    assert state.onLasers() == []
-
-
-def test_a_refused_switch_put_back_by_the_controller_is_followed():
-    # LaserController sets Enabled, then puts the previous value back
-    # (confirmed=False) when the device refuses: the indicator follows both.
-    state = EmissionState([('488', None)])
-    assert state.update(_key('488'), True)
-    assert state.update(_key('488'), False)
     assert state.summary() == 'Lasers off'
 
 
 def test_unknown_laser_is_followed_after_the_known_ones():
-    state = EmissionState([('488', None)])
+    state = _offState(('488',))
     state.update(_key('extra'), True)
     state.update(_key('488'), True)
     assert [n for n, _ in state.onLasers()] == ['488', 'extra']
 
 
-def test_many_lasers_are_counted():
-    state = EmissionState([(str(n), None) for n in range(4)])
-    state.load({_key(str(n)): True for n in range(4)})
-    assert state.summary() == '4 lasers on'
-
-
 # --- Indicator and bridge ---------------------------------------------------
 
-def test_indicator_shows_off_and_on(qtbot):
+def _channel(attrs):
+    class Channel(QtCore.QObject):
+        sigScanStarting = QtCore.Signal()
+        sigScanEnded = QtCore.Signal()
+    channel = Channel()
+    channel.sharedAttrs = attrs
+    return channel
+
+
+def _setup(*wavelengths):
+    return SimpleNamespace(lasers={str(w): SimpleNamespace(wavelength=w) for w in wavelengths})
+
+
+def test_indicator_states(qtbot):
     indicator = EmissionIndicator()
     qtbot.addWidget(indicator)
-    assert indicator.text() == 'Lasers off'
-    assert tokens.MUTED in indicator.styleSheet()
-    indicator.setLasers([('Mock <488> laser', '#00ffff')])
-    assert '&lt;488&gt;' in indicator.text() and '#00ffff' in indicator.text()
-    assert tokens.WARN in indicator.styleSheet() and indicator.text().startswith('Laser on: ')
+    assert indicator.text() == 'Lasers off' and tokens.MUTED in indicator.styleSheet()
+    indicator.setState('on', [('Mock <488> laser', '#00ffff')], 'Laser on: Mock <488> laser')
+    assert indicator.text() == 'Laser on: Mock <488> laser'     # plain text
+    assert tokens.WARN in indicator.styleSheet()
+    assert len(indicator.findChildren(QtWidgets.QLabel, 'emissionSwatch')) == 1
+    indicator.setState('scan', [], 'Scan running', 'A scan is running.')
+    assert indicator.toolTip().startswith('A scan is running.')
+    assert tokens.WARN_FILL in indicator.styleSheet()
     assert 'commanded state' in indicator.toolTip()
 
 
 def test_bridge_loads_current_state_and_follows_changes(qtbot):
     attrs = SharedAttributes()
     attrs[_key('488')] = True
-    setupInfo = SimpleNamespace(lasers={'488': SimpleNamespace(wavelength=488),
-                                        '640': SimpleNamespace(wavelength=640)})
+    attrs[_key('640')] = False
     indicator = EmissionIndicator()
     qtbot.addWidget(indicator)
-    bridge = EmissionIndicatorBridge(attrs, setupInfo, indicator)
+    channel = _channel(attrs)
+    bridge = EmissionIndicatorBridge(channel, _setup(488, 640), indicator)
     assert [n for n, _ in indicator.lasers()] == ['488']
     attrs[_key('640')] = True
     assert [n for n, _ in indicator.lasers()] == ['488', '640']
     attrs[_key('488')] = False
     attrs[_key('640')] = False
     assert indicator.text() == 'Lasers off'
-    assert bridge.state.summary() == 'Lasers off'
+    channel.sigScanStarting.emit()
+    assert indicator.kind() == 'scan'
+    channel.sigScanEnded.emit()
+    assert indicator.text() == 'Lasers off'
+    assert bridge.state.kind() == 'off'
+
+
+def test_bridge_shows_lasers_without_a_state_as_unknown(qtbot):
+    indicator = EmissionIndicator()
+    qtbot.addWidget(indicator)
+    bridge = EmissionIndicatorBridge(_channel(SharedAttributes()), _setup(405), indicator)  # noqa: F841
+    assert indicator.kind() == 'unknown' and indicator.text() == 'Laser state unknown: 405'
+
+
+def test_a_switch_refused_and_put_back_is_shown_as_put_back(qtbot):
+    # LaserController's slot is connected before the bridge and puts the
+    # previous value back from inside the first emit: the bridge must show
+    # the stored value, not the stale emitted one.
+    attrs = SharedAttributes()
+    attrs[_key('405')] = False
+
+    def refuse(key, value):
+        if key == _key('405') and value is True:
+            attrs[_key('405')] = False
+
+    attrs.sigAttributeSet.connect(refuse)
+    indicator = EmissionIndicator()
+    qtbot.addWidget(indicator)
+    bridge = EmissionIndicatorBridge(_channel(attrs), _setup(405), indicator)  # noqa: F841
+    attrs[_key('405')] = True
+    assert attrs[_key('405')] is False
+    assert indicator.text() == 'Lasers off'
 
 
 def test_bridge_updates_on_the_gui_thread_when_set_from_a_worker(qtbot):
@@ -99,20 +163,26 @@ def test_bridge_updates_on_the_gui_thread_when_set_from_a_worker(qtbot):
     indicator = EmissionIndicator()
     qtbot.addWidget(indicator)
     seen = []
-    original = indicator.setLasers
+    original = indicator.setState
 
-    def record(lasers, summary=None):
+    def record(*args):
         seen.append(QtCore.QThread.currentThread() is QtWidgets.QApplication.instance().thread())
-        original(lasers, summary)
+        original(*args)
 
-    indicator.setLasers = record
-    bridge = EmissionIndicatorBridge(attrs, SimpleNamespace(lasers={}), indicator)  # noqa: F841 (kept alive)
+    indicator.setState = record
+    bridge = EmissionIndicatorBridge(_channel(attrs), _setup(), indicator)  # noqa: F841 (kept alive)
     worker = threading.Thread(target=lambda: attrs.__setitem__(_key('488'), True))
     worker.start()
     worker.join()
     qtbot.waitUntil(lambda: len(seen) >= 2, timeout=2000)
     assert all(seen)
     assert [n for n, _ in indicator.lasers()] == ['488']
+
+
+@pytest.mark.parametrize('wavelength', [405, 1064])
+def test_every_laser_gets_a_css_colour(wavelength):
+    colour = laserColours(_setup(wavelength))[0][1]
+    assert colour is None or (isinstance(colour, str) and colour.startswith('#'))
 
 
 # --- Laser panel: the switch stays visible ----------------------------------

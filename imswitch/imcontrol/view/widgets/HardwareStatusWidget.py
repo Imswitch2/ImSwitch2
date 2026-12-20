@@ -319,8 +319,7 @@ class HardwareStatusWidget(Widget):
         # With nothing to list, say what to do instead of an empty box and
         # ten empty detail rows.
         self.emptyLabel = QtWidgets.QLabel(
-            'No devices to show yet. They are listed once a setup has loaded; '
-            'press Refresh to check again.')
+            'No devices to show. Press Refresh to check again.')
         self.emptyLabel.setWordWrap(True)
         self.emptyLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.emptyLabel.setStyleSheet(tokens.statusStyle('muted') + ' padding: 24px;')

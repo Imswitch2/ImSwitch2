@@ -28,13 +28,22 @@ panel…** (see :ref:`adding-panels`).
 Laser emission indicator
 ========================
 
-The top right of ImControl's menu bar says which lasers are on: *Lasers off*
-in grey, or *Laser on:* and each laser's name with a dot in its line colour,
-in an amber frame. It follows every way a laser is switched -- the Laser
-panel, a preset, a script, a scan that arms a laser -- and goes back when a
-device refuses a switch. It shows what the software asked for, not a reading
-from the hardware: check the laser itself before working near the beam path.
-It appears in setups with a Laser panel.
+The top right of ImControl's menu bar says what the software has done with
+the lasers. It is the commanded state, not a reading from the hardware:
+check the laser itself before working near the beam path.
+
+* *Lasers off* (grey): no scan is running and every laser of the setup has
+  reported off.
+* *Laser on: 488* (amber frame, a dot in the line colour): switched on from
+  the Laser panel, a preset or a script.
+* *Scan running* (amber fill): a scan switches its own lasers, which are not
+  listed; this state lasts from the scan's start to its end.
+* *Laser state unknown: 405* (amber frame): the laser has reported no state,
+  for instance because its switch-off at start-up failed, or the setup has
+  no Laser panel.
+
+Hover over it for the full sentence. A refused switch that the Laser panel
+puts back is shown as put back.
 
 In the Laser panel, each laser's on/off switch sits next to its name, so it
 stays in view when a narrow panel scrolls the power controls sideways.
