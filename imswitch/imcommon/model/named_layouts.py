@@ -1,12 +1,12 @@
 """Named dock layouts, kept per setup in the user folder. Qt-free.
 
-View > Layouts in ImControl saves the panel arrangement under a name and
-switches between saved ones. On a shared rig the person aligning and the
-person imaging each keep their own. A layout is what
-``ImConMainView.getLayoutState()`` returns (the same state the ``GuiLayout``
-component persists between sessions), stored in ``gui_layouts.json`` in the
-user config folder, under the setup file it was saved for: the same panel
-names mean different things on different microscopes.
+View > Layouts in ImControl and in ImProcess saves the panel arrangement under
+a name and switches between saved ones. On a shared rig the person aligning
+and the person imaging each keep their own. A layout is what the main view's
+``getLayoutState()`` returns (the same state persisted between sessions),
+stored in the user config folder -- ImControl's in ``gui_layouts.json``,
+ImProcess's in ``improcess_layouts.json`` -- under the setup file it was saved
+for: the same panel names mean different things on different microscopes.
 
 Restoring is the view's ``setLayoutState``: a panel the layout does not
 mention (added to the setup since) goes where a fresh layout would put it, and
@@ -23,13 +23,15 @@ from typing import Any, Callable, Dict, List, Optional
 from imswitch.imcommon.model import dirtools
 
 LAYOUTS_FILENAME = 'gui_layouts.json'
+#: ImProcess's layouts: its own panels, so its own file.
+IMPROCESS_LAYOUTS_FILENAME = 'improcess_layouts.json'
 
 #: The entry that puts the setup's own arrangement back; not a stored name.
 DEFAULT_LAYOUT_LABEL = 'Default layout'
 
 
-def layoutsFilePath() -> str:
-    return os.path.join(dirtools.UserFileDirs.Config, LAYOUTS_FILENAME)
+def layoutsFilePath(fileName: str = LAYOUTS_FILENAME) -> str:
+    return os.path.join(dirtools.UserFileDirs.Config, fileName)
 
 
 def checkedName(name: Any) -> str:
