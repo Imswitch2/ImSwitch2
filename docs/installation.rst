@@ -199,8 +199,7 @@ connected. Choose your own setup there, or later with
 .. _monalisa-dlls:
 
 The classic MoNaLISA DLLs (Windows, optional)
-======================================
-
+=============================================
 
 The classic MoNaLISA reconstruction calls five Windows DLLs (68 MB:
 ``GPU_acc_recon``, the CUDA 9 runtime, OpenCV 3.4): the *Legacy DLL* preset,
@@ -225,7 +224,8 @@ elsewhere and copy that folder over. ``IMSWITCH_MONALISA_DLL_DIR`` points to
 another folder that holds them. Updating a source checkout removes the DLLs
 that used to be tracked in ``imswitch/_data/libs``: run ``fetch`` once after
 the update if you use the classic reconstruction.
-=======
+
+
 .. _gpu-processing:
 
 GPU processing (optional)
