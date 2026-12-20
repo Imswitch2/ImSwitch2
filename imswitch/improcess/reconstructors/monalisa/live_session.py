@@ -16,13 +16,7 @@ from .canonical_result import MonalisaResult
 from .scan_geometry import get_orientation
 from .spot_settings import fwhm_to_sigma_px
 
-try:
-    import cupy as cp
-
-    CUPY_AVAILABLE = True
-except ImportError:
-    CUPY_AVAILABLE = False
-    cp = None
+from .extraction import CUPY_AVAILABLE, cp
 
 
 
