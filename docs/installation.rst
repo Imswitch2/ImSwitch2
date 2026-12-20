@@ -112,6 +112,8 @@ Option B: Install from source (recommended for developers)
    pip install -e ".[storm]"      # napari-storm GPU point-cloud viewer for SMLM results
    pip install -e ".[comet]"      # COMET all-pairs drift correction for SMLM localization results
    pip install -e ".[fiji]"       # the Fiji link in ImProcess (also needs Fiji Latest; see improcess-fiji)
+   pip install -e ".[gpu]"        # GPU processing through PyTorch (NVIDIA or Apple silicon); see below
+   pip install -e ".[gpu-cupy]"   # CuPy for MoNaLISA's and SNOUTY's CUDA paths
 
    # Developer toolchain: the test suite as CI runs it, the linter, the docs build
    pip install -e ".[test]" ruff
@@ -192,6 +194,37 @@ setup-picker dialog with ``example_no_hardware.json`` preselected.
 and one APD, all simulated, so the UI can be explored without any device
 connected. Choose your own setup there, or later with
 **Pick hardware setup…**.
+
+
+.. _gpu-processing:
+
+GPU processing (optional)
+=========================
+
+Some steps run on a GPU when one is there: Richardson-Lucy deconvolution
+(its *Run on* setting) and the FFT panel. They use PyTorch, which drives
+NVIDIA GPUs through CUDA and Apple-silicon Macs through MPS:
+
+.. code-block:: bash
+
+   pip install "imswitch2[gpu]"       # or, from source: pip install -e ".[gpu]"
+
+On Windows pip's default PyTorch is CPU-only: install the CUDA build first
+with the command the selector on https://pytorch.org gives, then the extra.
+On a Mac the default PyTorch already has MPS (macOS 14 or later).
+
+*Auto* uses the GPU only after it passes a self-check on first use (a real
+FFT and its inverse must match NumPy), and otherwise runs on the CPU and
+says why; *gpu* reports why it cannot run instead. The result records where
+it ran. GPU work is float32 (Apple's GPU has no float64), so CPU and GPU
+results agree to float32 rounding. ``IMSWITCH_COMPUTE_DEVICE=cpu`` makes
+*Auto* use the CPU everywhere; ``=gpu`` makes it insist on the GPU.
+
+MoNaLISA's device solve and SNOUTY deskew use CuPy instead, on NVIDIA only:
+``pip install "imswitch2[gpu-cupy]"`` (``cupy-cuda11x`` for CUDA 11).
+
+``python scripts/diagnostics/gpu_check.py`` shows what *Auto* picks on a
+computer, and times deconvolution and the FFT panel on its CPU and GPU.
 
 
 Vendor SDKs (not installed by pip)
