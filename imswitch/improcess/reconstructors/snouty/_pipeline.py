@@ -115,12 +115,11 @@ def load_restack_deskew_timelapse(
     cp = None
     if device == 'GPU':
         try:
-            from .deskew_gpu import DeskewProcessorGPU, cupy_available
+            from .deskew_gpu import DeskewProcessorGPU, cp, cupy_available
             if not cupy_available():
                 raise RuntimeError(
-                    "CuPy not available. Install with: pip install cupy-cuda12x"
+                    'CuPy not available. Install with: pip install "imswitch2[gpu-cupy]"'
                 )
-            import cupy as cp
             processor_class = DeskewProcessorGPU
             use_gpu = True
             if logger is not None:

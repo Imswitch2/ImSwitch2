@@ -384,6 +384,8 @@ the *Results* table in a strip under it.  A tool opened from **Tools ▾** or
 **Plugins ▾** becomes a tab of a column right of the viewer (about 380 px
 wide at 1920 × 1080); *Profile* and *Graph* become tabs under those tools in
 the same column, where a plot has height without taking it from the image.
+**View → Layouts** keeps arrangements under a name, with the tools that were
+open, as in ImControl (see "Named layouts" in :doc:`gui`).
 A layout you arranged is saved and restored as it was; a tool it does not
 mention is placed by the same rule.  Moving, floating and hiding docks works
 as in ImControl (see "Moving panels" in :doc:`imcontrol-setups`).
@@ -1218,6 +1220,10 @@ its second input), and ``pick`` accepts only ``points``.
        in-focus widefield PSF (Airy from emission wavelength and NA, or a
        Gaussian of a measured FWHM / the Zhang 2007 fit), reflective edges.
        Leading Z/T/C planes are deconvolved independently with one PSF.
+       *Run on* (``device``: ``auto``/``cpu``/``gpu``) runs it on a GPU
+       through PyTorch, several planes at a time, when one passes its
+       self-check (:ref:`gpu-processing`); the metadata records ``device``,
+       ``device_choice`` and ``device_reason``.
    * - ``segmentation``
      - Segmentation
      - Any rank >= 2 image-like result.  Extra axes are collapsed to selected
