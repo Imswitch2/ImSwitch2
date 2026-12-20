@@ -1220,6 +1220,10 @@ its second input), and ``pick`` accepts only ``points``.
        in-focus widefield PSF (Airy from emission wavelength and NA, or a
        Gaussian of a measured FWHM / the Zhang 2007 fit), reflective edges.
        Leading Z/T/C planes are deconvolved independently with one PSF.
+       *Run on* (``device``: ``auto``/``cpu``/``gpu``) runs it on a GPU
+       through PyTorch, several planes at a time, when one passes its
+       self-check (:ref:`gpu-processing`); the metadata records ``device``,
+       ``device_choice`` and ``device_reason``.
    * - ``segmentation``
      - Segmentation
      - Any rank >= 2 image-like result.  Extra axes are collapsed to selected

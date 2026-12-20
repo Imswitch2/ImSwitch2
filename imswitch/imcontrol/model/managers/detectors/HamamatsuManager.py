@@ -400,6 +400,21 @@ class HamamatsuManager(DetectorManager):
     def getChunk(self):
         return self._camera.getFrames()[0]
 
+    def memoryHeld(self):
+        held = super().memoryHeld()
+        # The driver's frame ring: allocated once per frame size and kept for
+        # the life of the camera (see HamamatsuCameraMR.startAcquisition).
+        # Reserved, and counted by the operating system as frames arrive in
+        # it. Read without the camera lock: no SDK call.
+        camera = self.__dict__.get('_camera')
+        try:
+            ring = len(camera.hcam_data) * int(camera.frame_bytes)
+        except Exception:
+            ring = 0
+        if ring > 0:
+            held['driver frame ring (reserved)'] = ring
+        return held
+
     @_camera_access
     def flushBuffers(self):
         self._camera.updateIndices()

@@ -126,7 +126,7 @@ import name `imswitch`, entry `python -m imswitch`.
 | Path | What |
 |---|---|
 | `imswitch/__main__.py` | startup: args, `modules.json`, module load, `launchApp` |
-| `imswitch/imcommon/` | shared library, not a module: `framework/` (Qt shim), `model/api.py` (`APIExport`, `generateAPI`), `model/dirtools.py` (user folder, defaults sync), `model/WidgetStatePersistence.py`, `controller/ModuleCommunicationChannel.py`, View > Layouts for ImControl and ImProcess (`model/named_layouts.py`, `controller/named_layouts_commands.py`, `view/guitools/named_layouts_menu.py`), combo lists widened app-wide (`view/guitools/combo_popup.py`) |
+| `imswitch/imcommon/` | shared library, not a module: `framework/` (Qt shim), `model/api.py` (`APIExport`, `generateAPI`), `model/dirtools.py` (user folder, defaults sync), `model/WidgetStatePersistence.py`, `controller/ModuleCommunicationChannel.py`, View > Layouts for ImControl and ImProcess (`model/named_layouts.py`, `controller/named_layouts_commands.py`, `view/guitools/named_layouts_menu.py`), combo lists widened app-wide (`view/guitools/combo_popup.py`), `compute/` (CPU or GPU: `resolve('auto'|'cpu'|'gpu')`; new GPU code uses PyTorch through it, never its own `import torch`/`cupy` probe) |
 | `imswitch/imcontrol/` | acquisition: managers, controllers, widgets, scan, recording, config editor -> `imswitch/imcontrol/AGENTS.md` |
 | `imswitch/improcess/` | processing: reconstructors, processors, results, workflows, live -> `imswitch/improcess/AGENTS.md` |
 | `imswitch/imscripting/` | script editor/runner, script scope -> `imswitch/imscripting/AGENTS.md` |
