@@ -60,6 +60,9 @@ def prepareApp(scale=None, identity=None):
     applyApplicationIdentity(identity.appUserModelId)
     applyApplicationIcon(app, identity.iconName)
     applyApplicationStyle(app)
+    # Combo-box lists as wide as their longest entry, in every panel.
+    from .view.guitools.combo_popup import installComboPopupWidening
+    installComboPopupWidening(app)
     return app
 
 
