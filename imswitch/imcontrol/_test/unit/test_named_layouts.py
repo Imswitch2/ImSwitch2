@@ -13,7 +13,7 @@ import pytest
 from qtpy import QtWidgets
 
 from imswitch.imcommon.model import dirtools
-from imswitch.imcontrol.model import named_layouts as nl
+from imswitch.imcommon.model import named_layouts as nl
 
 _APP = None
 
