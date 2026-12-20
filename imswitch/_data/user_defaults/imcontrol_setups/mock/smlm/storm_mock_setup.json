@@ -113,12 +113,9 @@
     ]
   },
   "processing": {
-    "graphPanel": true,
-    "roiManagerPanel": true,
-    "roiStatsPanel": true,
     "napariStormViewer": true,
     "smlmRenderPanel": true,
     "reconstructors": ["smlm-localizer", "view-only"],
-    "processors": ["smlm-drift", "smlm-filter", "smlm-group", "smlm-render", "table-to-localizations", "frc"]
+    "processors": ["smlm-drift", "smlm-filter", "smlm-group", "smlm-render", "table-to-localizations"]
   }
 }
