@@ -4,6 +4,7 @@ from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class LaserWidget(Widget):
@@ -100,8 +101,8 @@ class LaserWidget(Widget):
         self.scanEditingLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.scanEditingLabel.setStyleSheet(
             'font-weight: bold; padding: 5px 12px; '
-            'border: 1px solid #a8832f; border-radius: 4px; '
-            'background-color: #d6b15d; color: #2f2818;'
+            f'border: 1px solid {tokens.WARN}; border-radius: 4px; '
+            f'background-color: {tokens.WARN_FILL}; color: {tokens.TEXT_STRONG};'
         )
         self.scanEditingLabel.setToolTip(
             'Scan power values are being edited. Changes are stored for acquisition '
@@ -562,7 +563,7 @@ class LaserModule(QtWidgets.QWidget):
         isModulated = self.isModulated
 
         # Graphical elements
-        self.setPointLabel = QtWidgets.QLabel(f'Setpoint [{valueUnits}]')
+        self.setPointLabel = QtWidgets.QLabel(f'P [{valueUnits}]')
         self.setPointLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.setPointEdit = QtWidgets.QLineEdit(str(initialPower))
         self.setPointEdit.setFixedWidth(50)
@@ -599,7 +600,8 @@ class LaserModule(QtWidgets.QWidget):
         # row then runs on raw units, and must say so.
         self.calibrationIndicator = QtWidgets.QLabel('calibration not loaded')
         self.calibrationIndicator.setStyleSheet(
-            'color: #ffffff; background-color: #b3261e; padding: 1px 4px; border-radius: 3px;')
+            f'color: {tokens.TEXT_STRONG}; background-color: {tokens.DANGER_FILL}; '
+            'padding: 1px 4px; border-radius: 3px;')
         self.calibrationIndicator.hide()
         self.calibrationState = 'raw'
         self.powerGrid.addWidget(self.calibrationIndicator, 0, 5, 2, 1)
@@ -627,7 +629,12 @@ class LaserModule(QtWidgets.QWidget):
             freqRangeMin, freqRangeMax, initialFrequency = frequencyRange
             # laser modulation widgets
             # enable button
-            self.modulationEnable = guitools.BetterPushButton("ON")
+            # Says the modulation's state, like the emission switch: "ON"
+            # on an unchecked button read as a state that was not true.
+            self.modulationEnable = guitools.BetterPushButton("Off")
+            self.modulationEnable.toggled.connect(
+                lambda on: self.modulationEnable.setText('On' if on else 'Off'))
+            self.modulationEnable.setToolTip('Switch frequency modulation on or off')
             self.modulationEnable.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
                                             QtWidgets.QSizePolicy.Expanding)
             self.modulationEnable.setCheckable(True)
@@ -683,6 +690,10 @@ class LaserModule(QtWidgets.QWidget):
         self.layout = QtWidgets.QHBoxLayout()
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.setLayout(self.layout)
+        # The emission switch comes first, beside the laser's name: in a
+        # narrow dock the power controls scroll sideways, the switch never
+        # does.
+        self.layout.addWidget(self.enableButton, 0, QtCore.Qt.AlignVCenter)
         self.layout.addWidget(powerFrame)
 
         self.secondaryFrame = QtWidgets.QWidget()
@@ -717,7 +728,6 @@ class LaserModule(QtWidgets.QWidget):
             sizePolicy.setRetainSizeWhenHidden(True)
             powerFrame.setSizePolicy(sizePolicy)
             powerFrame.hide()
-        self.layout.addWidget(self.enableButton)
 
         # Connect signals
         self.enableButton.toggled.connect(self.sigEnableChanged)
@@ -789,6 +799,8 @@ class LaserModule(QtWidgets.QWidget):
             self.modulationEnable.setChecked(bool(enabled))
         finally:
             self.modulationEnable.blockSignals(False)
+        # toggled was blocked: keep the On/Off text with the state.
+        self.modulationEnable.setText('On' if self.modulationEnable.isChecked() else 'Off')
 
     def setActive(self, active, emitSignal=True):
         """ Sets whether the laser is powered on.
@@ -840,7 +852,7 @@ class LaserModule(QtWidgets.QWidget):
             return
         self.valueUnits = valueUnits
         self.valueDecimals = valueDecimals
-        self.setPointLabel.setText(f'Setpoint [{valueUnits}]')
+        self.setPointLabel.setText(f'P [{valueUnits}]')
         valueRangeMin, valueRangeMax = valueRange
         self.minpower.setText(str(valueRangeMin))
         self.maxpower.setText(str(valueRangeMax))

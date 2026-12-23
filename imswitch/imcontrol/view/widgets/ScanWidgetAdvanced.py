@@ -10,6 +10,7 @@ from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .ScanWidgetBase import SuperScanWidget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 AXIS_ORDER_TOOLTIP = (
@@ -408,7 +409,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
         # Compact, non-modal stage timing warning beside the dwell controls.
         self.stageTimingWarningLabel = QtWidgets.QLabel()
         self.stageTimingWarningLabel.setWordWrap(True)
-        self.stageTimingWarningLabel.setStyleSheet('color: #d98c10;')
+        self.stageTimingWarningLabel.setStyleSheet(tokens.statusStyle('warn'))
         self.stageTimingWarningLabel.hide()
         self.grid.addWidget(self.stageTimingWarningLabel, currentRow, 0, 1, 8)
         currentRow += 1

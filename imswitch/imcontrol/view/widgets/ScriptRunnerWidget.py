@@ -5,8 +5,9 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
-_ERROR_STYLE = 'QLineEdit { border: 1px solid #d9534f; }'
+_ERROR_STYLE = f'QLineEdit {{ border: 1px solid {tokens.DANGER}; }}'
 
 
 class ScriptRunnerWidget(Widget):
