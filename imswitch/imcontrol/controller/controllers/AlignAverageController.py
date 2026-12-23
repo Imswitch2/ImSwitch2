@@ -1,6 +1,7 @@
 import numpy as np
 
 from ..basecontrollers import LiveUpdatedController
+from ..display_transform import crop_displayed_roi, display_transform_from_properties
 
 
 class AlignAverageController(LiveUpdatedController):
@@ -19,10 +20,10 @@ class AlignAverageController(LiveUpdatedController):
     def update(self, detectorName, im, init, scale, isCurrentDetector):
         """ Update with new detector frame. """
         if isCurrentDetector and self.active:
-            value = np.mean(
-                self.getCroppedImage(im, self._widget.getROIGraphicsItem())
-            )
-            self._widget.updateGraph(value)
+            cropped = self.getCroppedImage(im, self._widget.getROIGraphicsItem(), detectorName)
+            if cropped.size == 0:
+                return                  # the ROI is off the image
+            self._widget.updateGraph(np.mean(cropped))
 
     def addROI(self):
         """ Adds the ROI to ImageWidget viewbox through the CommunicationChannel. """
@@ -47,10 +48,15 @@ class AlignAverageController(LiveUpdatedController):
 
         self.active = show
 
-    def getCroppedImage(self, image, roiItem):
-        """ Returns the cropped image within the ROI. """
-        x0, y0, x1, y1 = roiItem.bounds
-        return image[x0:x1, y0:y1]
+    def getCroppedImage(self, image, roiItem, detectorName=None):
+        """ Returns the part of the frame inside the ROI: bounds are (x0, y0,
+        x1, y1) on the displayed image, x a column and y a row. """
+        return crop_displayed_roi(image, roiItem.bounds, self._displayTransform(detectorName))
+
+    def _displayTransform(self, detectorName):
+        info = (getattr(self._setupInfo, 'detectors', None) or {}).get(detectorName)
+        return display_transform_from_properties(
+            getattr(info, 'managerProperties', None) if info is not None else None)
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

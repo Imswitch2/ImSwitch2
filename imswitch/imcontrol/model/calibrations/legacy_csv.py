@@ -13,7 +13,7 @@ Two writers exist and both are read:
   nm``, ``meter``, ``plane``, ``zeroed in the dark``, ``source run``,
   ``created``, ``imswitch version``, ``notes``, ``columns: setting power_W``)
   -- power in **W**.
-* ``utility_scripts/aa_aotf_calibration.py`` writes one header line
+* ``scripts/utilities/aa_aotf_calibration.py`` writes one header line
   ``Raw AOTF power, measured optical power [mW] | laser=…, wavelength=… nm,
   frequency=… MHz`` and the notes as a footer after the rows -- power in
   **mW**, drive in AOTF amplitude.

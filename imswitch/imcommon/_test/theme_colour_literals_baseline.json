@@ -6,6 +6,7 @@
  "imcommon/view/guitools/CodeEditor.py": 34,
  "imcommon/view/guitools/CollapsibleSection.py": 1,
  "imcommon/view/guitools/ProfileWidget.py": 13,
+ "imcommon/view/guitools/colorutils.py": 1,
  "imcommon/view/guitools/docks.py": 8,
  "imcommon/view/guitools/naparitools.py": 9,
  "imcommon/view/guitools/viewer_theme.py": 18,

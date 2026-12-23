@@ -20,7 +20,7 @@ def install_viewer_stubs(*, matplotlib=True):
     avoids importing the real napari stack because local/CI environments can
     have incompatible napari/pydantic or binary GUI dependencies.
 
-    ``matplotlib=False`` leaves matplotlib and colour real and stubs only the
+    ``matplotlib=False`` leaves matplotlib real and stubs only the
     napari/vispy canvas, which is what cannot start offscreen (no OpenGL
     context). The scripting-tutorial runner uses that: setups with a
     BeadRec widget need the real matplotlib through pyqtgraph's colour maps.
@@ -249,9 +249,6 @@ def install_viewer_stubs(*, matplotlib=True):
     matplotlib_pyplot_module = types.ModuleType('matplotlib.pyplot')
     matplotlib_patches_module = types.ModuleType('matplotlib.patches')
     matplotlib_patches_module.Rectangle = object
-    colour_module = types.ModuleType('colour')
-    colour_module.wavelength_to_XYZ = lambda wavelength: np.array([1.0, 1.0, 1.0])
-    colour_module.XYZ_to_sRGB = lambda xyz: np.asarray(xyz, dtype=float)
 
     stubs = {
         'napari': napari_module,
@@ -271,9 +268,8 @@ def install_viewer_stubs(*, matplotlib=True):
         'matplotlib.figure': matplotlib_figure_module,
         'matplotlib.pyplot': matplotlib_pyplot_module,
         'matplotlib.patches': matplotlib_patches_module,
-        'colour': colour_module,
     }
     for name, module in stubs.items():
-        if not matplotlib and name.split('.')[0] in ('matplotlib', 'colour'):
+        if not matplotlib and name.split('.')[0] == 'matplotlib':
             continue
         sys.modules[name] = module

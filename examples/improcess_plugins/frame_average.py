@@ -6,7 +6,7 @@ the first result, and every dataset goes through exactly one of them. This
 one averages the frames of a stack into a single image, optionally only the
 first N of them.
 
-Copy into ~/.imswitch/improcess_plugins/ (Plugins -> Open plugins folder...,
+Copy into ImSwitchConfig/improcess_plugins/ (Plugins -> Open plugins folder...,
 or Plugins -> Add plugin file...) and Reload plugins. "Frame average" then
 appears in the reconstructor picker of the Parameters dock; pick it and press
 Reconstruct current.
