@@ -1402,7 +1402,7 @@ do not.
 **Units and power calibrations.**  A laser's setpoint is a 0–100 % value
 while a power calibration is in force for it, and otherwise the laser's own
 unit and range (volts, AOTF amplitude, mW, ...) — the unit is always in the
-*Setpoint [...]* label.  Hovering the setpoint shows what it means: with a
+*P [...]* label.  Hovering the setpoint shows what it means: with a
 calibration, the optical power the curve predicts at the current value and
 where that was measured ("7.44 mW at back focal plane"), the drive behind
 it, the calibration's comment, id and date; without one, "Raw units — no

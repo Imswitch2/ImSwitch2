@@ -563,7 +563,7 @@ class LaserModule(QtWidgets.QWidget):
         isModulated = self.isModulated
 
         # Graphical elements
-        self.setPointLabel = QtWidgets.QLabel(f'Setpoint [{valueUnits}]')
+        self.setPointLabel = QtWidgets.QLabel(f'P [{valueUnits}]')
         self.setPointLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.setPointEdit = QtWidgets.QLineEdit(str(initialPower))
         self.setPointEdit.setFixedWidth(50)
@@ -852,7 +852,7 @@ class LaserModule(QtWidgets.QWidget):
             return
         self.valueUnits = valueUnits
         self.valueDecimals = valueDecimals
-        self.setPointLabel.setText(f'Setpoint [{valueUnits}]')
+        self.setPointLabel.setText(f'P [{valueUnits}]')
         valueRangeMin, valueRangeMax = valueRange
         self.minpower.setText(str(valueRangeMin))
         self.maxpower.setText(str(valueRangeMax))
