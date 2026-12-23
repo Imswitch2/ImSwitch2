@@ -8,6 +8,7 @@ import pytest
 
 from imswitch.imcontrol.model import focus_lock_quality as flq
 from imswitch.imcontrol.view.widgets.FocusLockWidget import FocusLockWidget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 def _controller_module():
@@ -116,7 +117,7 @@ def test_a_wrong_signed_loop_is_shown_as_such_and_not_flipped(qtbot):
     widget.setCalibrationSlope(-10.0)           # the calibration says the loop needs −
     assert float(widget.kpEdit.text()) < 0
     assert widget.kpEdit.property('wrongSign') is True
-    assert 'WRONG SIGN' in widget.kpEdit.toolTip() and 'red' in widget.kpEdit.styleSheet()
+    assert 'WRONG SIGN' in widget.kpEdit.toolTip() and tokens.DANGER in widget.kpEdit.styleSheet()
     assert not widget.kiEdit.property('wrongSign')            # zero is not wrong
     assert widget.internalGains() == (25.0, 0.0)                   # untouched
     widget.setCalibrationSlope(10.0)

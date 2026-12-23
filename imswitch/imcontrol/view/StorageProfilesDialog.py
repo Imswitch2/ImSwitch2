@@ -15,6 +15,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcontrol.model import storage_profile_editor as _editor
 from imswitch.imcontrol.model.storage_profiles import MAX_CHUNK_BYTES, StorageProfileError
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 _MAX_CHUNK_GIB = MAX_CHUNK_BYTES // 2 ** 30
 
@@ -75,7 +76,7 @@ class StorageProfilesDialog(QtWidgets.QDialog):
         self.builtinLabel.setVisible(False)
         self.errorLabel = QtWidgets.QLabel()
         self.errorLabel.setWordWrap(True)
-        self.errorLabel.setStyleSheet('color: #b00020;')
+        self.errorLabel.setStyleSheet(tokens.statusStyle('error'))
         self.noteLabel = QtWidgets.QLabel()
         self.noteLabel.setWordWrap(True)
         self.statusLabel = QtWidgets.QLabel()

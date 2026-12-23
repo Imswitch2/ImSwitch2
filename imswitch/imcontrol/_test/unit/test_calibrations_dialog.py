@@ -171,7 +171,7 @@ def test_activation_is_refused_while_the_laser_is_on(dialog):
 def test_run_on_raw_units(dialog):
     assert dialog.controller.runLaserOnRawUnits('488')
     module = dialog.laserWidget.laserModules['488']
-    assert module.setPointLabel.text() == 'Setpoint [V]'
+    assert module.setPointLabel.text() == 'P [V]'
     assert dialog.controller._sessionSelection['488'] == 'raw'
     dialog.controller.saveSelectionToSetup(confirmed=True)
     props = json.loads(open(dialog.setupPath).read())['lasers']['488']['managerProperties']

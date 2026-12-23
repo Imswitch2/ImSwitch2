@@ -7,6 +7,7 @@ from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcommon.view.guitools.JsonEditorDialog import JsonEditorDialog
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 #: Lower display level: this percentile of the filled pixels, so a few dark
@@ -423,12 +424,12 @@ class BeadRecWidget(Widget):
         if axial and axialName is not None:
             item = QtWidgets.QListWidgetItem(f"Current - {axialName}")
             item.setData(QtCore.Qt.UserRole, {"isCurrent": True, "axialName": axialName})
-            item.setForeground(QtGui.QBrush(QtGui.QColor('gray')))
+            item.setForeground(QtGui.QBrush(QtGui.QColor(tokens.MUTED)))
             self.imageListWidget.insertItem(0, item)
         else:
             item = QtWidgets.QListWidgetItem("Current Run")
             item.setData(QtCore.Qt.UserRole, {"isCurrent": True, "axialName": None})
-            item.setForeground(QtGui.QBrush(QtGui.QColor('gray')))
+            item.setForeground(QtGui.QBrush(QtGui.QColor(tokens.MUTED)))
             self.imageListWidget.insertItem(0, item)
         self.selectionChanged()
 

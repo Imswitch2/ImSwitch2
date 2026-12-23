@@ -12,6 +12,7 @@ from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 #: Acquisition timing models offered by the widget. The mechanism behind
 #: 'triggered' depends on the detector, which the controller works out.
@@ -1107,7 +1108,7 @@ class TilingWidget(Widget):
 
     def setTiltPreview(self, text: str, ok: bool = True) -> None:
         self.tiltPreviewLabel.setText(text)
-        self.tiltPreviewLabel.setStyleSheet('' if ok else 'color: #d9534f;')
+        self.tiltPreviewLabel.setStyleSheet('' if ok else tokens.statusStyle('error'))
 
     def setLoadedTiltCalibration(self, path, plane, display_name: str = '') -> None:
         self._tiltCalibrationPath = str(Path(path).resolve())
