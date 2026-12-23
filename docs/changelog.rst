@@ -112,6 +112,7 @@ v0.4.1 (Unreleased)
 
 **Fixes**
 
+- **PyQt5 5.15.12 is excluded.** That release segfaults while the application object is created (seen on Linux with Python 3.11 to 3.13, in a fresh environment with nothing else installed): the ``qt.conf`` it builds into its QtCore module is read from freed memory. It stopped the whole test suite and every CI job on 2026-12-23. Only that release is excluded, so a fixed one is installed when it comes out.
 - **A recording says in the log what holds memory when it ends.** One line after every recording (*Memory after the recording: …*) gives the memory the ImSwitch process holds (on Windows also the most it has held), the memory free on the computer, and what the recording side accounts for: per detector the frames waiting for a reader, the latest frame and, for a Hamamatsu camera, the driver's reserved frame ring, plus the recordings kept in memory for ImProcess. Memory the process holds beyond that sum is held elsewhere. Added to find RAM that stayed high after scans on a MoNaLISA rig with Hamamatsu cameras; that cause is not found yet.
 
 - **The latest frame of a camera no longer keeps a whole block of frames in memory.** A camera driver hands the frames since the last read over as one block (the Hamamatsu driver: every frame since then, gigabytes after a backlog). The frame kept for the live view was a view of that block, so the block stayed in memory until the next read, after its frames were written. The kept frame is now a copy of its own. Simulated only.
