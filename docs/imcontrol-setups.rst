@@ -267,6 +267,15 @@ An added panel belongs to this session.  ImSwitch then asks:
 
 ImSwitch says which file it wrote and what changed.
 
+ImControl also saves some of its state into the setup it runs on (laser
+presets, the focus lock's camera crop, rotator positions, the panel layout
+and others; camera frame modes go to ``config/camera_roi_presets.json``
+instead, see :doc:`user-folder`). When the Config Studio has that setup open
+and saves it, what only ImControl changed meanwhile is kept, key by key
+(the status line names it); where both changed the same value, the Studio
+asks: keep yours, keep the file's (with your other changes), or cancel. The
+comparison pane saves the same way.
+
 .. note::
 
    A panel added this way works in the window at once, but its functions in

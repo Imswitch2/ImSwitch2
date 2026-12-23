@@ -576,7 +576,7 @@ class FocusLockController(ImConWidgetController):
                 focusParameters,
                 detector.actions,
                 detector.supportedBinnings,
-                getattr(self._setupInfo, 'rois', {}) or {},
+                self._focusCameraPresets(detector),
                 detector.croppable,
             )
         except Exception:
@@ -1053,6 +1053,14 @@ class FocusLockController(ImConWidgetController):
         # after clearing the editing flag so a camera that should remain
         # stopped is operable again.
         self._syncFocusCameraUi(self.focusCameraAcquisitionActive())
+
+    def _focusCameraPresets(self, detector):
+        """The saved frame modes offered for the focus camera (read-only
+        here): the register's and the setup's, for it and fitting its chip."""
+        from imswitch.imcontrol.model.roi_presets import RoiPresetStore
+        store = RoiPresetStore.load(self._setupInfo)
+        names = store.namesFor(self.camera, getattr(detector, 'fullShape', None))
+        return {name: store.get(name) for name in names}
 
     def _persistFocusCameraRoi(self, roi):
         """Persist only hardware-read-back geometry, never the requested ROI."""
