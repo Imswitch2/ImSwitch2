@@ -7,6 +7,7 @@ from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCap
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 from ._toolbuttons import makeReloadToolButton
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class PositionFlowLayout(QtWidgets.QLayout):
@@ -423,7 +424,7 @@ class RotatorWidget(Widget):
         self.viewWarning = QtWidgets.QLabel(
             'Focused View requires at least one named position.', self)
         self.viewWarning.setWordWrap(True)
-        self.viewWarning.setStyleSheet('color: #e6a34e;')
+        self.viewWarning.setStyleSheet(tokens.statusStyle('warn'))
         self.viewWarning.hide()
         header.addWidget(self.viewWarning, 1)
         self.viewButton = QtWidgets.QPushButton('Focused View', self)

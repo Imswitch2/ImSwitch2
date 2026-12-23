@@ -17,7 +17,7 @@ application.  The first start takes a minute: ImSwitch2 creates its
 ===========================
 
 The **Select hardware setup** dialog opens with ``example_no_hardware.json``
-already selected.  Keep it and click **OK**.
+already selected.  Keep it and click **Open setup**.
 
 .. image:: ./images/auto/setup-picker.png
    :alt: The setup picker with example_no_hardware.json selected.

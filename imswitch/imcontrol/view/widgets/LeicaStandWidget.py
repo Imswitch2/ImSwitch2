@@ -2,6 +2,7 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class LeicaStandWidget(Widget):
@@ -255,7 +256,7 @@ class LeicaStandWidget(Widget):
         self.settleStatus.setText(message)
         self.settleStatus.setVisible(bool(message))
         self.settleStatus.setToolTip(message)
-        self.settleStatus.setStyleSheet('color: #dc8348;' if error else '')
+        self.settleStatus.setStyleSheet(tokens.statusStyle('error' if error else None))
 
     def editSettlingPreferences(self, current):
         """Edit the fixed settling delay used by Leica stand movements."""
