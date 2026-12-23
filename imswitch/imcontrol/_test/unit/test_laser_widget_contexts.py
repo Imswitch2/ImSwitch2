@@ -1,5 +1,6 @@
 from imswitch.imcontrol.model import Options
 from imswitch.imcontrol.view.widgets.LaserWidget import LaserWidget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 def _widget(qtbot):
@@ -89,7 +90,7 @@ def test_scan_context_shows_amber_editing_banner_without_restyling_content(qtbot
 
     assert not widget.scanEditingLabel.isHidden()
     assert widget.scanEditingLabel.text() == 'EDITING SCAN POWERS'
-    assert '#d6b15d' in widget.scanEditingLabel.styleSheet().lower()
+    assert tokens.WARN_FILL.lower() in widget.scanEditingLabel.styleSheet().lower()
     assert widget.lasersGridContainer.styleSheet() == default_style
 
     widget.setPowerContext('live', emitSignal=False)

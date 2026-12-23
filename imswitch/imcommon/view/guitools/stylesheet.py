@@ -6,6 +6,7 @@ from qdarkstyle import DarkPalette
 from qtpy import QtGui, QtWidgets
 
 from imswitch.imcommon.model import dirtools
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 #: The identity Windows groups the taskbar entry under. Without one of its
@@ -107,15 +108,15 @@ def getBaseStyleSheet():
 
         QWidget {{
             font-size: 10px;
-            color: #EEECE5;
-            background-color: #0B1929;
-            selection-background-color: #375B79;
-            selection-color: #EEECE5;
+            color: {tokens.TEXT};
+            background-color: {tokens.BACKGROUND};
+            selection-background-color: {tokens.ACCENT};
+            selection-color: {tokens.TEXT};
         }}
 
         QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView, QMenu, QToolBar,
         QPushButton, QToolButton, QTabBar::tab {{
-            background-color: #11263B;
+            background-color: {tokens.SURFACE};
         }}
 
         QComboBox {{
@@ -157,7 +158,7 @@ def getBaseStyleSheet():
     # before it), to tell a slow or stuck restyle apart from other causes.
     if os.environ.get('IMSWITCH_PLAIN_STYLE', '').strip() not in ('', '0'):
         return baseStyleSheet
-    return baseStyleSheet + skin.read_text(encoding='utf-8').replace('@symbols', symbols)
+    return baseStyleSheet + tokens.render(skin.read_text(encoding='utf-8')).replace('@symbols', symbols)
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

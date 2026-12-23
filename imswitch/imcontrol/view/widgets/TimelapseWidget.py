@@ -5,6 +5,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.workflows.timelapse import IntervalMode, TimelapseKind
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 KIND_CAMERA = TimelapseKind.CAMERA.value
 KIND_SCAN = TimelapseKind.SCAN.value
@@ -33,7 +34,7 @@ _SETTLE_EDITOR_MAX_MS = 1e9
 
 #: The colour the other panels use for an error message (ScanCloakPanel,
 #: the Simple MoNaLISA panel), so a failed run reads the same everywhere.
-_ERROR_STYLE = 'color: #d9534f;'
+_ERROR_STYLE = tokens.statusStyle('error')
 
 
 class TimelapseWidget(Widget):

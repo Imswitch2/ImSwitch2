@@ -12,6 +12,7 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 SIMPLE = 'simple'
 ADVANCED = 'advanced'
@@ -173,7 +174,7 @@ class ScanCloakView(QtWidgets.QWidget):
 
     def showMessage(self, text, error=False):
         self.messageLabel.setText(text)
-        self.messageLabel.setStyleSheet('color: #d9534f;' if error else '')
+        self.messageLabel.setStyleSheet(tokens.statusStyle('error' if error else None))
 
 
 class ScanCloakPanel(Widget):
