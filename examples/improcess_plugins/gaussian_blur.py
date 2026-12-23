@@ -14,7 +14,7 @@ Shows three things beyond the minimal example:
   * ``supports_preview = True`` (with ``preserves_grid = True``): the panel's
     Preview / Clear / Live row, computed on the plane on screen.
 
-Copy into ~/.imswitch/improcess_plugins/ and Reload plugins.
+Copy into ImSwitchConfig/improcess_plugins/ and Reload plugins.
 """
 
 from imswitch.improcess.model.param_spec import ParamField

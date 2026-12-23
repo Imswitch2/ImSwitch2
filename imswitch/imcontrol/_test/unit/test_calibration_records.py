@@ -54,7 +54,7 @@ MEASURED_W = """# format: imswitch calibCsvPath LUT (raw drive -> optical power)
 5 0.00801597146
 """
 
-# The AA AOTF utility (utility_scripts/aa_aotf_calibration.py): mW, footer notes.
+# The AA AOTF utility (scripts/utilities/aa_aotf_calibration.py): mW, footer notes.
 AA_MW = """# Raw AOTF power, measured optical power [mW] | laser=561AOTF, wavelength=561 nm, frequency=96.5 MHz
 0.000000000000000000e+00 1.000000000000000021e-02
 5.000000000000000000e+02 2.500000000000000000e+00

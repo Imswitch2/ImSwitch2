@@ -11,7 +11,7 @@ These files show the two ways to declare an adapter.
 | File | Shows |
 |---|---|
 | `setup_snippet.json` | Adapters in the setup file's `processing.napariEndpoints` list. Config entries override built-in adapters with the same id. |
-| `napari_skimage_endpoints.py` | The same adapters as a **drop-in plugin file**: a module-level `NAPARI_ENDPOINTS` list, picked up from `~/.imswitch/improcess_plugins/` like any other drop-in plugin. |
+| `napari_skimage_endpoints.py` | The same adapters as a **drop-in plugin file**: a module-level `NAPARI_ENDPOINTS` list, picked up from `ImSwitchConfig/improcess_plugins/` like any other drop-in plugin. |
 
 ## Try it
 

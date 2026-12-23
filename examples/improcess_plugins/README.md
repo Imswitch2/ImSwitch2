@@ -10,7 +10,7 @@ subclasses (the step that turns a raw file into the first result).
 
 1. In any ImProcess window, choose **Plugins → Add plugin file…** and pick one
    of these `.py` files: it is copied into the plugins folder
-   (`~/.imswitch/improcess_plugins/`) and the plugins are reloaded in one step.
+   (`ImSwitchConfig/improcess_plugins/`) and the plugins are reloaded in one step.
    Or choose **Plugins → Open plugins folder…**, copy the file in yourself and
    choose **Plugins → Reload plugins** (or restart ImProcess).
 2. A processor now appears in the **Load plugin** dropdown of the Plugins
