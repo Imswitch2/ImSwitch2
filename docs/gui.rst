@@ -23,6 +23,31 @@ panel…** (see :ref:`adding-panels`).
    :doc:`how-to/auto-screenshots`.
 
 
+.. _emission-indicator:
+
+Laser emission indicator
+========================
+
+The top right of ImControl's menu bar says what the software has done with
+the lasers. It is the commanded state, not a reading from the hardware:
+check the laser itself before working near the beam path.
+
+* *Lasers off* (grey): no scan is running and every laser of the setup has
+  reported off.
+* *Laser on: 488* (amber frame, a dot in the line colour): switched on from
+  the Laser panel, a preset or a script.
+* *Scan running* (amber fill): a scan switches its own lasers, which are not
+  listed; this state lasts from the scan's start to its end.
+* *Laser state unknown: 405* (amber frame): the laser has reported no state,
+  for instance because its switch-off at start-up failed, or the setup has
+  no Laser panel.
+
+Hover over it for the full sentence. A refused switch that the Laser panel
+puts back is shown as put back.
+
+In the Laser panel, each laser's on/off switch sits next to its name, so it
+stays in view when a narrow panel scrolls the power controls sideways.
+
 .. _common-stop:
 
 Stop
@@ -1377,7 +1402,7 @@ do not.
 **Units and power calibrations.**  A laser's setpoint is a 0–100 % value
 while a power calibration is in force for it, and otherwise the laser's own
 unit and range (volts, AOTF amplitude, mW, ...) — the unit is always in the
-*Setpoint [...]* label.  Hovering the setpoint shows what it means: with a
+*P [...]* label.  Hovering the setpoint shows what it means: with a
 calibration, the optical power the curve predicts at the current value and
 where that was measured ("7.44 mW at back focal plane"), the drive behind
 it, the calibration's comment, id and date; without one, "Raw units — no

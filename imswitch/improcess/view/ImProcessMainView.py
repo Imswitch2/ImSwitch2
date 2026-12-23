@@ -53,6 +53,7 @@ from .SegmentationWidget import SegmentationWidget
 from .tool_menu import make_menu_button, populate_category_menu
 from .guitools import BetterPushButton
 from .icons import improcessIcon
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 # The largest fraction of the screen this window may insist on. Anything above
@@ -592,7 +593,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             QtCore.Qt.TextSelectableByMouse
         )
         self.sourceInspectionLabel.setStyleSheet(
-            'QLabel { color: #d08b28; padding: 4px; }'
+            f'QLabel {{ color: {tokens.WARN}; padding: 4px; }}'
         )
         self.sourceInspectionLabel.hide()
         parameterGrid.addWidget(self.sourceInspectionLabel, 2, 0)
@@ -2464,7 +2465,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             label.clear()
             label.hide()
             return
-        colour = '#c0392b' if severity == 'error' else '#d08b28'
+        colour = tokens.DANGER if severity == 'error' else tokens.WARN
         label.setStyleSheet(f'QLabel {{ color: {colour}; padding: 4px; }}')
         label.setText(summary)
         label.show()

@@ -10,6 +10,7 @@ from __future__ import annotations
 from qtpy import QtCore, QtWidgets
 
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 _ROLE = QtCore.Qt.UserRole
 
@@ -49,7 +50,7 @@ class CalibrationsWidget(Widget):
         self.setupBanner = QtWidgets.QLabel('')
         self.setupBanner.setWordWrap(True)
         self.setupBanner.setStyleSheet(
-            'background-color: #fff4e5; color: #663c00; padding: 6px; border-radius: 3px;')
+            f'background-color: {tokens.WARN_FILL}; color: {tokens.TEXT_STRONG}; padding: 6px; border-radius: 3px;')
         self.setupBanner.hide()
 
         self.tree = QtWidgets.QTreeWidget()
@@ -124,7 +125,7 @@ class CalibrationsWidget(Widget):
 
         self.blockedLabel = QtWidgets.QLabel('')
         self.blockedLabel.setWordWrap(True)
-        self.blockedLabel.setStyleSheet('color: #757575;')
+        self.blockedLabel.setStyleSheet(tokens.statusStyle('muted'))
 
         right = QtWidgets.QWidget()
         rightLayout = QtWidgets.QVBoxLayout(right)
@@ -143,7 +144,7 @@ class CalibrationsWidget(Widget):
         splitter.setStretchFactor(1, 1)
 
         self.storeLabel = QtWidgets.QLabel('')
-        self.storeLabel.setStyleSheet('color: #757575;')
+        self.storeLabel.setStyleSheet(tokens.statusStyle('muted'))
         self.storeLabel.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.statusLabel = QtWidgets.QLabel('')
         self.statusLabel.setWordWrap(True)
@@ -291,7 +292,7 @@ class CalibrationsWidget(Widget):
 
     def setStatus(self, text, error=False):
         self.statusLabel.setText(text)
-        self.statusLabel.setStyleSheet('color: #b3261e;' if error else '')
+        self.statusLabel.setStyleSheet(tokens.statusStyle('error' if error else None))
 
     def setSetupBanner(self, text):
         self.setupBanner.setText(text)

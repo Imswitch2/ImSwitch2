@@ -12,6 +12,7 @@ from imswitch.imcontrol.model.devices import (
     DeviceRuntimeMode,
 )
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 _CATEGORY_LABELS = {
@@ -39,11 +40,11 @@ _CATEGORY_ORDER = {
 }
 
 _HEALTH_COLORS = {
-    "ok": "#2e7d32",
-    "issue": "#c62828",
-    "mixed": "#ef6c00",
-    "warning": "#ef6c00",
-    "neutral": "#757575",
+    "ok": tokens.OK,
+    "issue": tokens.DANGER,
+    "mixed": tokens.WARN,
+    "warning": tokens.WARN,
+    "neutral": tokens.MUTED,
 }
 
 _HEALTH_LABELS = {
@@ -315,11 +316,28 @@ class HardwareStatusWidget(Widget):
         top.addWidget(self.reconnectButton)
         top.addWidget(self.refreshButton)
 
+        # With nothing to list, say what to do instead of an empty box and
+        # ten empty detail rows.
+        self.emptyLabel = QtWidgets.QLabel(
+            'No devices to show. Press Refresh to check again.')
+        self.emptyLabel.setWordWrap(True)
+        self.emptyLabel.setAlignment(QtCore.Qt.AlignCenter)
+        self.emptyLabel.setStyleSheet(tokens.statusStyle('muted') + ' padding: 24px;')
+        self.detailsGroup = detailsGroup
+
         layout = QtWidgets.QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.startupGroup)
+        layout.addWidget(self.emptyLabel, 1)
         layout.addWidget(self.tree, 1)
         layout.addWidget(detailsGroup)
+        self._showEmptyState()
+
+    def _showEmptyState(self) -> None:
+        empty = self.tree.topLevelItemCount() == 0
+        self.emptyLabel.setVisible(empty)
+        self.tree.setVisible(not empty)
+        self.detailsGroup.setVisible(not empty)
 
     def setStartupMessages(self, rows) -> None:
         """``rows``: ``(level, title, text, detail)``, errors first; the
@@ -418,6 +436,7 @@ class HardwareStatusWidget(Widget):
             self.tree.setCurrentItem(target)
         else:
             self._clearDetails()
+        self._showEmptyState()
         self._updateReconnectButton()
 
     def setReconnectBusy(self, busy: bool, message: str | None = None) -> None:

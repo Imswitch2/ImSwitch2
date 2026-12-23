@@ -3,6 +3,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 from .PoincareView import PoincareView
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class _InstrumentBox(QtWidgets.QGroupBox):
@@ -86,7 +87,7 @@ class _InstrumentBox(QtWidgets.QGroupBox):
 
         self.messageLabel = QtWidgets.QLabel('')
         self.messageLabel.setWordWrap(True)
-        self.messageLabel.setStyleSheet('color: gray;')
+        self.messageLabel.setStyleSheet(tokens.statusStyle('muted'))
         layout.addWidget(self.messageLabel)
 
 

@@ -27,6 +27,8 @@ class PickSetupDialog(QtWidgets.QDialog):
             QtCore.Qt.Horizontal,
             self
         )
+        # Say what OK does: the program starts on the chosen setup.
+        self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Open setup')
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 

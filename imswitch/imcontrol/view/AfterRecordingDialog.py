@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.model import recording_actions as ra
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 _KIND_LABELS = {
     ra.KIND_COPY: 'Copy to folder',
@@ -321,7 +322,7 @@ class AfterRecordingDialog(QtWidgets.QDialog):
         label.setText(text)
         label.setToolTip(text)
         failed = [p for p in problems if not p.startswith('checking the ')]
-        label.setStyleSheet('color: #b00020;' if failed else '')
+        label.setStyleSheet(tokens.statusStyle('error' if failed else None))
 
     def _startChecks(self) -> None:
         """Ask a worker thread about each copy destination or script not checked

@@ -48,7 +48,7 @@ def test_a_loaded_calibration_shows_percent(rig488):
     controller, widget, manager, _ = rig488
     module = widget.laserModules['488']
     assert manager.usesCalibrationLookup() and manager.valueUnits == '%'
-    assert module.setPointLabel.text() == 'Setpoint [%]' and module.maxpower.text() == '100'
+    assert module.setPointLabel.text() == 'P [%]' and module.maxpower.text() == '100'
     assert not module.calibrationIndicator.isVisibleTo(module)
 
 
@@ -68,7 +68,7 @@ def test_a_calibration_that_does_not_load_gives_raw_units_and_a_visible_report(
     module = widget.laserModules['488']
     assert not manager.usesCalibrationLookup() and manager.valueUnits == 'V'
     assert manager.powerCalibrationResolution().failed
-    assert module.setPointLabel.text() == 'Setpoint [V]' and module.maxpower.text() == '5.0'
+    assert module.setPointLabel.text() == 'P [V]' and module.maxpower.text() == '5.0'
     assert module.calibrationIndicator.isVisibleTo(module)
     assert module.setPointEdit.toolTip().startswith('Raw units — the calibration did not load')
     controller.setLaserValue('488', 2.5)           # a volt value goes out as volts
@@ -81,7 +81,7 @@ def test_managers_that_ignore_the_key_no_longer_flip_the_ui(tmp_path, qtbot):
     plain = rig.RawOnlyLaserManager(rig.laser_info(calibCsvPath=''), 'plain')
     controller, widget = rig.laser_controller({'cobolt': cobolt, 'plain': plain}, qtbot)
     module = widget.laserModules['cobolt']
-    assert module.setPointLabel.text() == 'Setpoint [mW]' and module.maxpower.text() == '5.0'
+    assert module.setPointLabel.text() == 'P [mW]' and module.maxpower.text() == '5.0'
     assert module.calibrationIndicator.isVisibleTo(module)          # named but not applied
     assert 'does not apply power calibrations' in module.setPointEdit.toolTip()
     assert not widget.laserModules['plain'].calibrationIndicator.isVisibleTo(
@@ -189,7 +189,7 @@ def test_swap_resets_the_setpoint_to_the_bottom_of_the_new_scale(rig488, qtbot):
 
     controller.setLaserCalibrationTable('488', None)       # raw units
     module = widget.laserModules['488']
-    assert module.setPointLabel.text() == 'Setpoint [V]' and module.maxpower.text() == '5.0'
+    assert module.setPointLabel.text() == 'P [V]' and module.maxpower.text() == '5.0'
     assert manager.valueUnits == 'V' and daq.analog[-1] == 0.0
     assert controller._commChannel.sharedAttrs[('Laser', '488', 'Calibration')] is None
     assert not module.calibrationIndicator.isVisibleTo(module)

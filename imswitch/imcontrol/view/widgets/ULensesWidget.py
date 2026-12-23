@@ -7,6 +7,7 @@ from imswitch.imcommon.algorithms.grid_localization import (
 )
 from imswitch.imcontrol.view import guitools
 from .basewidgets import NapariHybridWidget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class ULensesWidget(NapariHybridWidget):
@@ -322,7 +323,7 @@ class ULensesWidget(NapariHybridWidget):
 
     def setLocalizationStatus(self, text, *, error=False):
         self.statusLabel.setText(str(text))
-        self.statusLabel.setStyleSheet('color: #a33;' if error else 'color: #666;')
+        self.statusLabel.setStyleSheet(tokens.statusStyle('error' if error else 'muted'))
         self.statusLabel.setToolTip(str(text))
 
     def getPlotGraphicsItem(self):
