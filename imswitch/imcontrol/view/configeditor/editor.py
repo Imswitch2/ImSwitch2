@@ -32,6 +32,7 @@ from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QFontDatabase, QPalette, QColor
 from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools import theme_tokens
 from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialogButtonBox,
@@ -6654,8 +6655,8 @@ class MainWindow(QMainWindow):
         self._upgrade_banner = QFrame()
         self._upgrade_banner.setObjectName("formatUpgradeBar")
         self._upgrade_banner.setStyleSheet(
-            "QFrame#formatUpgradeBar { background:rgba(217, 140, 43, 0.14); "
-            "border-bottom:1px solid #D98C2B; }"
+            f"QFrame#formatUpgradeBar {{ background:{theme_tokens.WARN_FILL}; "
+            f"border-bottom:1px solid {theme_tokens.WARN}; }}"
         )
         upgrade_row = QHBoxLayout(self._upgrade_banner)
         upgrade_row.setContentsMargins(10, 4, 10, 4)
