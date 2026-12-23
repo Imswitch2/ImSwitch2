@@ -2,6 +2,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class PositionerWidget(Widget):
@@ -491,8 +492,8 @@ class PositionerWidget(Widget):
             preview.setText('Coarse: -')
 
     def _refreshStepModeStyles(self):
-        fineStyle = 'color: gray;' if self._coarseMode else ''
-        coarseStyle = 'font-weight: bold;' if self._coarseMode else 'color: gray;'
+        fineStyle = tokens.statusStyle('muted') if self._coarseMode else ''
+        coarseStyle = 'font-weight: bold;' if self._coarseMode else tokens.statusStyle('muted')
         for positionerName, axes in self._positionerAxes.items():
             for axis in axes:
                 suffix = self._getParNameSuffix(positionerName, axis)
@@ -540,10 +541,10 @@ class PositionerWidget(Widget):
     def _setReferenceIndicator(self, label, referenced):
         if referenced:
             label.setText('✓ Referenced')
-            label.setStyleSheet('color: #2e7d32; font-weight: bold;')
+            label.setStyleSheet(tokens.statusStyle('ok', bold=True))
         else:
             label.setText('⚠ Unreferenced')
-            label.setStyleSheet('color: #b26a00; font-weight: bold;')
+            label.setStyleSheet(tokens.statusStyle('warn', bold=True))
 
     def _clearReferenceDialog(self):
         self._referenceDialog = None

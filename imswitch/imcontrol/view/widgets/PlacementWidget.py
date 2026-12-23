@@ -10,6 +10,7 @@ from __future__ import annotations
 from qtpy import QtCore, QtWidgets
 
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 _NONE = '(none)'
 
@@ -142,7 +143,7 @@ class PlacementWidget(Widget):
 
     def setStatus(self, text, error=False):
         self.statusLabel.setText(text)
-        self.statusLabel.setStyleSheet('color: #b71c1c;' if error else '')
+        self.statusLabel.setStyleSheet(tokens.statusStyle('error' if error else None))
 
     def setEditable(self, editable):
         """Greyed out when there is no placement service."""

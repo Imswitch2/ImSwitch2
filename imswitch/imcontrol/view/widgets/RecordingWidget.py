@@ -4,6 +4,7 @@ from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.shortcut import shortcut
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 
 class _ElidedLabel(QtWidgets.QLabel):
@@ -40,7 +41,7 @@ class _ElidedLabel(QtWidgets.QLabel):
 
 #: Text colour of the status line by level, the colours the scan panels use
 #: for their own error and warning lines (the style sheet has no roles).
-_STATUS_COLOURS = {'error': '#d9534f', 'warning': '#d98c10'}
+_STATUS_COLOURS = {'error': tokens.DANGER, 'warning': tokens.WARN}
 
 
 def _breakablePath(text):
@@ -130,7 +131,7 @@ class RecordingWidget(Widget):
         self.filenameEdit = QtWidgets.QLineEdit('Current time')
         self.scanFilenameSuffixLabel = _ElidedLabel()
         self.scanFilenameSuffixLabel.setVisible(False)
-        self.scanFilenameSuffixLabel.setStyleSheet('color: #d98c10;')
+        self.scanFilenameSuffixLabel.setStyleSheet(tokens.statusStyle('warn'))
 
         # Snap and recording buttons
         self.snapTIFFButton = guitools.BetterPushButton('Snap', icon=instrumentIcon('camera'))
@@ -139,6 +140,7 @@ class RecordingWidget(Widget):
                                           QtWidgets.QSizePolicy.Expanding)
         self.recButton = _RecButton('REC', icon=instrumentIcon('record'))
         self.recButton.setStyleSheet("font-size:16px")
+        self.recButton.setProperty('recordAction', 'rec')  # midnight.qss: fill while recording
         self.recButton.setCheckable(True)
         self.recButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                      QtWidgets.QSizePolicy.Expanding)
@@ -383,6 +385,18 @@ class RecordingWidget(Widget):
 
         self.snapTIFFButton.clicked.connect(self.sigSnapRequested)
         self.recButton.toggled.connect(self.sigRecToggled)
+
+        # A mode's "n /" progress shows only while that mode is chosen: four
+        # idle "0 /" read as four counters that had not started.
+        for radio, counter in ((self.specifyFrames, self.currentFrame),
+                               (self.specifyTime, self.currentTime),
+                               (self.recTimelapseBtn, self.currentTimelapseFrame),
+                               (self.recScanLapseBtn, self.currentLapse)):
+            policy = counter.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            counter.setSizePolicy(policy)
+            counter.setVisible(radio.isChecked())
+            radio.toggled.connect(counter.setVisible)
         self.timeLapseEdit.editingFinished.connect(
             self.sigScanSeriesSettingsEdited.emit
         )

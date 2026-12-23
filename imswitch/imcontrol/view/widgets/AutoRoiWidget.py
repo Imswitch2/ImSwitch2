@@ -2,10 +2,11 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 #: (mode, label, typical object size in pixels)
 FIND_MODES = (('cells', 'Cells / nuclei', 20.0), ('spots', 'Spots', 6.0), ('any', 'Any structure', 20.0))
-_MUTED = 'color: #8c8c8c;'
+_MUTED = tokens.statusStyle('muted')
 
 
 class AutoRoiWidget(Widget):
