@@ -116,7 +116,6 @@ DATA_PACKAGES = [
     'superqt',
     'qtawesome',    # icon fonts
     'qdarkstyle',   # .qss stylesheets and rc resources
-    'colour',
     'ome_zarr',
 ]
 

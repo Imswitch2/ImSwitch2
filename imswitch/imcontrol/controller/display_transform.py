@@ -255,3 +255,23 @@ class TransformedVolume:
                 image[planeIndex], None, transform)[0]
         self._lastFlat = flat
         return self._buffer, self._scale
+
+
+def crop_displayed_roi(image, bounds, transform: DisplayTransform | None = None):
+    """The part of a detector frame inside a ROI drawn on the displayed image.
+
+    ``bounds`` is ``(x0, y0, x1, y1)`` in displayed pixels (x: column, y:
+    row), as the viewer's ROI items give it; ``image`` is the raw frame, which
+    is shown through ``transform``. The ROI is clipped to the image; one that
+    does not overlap it gives an empty array.
+    """
+    from imswitch.imcommon.algorithms.bead_recognition import normalize_roi_bounds
+
+    shown = np.asarray(image)
+    if transform is not None:
+        shown = apply_display_transform(shown, None, transform)[0]
+    try:
+        roi = normalize_roi_bounds(bounds, shown.shape[-2:])
+    except ValueError:
+        return shown[..., 0:0, 0:0]
+    return shown[..., roi.y0:roi.y1, roi.x0:roi.x1]

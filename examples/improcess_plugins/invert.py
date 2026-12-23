@@ -1,6 +1,6 @@
 """Invert intensities — the minimal ImProcess drop-in analysis plugin.
 
-Copy this file into ~/.imswitch/improcess_plugins/ (Plugins -> Open plugins
+Copy this file into ImSwitchConfig/improcess_plugins/ (Plugins -> Open plugins
 folder..., or pick it with Plugins -> Add plugin file...) and Reload plugins.
 "Invert" then appears in the Load-plugin dropdown of the Plugins toolbar.
 """

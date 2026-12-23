@@ -11,17 +11,20 @@ def joinModulePath(segment1, segment2):
     checks. """
 
     if not isinstance(segment1, str) or not isinstance(segment2, str):
-        print(segment1)
-        print(segment2)
-        raise TypeError('Module path segments must be strings')
+        raise TypeError(f'Module path segments must be strings, not '
+                        f'{segment1!r} and {segment2!r}')
 
     if not segment1.endswith('.'):
         segment1 += '.'
 
     joinedPath = segment1 + segment2
+    # Letters, digits, '_' and '.' only. (The old range A-z also let
+    # [ \\ ] ^ and ` through.) Callers rely on ValueError: a namespaced
+    # plugin id such as "thorlabs.kinesis-stage" is "not a module path".
     if ('..' in joinedPath or not joinedPath.startswith(segment1)
-            or bool(re.search('[^A-z0-9.]', joinedPath))):
-        raise ValueError('Module path segments include ".." or invalid characters')
+            or re.search(r'[^A-Za-z0-9_.]', joinedPath)):
+        raise ValueError(f'Module path segments include ".." or invalid characters: '
+                         f'{joinedPath!r}')
 
     return joinedPath
 
