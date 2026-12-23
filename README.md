@@ -15,8 +15,8 @@
          <sub>An 80-second tour — widefield, confocal/STED, and a custom super-resolution setup, all from one configuration.</sub>
      Leave the URL bare: an uploaded attachment URL is the only form GitHub expands into a
      player.  Wrapping it in a markdown link leaves a link, and a <video> tag is stripped by the
-     README sanitizer.  The same (old) film is committed at docs/images/imswitch2-demo.mp4; its
-     1080p master is in docs/promo/20s-demo/video-v6/ (that tree is not tracked). -->
+     README sanitizer.  Its 1080p master is in docs/promo/20s-demo/video-v6/ (that tree is not
+     tracked). -->
 
 **Modular, configuration-driven microscope control — built for safety, testability, and AI-assisted development.**
 

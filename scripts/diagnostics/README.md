@@ -15,7 +15,7 @@ ImSwitch2 environment, from the repository root.
 | `ic4_cam.py` | Standalone IC4 probe: verifies one distinct frame per software or hardware trigger via a `QueueSink`. |
 | `measure_laser_rep_rate.py` | Measures the laser repetition rate and period jitter on a Swabian Time Tagger without the GUI: the same measurement `facade.time_tagger.rep_rate()` makes from a script (sync divided, conditional filter off, card restored afterwards). The result feeds the FLIM detector's `laser_rep_rate_mhz`; `--simulation` runs it on the mock card. |
 | `repro-single-axis-scan.py` | Demonstrator that single-axis and degenerate galvo/piezo scan designs generate (historical crash repro). |
-| `test_standa_motrot.py` | Standa motor/rotation stage serial test: queries the device serial number via `ASRL8::INSTR`. |
+| `smaract_stage_check.py` | SmarACT stage through ImSwitch's manager and the setup's `SmarACT` positioner: reads the position, moves each axis once, moves every axis to 0. Asks before the stage moves. |
 
 For automated tests that run in CI see `imswitch/imcontrol/_test/`. Operator
 tools live in `scripts/utilities/`; developer generators in `tools/`.
