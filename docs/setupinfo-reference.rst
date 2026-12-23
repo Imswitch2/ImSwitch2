@@ -1653,8 +1653,26 @@ napari plugin adapters that results can be sent to; see :doc:`improcess-napari-p
 rois
 ----
 
-Optional map of ROI preset names to :class:`ROIInfo` objects.
-Additional detector ROI presets available in the detector settings widget.
+Optional map of frame preset names to :class:`ROIInfo` objects: frame modes
+the setup itself offers in Image frame (and, read-only, in the focus lock's
+camera settings), under these names.
+
+Frame modes saved in ImControl (*Add frame mode*) no longer go here: they go
+to the register on this computer, ``config/camera_roi_presets.json`` (see
+:doc:`user-folder`), so that saving one changes neither the setup nor its
+hash, nor stops a shipped demo from being updated. The presets here are
+offered beside the register's; where a camera has a register preset of the
+same name, that one. *Delete* removes a register preset only (a setup preset
+of the same name is offered again); a preset only the setup holds is removed
+from the setup file, and the dialog says so. A register that cannot be read,
+or is of a newer version, is not used and never overwritten.
+
+Each camera is offered the presets that fit its chip (``x + w`` and
+``y + h`` within the full frame), and of the register's those saved from it
+(overwriting a setup preset makes one for every camera). A mode a camera is
+not offered shows as *Custom*.
+``Full chip`` and ``Custom`` are the built-in modes and name no preset (one
+here of that name is skipped, with a warning in the log).
 
 Key fields (per ROI):
 
@@ -1668,12 +1686,6 @@ Key fields (per ROI):
 .. code-block:: json
 
    "rois": {
-       "Full chip": {
-           "x": 0,
-           "y": 0,
-           "w": 2448,
-           "h": 2048
-       },
        "Center 200x200": {
            "x": 1124,
            "y": 924,
@@ -1728,15 +1740,18 @@ deviceCategorySettings
 
 Optional settings that apply to a whole device category rather than to one
 device, keyed by category name (``lasers``, ``positioners``, ...).  The config
-editor edits them with the **Settings** button in each category header.
+editor edits them with the **Settings** button in a category header, shown
+for a category ImSwitch reads settings of (``lasers``) or where the setup
+already holds keys for it.
 
 * ``lasers.powerMode`` (``"coupled"`` | ``"separated"``, default
   ``"coupled"``): ``coupled`` uses the current Live power during scans;
   ``separated`` keeps independent Live and Scan power settings.
 
-Any other key is kept as written: the editor's **Add property** button adds
-freeform keys (JSON values), and the Custom tab lists, edits and removes them.
-ImSwitch itself reads only the keys documented here.
+ImSwitch reads only the keys documented here. Any other key is kept as
+written but does nothing: the validator warns about it
+(``category.unread-key``), the category header counts it as "not read by
+ImSwitch", and the dialog lists it so it can be removed.
 
 **Example**:
 

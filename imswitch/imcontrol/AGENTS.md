@@ -34,7 +34,8 @@ Paths below are relative to this package.
 | `model/storage_profile_editor.py` | what the Storage combo and Preferences > Storage profiles… need: `profile_choices`, `ProfileEditor` (Qt-free) |
 | `model/metadata_template.py` | the lab's metadata template (a JSON file in the user config folder): fields under Session notes, written as `notes:<key>`; `refusal` for empty required fields (Qt-free) |
 | `model/recording_actions.py`, `model/recording_copy.py`, `model/recording_action_runner.py`, `controller/controllers/AfterRecordingController.py` | after-recording actions (Preferences > After recording…), Qt-free: the action list in the user config folder (after_recording_actions.json), verified copy worker, runner (scripts, copies and opening held while anything acquires, merged per action), and the API-only controller that follows `RecordingManager.sigFilesWritten`; dialog `view/AfterRecordingDialog.py` |
-| `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/` |
+| `model/configeditor/` | schema extraction, catalogs, checked-in `schemas/`; `disk_merge.py`: a Config Studio save keeps what ImControl saved into the open setup |
+| `model/roi_presets.py` | Image frame's saved frame modes: register camera_roi_presets.json in the user config folder, plus the setup's own `rois`; read by `SettingsController` and `FocusLockController` |
 | `view/configeditor/editor.py` | the Config Studio (standalone-capable PyQt5 script) |
 | `model/autoroi/` | Auto ROI panel's Qt-free core: proposer, tracker, learner (scikit-learn optional), teacher (questions, agreement, auto-accept gate), profiles, advisor (suggestions only), session; design in `docs/auto-roi.rst` |
 | `controller/CommunicationChannel.py` | intra-module signal bus + `scanWorkflow` service; `signals()` is the script contract |

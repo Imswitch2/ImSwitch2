@@ -331,6 +331,9 @@ def validate_setup_data(
 
     # 4. Values ImControl's loader cannot read as their field's type
     diagnostics.extend(_validate_setup_values(data))
+
+    # 5. Category-wide settings nothing reads
+    diagnostics.extend(_validate_category_settings(data))
     
     return ValidationReport(
         path=source_path,
@@ -543,6 +546,50 @@ def _validate_kind_fields(data: dict, jsonschema) -> list[SetupDiagnostic]:
                     path=path,
                 ))
     return diagnostics
+
+
+def category_setting_keys() -> dict:
+    """The category-wide settings ImSwitch reads (``deviceCategorySettings``),
+    per category: the fields of the Config Studio's category schemas."""
+    import json
+    from pathlib import Path
+    base = (Path(__file__).resolve().parents[2] / 'view' / 'configeditor'
+            / 'builtin_templates' / 'categories')
+    keys = {}
+    for path in sorted(base.glob('*.json')) if base.is_dir() else ():
+        try:
+            schema = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        fields = schema.get('fields') or []
+        keys[schema.get('category') or path.stem] = {
+            f['key'] for f in fields if isinstance(f, dict) and 'key' in f}
+    return keys
+
+
+def _validate_category_settings(data: dict) -> list[SetupDiagnostic]:
+    """A ``deviceCategorySettings`` key no category schema defines is read
+    by nothing: say so, rather than let it look like a setting."""
+    settings = data.get('deviceCategorySettings')
+    if not isinstance(settings, dict):
+        return []
+    known = category_setting_keys()
+    out = []
+    for category, values in settings.items():
+        if not isinstance(values, dict):
+            continue
+        read = known.get(category, set())
+        for key in values:
+            if key in read:
+                continue
+            where = (f'the only {category} settings ImSwitch reads are '
+                     f'{", ".join(sorted(read))}' if read
+                     else f'ImSwitch reads no {category}-wide settings')
+            out.append(SetupDiagnostic(
+                severity='warning', code='category.unread-key',
+                message=f'deviceCategorySettings.{category}.{key} does nothing: {where}.',
+                path=('deviceCategorySettings', category, key)))
+    return out
 
 
 def _validate_setup_values(data: dict) -> list[SetupDiagnostic]:

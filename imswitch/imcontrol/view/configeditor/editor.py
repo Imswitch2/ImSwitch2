@@ -330,8 +330,9 @@ def _load_category_schemas() -> dict:
 
     Category settings are stored separately from device dictionaries under
     ``deviceCategorySettings``. Explicit schemas define actual fields; after
-    loading, the registry is completed with empty schemas so every device
-    category exposes the same Settings affordance.
+    loading, the registry is completed with empty schemas, and a category's
+    Settings button shows where its schema has fields or the setup already
+    holds keys for it (to remove them: nothing reads them).
     """
     schemas: dict = {}
     base = Path(__file__).resolve().parent / "builtin_templates" / "categories"
@@ -1916,6 +1917,7 @@ class DeviceCanvas(QScrollArea):
             if custom_keys:
                 summary_parts.append(
                     f"{len(custom_keys)} custom propert{'y' if len(custom_keys) == 1 else 'ies'}"
+                    " (not read by ImSwitch)"
                 )
             if summary_parts:
                 summary_lbl = QLabel(
@@ -1928,7 +1930,9 @@ class DeviceCanvas(QScrollArea):
 
         hlay.addStretch()
 
-        if category_schema:
+        # Only where there is a setting ImSwitch reads, or keys to tidy away:
+        # an empty dialog that takes any key invited settings that do nothing.
+        if category_schema and (category_schema.get("fields") or category_values):
             settings_btn = QPushButton("Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
@@ -7083,7 +7087,12 @@ class MainWindow(QMainWindow):
                 else:
                     with open(self._compare_path, encoding="utf-8") as fh:
                         self._compare_data = json.load(fh)
+                self._compare_upgrade = self._upgrade_for_pane(self._compare_path,
+                                                               self._compare_data)
+                if self._compare_upgrade:
+                    self._compare_data = self._compare_upgrade.pop("data")
                 self._remember_runtime_document("compare")
+                self._remember_disk_state(self._compare_path, slot="compare")
                 self._refresh_comparison_view()
         except Exception:
             self._compare_data = {}
@@ -7127,6 +7136,7 @@ class MainWindow(QMainWindow):
         self._compare_data = data
         self._compare_path = path
         self._remember_runtime_document("compare")
+        self._remember_disk_state(path, slot="compare")
         self._compare_modified = False
         self._compare_pane.set_selected_path(path)
         self._compare_summary.set_selected_path(path)
@@ -7145,15 +7155,22 @@ class MainWindow(QMainWindow):
         if backup is False:
             return False
         try:
-            if backup is not None and not backup.exists():
-                backup.write_bytes(upgrade["original"])
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._compare_data)
             else:
                 data_to_write = copy.deepcopy(self._compare_data)
                 if "others" in data_to_write and not data_to_write["others"]:
                     del data_to_write["others"]
+            merged = self._merge_disk_changes(self._compare_path, data_to_write, "compare")
+            if merged is None:
+                return False                        # cancelled at a conflict
+            data_to_write, carried = merged
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             _write_json_atomically(self._compare_path, data_to_write)
+            self._remember_disk_state(self._compare_path, written=data_to_write, slot="compare")
+            if carried:
+                self._show_carried("compare")
             self._compare_modified = False
             self._compare_upgrade = None
             self._compare_pane.set_modified(False)
@@ -7170,6 +7187,7 @@ class MainWindow(QMainWindow):
             return
         self._data = {"setupFormat": _CURRENT_SETUP_FORMAT}
         self._data.update({cat: {} for cat in DEVICE_CATS})
+        self._forget_disk_state()
         self._data["availableWidgets"] = []
         self._path = ""
         self._set_format_upgrade(None)
@@ -7222,6 +7240,7 @@ class MainWindow(QMainWindow):
                 self._data = upgrade.pop("data")
             self._path = path
             self._set_format_upgrade(upgrade)
+            self._remember_disk_state(path)
             self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
@@ -7378,8 +7397,10 @@ class MainWindow(QMainWindow):
                 self._runtime_setup_path = None
             if was_current:
                 self._path = str(target)
+                self._rename_disk_state("primary", target)
             if was_compare:
                 self._compare_path = str(target)
+                self._rename_disk_state("compare", target)
             if old_resolved in self._saved_files:
                 self._saved_files.discard(old_resolved)
                 self._saved_files.add(self._resolved_path(target))
@@ -7437,6 +7458,7 @@ class MainWindow(QMainWindow):
             if is_compare:
                 self._compare_path = ""
                 self._compare_data = {}
+                self._forget_disk_state("compare")
                 self._compare_modified = False
                 self._compare_canvas.load({})
             if is_current:
@@ -7503,8 +7525,6 @@ class MainWindow(QMainWindow):
         if backup is False:
             return
         try:
-            if backup is not None and not backup.exists():
-                backup.write_bytes(upgrade["original"])
             # Delegate transform to shared helper when available
             if _io_module is not None:
                 data_to_write = _io_module.prepare_for_save(self._data)
@@ -7513,7 +7533,14 @@ class MainWindow(QMainWindow):
                 # Strip empty "others" dict to keep saved JSON clean
                 if "others" in data_to_write and not data_to_write["others"]:
                     del data_to_write["others"]
+            merged = self._merge_disk_changes(path, data_to_write)
+            if merged is None:
+                return                              # cancelled at a conflict
+            data_to_write, carried = merged
+            if backup is not None and not backup.exists():
+                backup.write_bytes(upgrade["original"])
             _write_json_atomically(path, data_to_write)
+            self._remember_disk_state(path, written=data_to_write)
             if (state.get("_runtime_setup_path") and self._is_running_setup(path)
                     and self._runtime_documents.get("primary") is not self._data):
                 self._runtime_invalid_names.update(self._data.get("detectors", {}))
@@ -7533,9 +7560,14 @@ class MainWindow(QMainWindow):
                 self._set_format_upgrade(None)
             if compare_mode:
                 self._refresh_compare_choices(auto_load=True)
+            notes = []
+            if carried:
+                self._show_carried("primary")
+                notes.append(f"kept what ImSwitch saved meanwhile: {', '.join(carried)}")
             if backup is not None:
-                self._status.setText(f"Saved: {path} (setup format {_CURRENT_SETUP_FORMAT}; "
-                                     f"the original is kept as {backup.name})")
+                notes.append(f"setup format {_CURRENT_SETUP_FORMAT}; the original is kept as {backup.name}")
+            if notes:
+                self._status.setText(f"Saved: {path} ({'; '.join(notes)})")
             else:
                 self._status.setText(f"Saved: {path}")
         except Exception as e:
@@ -7579,6 +7611,122 @@ class MainWindow(QMainWindow):
             self._upgrade_lbl.setToolTip("\n".join(str(c) for c in upgrade["changes"][:40]))
         banner.setVisible(bool(upgrade))
 
+    @staticmethod
+    def _read_json_quietly(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    @staticmethod
+    def _in_current_format(data):
+        """``data`` as the Studio shows it: upgraded to the current setup
+        format. The panes hold upgraded documents, so a save compares the file
+        on disk in the same names (ImSwitch may patch a format 1 file, and its
+        old names must not come back beside the new ones)."""
+        if _io_module is None or not isinstance(data, dict):
+            return data
+        try:
+            upgraded, _changes, from_format = _io_module.upgrade_for_editing(data)
+        except Exception:
+            return data
+        return data if from_format > _CURRENT_SETUP_FORMAT else upgraded
+
+    def _remember_disk_state(self, path, written=None, slot="primary"):
+        """The file as it is on disk and the document as the Studio holds
+        it (pane ``slot``), now: what a later save compares against
+        (disk_merge)."""
+        document = self._compare_data if slot == "compare" else self._data
+        disk = self._in_current_format(
+            copy.deepcopy(written) if written is not None else self._read_json_quietly(path))
+        states = self.__dict__.setdefault("_disk_states", {})
+        states[slot] = None if disk is None or not path else {
+            "path": str(Path(path).resolve()), "disk": disk,
+            "studio": copy.deepcopy(document)}
+
+    def _forget_disk_state(self, slot="primary"):
+        self.__dict__.setdefault("_disk_states", {})[slot] = None
+
+    def _ask_disk_conflict(self, path, places):
+        """'mine', 'file' or None (cancel): which version to keep where both
+        the Studio and the file changed."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("The file changed on disk")
+        box.setText(
+            f"Since {Path(path).name} was opened here, ImSwitch (or another program) "
+            f"changed what you changed too: {', '.join(places)}.")
+        box.setInformativeText(
+            "Keep mine writes your version there. Keep the file's writes the file's "
+            "version there and your other changes. Cancel saves nothing.")
+        mine = box.addButton("Keep mine", QMessageBox.AcceptRole)
+        theirs = box.addButton("Keep the file's", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(theirs)
+        box.exec_()
+        clicked = box.clickedButton()
+        return "mine" if clicked is mine else ("file" if clicked is theirs else None)
+
+    def _merge_disk_changes(self, path, data_to_write, slot="primary"):
+        """``(data, carried)``: ``data_to_write`` with what ImSwitch saved into
+        the file since the Studio read it (``carried``: where), or None when
+        the user cancels at a conflict. The pane's document takes what was
+        carried, so it shows what is written."""
+        known = self.__dict__.get("_disk_states", {}).get(slot)
+        if not known or known["path"] != str(Path(path).resolve()):
+            return data_to_write, []
+        now = self._in_current_format(self._read_json_quietly(path))
+        if now is None or now == known["disk"]:
+            return data_to_write, []
+        from imswitch.imcontrol.model.configeditor import disk_merge
+        document = self._compare_data if slot == "compare" else self._data
+        merge = disk_merge.merge_disk_changes(known["disk"], now, known["studio"], document,
+                                              data_to_write)
+        if merge.conflicts:
+            choice = self._ask_disk_conflict(path, [disk_merge.label(p) for p in merge.conflicts])
+            if choice is None:
+                self._status.setText(f"Not saved: {path} changed on disk")
+                return None
+            disk_merge.resolve(merge, keep_disk=(choice == "file"))
+        for place in merge.carried:
+            value = merge.data
+            try:
+                for part in place:
+                    value = value[part]
+            except (KeyError, TypeError):
+                value = disk_merge._MISSING
+            target = document
+            for part in place[:-1]:
+                target = target.setdefault(part, {})
+            if value is disk_merge._MISSING:
+                target.pop(place[-1], None)
+            else:
+                target[place[-1]] = copy.deepcopy(value)
+        return merge.data, [disk_merge.label(p) for p in merge.carried]
+
+    def _rename_disk_state(self, slot, target):
+        known = self.__dict__.get("_disk_states", {}).get(slot)
+        if known:
+            known["path"] = str(Path(target).resolve())
+
+    def _show_carried(self, slot):
+        """After a save took sections from the disk: every view of the pane's
+        document shows them (an open device editor holds a copy)."""
+        state = self.__dict__
+        if slot == "compare":
+            refresh = getattr(self, "_refresh_comparison_view", None)
+            if "_compare_canvas" in state and refresh is not None:
+                refresh()
+            return
+        if "_canvas" in state or "_refresh_canvas" in state:
+            self._refresh_canvas()
+        if "_editor" in state:
+            self._editor.load_config_extras(self._data)
+        if "_val_panel" in state:
+            self._val_panel.validate(self._data)
+
     def _confirm_discard(self) -> bool:
         if not self._modified:
             return True
@@ -7618,10 +7766,13 @@ class MainWindow(QMainWindow):
         current = settings_root.get(cat)
         if not isinstance(current, dict):
             current = {}
+        # Keys no schema defines are read by nothing: shown so they can be
+        # removed, but no new ones are offered.
+        known = {field_def["key"] for field_def in schema.get("fields", [])}
         dlg = SectionEditorDialog(
             cat, schema, current, data, self,
             title_prefix="Edit category settings",
-            allow_custom_fields=True,
+            allow_custom_fields=any(key not in known for key in current),
         )
         if dlg.exec_() != QDialog.Accepted:
             return
@@ -8290,7 +8441,9 @@ class MainWindow(QMainWindow):
 
         # An unsaved new config has no disk state to restore; reset it to the
         # same empty structure created by New without prompting a second time.
-        self._data = {cat: {} for cat in DEVICE_CATS}
+        self._data = {"setupFormat": _CURRENT_SETUP_FORMAT}
+        self._data.update({cat: {} for cat in DEVICE_CATS})
+        self._forget_disk_state()
         self._data["availableWidgets"] = []
         self._set_modified(False)
         self._refresh_canvas()
