@@ -196,6 +196,8 @@ def test_category_settings_keep_existing_custom_keys(_qapp):
 
 
 def test_category_settings_add_and_remove_custom_property(_qapp):
+    """The dialog itself still takes and drops free keys (offered only where
+    a setup already holds some, so they can be removed)."""
     dlg = _category_dialog("positioners", {})
     assert dlg.add_custom_field("homeOnStart", True) == ""
     assert dlg.add_custom_field("  speed ", 2.5) == ""
@@ -206,6 +208,14 @@ def test_category_settings_add_and_remove_custom_property(_qapp):
     dlg._remove_custom_row("note", row)
     dlg._try_apply()
     assert dlg.result_data == {"homeOnStart": True, "speed": 2.5}
+
+
+def test_category_settings_are_offered_only_where_something_reads_them_or_keys_exist():
+    from imswitch.imcontrol.model.plugins.validation import category_setting_keys
+    read = category_setting_keys()
+    assert read == {"lasers": {"powerMode"}}
+    # the editor's schemas: fields only where ImSwitch reads them
+    assert {c for c, s in editor.CATEGORY_SCHEMAS.items() if s.get("fields")} == {"lasers"}
 
 
 def test_category_settings_custom_key_cannot_shadow_schema_field(_qapp):
@@ -231,3 +241,35 @@ def test_parse_freeform_value():
     assert editor._parse_freeform_value("(1, 2)") == (1, 2)
     assert editor._parse_freeform_value("hello") == "hello"
     assert editor._parse_freeform_value("  ") is None
+
+
+def test_a_category_key_nothing_reads_is_warned_about():
+    from imswitch.imcontrol.model.plugins.validation import _validate_category_settings
+    found = _validate_category_settings({"deviceCategorySettings": {
+        "lasers": {"powerMode": "coupled", "maxMw": 5},
+        "positioners": {"homeOnStart": True},
+        "detectors": "not a dict"}})
+    assert [(d.code, d.path) for d in found] == [
+        ("category.unread-key", ("deviceCategorySettings", "lasers", "maxMw")),
+        ("category.unread-key", ("deviceCategorySettings", "positioners", "homeOnStart"))]
+    assert "powerMode" in found[0].message and "no positioners-wide" in found[1].message
+    assert _validate_category_settings({}) == []
+
+
+def test_the_settings_button_shows_only_with_fields_or_existing_keys(_qapp):
+    from qtpy.QtWidgets import QPushButton
+
+    def buttons(data):
+        canvas = editor.DeviceCanvas() if hasattr(editor, "DeviceCanvas") else None
+        if canvas is None:
+            pytest.skip("no DeviceCanvas")
+        canvas.load(data)
+        return sorted({b.toolTip() for b in canvas.findChildren(QPushButton)
+                       if "settings" in b.toolTip().lower() and b.toolTip().startswith("Edit")})
+
+    base = {"lasers": {"L": {"managerName": "NidaqLaserManager", "managerProperties": {}}},
+            "positioners": {"X": {"managerName": "NidaqPositionerManager",
+                                  "managerProperties": {}}}}
+    assert buttons(base) == ["Edit Laser settings"]
+    withKeys = dict(base, deviceCategorySettings={"positioners": {"homeOnStart": True}})
+    assert buttons(withKeys) == ["Edit Laser settings", "Edit Positioners settings"]
