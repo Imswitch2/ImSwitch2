@@ -89,7 +89,10 @@ Settings and remembered state
        approved scan scripts, replay device choices, the Profile panel's
        custom fit formulas, the after-recording actions
        (``after_recording_actions.json``), the named panel layouts per
-       setup (``gui_layouts.json``) and others.
+       setup (``gui_layouts.json``), the camera frame modes saved in Image
+       frame (``camera_roi_presets.json``: name, ``x``/``y``/``w``/``h`` and
+       the camera it was saved from; kept out of the setup so that saving
+       one does not change it) and others.
    * - ``imcontrol_widget_states/``
      - The panel settings restored at start, per setup.
    * - ``imcontrol_setup_modes/``
