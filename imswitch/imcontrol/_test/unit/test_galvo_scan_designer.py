@@ -1,7 +1,6 @@
 """Coverage for GalvoScanDesigner.make_signal.
 
-The legacy test_galvo_jerk_limit.py is skipped (written against a non-existent
-API), so make_signal had NO passing coverage -- and it crashes with an opaque
+(test_galvo_jerk_limit.py covers the jerk limit.) make_signal crashed with an opaque
 scipy error when vel_max/acc_max are unrealistically large for the scan velocity,
 which is exactly what happens on the 1e6 fallback used when a scanning positioner
 omits vel_max/acc_max. See memory galvo-designer-bpoly-crash.

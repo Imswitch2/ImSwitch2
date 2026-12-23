@@ -1,3 +1,14 @@
+"""SmarACT stage check on the rig: reads the position, moves each axis once
+and moves every axis to 0, through ImSwitch's SmarACTPositionerManager and
+the positioner named "SmarACT" in your current setup.
+
+The stage moves. It asks before it does (answer "y"); run it only when that
+is safe:
+
+    python scripts/diagnostics/smaract_stage_check.py
+"""
+import unittest
+
 import numpy as np
 
 from imswitch.imcontrol.model import configfiletools
@@ -12,23 +23,25 @@ logger = logging.getLogger('test stage')
 logging.basicConfig(level=logging.INFO)
 
 
-OK_to_run=True
+# None: ask before the first test; True: run without asking; False: refuse.
+OK_to_run = None
 
 
 class TestSmarACTPositionManager(TestCase):
 
-    def setUp(self) -> None:
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Asked once, before any test connects to the stage; anything but
+        # "y" skips every test, whichever were named on the command line.
         global OK_to_run
         if OK_to_run is None:
-            print(
-                'WARNING!!! This is a hardware test. The stage will move in random directions. Only run this if that is safe')
-            answer = input('Continue? [n]')
-            if answer.lower() != 'y':
-                OK_to_run = False
-            else:
-                OK_to_run = True
-        elif OK_to_run is False:
-            raise RuntimeError('Cannot run test as running hasnt been confirmed')
+            print('WARNING: this is a hardware test. The SmarACT stage will move: each '
+                  'axis by one step, then every axis to 0. Only run this if that is safe.')
+            OK_to_run = input('Continue? [n] ').strip().lower() == 'y'
+        if not OK_to_run:
+            raise unittest.SkipTest('the stage may move only after a "y"')
+
+    def setUp(self) -> None:
         options, optionsDidNotExist = configfiletools.loadOptions()
         setupInfo = configfiletools.loadSetupInfo(options, ViewSetupInfo)
         p_info = setupInfo.positioners['SmarACT']
@@ -82,3 +95,5 @@ class TestSmarACTPositionManager(TestCase):
                 logger.info(f'Final position: {self.drive.position}')
 
 
+if __name__ == '__main__':
+    unittest.main()
