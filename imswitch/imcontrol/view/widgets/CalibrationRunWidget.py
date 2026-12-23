@@ -15,6 +15,7 @@ from __future__ import annotations
 from qtpy import QtCore, QtWidgets
 
 from .basewidgets import Widget
+from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
 #: Preset states (azimuth ψ, ellipticity χ in degrees).
 PRESETS = (('H', 0.0, 0.0), ('V', 90.0, 0.0), ('+45°', 45.0, 0.0), ('−45°', -45.0, 0.0),
@@ -290,7 +291,7 @@ class CalibrationRunWidget(Widget):
 
     def setStatus(self, text, *, error=False):
         self.statusLabel.setText(text)
-        self.statusLabel.setStyleSheet('color: #b00020;' if error else '')
+        self.statusLabel.setStyleSheet(tokens.statusStyle('error' if error else None))
 
     def setProgress(self, done, total):
         self.progress.setRange(0, max(int(total), 1))
