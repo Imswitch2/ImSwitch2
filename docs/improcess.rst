@@ -3162,7 +3162,11 @@ paths:
   selector. ``Fast Gauss MoNaLISA``, the default, runs the low-latency
   Gaussian reassignment algorithm of the live path on the loaded stack;
   ``MoNaLISA`` runs the full coefficient-based post-acquisition pipeline,
-  which is the one that needs Windows and the CUDA DLL.
+  which calls ``GPU_acc_recon.dll``, as do the *Legacy DLL* preset and the
+  ``monalisa-legacy`` reconstructor: Windows only, and the DLLs are an
+  optional download, ``imswitch-monalisa-dlls fetch`` (see
+  :ref:`the optional DLLs <monalisa-dlls>`). Without them these stop before
+  any work, with a message that says how to get them.
 * Live reconstruction always calls ``MonalisaReconstructor.make_session()``
   and uses the fast-Gauss streaming session under
   ``imswitch/improcess/reconstructors/monalisa/live_session.py`` regardless

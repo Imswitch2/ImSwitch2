@@ -44,6 +44,7 @@ from .scan_frame import ORIENTATIONS
 from .params_widget import MonalisaParamsWidget
 from .pattern_finder import PatternFinder
 from .canonical_result import MonalisaResult
+from .native_libs import MissingNativeLibs
 from .signal_extractor import SignalExtractor
 from .session_registry import MonalisaSessionRegistry, detector_identity
 
@@ -242,6 +243,8 @@ class MonalisaReconstructor(StreamingReconstructor):
         if self._signal_extractor is None:
             try:
                 self._signal_extractor = SignalExtractor()
+            except MissingNativeLibs:
+                raise                       # its message says how to get them
             except RuntimeError as e:
                 raise RuntimeError(
                     f'SignalExtractor initialization failed: {e}. '
@@ -757,6 +760,9 @@ class MonalisaReconstructor(StreamingReconstructor):
 
     def _process_legacy_dll(self, data_obj, params: dict, context=None):
         """Run the classic SignalExtractor through the unified MoNaLISA UI."""
+        # Load the DLL first: without it the run would fail only after the
+        # (possibly slow) localization; MissingNativeLibs says what to do.
+        self._legacy_reconstructor()._extractor()
         merged = unified_default_params()
         merged.update(dict(params or {}))
 
@@ -1152,6 +1158,8 @@ class MonalisaReconstructor(StreamingReconstructor):
                 return self._process_legacy_dll(data_obj, params, context=context)
             return self._process_unified_gaussian(data_obj, params, context=context)
 
+        if params.get('reconstruction_method') != 'Fast Gauss MoNaLISA':
+            self._ensure_signal_extractor()     # the DLL, before any work
         # Extract scan parameters (required for the compatibility path)
         scan_params = params.get('scan_params')
         if scan_params is None:

@@ -19,6 +19,8 @@ select = ["E9", "F63", "F7", "F82"]
 
 [tool.ruff.lint.per-file-ignores]
 "imswitch/improcess/model/Denoiser.py" = ["F821"]  # torch/transforms imported conditionally inside __init__
+# ImScripting scripts: api, show, sleep and getLogger are the script's globals.
+"examples/monalisa_bleach_compensation/monalisa_bleach_compensated_timelapse.py" = ["F821"]
 
 [tool.pytest.ini_options]
 # glviewer tests are deselected by default: they build a real napari viewer,

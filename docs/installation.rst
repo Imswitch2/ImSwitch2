@@ -196,6 +196,36 @@ connected. Choose your own setup there, or later with
 **Pick hardware setup…**.
 
 
+.. _monalisa-dlls:
+
+The classic MoNaLISA DLLs (Windows, optional)
+=============================================
+
+The classic MoNaLISA reconstruction calls five Windows DLLs (68 MB:
+``GPU_acc_recon``, the CUDA 9 runtime, OpenCV 3.4): the *Legacy DLL* preset,
+the *Reconstruction method* ``MoNaLISA`` of older saved settings, and the
+``monalisa-legacy`` reconstructor. Nothing else needs them; the default
+reconstruction and its ``dll_python`` port are Python.
+
+The Windows installer carries them. A pip or source install does not; it
+gets them once with
+
+.. code-block:: bash
+
+   imswitch-monalisa-dlls fetch                  # downloads and checks them
+   imswitch-monalisa-dlls install --from <folder or .zip>   # without internet
+   imswitch-monalisa-dlls status
+
+which puts them in ``ImSwitchConfig/libs/monalisa``. ``fetch`` takes them
+from the original ImSwitch repository at a pinned commit and refuses any
+file whose SHA-256 differs; behind a proxy it uses ``HTTPS_PROXY``. To
+install on a computer without internet, run ``fetch --to <folder>``
+elsewhere and copy that folder over. ``IMSWITCH_MONALISA_DLL_DIR`` points to
+another folder that holds them. Updating a source checkout removes the DLLs
+that used to be tracked in ``imswitch/_data/libs``: run ``fetch`` once after
+the update if you use the classic reconstruction.
+
+
 .. _gpu-processing:
 
 GPU processing (optional)

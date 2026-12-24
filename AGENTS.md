@@ -203,7 +203,7 @@ Rules when touching them:
    emission or motion (`docs/state-persistence.rst`).
 3. Tests use mocks or `nidaq.simulation: true` only; never open a real device.
 4. In the PR, tick the red-zone box of
-   `.github/PULL_REQUEST_TEMPLATE/pull_request_template.md`, name the paths and
+   `.github/pull_request_template.md`, name the paths and
    say what a rig test should check.
 
 ## To add X, touch these (guard test in brackets)
@@ -390,7 +390,7 @@ reconstructed.
   Fixes, Developer / Internal).
 - Docs: one home per fact; a new page needs a toctree entry in `docs/index.rst`
   or the RTD build fails.
-- PRs use `.github/PULL_REQUEST_TEMPLATE/pull_request_template.md` (risk, red zone, agent metadata).
+- PRs use `.github/pull_request_template.md` (risk, red zone, rig checklist, changelog, agent metadata).
 
 ## Pitfalls
 

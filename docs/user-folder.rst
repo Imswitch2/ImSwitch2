@@ -145,6 +145,11 @@ What you write or collect
      - The default recordings folder.
    * - ``measurement_runs/``
      - Runs saved by the Instruments panel.
+   * - ``libs/monalisa/``
+     - The five optional DLLs of the classic MoNaLISA reconstruction, put
+       there by ``imswitch-monalisa-dlls fetch`` or ``install``
+       (:ref:`monalisa-dlls`). Empty or absent unless you use that
+       reconstruction.
 
 Shipped examples are copied in at start and kept up to date as long as you
 have not edited them; a file you changed is yours and is never replaced.

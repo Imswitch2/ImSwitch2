@@ -26,7 +26,7 @@ jobs:
             pyproject.toml
       - run: pip install ruff
       - name: Check for critical errors only
-        run: ruff check imswitch/
+        run: ruff check imswitch/ tools/ examples/ scripts/
 
   test:
     # Path-scoped lanes running concurrently, so a failure localizes to its area
