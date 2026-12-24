@@ -3,10 +3,6 @@ __title__ = 'Image Processing'
 
 
 def getMainViewAndController(moduleCommChannel, *_args, **_kwargs):
-    import os
-    from imswitch.imcommon.model import dirtools
-    os.environ['PATH'] = os.environ['PATH'] + ';' + dirtools.DataFileDirs.Libs
-
     from .controller import ImProcessMainController
     from .model.processing_config import (
         are_napari_layer_controls_enabled,

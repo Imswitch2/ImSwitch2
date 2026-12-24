@@ -29,6 +29,7 @@ texts live in [`licenses/`](https://github.com/Imswitch2/Imswitch2/tree/main/lic
 | Pyro5 serialisation helpers | Talley Lambert | BSD-3-Clause (notice inline in file) | `imswitch/imcontrol/controller/server/_serialize.py` |
 | Contrast auto-scaling | ImageJ 1.x `ContrastEnhancer` routine | Public domain | `imswitch/imcommon/view/guitools/imagetools.py` |
 | CIE 1931 2° colour matching functions (1 nm, 360-830 nm) | [CIE](https://cie.co.at/data-tables) standard observer tables, exported once from [colour-science](https://www.colour-science.org) 0.4.6 | CIE data tables (freely published); colour-science is BSD-3-Clause, only the table values are used | `imswitch/_data/cie1931_2deg_cmf.csv`, read by `imswitch/imcommon/view/guitools/colorutils.py` |
+| MoNaLISA Windows DLLs (classic *Legacy DLL* reconstruction): OpenCV 3.4.0 core, imgproc and imgcodecs; NVIDIA CUDA 9.0 runtime; `GPU_acc_recon.dll` | OpenCV — Intel, Willow Garage, NVIDIA, AMD, OpenCV Foundation, Itseez; CUDA runtime — NVIDIA; `GPU_acc_recon.dll` — upstream [ImSwitch](https://github.com/ImSwitch/ImSwitch) (commit `94dddff1`) | OpenCV: BSD-3-Clause ([text](https://github.com/Imswitch2/Imswitch2/blob/main/licenses/opencv-3.4.0-BSD-3-Clause.txt)); `cudart64_90.dll`: redistributable under the NVIDIA CUDA Toolkit EULA; `GPU_acc_recon.dll`: as distributed with ImSwitch (GPL-3.0) | Not in the source tree or the wheel. Downloaded on request by `imswitch-monalisa-dlls fetch` (SHA-256 checked), and bundled in the Windows installer (`imswitch/_data/libs`) |
 | PI GCS device library | `PIPython` — Physik Instrumente | Vendor SDK — see upstream terms | `imswitch/imcontrol/model/interfaces/pipython/` |
 | The Imaging Source wrapper | `pyicic` / IC Imaging Control | Vendor SDK — see upstream terms | `imswitch/imcontrol/model/interfaces/pyicic/` |
 | COMET drift: drift model and its HDF5 file, memory budget, progress schedule, fiducial adapter | [napari-storm](https://github.com/napari-storm/napari-storm) 3.3.0 — Mark Bates and Lenny Reinkensmeier | BSD-3-Clause ([text](https://github.com/Imswitch2/Imswitch2/blob/main/licenses/napari-storm-BSD-3.txt)) | `imswitch/improcess/analysis/smlm_comet.py` — ported and adapted (not imported); the drift HDF5 layout is kept identical so a drift saved in one program loads in the other |
@@ -58,6 +59,10 @@ These are tracked openly rather than quietly:
   redistributed as binaries under the Simplified BSD licence their Maven
   metadata declares; the upstream licence text with its copyright line is
   not yet reproduced in [`licenses/`](https://github.com/Imswitch2/Imswitch2/tree/main/licenses).
+- **MoNaLISA DLLs in the Windows installer**: `cudart64_90.dll` is named as
+  redistributable in Attachment A of the NVIDIA CUDA Toolkit EULA, whose text
+  is not reproduced here; `GPU_acc_recon.dll` has no licence file of its own
+  upstream. Neither is in the source tree or the wheel.
 - **Vendor SDKs** (`pipython`, `pyicic`, Cobolt/Lantz) predate this fork and
   their exact redistribution terms have not been re-verified by us. If you
   are a rights holder and redistribution here is not covered, contact us and

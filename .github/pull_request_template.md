@@ -25,6 +25,18 @@ Does this PR touch any red-zone files (DAQ timing, laser control, galvo scan, TT
 - [ ] Yes — requires maintainer approval
 - [ ] No
 
+## Rig checklist
+
+What the maintainer checks on a microscope before merging, safest step first
+(write "none: no hardware path" if no red-zone file is touched). Say whether
+anything here ran on hardware or was simulated only.
+
+1.
+
+## Changelog
+
+The bullet(s) added to `docs/changelog.rst` (or why none).
+
 ## Checklist
 
 - [ ] Code follows project style guidelines

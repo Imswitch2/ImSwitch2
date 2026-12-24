@@ -123,11 +123,33 @@ datas = []
 for package in DATA_PACKAGES:
     datas += _optional(collect_data_files, package)
 
-# The source tree carries ~65 MB of Windows-only native libraries: the MoNaLISA
-# GPU reconstruction DLL with its CUDA runtime and OpenCV 3.4 under
-# imswitch/_data/libs, plus the Hamamatsu SLM DLLs under imcontrol/model/
-# interfaces.  A .dll cannot be loaded on macOS or Linux under any
-# circumstances, so this is a third of the download for code that can never run.
+# The Hamamatsu SLM DLLs under imcontrol/model/interfaces are Windows-only
+# native libraries: a .dll cannot be loaded on macOS or Linux under any
+# circumstances, so they are left out there.
+#
+# The classic MoNaLISA reconstruction's five DLLs (68 MB) are no longer in
+# the source tree or the wheel (imswitch-monalisa-dlls fetches them). A
+# Windows bundle must carry them, as it always did: MONALISA_DLL_DIR names
+# the folder that holds them (the bundle workflow and the .bat fetch them
+# there first), and the bundle's self-test checks them. native_libs is loaded
+# by its path, like __init__.py above, so the spec imports no imswitch code.
+if IS_WINDOWS:
+    import importlib.util as _ilu
+    _nl_spec = _ilu.spec_from_file_location('_monalisa_native_libs', str(
+        PROJECT_ROOT / 'imswitch' / 'improcess' / 'reconstructors' / 'monalisa'
+        / 'native_libs.py'))
+    _nl = _ilu.module_from_spec(_nl_spec)
+    _nl_spec.loader.exec_module(_nl)
+    _monalisa = os.environ.get('MONALISA_DLL_DIR')
+    if not _monalisa:
+        raise SystemExit('[imswitch.spec] set MONALISA_DLL_DIR to a folder that holds the '
+                         'MoNaLISA DLLs: imswitch-monalisa-dlls fetch --to <folder>')
+    if not _nl.complete(Path(_monalisa)):
+        raise SystemExit(f'[imswitch.spec] MONALISA_DLL_DIR={_monalisa} does not hold all '
+                         f'of {sorted(_nl.FILES)} at their sizes')
+    datas += [(os.path.join(_monalisa, n), os.path.join('imswitch', '_data', 'libs'))
+              for n in _nl.FILES]
+    print(f'[imswitch.spec] bundling the {len(_nl.FILES)} MoNaLISA DLLs from {_monalisa}')
 if not IS_WINDOWS:
     _kept, _dropped = [], []
     for entry in datas:

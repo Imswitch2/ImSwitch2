@@ -40,14 +40,16 @@ jobs:
         python3 -m pip install --upgrade pip
         # Best effort: pull the hardware/full extras too (some wheels — and the
         # thorlabs SDK — are not installable in hosted CI; fall back to test).
-        python3 -m pip install -e ".[test,full,hardware]" \
-          || python3 -m pip install -e ".[test]"
+        if ! python3 -m pip install -e ".[test,full,hardware]"; then
+          echo "::warning::the full and hardware extras did not install; testing with [test] only"
+          python3 -m pip install -e ".[test]"
+        fi
       shell: bash
     - name: Lint with ruff
       # Same linter as ci.yml — single source of truth for lint rules.
       run: |
         python3 -m pip install ruff
-        ruff check imswitch/
+        ruff check imswitch/ tools/ examples/ scripts/
       shell: bash
     - name: Test with pytest
       run: |

@@ -76,6 +76,9 @@ def test_legacy_mode_delegates_to_classic_adapter_without_loading_dll():
         def __init__(self):
             self.params = None
 
+        def _extractor(self):       # loaded before any work; no DLL here
+            return None
+
         def process(self, data_obj, params, context=None):
             self.params = dict(params)
             return SimpleNamespace(name=data_obj.name, metadata={})
