@@ -1,5 +1,8 @@
 include licenses/*
 graft imswitch/_data
+# The MoNaLISA DLLs are an optional download (imswitch-monalisa-dlls); a copy
+# left in the checkout must not go into the sdist or wheel.
+recursive-exclude imswitch/_data/libs *.dll
 graft imswitch/imcontrol/view/configeditor/builtin_templates
 graft imswitch/imcontrol/model/configeditor/schemas
 graft imswitch/imcontrol/model/scan_program/policies

@@ -196,7 +196,7 @@ def test_the_console_scripts_resolve():
     )
     scripts = {name.strip(): target.strip() for name, target in scripts.items()}
     assert set(scripts) == {'imswitch', 'imswitch-demo', 'imswitch-improcess',
-                            'imswitch-config-studio'}
+                            'imswitch-config-studio', 'imswitch-monalisa-dlls'}
     for name, target in scripts.items():
         moduleName, attribute = target.split(':')
         assert callable(getattr(importlib.import_module(moduleName), attribute)), name

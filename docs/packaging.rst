@@ -625,9 +625,18 @@ numba about 12 MB, pylablib 9 MB, nidaqmx 6 MB and the rest a few MB together
 (estimated from the wheels, not yet measured on a bundle).  llvmlite comes in
 only because ``pylablib.devices.Thorlabs`` imports numba.
 
-The spec drops every ``.dll`` from non-Windows builds, which saves 68 MB: the
-MoNaLISA GPU reconstruction library and its CUDA runtime, OpenCV 3.4, and the
-Hamamatsu SLM libraries.  None of them can load outside Windows.
+The spec drops every ``.dll`` from non-Windows builds (the Hamamatsu SLM
+libraries; none can load outside Windows). The classic MoNaLISA
+reconstruction's five DLLs (68 MB: ``GPU_acc_recon``, its CUDA 9 runtime and
+OpenCV 3.4) are in neither the source tree nor the wheel any more: the
+Windows build fetches them (``imswitch-monalisa-dlls fetch --to <dir>``),
+``MONALISA_DLL_DIR`` names that folder, the spec bundles it into
+``imswitch/_data/libs``, and ``--bundle-selftest`` fails without them. The
+workflow (which caches them by the pinned table) and
+``create_installer_windows.bat`` do this; on Windows the spec stops when
+``MONALISA_DLL_DIR`` is not set or does not hold all five. Copies kept in a
+checkout's ``imswitch/_data/libs`` stay out of the sdist and wheel
+(``MANIFEST.in``).
 
 
 Not yet verified by hand

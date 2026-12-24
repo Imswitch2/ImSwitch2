@@ -81,6 +81,17 @@ REM BUNDLED_DEVICE_PLUGINS), built from this checkout.  Not editable.
 python -m pip install --no-deps "%REPO_ROOT%\examples\plugins\imswitch-device-tis" || exit /b 1
 
 REM ---------------------------------------------------------------------------
+REM Step 1b: the optional MoNaLISA DLLs (68 MB, no longer in the wheel). The
+REM installer carries them: imswitch.spec bundles MONALISA_DLL_DIR. Set it
+REM beforehand to a folder that holds them to skip the download.
+REM ---------------------------------------------------------------------------
+if not defined MONALISA_DLL_DIR (
+    set "MONALISA_DLL_DIR=%BUILD_ROOT%\monalisa-dlls"
+    echo ^>^>^> Fetching the MoNaLISA DLLs
+    imswitch-monalisa-dlls fetch --to "%BUILD_ROOT%\monalisa-dlls" || exit /b 1
+)
+
+REM ---------------------------------------------------------------------------
 REM Step 2: freeze.
 REM ---------------------------------------------------------------------------
 echo ^>^>^> Running PyInstaller

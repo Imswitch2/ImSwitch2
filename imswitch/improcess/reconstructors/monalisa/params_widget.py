@@ -646,6 +646,14 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         legacy.addWidget(self.legacyDeviceCombo, 3, 1)
         legacy.addWidget(QtWidgets.QLabel("Camera pixel"), 4, 0)
         legacy.addWidget(self.legacyPixelSizeSpin, 4, 1)
+        # The DLLs are an optional download: say where they are or how to
+        # get them (the choice stays, for saved sessions; using it without
+        # them raises the same advice).
+        from .native_libs import availability
+        self.legacyDllStatus = QtWidgets.QLabel(availability())
+        self.legacyDllStatus.setWordWrap(True)
+        self.legacyDllStatus.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        legacy.addWidget(self.legacyDllStatus, 5, 0, 1, 3)
         legacy.setColumnStretch(2, 1)
         root.addWidget(self.legacyBox)
 
@@ -904,6 +912,10 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self.outputBox.setVisible(not fast and not legacy and not dll)
         self._update_sharpening_enabled()
         self.legacyBox.setVisible(legacy)
+        status = getattr(self, 'legacyDllStatus', None)
+        if legacy and status is not None:   # they may have been fetched meanwhile
+            from .native_libs import availability
+            status.setText(availability())
         self.updateReconstructionButton.setVisible(fast)
         # Spot width is useful for Legacy too; fitting is Gaussian-only.
         self.spotModeCombo.setVisible(not legacy)
