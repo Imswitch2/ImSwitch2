@@ -12,7 +12,7 @@
         "code:optional(try/except KeyError)"
       ]
     },
-    "serialport": {
+    "port": {
       "x-imswitch-source": [
         "code:optional(try/except KeyError)"
       ]

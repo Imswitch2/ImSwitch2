@@ -30,8 +30,8 @@ def _stage(name, **factors):
 
 
 def test_a_second_stage_does_not_change_the_first_stages_factors():
-    first, firstBoard = _stage('first', PHYS_TO_GRBL_FAC=0.1, PHYS_TO_GRBL_FAC_Z=0.1)
-    _stage('second', PHYS_TO_GRBL_FAC=10, PHYS_TO_GRBL_FAC_Z=10)
+    first, firstBoard = _stage('first', physToGrblFactor=0.1, physToGrblFactorZ=0.1)
+    _stage('second', physToGrblFactor=10, physToGrblFactorZ=10)
 
     first.move(100, 'Y')
     first.move(100, 'Z')
@@ -41,7 +41,7 @@ def test_a_second_stage_does_not_change_the_first_stages_factors():
 
 
 def test_each_factor_is_read_on_its_own():
-    stage, board = _stage('stage', PHYS_TO_GRBL_FAC=2)   # no _Z: the default 0.1
+    stage, board = _stage('stage', physToGrblFactor=2)   # no _Z: the default 0.1
 
     stage.move(10, 'Y')
     stage.move(10, 'Z')

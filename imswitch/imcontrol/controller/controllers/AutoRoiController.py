@@ -162,10 +162,10 @@ class AutoRoiController(ImConWidgetController):
             self._showAdvice()
 
     def _displayTransform(self):
-        from imswitch.imcontrol.controller.display_transform import display_transform_from_properties
+        from imswitch.imcontrol.controller.display_transform import display_transform_of
 
         info = (getattr(self._setupInfo, 'detectors', None) or {}).get(self._camera)
-        return display_transform_from_properties(getattr(info, 'managerProperties', None))
+        return display_transform_of(info)
 
     # -- answers --------------------------------------------------------------------------
 

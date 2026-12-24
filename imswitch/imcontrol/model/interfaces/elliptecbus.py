@@ -101,7 +101,14 @@ class _SharedElliptecBus:
     _instances_lock = threading.Lock()
 
     @classmethod
-    def get_bus(cls, port: str, scale: str | float = "stage"):
+    def get_bus(cls, port: str, scale: str | float = "stage",
+                simulated: bool = False):
+        """The bus of ``port``, made if needed. A ``simulated`` bus never
+        opens the port: it lives under ``MOCK_<port>`` (so it is shared by
+        the mounts that name it, apart from a real bus of the same port) and
+        holds virtual positions only."""
+        if simulated and not str(port).startswith("MOCK_"):
+            port = f"MOCK_{port}"
         with cls._instances_lock:
             existing = cls._instances.get(port)
             if existing is not None:
@@ -112,13 +119,14 @@ class _SharedElliptecBus:
                     )
                 return existing
 
-            bus = cls(port, scale)
+            bus = cls(port, scale, simulated=simulated)
             cls._instances[port] = bus
             return bus
 
-    def __init__(self, port: str, scale: str | float):
+    def __init__(self, port: str, scale: str | float, simulated: bool = False):
         self.__logger = initLogger(self)
         self.port = str(port)
+        self.simulated = bool(simulated)
         self.scale = scale
         self.lock = threading.RLock()
         self._transition_lock = threading.Lock()
@@ -132,10 +140,10 @@ class _SharedElliptecBus:
         self._connection_error: BaseException | str | None = None
         self._managers_by_address: dict[int, WeakSet] = {}
 
-        if self.port.upper().startswith("MOCK"):
-            # A configured mock (the shipped no-hardware setups): there is no
-            # port to open, and not opening one is not a failure to warn about.
-            self._connection_error = f"{self.port} is a mock port"
+        if self.simulated:
+            # A configured mock (simulate "always"): there is no port to open,
+            # and not opening one is not a failure to warn about.
+            self._connection_error = "simulated Elliptec bus"
             self.__logger.info(f"Elliptec bus {self.port} is a configured mock")
             return
 
@@ -342,6 +350,8 @@ class _SharedElliptecBus:
                 self._close_stage_best_effort(stage)
 
             try:
+                if self.simulated:
+                    raise RuntimeError("simulated Elliptec bus has no hardware")
                 candidate = _open_elliptec_stage(self.port, self.scale)
             except Exception as exc:
                 with self.lock:

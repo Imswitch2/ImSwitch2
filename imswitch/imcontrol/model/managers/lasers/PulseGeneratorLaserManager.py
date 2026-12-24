@@ -33,7 +33,7 @@ class PulseGeneratorLaserManager(LaserManager):
 
     Behaviour:
 
-    * :meth:`setEnabled` drives ``digitalChannel`` HIGH/LOW via the
+    * :meth:`setEnabled` drives ``digitalLine`` HIGH/LOW via the
       backend's ``setDigital``.
     * :meth:`setValue` sets ``analogChannel`` voltage via the backend's
       ``setAnalog``.  No-op if no analog channel is configured.
@@ -69,8 +69,8 @@ class PulseGeneratorLaserManager(LaserManager):
 
         if self._isMock:
             self._logger.warning(
-                'No pulseGeneratorManager wired (setupInfo.teensyPulse is '
-                'None?).  PulseGeneratorLaserManager will accept calls '
+                'No pulse generator wired (no pulseGenerator named and the '
+                'setup builds none).  PulseGeneratorLaserManager will accept calls '
                 'but no hardware will be driven.'
             )
             self._setConnectionError(
@@ -118,7 +118,7 @@ class PulseGeneratorLaserManager(LaserManager):
             return
         if self._digitalChannel is None:
             self._logger.warning(
-                'setEnabled called but no digitalChannel configured'
+                'setEnabled called but no digitalLine configured'
             )
             return
         # On and off follow ttlActiveLevel, as a scan drives the line.

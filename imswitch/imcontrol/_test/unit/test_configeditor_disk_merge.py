@@ -123,3 +123,63 @@ def test_save_as_elsewhere_and_an_unchanged_file_are_written_as_they_are(tmp_pat
     other = tmp_path / "other.json"
     session._write_file(str(other))
     assert json.loads(other.read_text(encoding="utf-8")) == {"lasers": {}}
+
+
+def test_a_format_1_file_patched_by_imcontrol_merges_in_the_new_names(tmp_path, monkeypatch):
+    """The Studio shows a format 1 file upgraded; ImControl meanwhile patches
+    the file on disk, still in the old names. The save compares both disk
+    versions upgraded, so the old names do not come back beside the new ones,
+    and nothing is taken for a conflict."""
+    old_pmt = {"managerName": "PMTManager",
+               "managerProperties": {"mock_random_seed": 3, "offset_v": 0.1}}
+    target = tmp_path / "scope.json"
+    target.write_text(json.dumps({"detectors": {"P": old_pmt}, "laserPresets": {}}),
+                      encoding="utf-8")
+    session = _Session()
+    session._data = json.loads(target.read_text(encoding="utf-8"))
+    upgrade = session._upgrade_for_pane(str(target), session._data)
+    assert upgrade, "the test needs a file that format 2 renames"
+    session._data = upgrade.pop("data")
+    session._format_upgrade = upgrade
+    session._status = _Label()
+    session.setWindowTitle = lambda title: None
+    session._refresh_canvas = lambda: None
+    session._remember_disk_state(str(target))
+    # ImControl saves a preset into the running file, in format 1 ...
+    target.write_text(json.dumps({"detectors": {"P": old_pmt},
+                                  "laserPresets": {"Imaging": {"L": 3}}}), encoding="utf-8")
+    # ... while the Studio edits the PMT in the new names
+    session._data["detectors"]["P"]["managerProperties"]["offsetV"] = 0.2
+    session._ask_disk_conflict = lambda path, places: pytest.fail(f"asked about {places}")
+    monkeypatch.setattr(editor, "_confirm_format_upgrade_save", lambda *args: True)
+    session._write_file(str(target))
+    written = json.loads(target.read_text(encoding="utf-8"))
+    props = written["detectors"]["P"]["managerProperties"]
+    assert props == {"mockRandomSeed": 3, "offsetV": 0.2}
+    assert written["laserPresets"] == {"Imaging": {"L": 3}}
+    assert written["setupFormat"] == 2
+    assert "kept what ImSwitch saved meanwhile: laserPresets" in session._status.text
+    assert "the original is kept as" in session._status.text
+
+
+def test_a_cancel_at_a_conflict_leaves_no_format_backup(tmp_path, monkeypatch):
+    target = tmp_path / "scope.json"
+    old = {"detectors": {"P": {"managerName": "PMTManager",
+                               "managerProperties": {"offset_v": 0.1}}}}
+    target.write_text(json.dumps(old), encoding="utf-8")
+    session = _Session()
+    session._data = json.loads(target.read_text(encoding="utf-8"))
+    upgrade = session._upgrade_for_pane(str(target), session._data)
+    session._data = upgrade.pop("data")
+    session._format_upgrade = upgrade
+    session._status = _Label()
+    session.setWindowTitle = lambda title: None
+    session._remember_disk_state(str(target))
+    old["detectors"]["P"]["managerProperties"]["offset_v"] = 0.5
+    target.write_text(json.dumps(old), encoding="utf-8")
+    session._data["detectors"]["P"]["managerProperties"]["offsetV"] = 0.2
+    session._ask_disk_conflict = lambda path, places: None
+    monkeypatch.setattr(editor, "_confirm_format_upgrade_save", lambda *args: True)
+    session._write_file(str(target))
+    assert json.loads(target.read_text(encoding="utf-8")) == old
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["scope.json"]

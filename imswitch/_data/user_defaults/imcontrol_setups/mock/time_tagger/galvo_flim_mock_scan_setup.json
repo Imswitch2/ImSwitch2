@@ -1,14 +1,12 @@
 {
-  "__comment__": "Hardware-free FLIM setup: the galvo APD mock scan setup plus a SIMULATED Swabian Time Tagger (timeTagger.simulation = true) and a SwabianTimeTaggerManager detector on it, so a lifetime scan can be designed, run, fitted and recorded with NO real hardware. The mock card images a synthetic sample (two bead populations with 1.5 ns and 4.0 ns lifetimes on a dim background; see timeTagger.mockSample) and takes its line and frame clocks from the scan designer's own TTL waveforms, so what the FLIM image shows is what the scan commanded. X/Y are galvo-like smooth axes, Z a piezo-like stepped axis; the APD runs alongside and images the card's own sample (mockSample timeTaggerSample): the same beads, in the same pixels, as the FLIM image's photons. The Time Tagger calibration tutorials (scripts/tutorial/timetagger) and the FLIM histogram widget use it.",
+  "setupFormat": 2,
+  "// description": "Hardware-free FLIM setup: the galvo APD mock scan setup plus a SIMULATED Swabian Time Tagger (timeTagger.simulation = true) and a SwabianTimeTaggerManager detector on it, so a lifetime scan can be designed, run, fitted and recorded with NO real hardware. The mock card images a synthetic sample (two bead populations with 1.5 ns and 4.0 ns lifetimes on a dim background; see timeTagger.mockSample) and takes its line and frame clocks from the scan designer's own TTL waveforms, so what the FLIM image shows is what the scan commanded. X/Y are galvo-like smooth axes, Z a piezo-like stepped axis; the APD runs alongside and images the card's own sample (mockSample timeTaggerSample): the same beads, in the same pixels, as the FLIM image's photons. The Time Tagger calibration tutorials (scripts/tutorial/timetagger) and the FLIM histogram widget use it.",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
         "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False",
         "mockSample": {
           "axes": {
             "X": 1.75,
@@ -23,7 +21,10 @@
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "FLIM": {
       "managerName": "SwabianTimeTaggerManager",
@@ -36,15 +37,15 @@
         "min_counts_per_pixel": 20,
         "fit_method": "moment",
         "laser_rep_rate_mhz": 80.0,
-        "background_rate_hz": 0.0,
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False"
+        "background_rate_hz": 0.0
       },
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -76,8 +77,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -93,8 +94,8 @@
         "conversionFactor": 1.75,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -110,8 +111,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false
       },
       "axes": [

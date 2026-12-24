@@ -324,7 +324,7 @@ def _kind_field_to_spec(key: str, prop: dict, *, required: bool) -> FieldSpec:
         type=field_type,
         default=default,
         required=required,
-        group="Device",
+        group=prop.get("x-imswitch-group") or "Device",
         tooltip=prop.get("description", "") or "",
         options=_options_from_schema(prop, field_type),
         location="top",

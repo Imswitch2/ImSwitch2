@@ -10,8 +10,7 @@
       "protocolProfile": "aa.compatibility",
       "rs232device": "example",
       "toggleTrueExternal": true,
-      "ttlToggling": true,
-      "useMockOnFailure": true
+      "ttlToggling": true
     }
   }
 }

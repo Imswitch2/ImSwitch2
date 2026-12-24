@@ -2,6 +2,8 @@ from imswitch.imcommon.model import initLogger
 from ._PiezoconceptZSerialMixin import PiezoconceptZSerialMixin
 from .PositionerManager import PositionerManager
 from imswitch.imcontrol.model.devices.graph import rs232BackedPrimarySpec
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 
 
 class PiezoconceptZManager(PiezoconceptZSerialMixin, PositionerManager):
@@ -12,6 +14,10 @@ class PiezoconceptZManager(PiezoconceptZSerialMixin, PositionerManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a stage whose
+    RS232 device is missing unbuilt; ``"onFailure"`` uses a simulated stage
+    then; ``"always"`` uses it without looking for the RS232 device.
     """
 
     def __init__(self, positionerInfo, name, *args, **lowLevelManagers):
@@ -24,6 +30,12 @@ class PiezoconceptZManager(PiezoconceptZSerialMixin, PositionerManager):
         })
         self.__logger = initLogger(self, instanceName=name)
         self._initPiezoconceptSerial(self.__logger)
+        simulate = simulationOf(positionerInfo)
+        if simulate == SIMULATE_ALWAYS:
+            from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
+            self._rs232Manager = MockRS232Driver(name='mock', settings={'port': 'Mock'})
+            self._setMockActive('Piezoconcept stage: simulation configured')
+            return
         try:
             self._rs232Manager = lowLevelManagers['rs232sManager'][
                 positionerInfo.managerProperties['rs232device']
@@ -31,10 +43,10 @@ class PiezoconceptZManager(PiezoconceptZSerialMixin, PositionerManager):
         except Exception as e:
             # A stage that is not there is absent, never a simulated stage the user
             # could believe has moved: the mock is an explicit opt-in.
-            if not positionerInfo.managerProperties.get('useMockOnFailure', False):
+            if simulate != SIMULATE_ON_FAILURE:
                 raise RuntimeError(
                     f"RS232 device {e} is not available. Define it in rs232devices, "
-                    f"or set useMockOnFailure to true for a simulated stage.") from e
+                    f"or set simulate to \"onFailure\" for a simulated stage.") from e
             self.__logger.warning(
                 f'Failed to initialize rs232sManager, falling back to mock mode: {e}'
             )

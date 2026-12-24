@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
   "properties": {
-    "range_um": {
-      "description": "Total travel range in µm.  Required for the auto-centering",
-      "x-imswitch-kind": "number",
+    "rangeUm": {
+      "description": "Travel range in µm, ``[min, max]``; a single number ``x`` means",
+      "x-imswitch-kind": "array",
       "x-imswitch-source": [
         "code:optional(try/except KeyError, Exception)",
-        "docs:number"
+        "docs:array"
       ]
     },
     "rs232device": {
@@ -20,14 +20,6 @@
         "docs:string"
       ],
       "x-imswitch-widget": "ref"
-    },
-    "useMockOnFailure": {
-      "description": "Optional, default ``false``. When the ``rs232device`` cannot be looked",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "title": "PiezoconceptZManager2 managerProperties",

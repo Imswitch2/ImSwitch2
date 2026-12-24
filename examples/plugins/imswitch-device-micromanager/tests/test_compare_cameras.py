@@ -43,8 +43,8 @@ def _native_mock_setup(path: Path) -> Path:
     data = json.loads((resources.files("imswitch_device_micromanager")
                        / "setup_templates/hamamatsu_native_vs_bridge.json").read_text(encoding="utf-8"))
     props = data["detectors"]["HamamatsuNative"]["managerProperties"]
-    props["cameraListIndex"] = "mock512"
-    props["hamamatsu"].update(subarray_hsize=512, subarray_vsize=512, image_width=512, image_height=512)
+    props["index"] = "mock512"
+    props["cameraSettings"].update(subarray_hsize=512, subarray_vsize=512, image_width=512, image_height=512)
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 

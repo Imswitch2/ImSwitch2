@@ -323,8 +323,8 @@ def test_external_mock_driver_registration_does_not_suppress_camera_triggers():
             'digitalLine': None,
             'managerName': 'HamamatsuManager',
             'managerProperties': {
-                'cameraListIndex': 'mock',
-                'hamamatsu': {'trigger_source': 2},
+                'index': 'mock',
+                'cameraSettings': {'trigger_source': 2},
             },
             'forAcquisition': True,
         },
@@ -361,8 +361,8 @@ def test_finish_external_mock_does_not_abort_active_simulated_camera_triggers():
             'digitalLine': None,
             'managerName': 'HamamatsuManager',
             'managerProperties': {
-                'cameraListIndex': 'mock',
-                'hamamatsu': {'trigger_source': 2},
+                'index': 'mock',
+                'cameraSettings': {'trigger_source': 2},
             },
             'forAcquisition': True,
         },
@@ -397,8 +397,8 @@ def test_mixed_hamamatsu_and_apd_mock_scan_keeps_camera_triggers():
             'digitalLine': None,
             'managerName': 'HamamatsuManager',
             'managerProperties': {
-                'cameraListIndex': 'mock',
-                'hamamatsu': {'trigger_source': 2},
+                'index': 'mock',
+                'cameraSettings': {'trigger_source': 2},
             },
             'forAcquisition': True,
         },
@@ -419,8 +419,8 @@ def test_mixed_hamamatsu_and_apd_mock_scan_keeps_camera_triggers():
         analogChannel=None,
         digitalLine=None,
         managerProperties={
-            'cameraListIndex': 'mock',
-            'hamamatsu': {
+            'index': 'mock',
+            'cameraSettings': {
                 'trigger_source': 2,
                 'subarray_hsize': 32,
                 'subarray_vsize': 32,
@@ -684,8 +684,8 @@ def test_hamamatsu_mock_scan_once_recording_reaches_rec_frames(tmp_path):
             'digitalLine': None,
             'managerName': 'HamamatsuManager',
             'managerProperties': {
-                'cameraListIndex': 'mock',
-                'hamamatsu': {
+                'index': 'mock',
+                'cameraSettings': {
                     'trigger_source': 2,
                     'subarray_hsize': 32,
                     'subarray_vsize': 32,
@@ -833,8 +833,8 @@ def test_mixed_hamamatsu_apd_mock_scan_once_records_each_target(tmp_path):
             'digitalLine': None,
             'managerName': 'HamamatsuManager',
             'managerProperties': {
-                'cameraListIndex': 'mock',
-                'hamamatsu': {
+                'index': 'mock',
+                'cameraSettings': {
                     'trigger_source': 2,
                     'subarray_hsize': 32,
                     'subarray_vsize': 32,

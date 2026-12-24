@@ -7,6 +7,17 @@ ImSwitch2.  For each manager you get the setup-file JSON it expects,
 field-by-field, plus any required low-level managers and vendor
 libraries.
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`; to wrap a driver from another project see
 :doc:`/how-to/port-from-third-party`.
@@ -132,7 +143,7 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
         "myRotator": {
             "managerName": "StandaRotatorManager",
             "managerProperties": {
-                "motorListIndex": 0,
+                "index": 0,
                 "ximcLibLocation": "C:/Program Files/XIMC/ximc",
                 "stepsPerTurn": 200,
                 "microstepsPerStep": 256
@@ -149,7 +160,7 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
    * - Field
      - Type
      - Meaning
-   * - ``motorListIndex``
+   * - ``index``
      - int
      - Index of the device in the XIMC-enumerated motor list.  ``0`` for the first detected device.
    * - ``ximcLibLocation``
@@ -161,9 +172,6 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
    * - ``microstepsPerStep``
      - int
      - Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``false``: install a simulation when the library or controller cannot be opened, instead of leaving the mount not connected (the default: the error shows in Hardware status, Reconnect brings it back). libximc's own virtual controller (opened when no controller is found) counts as not connected.
 
 The first four fields are **required**; no defaults.
 
@@ -197,8 +205,8 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
         "K10CR1": {
             "managerName": "KinesisRotatorManager",
             "managerProperties": {
-                "snr": "55000194",
-                "unitsPerDegree": 136533.33,
+                "serial": "55000194",
+                "countsPerDeg": 136533.33,
                 "homeOnInit": false
             }
         }
@@ -214,11 +222,11 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
      - Type
      - Default
      - Meaning
-   * - ``snr``
+   * - ``serial``
      - str
      - **required**
      - Kinesis serial number printed on the device (e.g. ``"55000194"``).
-   * - ``unitsPerDegree``
+   * - ``countsPerDeg``
      - float
      - ``136533.33``
      - Encoder counts per degree.  Override only if your firmware revision drifts from the stock K10CR1 value.
@@ -226,10 +234,6 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
      - bool
      - ``false``
      - If true, home the motor at startup before reading the initial position.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).
 
 **Low-level dependencies**
 
@@ -308,10 +312,6 @@ safely.  When the last instance is finalized the bus is closed.
      - bool
      - ``false``
      - If true, home this rotator at startup when it answers (uses the bus lock; safe to set on multiple devices). A reconnect never homes.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - A mount that does not answer is reported **not connected**: moves are refused with its name and a reconnect from Hardware status re-reads the positions without moving anything. ``true`` runs a reported mock that moves virtually.
 
 **Low-level dependencies**
 

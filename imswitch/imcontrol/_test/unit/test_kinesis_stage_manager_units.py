@@ -50,7 +50,7 @@ def test_kinesis_stage_scaling_uses_neutral_driver_units(monkeypatch):
 
     manager = KinesisStageManager(
         _positioner_info({
-            'snr': 'MOCK_MLS203',
+            'serial': 'MOCK_MLS203',
             'driverUnitsPerPositionUnit': 10.0,
         }),
         'XY',
@@ -75,7 +75,7 @@ def test_kinesis_stage_public_update_reports_position_units(monkeypatch):
 
     manager = KinesisStageManager(
         _positioner_info({
-            'snr': 'MOCK_MLS203',
+            'serial': 'MOCK_MLS203',
             'driverUnitsPerPositionUnit': 10.0,
         }),
         'XY',
@@ -97,7 +97,7 @@ def test_kinesis_stage_rejects_zero_scaling(monkeypatch):
     try:
         KinesisStageManager(
             _positioner_info({
-                'snr': 'MOCK_MLS203',
+                'serial': 'MOCK_MLS203',
                 'driverUnitsPerPositionUnit': 0,
             }),
             'XY',
@@ -118,3 +118,21 @@ def test_kiralux_kinesis_stage_does_not_reset_on_close():
 
     assert xy_stage['managerName'] == 'KinesisStageManager'
     assert xy_stage['resetOnClose'] is False
+
+
+def test_kinesis_stage_simulate_always_runs_the_mock_without_the_vendor_driver(monkeypatch):
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+    from imswitch.imcontrol.model.interfaces import kinesisstage
+
+    def hardware(*args, **kwargs):
+        raise AssertionError('the hardware must not be touched')
+    monkeypatch.setattr(kinesisstage, 'KinesisStage', hardware)
+
+    info = _positioner_info({'snr': '12345678'})
+    import dataclasses
+    info = dataclasses.replace(info, simulate='always')
+    manager = KinesisStageManager(info, 'XY')
+
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    manager.setPosition(2.0, 'X')
+    assert manager.position['X'] == 2.0

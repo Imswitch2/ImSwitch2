@@ -16,11 +16,12 @@ class BSC203StageManager(PositionerManager):
         })
         self.__logger = initLogger(self, instanceName=name)
         props = positionerInfo.managerProperties
-        home = props.get('home', False)
+        home = props.get('homeOnInit', False)
         port = props.get('port', 'COM9')
-        # Full travel per axis in µm (DRV208 actuators = 8 mm). Used as the upper
-        # bound when clamping moves. Coordinates run 0..travelRangeUm.
-        self._travelRangeUm = props.get('travelRangeUm', 8000)
+        # Travel per axis [min, max] in µm (DRV208 actuators = 8 mm). The upper
+        # bound clamps moves; the lower one is always 0, the firmware's unsigned
+        # position floor. Coordinates run 0..rangeUm[1].
+        self._rangeUm = props.get('rangeUm', [0, 8000])
         # Axes whose encoder counts DOWN when the APT 'forward' jog runs. By
         # default a forward jog is assumed to INCREASE the encoder (so +target
         # increases the displayed position) on every axis. If an axis physically
@@ -225,10 +226,10 @@ class BSC203StageManager(PositionerManager):
           field as an *unsigned* 32-bit integer, so a negative count underflows
           to a huge positive value and drives the motor continuously toward an
           unreachable point (the runaway). Clamp to 0.
-        * **Past the far end** — a target beyond ``travelRangeUm`` just grinds the
+        * **Past the far end** — a target beyond ``rangeUm[1]`` just grinds the
           stage into the limit switch. Clamp to the max.
         """
-        maxSteps = self.to_enc_steps(self._travelRangeUm / 1000)
+        maxSteps = self.to_enc_steps(self._rangeUm[1] / 1000)
         if steps < 0:
             self.__logger.warning(
                 f'{axis}: absolute target {steps} steps < 0; clamping to 0 '
@@ -238,7 +239,7 @@ class BSC203StageManager(PositionerManager):
         if steps > maxSteps:
             self.__logger.warning(
                 f'{axis}: absolute target {steps} steps exceeds travel '
-                f'({maxSteps} steps = {self._travelRangeUm} µm); clamping to max.'
+                f'({maxSteps} steps = {self._rangeUm[1]} µm); clamping to max.'
             )
             return maxSteps
         return steps

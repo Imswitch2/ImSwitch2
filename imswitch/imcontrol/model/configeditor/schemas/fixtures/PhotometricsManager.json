@@ -3,10 +3,9 @@
   "device": {
     "managerName": "PhotometricsManager",
     "managerProperties": {
-      "Photometrics": {},
-      "cameraListIndex": 1,
       "cameraPixelSizeUm": null,
-      "useMockOnFailure": true
+      "cameraSettings": {},
+      "index": 1
     }
   }
 }

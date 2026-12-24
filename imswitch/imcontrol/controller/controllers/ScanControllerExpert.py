@@ -888,8 +888,8 @@ class ScanControllerExpert(SuperScanController):
             props = self._setupInfo.positioners[device].managerProperties or {}
             speed = np.max(np.abs(np.diff(positions))) * rate / US_PER_S
             accel = np.max(np.abs(np.diff(positions, 2))) * (rate / US_PER_S) ** 2
-            lines.append(f'{device}: peak {speed:.3g} µm/µs (vel_max {props.get("vel_max")}), '
-                         f'{accel:.3g} µm/µs² (acc_max {props.get("acc_max")}); '
+            lines.append(f'{device}: peak {speed:.3g} µm/µs (maxVelocityUmPerUs {props.get("maxVelocityUmPerUs")}), '
+                         f'{accel:.3g} µm/µs² (maxAccelerationUmPerUs2 {props.get("maxAccelerationUmPerUs2")}); '
                          f'{positions.min():.4g} to {positions.max():.4g} µm.')
         return lines
 

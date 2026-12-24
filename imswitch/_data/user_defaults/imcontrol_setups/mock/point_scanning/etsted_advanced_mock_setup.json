@@ -1,14 +1,15 @@
 {
- "__comment__": "Hardware-free etSTED: a widefield arm and a STED arm on ONE virtual specimen, on a SIMULATED NI-DAQ with the ADVANCED scan panel (galvo scan designer). The specimen (virtual_samples/vimentin_beads.json) is the ATTO 647N vimentin cell with 100 nm multicolour beads around it. Widefield arm: the Camera (mock Hamamatsu, 512x512 px of 0.05 um, free-running) images it lit by 488 (EXC): only the beads show (ATTO 647N barely absorbs at 488 nm) -- plus a transient Gaussian spot about every 50th frame, somewhere in the field (mockSample.events), the activity to trigger on. The camera is mounted slightly rotated (1.5 deg) and shifted (0.6, -0.4 um) against the scan, as a real one is. STED arm: the APD scans the same specimen with 640 (EXC) and the 775 (STED) donut (virtual STED, pySTED's physics; simulated power calibrations sim-640exc/775sted, 20 uW and 350 mW at full range): vimentin and the beads. Workflow: record the overview the Scan panel opens with (640 on: a 40 x 40 um scan of the whole cell, scan.defaultScan), snap the camera (488 on) and the APD in the Transform Calibration panel (Beads) and save cam_to_scan -- snaps and recordings give the same calibration, in scan um; then trigger on the camera's spots with the EtSTED panel (it starts on the 2 x 2 um STED close-up, etSTED.triggeredScan, and on cam_to_scan) or with the Smart Pipeline etsted_cell_events.json (only spots on the cell the overview shows). Galvo range +-25 um (+-10 V at 2.5 um/V), which covers the camera's 25.6 um field.",
+ "setupFormat": 2,
+ "// description": "Hardware-free etSTED: a widefield arm and a STED arm on ONE virtual specimen, on a SIMULATED NI-DAQ with the ADVANCED scan panel (galvo scan designer). The specimen (virtual_samples/vimentin_beads.json) is the ATTO 647N vimentin cell with 100 nm multicolour beads around it. Widefield arm: the Camera (mock Hamamatsu, 512x512 px of 0.05 um, free-running) images it lit by 488 (EXC): only the beads show (ATTO 647N barely absorbs at 488 nm) -- plus a transient Gaussian spot about every 50th frame, somewhere in the field (mockSample.events), the activity to trigger on. The camera is mounted slightly rotated (1.5 deg) and shifted (0.6, -0.4 um) against the scan, as a real one is. STED arm: the APD scans the same specimen with 640 (EXC) and the 775 (STED) donut (virtual STED, pySTED's physics; simulated power calibrations sim-640exc/775sted, 20 uW and 350 mW at full range): vimentin and the beads. Workflow: record the overview the Scan panel opens with (640 on: a 40 x 40 um scan of the whole cell, scan.defaultScan), snap the camera (488 on) and the APD in the Transform Calibration panel (Beads) and save cam_to_scan -- snaps and recordings give the same calibration, in scan um; then trigger on the camera's spots with the EtSTED panel (it starts on the 2 x 2 um STED close-up, etSTED.triggeredScan, and on cam_to_scan) or with the Smart Pipeline etsted_cell_events.json (only spots on the cell the overview shows). Galvo range +-25 um (+-10 V at 2.5 um/V), which covers the camera's 25.6 um field.",
  "detectors": {
   "Camera": {
    "analogChannel": null,
    "digitalLine": null,
    "managerName": "HamamatsuManager",
+   "simulate": "always",
    "managerProperties": {
-    "cameraListIndex": "mock-512",
     "cameraPixelSizeUm": 0.05,
-    "hamamatsu": {
+    "cameraSettings": {
      "exposure_time": 0.02,
      "trigger_source": 1,
      "subarray_hpos": 0,
@@ -52,9 +53,6 @@
    "managerProperties": {
     "ctrInputLine": "Dev1/ctr0",
     "terminal": "PFI0",
-    "displayRotation": "0",
-    "displayFlipX": "False",
-    "displayFlipY": "False",
     "mockSample": {
      "axes": {
       "X": 2.5,
@@ -77,7 +75,10 @@
    "analogChannel": null,
    "digitalLine": null,
    "forAcquisition": true,
-   "forFocusLock": false
+   "forFocusLock": false,
+   "displayRotation": 0,
+   "displayFlipX": false,
+   "displayFlipY": false
   }
  },
  "lasers": {
@@ -122,8 +123,8 @@
     "conversionFactor": 2.5,
     "minVolt": -10,
     "maxVolt": 10,
-    "vel_max": 0.1,
-    "acc_max": 0.0001
+    "maxVelocityUmPerUs": 0.1,
+    "maxAccelerationUmPerUs2": 0.0001
    },
    "axes": [
     "X"
@@ -139,8 +140,8 @@
     "conversionFactor": 2.5,
     "minVolt": -10,
     "maxVolt": 10,
-    "vel_max": 0.1,
-    "acc_max": 0.0001
+    "maxVelocityUmPerUs": 0.1,
+    "maxAccelerationUmPerUs2": 0.0001
    },
    "axes": [
     "Y"
@@ -156,8 +157,8 @@
     "conversionFactor": 1.0,
     "minVolt": 0,
     "maxVolt": 10,
-    "vel_max": 1000.0,
-    "acc_max": 1000.0,
+    "maxVelocityUmPerUs": 1000.0,
+    "maxAccelerationUmPerUs2": 1000.0,
     "smoothScan": false
    },
    "axes": [

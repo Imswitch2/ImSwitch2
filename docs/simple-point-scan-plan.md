@@ -16,7 +16,7 @@ written in P4.*
   owner, pixel-storage ownership, imported lengths); all four hold and are
   answered in D5, D3, D1 and D4. Review 3 added two D5 fixes. Decisions
   2026-09-25: T as proposed in D3; no mid-iteration Stop; Advanced's
-  behaviour stays unchanged, except P0's `vel_max` refusal, which is kept.
+  behaviour stays unchanged, except P0's `maxVelocityUmPerUs` refusal, which is kept.
   The design phase is settled. Phase D's shared-code part is done
   (2026-09-26): D4's load hook, D1's frame geometry, D2's `recordScanSeries`.
   The Simple-side contracts (D3 policy, D5 checks, D4 equality, D6), and D2/D3's
@@ -70,7 +70,7 @@ hard-coded for a particular rig.
 | What does T mean in an acquisition? | **N frames, back to back, one run, no interval** | Intervals stay a Recording feature (ScanLapse). Executed as N bounded NI-DAQ iterations in one run; with Save, as a ScanLapse with interval 0 (D3; confirmed 2026-09-25). |
 | Which lasers does the overview use? | **Channel 1 only.** A dropdown picks another channel | The overview always needs just one line pass. |
 | Does Acquire save? | **Optional "Save" toggle** | Runs the Recording controller's own Scan-once transaction, bound to this panel. There is no second writer (D2). |
-| May Simple change how Advanced behaves? | **No** (2026-09-25). The one exception is P0's `vel_max` refusal, already committed and kept on purpose | Phase D is scoped so that Advanced's behaviour is unchanged. Shared code is touched only additively, or behind conditions Advanced never meets (§6, "Advanced stays as it is"). |
+| May Simple change how Advanced behaves? | **No** (2026-09-25). The one exception is P0's `maxVelocityUmPerUs` refusal, already committed and kept on purpose | Phase D is scoped so that Advanced's behaviour is unchanged. Shared code is touched only additively, or behind conditions Advanced never meets (§6, "Advanced stays as it is"). |
 
 ## 3. Findings that shape the design
 
@@ -125,8 +125,8 @@ A saved scan is `{analogParameterDict, digitalParameterDict, mode}`
 ### F3. Flyback dominates overview frame time
 
 These durations come from real `GalvoScanDesigner` builds on
-`galvo_apd_mock_scan_setup.json`, which uses `vel_max` 0.1 µm/µs and
-`acc_max` 1e-4 µm/µs², the same values as `example_sted`:
+`galvo_apd_mock_scan_setup.json`, which uses `maxVelocityUmPerUs` 0.1 µm/µs and
+`maxAccelerationUmPerUs2` 1e-4 µm/µs², the same values as `example_sted`:
 
 | Field, pixels, dwell | Real frame time | Time spent on pixels |
 |---|---|---|
@@ -137,7 +137,7 @@ These durations come from real `GalvoScanDesigner` builds on
 
 Each line spends about 4 ms turning around. A readout of pixels × dwell would
 be wrong by up to a factor of four in overview. The prediction is only as good
-as the configured `vel_max`/`acc_max`; P5 compares it with measured rig times.
+as the configured `maxVelocityUmPerUs`/`maxAccelerationUmPerUs2`; P5 compares it with measured rig times.
 
 ### F4. The duration can be predicted exactly and cheaply
 
@@ -167,10 +167,10 @@ slider. The estimate reuses the designer's own code, so it cannot drift when the
 designer changes. Its cost grows with the fast-axis length: a 300-pixel line at
 10 ms dwell takes 230 ms to estimate. The panel therefore debounces the readout.
 
-### F5. `GalvoScanDesigner` does not enforce `vel_max` (fixed in P0)
+### F5. `GalvoScanDesigner` does not enforce `maxVelocityUmPerUs` (fixed in P0)
 
 The fast-axis scan speed is `step / dwell`. `__d2scan_poly` builds the turnaround
-with `vel_max` but never compares the scan speed against it. The 100 µm line on
+with `maxVelocityUmPerUs` but never compares the scan speed against it. The 100 µm line on
 the mock setup:
 
 | Step, dwell | Scan speed | Reach of the X signal | Peak speed |
@@ -190,7 +190,7 @@ not enforced", the rule lives in the designer and the panel only asks it.
 
 **Done in P0.** `make_signal` raises `ScanDesignRefusedError`, so the scan
 managers, the Advanced run path, its plots and the estimate all refuse the same
-designs. At a sweep of exactly `vel_max`, the turnaround spline's rounded
+designs. At a sweep of exactly `maxVelocityUmPerUs`, the turnaround spline's rounded
 corners peak 0.25 % above the limit. That is the spline's own shape, not the
 sweep, and the test allows 0.5 %.
 
@@ -275,12 +275,12 @@ builds waveforms itself.
 
 - **Scan axes.** The scanning positioners, whether each is swept smoothly
   (`is_smooth_scan_axis`), its micrometre range from `minVolt`/`maxVolt` ×
-  `conversionFactor`, and `vel_max`.
+  `conversionFactor`, and `maxVelocityUmPerUs`.
 - **Overview axes.** The first two scanning positioners in config order, unless
   `overviewAxes` is set.
 - **Minimum dwell** is the larger of:
   - `minSamplesPerPixel / sampleRate`;
-  - fast-axis step ÷ `vel_max` (from `GalvoScanDesigner.scanSpeedRefusal`'s rule;
+  - fast-axis step ÷ `maxVelocityUmPerUs` (from `GalvoScanDesigner.scanSpeedRefusal`'s rule;
     the model does not keep its own copy).
 - **Maximum dwell** is `maxDwellMs`.
 - **Nyquist pixel size** is described in §5.6.
@@ -465,7 +465,7 @@ not export its own `runScan` (`test_scan_source_contract.py`).
 
 **Advanced stays as it is (Lenny, 2026-09-25).** Every contract below is
 scoped so that Advanced behaves exactly as today. The one exception is P0's
-`vel_max` refusal, kept deliberately. Shared code is touched only in three
+`maxVelocityUmPerUs` refusal, kept deliberately. Shared code is touched only in three
 ways:
 
 - **Additively:** a new entry point (`recordScanSeries`), and a load-refusal
@@ -1005,7 +1005,7 @@ Tests:
 Unknowns: field `F` per overview axis, pixel count `N` across the longer
 axis (step `s = F / N`), dwell `d`. Rules, in order:
 
-1. Dwell is not free: `d = d_min(s) = max(minSamplesPerPixel / sampleRate, s / vel_max)`.
+1. Dwell is not free: `d = d_min(s) = max(minSamplesPerPixel / sampleRate, s / maxVelocityUmPerUs)`.
    Overview always runs at the fastest safe dwell.
 2. For a given `F`, the feasible `N` form an interval:
    - voltage feasibility **improves** with `N`: smaller steps mean a slower
@@ -1085,7 +1085,7 @@ A new `scanWidgetType` must be registered in all of these places:
 
 | Phase | Content | Done when |
 |---|---|---|
-| **P0** | Backend. `GalvoScanDesigner.scanSpeedRefusal` enforced inside `make_signal` (raises `ScanDesignRefusedError` with a fix hint). `ScanDesigner.estimateScanTime` (base returns `None`; Galvo implements §F4). An Advanced-controller helper that builds designer parameters once, for building, plotting and estimating. | Tests: refused above `vel_max`, accepted at or below it, stepped axes exempt, and the reason reaches the request through the Advanced controller. Estimate within 1 % or 2 ms of full builds for 1D, 2D, line steps, XZ, XYZ and a stepped fast axis. **Done** (`4c0c671b`). Existing scan tests pass. `advanced-scanning.rst` and the changelog updated. |
+| **P0** | Backend. `GalvoScanDesigner.scanSpeedRefusal` enforced inside `make_signal` (raises `ScanDesignRefusedError` with a fix hint). `ScanDesigner.estimateScanTime` (base returns `None`; Galvo implements §F4). An Advanced-controller helper that builds designer parameters once, for building, plotting and estimating. | Tests: refused above `maxVelocityUmPerUs`, accepted at or below it, stepped axes exempt, and the reason reaches the request through the Advanced controller. Estimate within 1 % or 2 ms of full builds for 1D, 2D, line steps, XZ, XYZ and a stepped fast axis. **Done** (`4c0c671b`). Existing scan tests pass. `advanced-scanning.rst` and the changelog updated. |
 | **D** | The contracts in §6, with the tests each one names written first, failing, against stubs where the code does not exist yet. The code they need, all scoped so that Advanced's behaviour is unchanged: Simple's own continuation policy (D3); Simple's `powerRefusal` and post-build power verification (D5); the additive state-refusal hook in `applyComponentState` (D4); `ScanFrame` and fresh storage per generation, only for scans carrying `frame_geometry`, plus the geometry handling in `ImageController` / `ImageWidget` (D1); and the additive `RecordingController.recordScanSeries` (D2, D3). | The D1–D5 contract tests pass. Advanced's existing tests pass **unchanged**, and the "Advanced as today" tests in D1 and D5 pass. |
 | **P1** | `simple_scan.py` (with D4's fields), controller and panel without napari. D6 overview planning. New mock setup `galvo_apd_simple_mock_scan_setup.json`. Registration checklist (§7). | D4 executable-equality and refusal tests pass. D6 planning tests pass. The mock setup starts. The measured overview frame rate is shown on the mock. |
 | | **P1 note (2026-09-26).** Implemented: `simple_scan.py`, `ScanControllerSimplePointScan` (Advanced subclass), `ScanWidgetSimplePointScan`, `galvo_apd_simple_mock_scan_setup.json`, registration, and `Scan.simplePointScan` in SetupInfo and the config editor. What building it settled: (1) **D4 needs a grid.** Advanced stores positions, lengths and steps to 1 nm and delays in whole µs, so a slider step like 0.0720577 µm built a different scan once loaded there; plans are normalised to that grid, and imported values already on it stay verbatim. (2) **D5's refusal reads the plan, not the dicts.** The dicts cannot express power for a laser without an analog channel, so it is checked in `_buildScanSignals` (#49's build hook); the post-build waveform check stays on the dicts. (3) In Live, the channel's `sigScanDone` fires once per run, not per frame; iterations are NI-DAQ completions. (4) On the mock, the overview plans a 28 µm field (35 µm overshoots ±10 V) at 195 px and 0.995 s estimated, measured 0.9 frames/s: about 0.1 s re-arm per frame. Tests: `test_simple_scan_model.py` (29), `test_simple_point_scan_controller.py` (15, real MasterController on the simulated NI-DAQ); mutation-checked. | |
@@ -1099,13 +1099,13 @@ A new `scanWidgetType` must be registered in all of these places:
 
 ## 9. Risks and open questions
 
-1. **Enforcing `vel_max` changes behaviour on rigs (P0).** A rig whose
-   `vel_max` is a copied placeholder (0.1 µm/µs, from `example_sted`) but whose
+1. **Enforcing `maxVelocityUmPerUs` changes behaviour on rigs (P0).** A rig whose
+   `maxVelocityUmPerUs` is a copied placeholder (0.1 µm/µs, from `example_sted`) but whose
    galvo is really faster will now refuse fast, large-pixel scans that used to
    run. The reason says which limit was hit and what dwell would pass. The
    shipped Advanced defaults (0.1 µm step, 0.02 ms dwell, so 0.005 µm/µs) are
-   well inside the limit. **To confirm before merging:** the real `vel_max` and
-   `acc_max` on each rig.
+   well inside the limit. **To confirm before merging:** the real `maxVelocityUmPerUs` and
+   `maxAccelerationUmPerUs2` on each rig.
 2. **Overview frame rate depends on the turnaround.** With the placeholder
    limits, a 200 µm overview reaches 1 s per frame only at about 100–140 pixels
    across. Measured galvo limits will probably allow much more.

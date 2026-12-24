@@ -135,3 +135,16 @@ def test_a_changed_pixel_size_reaches_the_reference_camera(tmp_path):
     camera.pixelSizeUm = [1.0, 0.2, 0.2]
     attrs[("Detector", "Camera", "Pixel size")] = camera.pixelSizeUm
     assert np.allclose(service.mapPoints([[1, 1]], "Camera"), [[0.2, 0.2]])
+
+
+def test_orientation_reads_the_format_2_display_fields():
+    """Setup format 2 moved the display orientation out of managerProperties
+    into DetectorInfo.displayRotation/displayFlipX/displayFlipY."""
+    from imswitch.imcontrol.controller.placement_service import _orientation_of
+
+    setup = SimpleNamespace(detectors={'cam': SimpleNamespace(
+        displayRotation=90, displayFlipX=True, displayFlipY=False, managerProperties={})})
+    o = _orientation_of(setup, 'cam')
+    assert (o.rotation, o.flip_x, o.flip_y) == (90, True, False)
+    o = _orientation_of(setup, 'missing')
+    assert (o.rotation, o.flip_x, o.flip_y) == (0, False, False)

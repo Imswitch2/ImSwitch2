@@ -33,7 +33,7 @@ def test_no_hardware_profile_parses():
     setup_info = _load_no_hardware_setup()
 
     assert setup_info.detectors["Mock Camera"].managerName == "AVManager"
-    assert setup_info.detectors["Mock Camera"].managerProperties["cameraListIndex"] == "mock"
+    assert setup_info.detectors["Mock Camera"].simulate == "always"  # format 1 "cameraListIndex": "mock"
     assert setup_info.positioners["Mock X"].managerName == "MockPositionerManager"
     assert setup_info.positioners["Mock Y"].managerName == "MockPositionerManager"
     assert setup_info.nidaq.simulation is True

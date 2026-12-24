@@ -13,7 +13,7 @@
       "cam": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "ThorCamTSIManager",
-        "managerProperties": {"cameraSerial": "5", "dllLocation": ""}
+        "managerProperties": {"serial": "5", "dllLocation": ""}
       }
     }
   }

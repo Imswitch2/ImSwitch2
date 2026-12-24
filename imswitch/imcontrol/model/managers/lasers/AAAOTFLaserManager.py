@@ -1,19 +1,13 @@
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.calibrations import CalibrationRangeError
 from imswitch.imcontrol.model.devices.status import DeviceNotConnectedError, DeviceRuntimeMode
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .LaserManager import LaserManager, RawDriveError
 from imswitch.imcontrol.model.devices.graph import sharedRs232ComponentSpec
 from .aa_aotf_protocols import DEFAULT_PROFILE_ID, build_profiles
 from .aa_aotf_protocols.frequency_startup import validate_frequency_mhz
 from ._protocol import DeviceInitializationError, ProtocolError
-
-
-def _as_bool(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ('1', 'true', 'yes', 'on')
-    return bool(value)
 
 
 class AAAOTFLaserManager(LaserManager):
@@ -48,12 +42,14 @@ class AAAOTFLaserManager(LaserManager):
       setpoint
     - ``calibrationId`` -- optional id of a calibration in the global store;
       takes precedence over ``calibCsvPath`` (``"raw"``: amplitude units)
-    - ``useMockOnFailure`` -- when the controller does not answer at startup,
-      continue with this channel in mock mode (nothing further is sent to it)
-      instead of aborting ImSwitch. A best-effort channel OFF is sent first.
-      Default: true. Set to false when a missing AOTF must be a startup error.
-      Configuration errors (unknown profile, bad channel or frequency) abort
-      startup either way.
+
+    ``simulate`` (device setting): ``"off"`` (default): a controller that does
+    not answer at startup is left not connected, with the error shown.
+    ``"onFailure"``: continue with this channel in mock mode (nothing further
+    is sent to it) instead; a best-effort channel OFF is sent first.
+    ``"always"``: mock mode without talking to the controller at all.
+    Configuration errors (unknown profile, bad channel or frequency) abort
+    startup in every mode.
     """
 
     supportsPowerCalibration = True
@@ -67,12 +63,16 @@ class AAAOTFLaserManager(LaserManager):
             laserInfo.managerProperties['channel'], name
         )
         self._rs232Name = laserInfo.managerProperties['rs232device']
-        self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
+        simulate = simulationOf(laserInfo)
+        try:
+            self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
+        except Exception:
+            if simulate != SIMULATE_ALWAYS:
+                raise
+            self._rs232manager = None   # a configured mock needs no port
         # P-2 (device-reconnect-2.0.md): a controller that does not answer is
         # left not connected, with the error shown; a mock only on request.
-        self._use_mock_on_failure = _as_bool(
-            laserInfo.managerProperties.get('useMockOnFailure', False)
-        )
+        self._use_mock_on_failure = simulate in (SIMULATE_ON_FAILURE, SIMULATE_ALWAYS)
 
         self._profiles = build_profiles()
         requested = laserInfo.managerProperties.get('protocolProfile')
@@ -132,10 +132,14 @@ class AAAOTFLaserManager(LaserManager):
         # Everything above is configuration and raises on a bad setup file.
         # From here on the controller is talked to, and a controller that does
         # not answer must not take ImSwitch down with it.
-        try:
-            self._startupExchange()
-        except ProtocolError as exc:
-            self._startWithoutController(name, exc)
+        if simulate == SIMULATE_ALWAYS:
+            # The configured mock: nothing is sent, not even a channel OFF.
+            self._setMockActive('AA AOTF: simulation configured')
+        else:
+            try:
+                self._startupExchange()
+            except ProtocolError as exc:
+                self._startWithoutController(name, exc)
 
         # A calibration that does not load leaves the channel on amplitude
         # units, and the Laser panel then says so.
@@ -157,7 +161,7 @@ class AAAOTFLaserManager(LaserManager):
         startup and again after the port was reconnected."""
         self._controllerAnswered = True     # _run sends only while this holds
         # The exchange talks to a real port: a mock installed by an earlier
-        # failure (useMockOnFailure) must not swallow it; the caller restores
+        # failure (simulate "onFailure") must not swallow it; the caller restores
         # the mock if the exchange fails again.
         self._deviceRuntimeMode = DeviceRuntimeMode.REAL
         try:
@@ -302,7 +306,7 @@ class AAAOTFLaserManager(LaserManager):
         controller whose replies are lost -- a wrong receive termination, for
         one -- still executes what it is sent. So a channel OFF is attempted
         first, and its outcome is what the log reports. With
-        ``useMockOnFailure`` false this is a startup error instead.
+        ``simulate`` "off" this leaves the channel not connected instead.
         """
         off_acknowledged = self._bestEffortChannelOff()
         message = (

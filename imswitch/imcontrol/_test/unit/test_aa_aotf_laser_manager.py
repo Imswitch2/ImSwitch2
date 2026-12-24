@@ -58,9 +58,16 @@ class FakeRS232:
             raise self.raise_cmds[command]
 
 
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+
 class FakeLaserInfo:
     def __init__(self, **managerProperties):
-        self.managerProperties = managerProperties
+        # The setup loader's upgrade of format 1 keys (useMockOnFailure, ...).
+        entry, _ = upgradeDeviceEntry(
+            {'managerName': 'AAAOTFLaserManager', 'managerProperties': managerProperties})
+        self.managerProperties = entry['managerProperties']
+        self.simulate = entry.get('simulate')
         self.wavelength = 561
         self.valueRangeMin = 0
         self.valueRangeMax = 1023
@@ -624,3 +631,15 @@ def test_safe_state_before_is_best_effort_and_after_is_verified():
     assert m._lifecycleSafeState(verified=False) == []        # errors ignored before
     errors = m._lifecycleSafeState(verified=True)
     assert errors and 'channel OFF failed' in errors[0]
+
+
+def test_simulate_always_is_a_configured_mock_that_sends_nothing_not_even_off():
+    rs232 = FakeRS232()
+    info = FakeLaserInfo(channel=1, rs232device='aaaotf')
+    info.simulate = 'always'
+    m = AAAOTFLaserManager(info, '561AOTF', rs232sManager={'aaaotf': rs232})
+    m.setValue(500)
+    m.setEnabled(True)
+    assert rs232.cmds == []
+    assert m._isMock is True and m.runtimeMode.value == 'mock'
+    assert m.connectionState.value == 'not_applicable'

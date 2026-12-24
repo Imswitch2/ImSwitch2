@@ -39,7 +39,7 @@ from .script_approval import ScriptNotApproved, approvals
 COUNTS = 'counts'
 MEAN = 'mean'
 
-#: vel_max and acc_max are declared per microsecond (µm/µs, µm/µs²).
+#: maxVelocityUmPerUs and maxAccelerationUmPerUs2 are declared per microsecond (µm/µs, µm/µs²).
 US_PER_S = 1e6
 
 #: What each measurement grids to, and its unit (plan §6).
@@ -496,7 +496,7 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
         way_in = _hermite(np.arange(approach) / max(approach, 1), rest, 0.0,
                           samples[row, 0], v_start[row], approach_s)
         # Without an approach the way back is one sample, where the device
-        # started; a jump there is checked against vel_max and acc_max as
+        # started; a jump there is checked against maxVelocityUmPerUs and maxAccelerationUmPerUs2 as
         # every sample is (limits_refusals).
         way_back = (_hermite(np.arange(approach + 1) / approach, ends[row, 3], v_end[row],
                              rest, 0.0, approach_s) if approach else np.array([rest]))
@@ -544,7 +544,7 @@ def realize_trajectory(program: ScanProgram, rate_hz: float, policy=None, *,
 
 
 def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping]) -> List[str]:
-    """The path against each device's ``vel_max`` (µm/µs) and ``acc_max``
+    """The path against each device's ``maxVelocityUmPerUs`` (µm/µs) and ``maxAccelerationUmPerUs2``
     (µm/µs²) from its setup entry. A limit a device does not declare is
     unknown, and refused: a path is not run on limits nobody gave."""
     out = []
@@ -555,7 +555,7 @@ def limits_refusals(realized: RealizedTrajectory, limits: Mapping[str, Mapping])
                  if len(positions) > 1 else 0.0)
         accel = (np.max(np.abs(np.diff(positions, 2))) * (rate / US_PER_S) ** 2
                  if len(positions) > 2 else 0.0)
-        for name, value, unit in (('vel_max', speed, 'µm/µs'), ('acc_max', accel, 'µm/µs²')):
+        for name, value, unit in (('maxVelocityUmPerUs', speed, 'µm/µs'), ('maxAccelerationUmPerUs2', accel, 'µm/µs²')):
             limit = props.get(name)
             if limit is None:
                 out.append(f'{device} declares no {name}: its limit for a swept path is '

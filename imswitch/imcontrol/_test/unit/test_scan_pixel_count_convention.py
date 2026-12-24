@@ -254,7 +254,7 @@ def _galvo_setup():
             forScanning=True,
             managerProperties={
                 "conversionFactor": 1.0, "minVolt": -10, "maxVolt": 10,
-                "vel_max": 0.1, "acc_max": 0.0001,
+                "maxVelocityUmPerUs": 0.1, "maxAccelerationUmPerUs2": 0.0001,
             },
         )
         for name in ("GalvoA", "GalvoB", "GalvoC")

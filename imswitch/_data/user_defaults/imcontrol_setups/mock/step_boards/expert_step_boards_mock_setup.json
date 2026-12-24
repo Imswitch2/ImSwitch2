@@ -1,10 +1,12 @@
 {
-    "__comment__": "Hardware-free setup for the Expert scan panel on STEP BOARDS (docs/devices/scan_engines.rst): two simulated boards that speak the step-engine protocol IMSWITCH_STEP/1, as a TriggerScope with its protocol firmware will (docs/devices/step-engine-protocol.rst). 'triggerscope' leads -- the Expert panel runs on it (scan.engine) -- and drives the piezo Z on dac0, the 405 and 488 lasers and the camera trigger; 'aux' follows it step by step (its triggerInput is wired to triggerscope/ttl15) and switches the 561 laser. A program on the leader's devices alone runs on the leader; one that also uses the 561 runs on both, the follower stepped by the leader's pulses. Z and the lasers are set by hand through the boards (StepBoardPositionerManager, StepBoardLaserManager). Each board declares a 1 us grid and a 20 ppm clock: the drift between two pulses must stay under half a tick, so steps of up to 12.5 ms. To use real boards, replace port \"simulated\" and simulatedBoard with the serial port, baudrate and replyTimeoutS. The NI-DAQ is simulated (every setup has its engine); no device is on it.",
+    "setupFormat": 2,
+    "// description": "Hardware-free setup for the Expert scan panel on STEP BOARDS (docs/devices/scan_engines.rst): two simulated boards that speak the step-engine protocol IMSWITCH_STEP/1, as a TriggerScope with its protocol firmware will (docs/devices/step-engine-protocol.rst). 'triggerscope' leads -- the Expert panel runs on it (scan.engine) -- and drives the piezo Z on dac0, the 405 and 488 lasers and the camera trigger; 'aux' follows it step by step (its triggerInput is wired to triggerscope/ttl15) and switches the 561 laser. A program on the leader's devices alone runs on the leader; one that also uses the 561 runs on both, the follower stepped by the leader's pulses. Z and the lasers are set by hand through the boards (StepBoardPositionerManager, StepBoardLaserManager). Each board declares a 1 us grid and a 20 ppm clock: the drift between two pulses must stay under half a tick, so steps of up to 12.5 ms. To use real boards, replace port \"simulated\" and simulatedBoard with the serial port, baudrate and replyTimeoutS. The NI-DAQ is simulated (every setup has its engine); no device is on it.",
     "detectors": {
         "Camera": {
             "analogChannel": null,
             "digitalLine": "triggerscope/ttl2",
             "managerName": "HamamatsuManager",
+            "simulate": "always",
             "managerProperties": {
                 "mockSample": {
                     "preset": "cells",
@@ -20,9 +22,8 @@
                     ],
                     "peakCounts": 1500
                 },
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "hamamatsu": {
+                "cameraSettings": {
                     "trigger_source": 2,
                     "subarray_hpos": 0,
                     "subarray_vpos": 0,
@@ -30,7 +31,8 @@
                     "subarray_vsize": 512,
                     "image_width": 512,
                     "image_height": 512
-                }
+                },
+                "mockSensorSizePx": [2048, 2048]
             },
             "forAcquisition": true,
             "forFocusLock": false
@@ -85,11 +87,11 @@
     "scanEngines": {
         "triggerscope": {
             "managerName": "StepProtocolScanEngine",
+            "simulate": "always",
             "managerProperties": {
-                "port": "simulated",
                 "simulatedBoard": {
                     "board": "TriggerScope (simulated)",
-                    "gridNs": 1000,
+                    "timingGridNs": 1000,
                     "dacs": {
                         "0": [
                             0,
@@ -100,28 +102,28 @@
                             10
                         ]
                     },
-                    "ttlLines": 16,
+                    "digitalLineCount": 16,
                     "maxSteps": 65536,
                     "triggerIn": true,
                     "triggerLatencyTicks": 2,
                     "triggerMinTicks": 1,
-                    "clockPpm": 20
+                    "clockAccuracyPpm": 20
                 }
             }
         },
         "aux": {
             "managerName": "StepProtocolScanEngine",
+            "simulate": "always",
             "triggerInput": "triggerscope/ttl15",
             "managerProperties": {
-                "port": "simulated",
                 "simulatedBoard": {
                     "board": "Auxiliary board (simulated)",
-                    "gridNs": 1000,
-                    "ttlLines": 8,
+                    "timingGridNs": 1000,
+                    "digitalLineCount": 8,
                     "triggerIn": true,
                     "triggerLatencyTicks": 2,
                     "triggerMinTicks": 1,
-                    "clockPpm": 20
+                    "clockAccuracyPpm": 20
                 }
             }
         }

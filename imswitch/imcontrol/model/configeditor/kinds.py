@@ -40,6 +40,16 @@ KIND_INFO_CLASSES: dict[str, str] = {
     "pulse_generator": "PulseGeneratorInfo",
 }
 
+#: Fields whose ``str`` annotation has a closed set of values, offered as a
+#: choice. ``null`` (the key left out) stays allowed where the field is
+#: Optional; it means the manager's default.
+FIELD_CHOICES: dict[str, tuple] = {
+    "simulate": ("off", "onFailure", "always"),   # setup_migration.SIMULATE_VALUES
+}
+
+#: The form tab of a top-level field other than the default ("Device").
+FIELD_GROUPS: dict[str, str] = {"simulate": "Basic"}
+
 #: Top-level keys the editor handles outside the form.
 NOT_FORM_FIELDS = ("managerName", "managerProperties")
 
@@ -255,6 +265,10 @@ def field_schema(f: InfoField) -> dict:
             prop["x-imswitch-widget"] = "text"
     if f.nullable:
         prop["x-imswitch-nullable"] = True
+    if f.name in FIELD_CHOICES and list(f.types) == ["string"]:
+        prop["enum"] = list(FIELD_CHOICES[f.name]) + ([None] if f.nullable else [])
+    if f.name in FIELD_GROUPS:
+        prop["x-imswitch-group"] = FIELD_GROUPS[f.name]
     if f.has_default and f.default_is_json:
         prop["default"] = f.default
     if f.description:

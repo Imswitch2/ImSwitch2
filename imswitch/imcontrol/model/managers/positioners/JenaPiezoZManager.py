@@ -12,7 +12,7 @@ class JenaPiezoZManager(PositionerManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
-    - ``posRangeUm`` -- allowed position range in micrometres [min, max]
+    - ``rangeUm`` -- allowed position range in micrometres [min, max]
       (default: [0, 100])
     - ``waitForSettle`` -- whether to poll the position until the stage has
       settled after a move command (default: True)
@@ -35,7 +35,7 @@ class JenaPiezoZManager(PositionerManager):
         self._rs232Manager = lowLevelManagers['rs232sManager'][self._rs232Name]
         self._configure_rs232_for_jena()
 
-        self._posRangeUm = positionerInfo.managerProperties.get('posRangeUm', [0, 100])
+        self._rangeUm = positionerInfo.managerProperties.get('rangeUm', [0, 100])
         self._waitForSettle = positionerInfo.managerProperties.get('waitForSettle', True)
         self._settleToleranceUm = positionerInfo.managerProperties.get('settleToleranceUm', 0.1)
         self._settleTimeoutS = positionerInfo.managerProperties.get('settleTimeoutS', 1.0)
@@ -54,10 +54,10 @@ class JenaPiezoZManager(PositionerManager):
             self._setConnected("Jena piezo initialized")
         except Exception as e:
             self.__logger.warning(
-                f"Jena piezo init failed ({e!s}); continuing with position={self._posRangeUm[0]} µm. "
+                f"Jena piezo init failed ({e!s}); continuing with position={self._rangeUm[0]} µm. "
                 f"Check COM port, baudrate (9600), and that the controller is in remote mode."
             )
-            self._position[self.axes[0]] = self._posRangeUm[0]
+            self._position[self.axes[0]] = self._rangeUm[0]
             self._setConnectionError(e, summary="Jena piezo initialization failed")
 
     def getDeviceDescriptorSpec(self):
@@ -82,8 +82,8 @@ class JenaPiezoZManager(PositionerManager):
         """
         self.__logger.debug(f"Set position to: {value} µm")
 
-        if not (self._posRangeUm[0] <= value <= self._posRangeUm[1]):
-            self.__logger.error(f"Position {value} µm out of range {self._posRangeUm}")
+        if not (self._rangeUm[0] <= value <= self._rangeUm[1]):
+            self.__logger.error(f"Position {value} µm out of range {self._rangeUm}")
             return
 
         try:
@@ -160,7 +160,7 @@ class JenaPiezoZManager(PositionerManager):
     def _configure_rs232_for_jena(self) -> None:
         """Apply the Jena controller's CR-terminated serial framing."""
         try:
-            self._rs232Manager._settings['recv_termination'] = '\r'
+            self._rs232Manager._settings['receiveTermination'] = '\r'
             resource = self._rs232Manager._rs232port._resource
             resource.read_termination = '\r'
         except Exception as e:
@@ -174,7 +174,7 @@ class JenaPiezoZManager(PositionerManager):
         commands makes pyvisa wait for a response until it raises
         ``VI_ERROR_TMO``; the legacy pyserial code silently tolerated the
         empty response. The RS232 layer appends the configured
-        ``send_termination`` itself, so callers pass the bare command.
+        ``sendTermination`` itself, so callers pass the bare command.
         """
         self._rs232Manager.write(cmd)
 

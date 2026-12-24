@@ -3,6 +3,7 @@ import pyvisa
 from pyvisa import constants
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.interfaces.RS232Driver_mock import SERIAL_DEFAULTS
 
 
 _PARITIES = {
@@ -259,9 +260,12 @@ class RS232Driver:
 
     @classmethod
     def getDefaults(cls, settings):
+        """The pyvisa ASRL attributes for a setup's serial settings. A key the
+        setup leaves out takes the value of :data:`SERIAL_DEFAULTS`."""
+        settings = {**SERIAL_DEFAULTS, **settings}
         try:
             baudrate = int(settings["baudrate"])
-        except (KeyError, TypeError, ValueError):
+        except (TypeError, ValueError):
             raise ValueError(
                 f'Invalid baudrate {settings.get("baudrate")!r}; expected an integer'
             ) from None
@@ -285,15 +289,14 @@ class RS232Driver:
         defaults = {
             'ASRL': {
                 'write_termination': decodeTermination(
-                    settings["send_termination"],
-                    'send_termination',
+                    settings["sendTermination"],
+                    'sendTermination',
                 ),
                 'read_termination': decodeTermination(
-                    settings["recv_termination"],
-                    'recv_termination',
+                    settings["receiveTermination"],
+                    'receiveTermination',
                 ),
                 'baud_rate': baudrate,
-                'bytesize': settings["bytesize"],
                 'parity': set_par,
                 'stop_bits': set_stopb,
                 'encoding': settings["encoding"],
@@ -305,10 +308,6 @@ class RS232Driver:
 def generateDriverClass(settings):
     class GeneratedDriver(RS232Driver):
         DEFAULTS = RS232Driver.getDefaults(settings)
-        try:
-            del DEFAULTS['ASRL']['bytesize']
-        except KeyError:
-            pass
 
     return GeneratedDriver
 

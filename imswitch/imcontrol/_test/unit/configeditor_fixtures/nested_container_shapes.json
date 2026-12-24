@@ -5,17 +5,17 @@
       "empty": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "TISManager",
-        "managerProperties": {"cameraListIndex": 1, "tis": {}}
+        "managerProperties": {"index": 1, "cameraSettings": {}}
       },
       "null": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "TISManager",
-        "managerProperties": {"cameraListIndex": 0, "tis": null}
+        "managerProperties": {"index": 0, "cameraSettings": null}
       },
       "unlisted_only": {
         "analogChannel": null, "digitalLine": null, "forAcquisition": true, "forFocusLock": false,
         "managerName": "TISManager",
-        "managerProperties": {"cameraListIndex": 0, "tis": {"vendor_only": 1}}
+        "managerProperties": {"index": 0, "cameraSettings": {"vendor_only": 1}}
       }
     }
   }

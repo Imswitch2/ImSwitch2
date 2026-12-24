@@ -50,14 +50,14 @@ def _make_info(**overrides):
     props = {
         "port": "COM13",
         "baudrate": 115200,
-        "timeout": 0.1,
-        "command_timeout": 0.1,
-        "initial_position": 0.0,
-        "offset_voltage": 0.0,
-        "volts_per_um": 0.005,
-        "min_voltage": -5.0,
-        "max_voltage": 5.0,
-        "clamp_voltage": True,
+        "timeoutS": 0.1,
+        "commandTimeoutS": 0.1,
+        "initialPosition": 0.0,
+        "offsetVolt": 0.0,
+        "voltsPerUm": 0.005,
+        "minVolt": -5.0,
+        "maxVolt": 5.0,
+        "clampVoltage": True,
     }
     props.update(overrides)
     return PositionerInfo(
@@ -91,7 +91,7 @@ def _install_fake_serial(monkeypatch):
 def test_successful_startup_marks_manager_available(monkeypatch):
     created = _install_fake_serial(monkeypatch)
 
-    manager = SerialDacZManager(_make_info(initial_position=10.0), "FocusPiezoDAC")
+    manager = SerialDacZManager(_make_info(initialPosition=10.0), "FocusPiezoDAC")
 
     assert manager.isAvailable is True
     assert manager.connectionError is None
@@ -210,11 +210,11 @@ def test_invalid_unclamped_initial_voltage_remains_configuration_error(monkeypat
     with pytest.raises(ValueError, match="outside allowed range"):
         SerialDacZManager(
             _make_info(
-                initial_position=2000.0,
-                volts_per_um=0.01,
-                min_voltage=-5.0,
-                max_voltage=5.0,
-                clamp_voltage=False,
+                initialPosition=2000.0,
+                voltsPerUm=0.01,
+                minVolt=-5.0,
+                maxVolt=5.0,
+                clampVoltage=False,
             ),
             "FocusPiezoDAC",
         )
@@ -226,7 +226,7 @@ def test_invalid_unclamped_initial_voltage_remains_configuration_error(monkeypat
 def test_finalize_sends_safe_voltage_and_closes(monkeypatch):
     created = _install_fake_serial(monkeypatch)
     manager = SerialDacZManager(
-        _make_info(safe_voltage_on_close=0.25),
+        _make_info(safeVoltOnClose=0.25),
         "FocusPiezoDAC",
     )
     serial_port = created[0]
@@ -246,7 +246,7 @@ def test_finalize_sends_safe_voltage_and_closes(monkeypatch):
 def test_finalize_closes_even_if_safe_voltage_command_fails(monkeypatch):
     created = _install_fake_serial(monkeypatch)
     manager = SerialDacZManager(
-        _make_info(safe_voltage_on_close=0.25),
+        _make_info(safeVoltOnClose=0.25),
         "FocusPiezoDAC",
     )
     serial_port = created[0]
@@ -278,7 +278,7 @@ def test_nonfinite_commands_never_reach_serial_or_position_cache(monkeypatch, va
 @pytest.mark.nohardware
 def test_overflowing_voltage_is_rejected_before_clamping(monkeypatch):
     created = _install_fake_serial(monkeypatch)
-    manager = SerialDacZManager(_make_info(volts_per_um=1e308), 'FocusPiezoDAC')
+    manager = SerialDacZManager(_make_info(voltsPerUm=1e308), 'FocusPiezoDAC')
     before = list(created[0].writes)
     with pytest.raises(ValueError, match='voltage must be finite'):
         manager.setPosition(2., 'Z')

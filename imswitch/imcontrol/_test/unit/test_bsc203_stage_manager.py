@@ -93,7 +93,7 @@ def _make_manager(monkeypatch, *, home=False, properties=None):
         lambda self, port, home: FakeBSC(serial_port=port, home=home),
     )
 
-    props = {'home': home}
+    props = {'homeOnInit': home}
     if properties:
         props.update(properties)
     info = PositionerInfo(
@@ -167,7 +167,7 @@ def test_setposition_negative_clamps_to_zero(monkeypatch):
 
 @pytest.mark.nohardware
 def test_setposition_over_travel_clamps_to_max(monkeypatch):
-    mgr = _make_manager(monkeypatch, properties={'travelRangeUm': 8000})
+    mgr = _make_manager(monkeypatch, properties={'rangeUm': [0, 8000]})
     mgr.dev.jog_calls.clear()
 
     mgr.setPosition(9000, 'X')      # past the 8000 µm far end
@@ -353,3 +353,17 @@ def test_waithomed_handles_already_finished_home(monkeypatch):
     mgr._waitHomed(timeout=5.0)
 
     assert not mgr.homing()
+
+
+@pytest.mark.nohardware
+def test_old_travel_range_spelling_reaches_the_manager_as_range_um(monkeypatch):
+    mgr = _make_manager(monkeypatch, properties={'travelRangeUm': 5000})
+    assert mgr.rangeUm == [0, 5000]
+    mgr.dev.jog_calls.clear()
+    mgr.setPosition(9000, 'X')
+    assert mgr.position['X'] == pytest.approx(5000, abs=1)
+
+
+@pytest.mark.nohardware
+def test_range_um_defaults_to_the_drv208_travel(monkeypatch):
+    assert _make_manager(monkeypatch).rangeUm == [0, 8000]

@@ -1,6 +1,6 @@
 """Role rules: properties read by a consumer other than the device's manager.
 
-``GalvoScanDesigner`` reads ``vel_max``/``acc_max`` from every scanning
+``GalvoScanDesigner`` reads ``maxVelocityUmPerUs``/``maxAccelerationUmPerUs2`` from every scanning
 positioner whose name does not contain ``mock``. The manager does not know these keys, so no
 manager schema lists them, and whether they are *required* depends on the
 consumer and its own exemptions. A role rule (``schemas/roles/<role>.json``,

@@ -11,6 +11,7 @@ Paths below are relative to this package.
 |---|---|
 | `__init__.py` | `getMainViewAndController`: options, setup picker, `ViewSetupInfo`, view, controller |
 | `model/SetupInfo.py` | setup-file dataclasses (`dataclasses_json`); unknown top-level keys -> `_catchAll` |
+| `model/setup_migration.py` | setup format versions: format 1 files and entries upgraded on load (`DEVICE_RULES`); a device's `simulate` via `simulationOf` (`docs/setup-format.rst`) |
 | `view/guitools/ViewSetupInfo.py` | view fields: `availableWidgets`, `widgetLayout` |
 | `model/Options.py` | per-computer options (`~/ImSwitchConfig/config/imcontrol_options.json`): setup file, recordings folder, memory |
 | `controller/MasterController.py` | builds every manager from the setup; low-level managers first; finalize order in `closeEvent` |
@@ -63,7 +64,7 @@ the backend `scanWidgetType`. The API exists only for the widgets a setup loads.
 - New managers open hardware with `_installBackend(open_real, make_mock, ...)` ->
   `BackendHolder`: configured mock; transient (absent until connected); real;
   on failure an *absent* backend (`DeviceNotConnectedError` on every use) or,
-  only with `useMockOnFailure`, a mock with the error recorded. Declare the
+  only with `simulate: "onFailure"` (`simulationOf`), a mock with the error recorded. Declare the
   backend attribute with `backend_attribute` so a reconnect needs no bookkeeping.
 - Panels grey out rows with `device_usable` / `not_connected_reason`.
 - `DeviceSupervisor` (`supervisor.py`): read-only device graph and status.

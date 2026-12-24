@@ -2,6 +2,7 @@ import numpy as np
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ON_FAILURE, simulationOf
 from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
@@ -26,10 +27,13 @@ class PhotometricsManager(DetectorManager):
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Photometrics camera list
-      (list indexing starts at 0); the string ``"mock"`` loads
-      ``MockPhotometrics`` instead of pyvcam, which is also what a failed
-      camera initialisation falls back to
+    - ``index`` -- the camera's index in the Photometrics camera list
+      (list indexing starts at 0). Default: 0.
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a detector needs its sensor size when it is built, so a
+      camera that cannot be opened is replaced by ``MockPhotometrics`` until a
+      reconnect finds it. ``"always"`` uses the mock without trying pyvcam;
+      ``"off"`` raises a device-named error instead.
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
@@ -40,16 +44,14 @@ class PhotometricsManager(DetectorManager):
         self.__chunkFrameSize = 1
         self.__logger = initLogger(self, instanceName=name)
 
-        cameraId = detectorInfo.managerProperties['cameraListIndex']
+        cameraId = detectorInfo.managerProperties.get('index', 0)
         self._installBackend(
             lambda: self._getCameraObj(cameraId),
             self._getMockCameraObj,
             label=f'Photometrics camera {cameraId}',
-            configured_mock=str(cameraId).lower() == 'mock',
-            # A detector needs its sensor size at construction: an absent
-            # camera keeps a mock until a reconnect replaces it.
-            use_mock_on_failure=bool(
-                detectorInfo.managerProperties.get('useMockOnFailure', True)),
+            # A detector needs its sensor size at construction: by default an
+            # absent camera keeps a mock until a reconnect replaces it.
+            simulate=simulationOf(detectorInfo, SIMULATE_ON_FAILURE),
         )
         self._requireBackend()
         self._binning = 1
@@ -86,9 +88,9 @@ class PhotometricsManager(DetectorManager):
         self._updatePropertiesFromCamera()
 
         super().setParameter('Set exposure time', self.parameters['Real exposure time'].value)
-        if 'Photometrics' in detectorInfo.managerProperties:
+        if 'cameraSettings' in detectorInfo.managerProperties:
             # Update the user-specific settings
-            for key, value in detectorInfo.managerProperties['Photometrics'].items():
+            for key, value in detectorInfo.managerProperties['cameraSettings'].items():
                 self.__logger.info(f'Updating user-supplied value for {key}')
                 self.setParameter(key, value)
             self._updatePropertiesFromCamera()
@@ -249,12 +251,7 @@ class PhotometricsManager(DetectorManager):
         return MockPhotometrics()
 
     def _getCameraObj(self, cameraId):
-        """Open the real camera (or the mock for ``cameraListIndex: mock``);
-        raises when no camera is found."""
-        if str(cameraId).lower() == 'mock':
-            camera = self._getMockCameraObj()
-            self.__logger.info(f'Initialized camera, model: {camera.name}')
-            return camera
+        """Open the real camera; raises when no camera is found."""
         from pyvcam import pvc
         from pyvcam.camera import Camera
 

@@ -2,9 +2,9 @@
   "display": "Hamamatsu SLM (DVI)",
   "category": "slms",
   "top": [
-    {"key": "monitorIdx", "label": "Monitor Index", "default": 2, "req": true, "grp": "Hardware", "tip": "Display/monitor index used by the ImSwitch DVI hardware manager.", "opts": []}
+    {"key": "monitorIdx", "label": "Monitor Index", "default": 2, "req": true, "grp": "Hardware", "tip": "Display/monitor index used by the ImSwitch DVI hardware manager.", "opts": []},
+    {"key": "simulate", "label": "Simulate", "default": "off", "req": false, "grp": "Basic", "tip": "always: run the DVI manager without uploading to physical hardware. off and onFailure: the display."}
   ],
   "props": [
-    {"key": "mockermode", "label": "Mock Mode", "default": false, "req": false, "grp": "Hardware", "tip": "Run the DVI manager without uploading to physical hardware.", "opts": []}
   ]
 }

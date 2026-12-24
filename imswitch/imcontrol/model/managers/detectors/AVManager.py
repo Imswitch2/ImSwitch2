@@ -2,6 +2,7 @@ import numpy as np
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ON_FAILURE, simulationOf
 from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberParameter, DetectorListParameter
 
 
@@ -9,17 +10,20 @@ class AVManager(DetectorManager):
     """ The no-hardware camera: serves synthetic frames from ``MockCameraTIS``.
 
     No video driver is bundled -- the Allied Vision interface this manager once
-    wrapped was removed upstream in 2022 -- so every ``cameraListIndex`` loads
+    wrapped was removed upstream in 2022 -- so every ``index`` loads
     the mock. It is what the shipped no-hardware setups and tests use, and it
     says so in its model name, so a recording made from it cannot be mistaken
     for one from a real camera.
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Allied Vision camera list (list
-      indexing starts at 0); set this string to an invalid value, e.g. the
-      string "mock" to load a mocker
-    - ``av`` -- dictionary of Allied Vision camera properties
+    - ``index`` -- the camera's index in the Allied Vision camera list (list
+      indexing starts at 0). Default: 0.
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a detector needs its sensor size when it is built, so
+      a camera that cannot be opened is replaced by the mock until a
+      reconnect finds it. ``"always"`` uses the mock without trying.
+    - ``cameraSettings`` -- dictionary of camera properties (format 1: ``avcam``)
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
@@ -31,26 +35,24 @@ class AVManager(DetectorManager):
       ``docs/virtual-microscope.rst``. Default: null (synthetic noise).
     - ``mockRandomSeed`` -- seed of the ``mockSample`` camera noise and
       blinking. Default: null (a fresh seed each run).
-    - ``mockSensorSize`` -- the mock camera's full chip in pixels, ``[width,
+    - ``mockSensorSizePx`` -- the mock camera's full chip in pixels, ``[width,
       height]``. Default: ``[800, 800]``.
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        cameraId = detectorInfo.managerProperties['cameraListIndex']
+        cameraId = detectorInfo.managerProperties.get('index', 0)
         # read only when a mock is built: a real camera never depends on it
-        self._mockSensorSizeValue = detectorInfo.managerProperties.get('mockSensorSize', [800, 800])
+        self._mockSensorSizeValue = detectorInfo.managerProperties.get('mockSensorSizePx', [800, 800])
         self._mockName = name
         self._installBackend(
             lambda: self._getAVObj(cameraId),
             self._getMockAVObj,
             label=f'Allied Vision camera {cameraId}',
-            configured_mock=str(cameraId).strip().lower().startswith('mock'),
-            # A detector needs its sensor size at construction: an absent
-            # camera keeps a mock until a reconnect replaces it.
-            use_mock_on_failure=bool(
-                detectorInfo.managerProperties.get('useMockOnFailure', True)),
+            # A detector needs its sensor size at construction: by default an
+            # absent camera keeps a mock until a reconnect replaces it.
+            simulate=simulationOf(detectorInfo, SIMULATE_ON_FAILURE),
         )
         self._requireBackend()
 
@@ -58,7 +60,7 @@ class AVManager(DetectorManager):
         self._running = False
         
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['avcam'].items():
+        for propertyName, propertyValue in detectorInfo.managerProperties['cameraSettings'].items():
             self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),
@@ -66,17 +68,17 @@ class AVManager(DetectorManager):
 
         self.crop(hpos=0, vpos=0, hsize=fullShape[0], vsize=fullShape[1])
         self.pixel_format = self._camera.getPropertyValue("pixel_format")
-        # Prepare parameters. They start at what the setup's ``avcam`` block
+        # Prepare parameters. They start at what the setup's ``cameraSettings`` block
         # gave the camera just above: a default of 100 ms here put every AV
         # camera at 100 ms once the detector settings were applied, whatever
         # the setup said (the STORM demo's 20 ms; audit 2026-12-18).
-        avcam = detectorInfo.managerProperties['avcam']
+        settings = detectorInfo.managerProperties['cameraSettings']
         parameters = {
-            'exposure': DetectorNumberParameter(group='Misc', value=avcam.get('exposure', 100.0),
+            'exposure': DetectorNumberParameter(group='Misc', value=settings.get('exposure', 100.0),
                                                 valueUnits='ms', editable=True),
-            'gain': DetectorNumberParameter(group='Misc', value=avcam.get('gain', 1.0),
+            'gain': DetectorNumberParameter(group='Misc', value=settings.get('gain', 1.0),
                                             valueUnits='arb.u.', editable=True),
-            'blacklevel': DetectorNumberParameter(group='Misc', value=avcam.get('blacklevel', 100.0),
+            'blacklevel': DetectorNumberParameter(group='Misc', value=settings.get('blacklevel', 100.0),
                                                   valueUnits='arb.u.', editable=True),
             'image_width': DetectorNumberParameter(group='Misc', value=fullShape[0], valueUnits='arb.u.',
                         editable=False),
@@ -251,15 +253,15 @@ class AVManager(DetectorManager):
 
     @staticmethod
     def _parseMockSensorSize(value, name):
-        """``mockSensorSize`` as (width, height); (800, 800) when unset."""
+        """``mockSensorSizePx`` as (width, height); (800, 800) when unset."""
         if value is None:
             return (800, 800)
         try:
             width, height = (int(v) for v in value)
         except (TypeError, ValueError):
-            raise ValueError(f'{name}: mockSensorSize must be [width, height] in pixels, not {value!r}') from None
+            raise ValueError(f'{name}: mockSensorSizePx must be [width, height] in pixels, not {value!r}') from None
         if width < 1 or height < 1:
-            raise ValueError(f'{name}: mockSensorSize must be positive, not {value!r}')
+            raise ValueError(f'{name}: mockSensorSizePx must be positive, not {value!r}')
         return (width, height)
 
     def _getMockAVObj(self):
@@ -269,12 +271,7 @@ class AVManager(DetectorManager):
         return MockCameraTIS(width=width, height=height)
 
     def _getAVObj(self, cameraId):
-        """Open the real camera (or the mock for ``cameraListIndex: mock``);
-        raises when it cannot be opened."""
-        if str(cameraId).strip().lower().startswith('mock'):
-            camera = self._getMockAVObj()
-            self.__logger.info(f'Initialized mock camera, model: {camera.model}')
-            return camera
+        """Open the real camera; raises when it cannot be opened."""
         from imswitch.imcontrol.model.interfaces.avcamera import CameraAV
         self.__logger.debug(f'Trying to initialize Allied Vision camera {cameraId}')
         camera = CameraAV(cameraId)

@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Mock Camera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 },
@@ -36,16 +37,17 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "ThorCamTSIManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraSerial": "MOCK_TSI_12345",
+                "serial": "MOCK_TSI_12345",
                 "cameraPixelSizeUm": 0.15,
                 "dllLocation": "dlls/64_lib",
-                "defaults": {
-                    "exposure_us": 50000,
+                "cameraSettings": {
+                    "exposureUs": 50000,
                     "gain": 0,
-                    "operation_mode": "Software",
-                    "trigger_polarity": "Active High",
-                    "frame_rate": 30
+                    "operationMode": "Software",
+                    "triggerPolarity": "Active High",
+                    "frameRateHz": 30
                 }
             },
             "forAcquisition": true,
@@ -56,9 +58,6 @@
             "managerProperties": {
                 "ctrInputLine": "Dev1/ctr0",
                 "terminal": "PFI0",
-                "displayRotation": "0",
-                "displayFlipX": "False",
-                "displayFlipY": "False",
                 "mockSample": {
                     "axes": {
                         "Galvo X": 5.0,
@@ -72,7 +71,10 @@
             "analogChannel": null,
             "digitalLine": null,
             "forAcquisition": true,
-            "forFocusLock": false
+            "forFocusLock": false,
+            "displayRotation": 0,
+            "displayFlipX": false,
+            "displayFlipY": false
         }
     },
     "lasers": {
@@ -89,16 +91,18 @@
     "rotators": {
         "Mock K10CR1": {
             "managerName": "KinesisRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "snr": "MOCK_K10CR1",
-                "unitsPerDegree": 136533.33,
+                "serial": "K10CR1",
+                "countsPerDeg": 136533.33,
                 "homeOnInit": false
             }
         },
         "Mock HWP": {
             "managerName": "ElliptecRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "port": "MOCK_COM20",
+                "port": "COM20",
                 "address": 0,
                 "scale": "stage",
                 "homeOnInit": false
@@ -106,8 +110,9 @@
         },
         "Mock QWP": {
             "managerName": "ElliptecRotatorManager",
+            "simulate": "always",
             "managerProperties": {
-                "port": "MOCK_COM20",
+                "port": "COM20",
                 "address": 1,
                 "scale": "stage",
                 "homeOnInit": false
@@ -140,8 +145,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "X"
@@ -157,8 +162,8 @@
                 "conversionFactor": 5.0,
                 "minVolt": -10,
                 "maxVolt": 10,
-                "vel_max": 0.1,
-                "acc_max": 0.0001
+                "maxVelocityUmPerUs": 0.1,
+                "maxAccelerationUmPerUs2": 0.0001
             },
             "axes": [
                 "Y"
@@ -194,8 +199,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "KinesisStageManager",
+            "simulate": "always",
             "managerProperties": {
-                "snr": "MOCK_MLS203",
+                "serial": "MLS203",
                 "homeOnInit": false
             },
             "axes": [

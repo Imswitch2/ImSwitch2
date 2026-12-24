@@ -1,4 +1,6 @@
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .PositionerManager import PositionerManager
 
 
@@ -43,6 +45,11 @@ class SQUIDStageManager(PositionerManager):
             axis: 0 for axis in positionerInfo.axes
         })
         
+        simulate = simulationOf(positionerInfo)
+        if simulate == SIMULATE_ALWAYS:
+            self._rs232manager = self._mockRS232()
+            self._setMockActive('SQUID stage: simulation configured')
+            return
         try:
             self._rs232manager = lowLevelManagers['rs232sManager'][
                 positionerInfo.managerProperties['rs232device']
@@ -50,21 +57,25 @@ class SQUIDStageManager(PositionerManager):
         except Exception as e:
             # A stage that is not there is absent, never a simulated stage the user
             # could believe has moved: the mock is an explicit opt-in.
-            if not positionerInfo.managerProperties.get('useMockOnFailure', False):
+            if simulate != SIMULATE_ON_FAILURE:
                 raise RuntimeError(
                     f"RS232 device {e} is not available. Define it in rs232devices, "
-                    f"or set useMockOnFailure to true for a simulated stage.") from e
+                    f"or set simulate to \"onFailure\" for a simulated stage.") from e
             self.__logger.warning(
                 f'Failed to initialize rs232sManager, falling back to mock mode: {e}'
             )
-            from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
-            self._rs232manager = MockRS232Driver(name='mock', settings={'port': 'Mock'})
-            self._rs232manager._squid = _MockSquid(self.__logger)
+            self._rs232manager = self._mockRS232()
             self._setConnectionError(
                 e,
                 summary="SQUID RS232 backend unavailable; mock fallback active",
                 mock_active=True,
             )
+
+    def _mockRS232(self):
+        from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
+        rs232 = MockRS232Driver(name='mock', settings={'port': 'Mock'})
+        rs232._squid = _MockSquid(self.__logger)
+        return rs232
 
     def move(self, value, axis):
         # The board moves in whole microsteps: send the nearest, and track the

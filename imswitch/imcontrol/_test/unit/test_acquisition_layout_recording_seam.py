@@ -87,7 +87,7 @@ _POSITIONER = {
     'managerName': 'NidaqPositionerManager',
     'managerProperties': {
         'conversionFactor': 1, 'minVolt': -10, 'maxVolt': 10,
-        'vel_max': 0.5, 'acc_max': 0.05,
+        'maxVelocityUmPerUs': 0.5, 'maxAccelerationUmPerUs2': 0.05,
     },
     'forScanning': True,
     'forPositioning': True,
@@ -98,8 +98,8 @@ CAMERA_JSON = {
     'digitalLine': None,
     'managerName': 'HamamatsuManager',
     'managerProperties': {
-        'cameraListIndex': 'mock',
-        'hamamatsu': {
+        'index': 'mock',
+        'cameraSettings': {
             'trigger_source': 2,
             'subarray_hsize': CAMERA_SIZE,
             'subarray_vsize': CAMERA_SIZE,

@@ -15,8 +15,8 @@ The plan, per connected region of the mask:
   that joins the two lines with their positions and velocities and has zero
   acceleration at both ends, so position, velocity and acceleration are
   continuous along the whole path. A move lasts the fewest whole measurement
-  windows for which it stays within each device's ``vel_max`` and
-  ``acc_max``.
+  windows for which it stays within each device's ``maxVelocityUmPerUs`` and
+  ``maxAccelerationUmPerUs2``.
 
 Every line and move lasts a whole number of measurement windows, and lines
 start half a pixel before their first pixel centre: window k of a line is
@@ -25,7 +25,7 @@ then centred on pixel k of it. Only line windows are measured
 NaN where nothing was scanned.
 
 Qt-free; numbers in µm and seconds. Device limits are given as the setup
-declares them: ``vel_max`` in µm/µs, ``acc_max`` in µm/µs².
+declares them: ``maxVelocityUmPerUs`` in µm/µs, ``maxAccelerationUmPerUs2`` in µm/µs².
 """
 
 from __future__ import annotations
@@ -148,7 +148,7 @@ def move_windows(p0, v0, p1, v1, dwell_s, v_max, a_max, max_windows=10_000_000) 
         step *= 2
         if n > max_windows:
             raise RegionPlanError('A move between lines cannot be made within the devices\' '
-                                  'limits: check vel_max and acc_max.')
+                                  'limits: check maxVelocityUmPerUs and maxAccelerationUmPerUs2.')
     hi = n
     while hi - lo > 1:
         mid = (lo + hi) // 2
@@ -267,11 +267,11 @@ def _limits_per_axis(limits: Mapping[str, Mapping], devices) -> Tuple[np.ndarray
     v, a = [], []
     for device in devices:
         props = limits.get(device) or {}
-        if props.get('vel_max') is None or props.get('acc_max') is None:
-            raise RegionPlanError(f'{device} declares no vel_max and acc_max: a regions path '
+        if props.get('maxVelocityUmPerUs') is None or props.get('maxAccelerationUmPerUs2') is None:
+            raise RegionPlanError(f'{device} declares no maxVelocityUmPerUs and maxAccelerationUmPerUs2: a regions path '
                                   'is not planned on limits nobody gave.')
-        v.append(float(props['vel_max']) * US_PER_S)
-        a.append(float(props['acc_max']) * US_PER_S ** 2)
+        v.append(float(props['maxVelocityUmPerUs']) * US_PER_S)
+        a.append(float(props['maxAccelerationUmPerUs2']) * US_PER_S ** 2)
     return np.array(v), np.array(a)
 
 
@@ -286,9 +286,9 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
     its connected components (``connectivity`` 4 or 8); a region with fewer
     than ``min_pixels`` pixels is left out. ``fast_axis``: 'auto' (each
     region along its longer side), 'x' or 'y'. ``limits``: per device,
-    ``vel_max`` (µm/µs) and ``acc_max`` (µm/µs²). ``bounds_um``: per device,
+    ``maxVelocityUmPerUs`` (µm/µs) and ``maxAccelerationUmPerUs2`` (µm/µs²). ``bounds_um``: per device,
     the (min, max) the path may reach -- turnarounds overshoot the field by
-    about speed² / acc_max -- refused when it would go beyond."""
+    about speed² / maxAccelerationUmPerUs2 -- refused when it would go beyond."""
     from scipy import ndimage
 
     mask = np.asarray(mask, dtype=bool)
@@ -303,7 +303,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
     speed = pixel_um / dwell_s
     if np.any(speed > v_max * _MARGIN):
         raise RegionPlanError(
-            f'A line runs at {speed / US_PER_S:.4g} µm/µs (pixel / dwell), above a vel_max of '
+            f'A line runs at {speed / US_PER_S:.4g} µm/µs (pixel / dwell), above a maxVelocityUmPerUs of '
             f'{v_max.min() / US_PER_S:g} µm/µs: lengthen the dwell or shrink the pixel.')
     structure = np.ones((3, 3), bool) if connectivity == 8 else None
     labels, count = ndimage.label(mask, structure=structure)
@@ -406,7 +406,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
         if beyond:
             raise RegionPlanError(
                 'The path turns around beyond what the scanners may reach: ' + '; '.join(beyond)
-                + '. Each turnaround overshoots a line end by about speed² / acc_max: move the '
+                + '. Each turnaround overshoots a line end by about speed² / maxAccelerationUmPerUs2: move the '
                 'field away from the edge, scan a smaller field, or lengthen the dwell.')
     summary = {
         'regions': len(route),
@@ -423,7 +423,7 @@ def plan_regions(mask, *, first_um, pixel_um, dwell_s, devices=('X', 'Y'),
         'fast_axes': list(route_axes),
         'dwell_s': dwell_s,
         'pixel_um': pixel_um,
-        'limits': {d: {'vel_max': float(v_max[i] / US_PER_S), 'acc_max': float(a_max[i] / US_PER_S ** 2)}
+        'limits': {d: {'maxVelocityUmPerUs': float(v_max[i] / US_PER_S), 'maxAccelerationUmPerUs2': float(a_max[i] / US_PER_S ** 2)}
                    for i, d in enumerate(devices)},
     }
     return RegionPlan(kind, np.array(first, dtype=np.int64), windows, p0a, v0a, p1a, v1a,

@@ -1,4 +1,6 @@
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_ON_FAILURE, simulationOf)
 from .LaserManager import LaserManager
 
 
@@ -14,27 +16,37 @@ class PulseStreamerLaserManager(LaserManager):
 
     - ``digitalChannel`` -- streamer digital output (0 to 7)
     - ``analogChannel`` -- streamer analog output (0 to 1)
-    - ``useMockOnFailure`` -- default ``false``; ``true`` runs a reported mock
-      that drops commands when no pulse streamer manager is available.
+
+    ``simulate`` (device setting): ``"off"`` (default); ``"onFailure"`` runs a
+    reported mock that drops commands when no pulse streamer manager is
+    available; ``"always"`` runs that mock without looking for one.
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
         self._logger = initLogger(self, instanceName=name)
         self._isMock = False
-        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
+        simulate = simulationOf(laserInfo)
+
+        if simulate == SIMULATE_ALWAYS:
+            self._isMock = True
+            self._pulseStreamerManager = None
+            self._digitalChannels = getattr(laserInfo, 'digitalLine', None)
+            self._analogChannels = getattr(laserInfo, 'analogChannel', None)
+            self._setMockActive('PulseStreamer laser: simulation configured')
+            super().__init__(laserInfo, name, isBinary=self._analogChannels is None,
+                             valueUnits="V", valueDecimals=1)
+            return
 
         try:
             self._pulseStreamerManager = lowLevelManagers["pulseStreamerManager"]
             self._digitalChannels = laserInfo.digitalLine
             self._analogChannels = laserInfo.analogChannel
         except Exception as e:
-            if not useMock:
+            if simulate != SIMULATE_ON_FAILURE:
                 raise RuntimeError(
                     f"Pulse Streamer laser {name!r} is not available: no "
                     f"pulseStreamerManager is built by this ImSwitch2 ({e!r}). Use "
-                    f"PulseGeneratorLaserManager, or set useMockOnFailure to true "
+                    f"PulseGeneratorLaserManager, or set simulate to \"onFailure\" "
                     f"for a mock.") from e
             self._isMock = True
             self._logger.warning(

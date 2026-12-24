@@ -46,7 +46,7 @@ from imswitch.imcommon.algorithms.transforms.placement import (
 )
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import initLogger
-from imswitch.imcontrol.controller.display_transform import display_transform_from_properties
+from imswitch.imcontrol.controller.display_transform import display_transform_of
 from imswitch.imcontrol.model.placement_store import (
     DetectorFacts,
     PlacementConfig,
@@ -64,7 +64,7 @@ __all__ = ["PLACEMENT_CATEGORY", "PlacementService"]
 
 def _orientation_of(setupInfo, detector: str) -> Orientation:
     info = (getattr(setupInfo, "detectors", None) or {}).get(detector)
-    transform = display_transform_from_properties(None if info is None else info.managerProperties)
+    transform = display_transform_of(info)
     return Orientation(transform.rotation, transform.flip_x, transform.flip_y)
 
 

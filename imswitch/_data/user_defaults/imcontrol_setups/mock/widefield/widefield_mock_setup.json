@@ -1,15 +1,16 @@
 {
-  "__comment__": "Hardware-free widefield microscope with every panel a camera rig uses: a camera on the shipped 'tubulin' virtual sample (a COS-7-like cell's microtubules, docs/virtual-microscope.rst), a 488 nm laser that lights it, a motorized XY stage and a Z focus drive, everything simulated. Like a real instrument the laser starts off: the camera is dark until the 488 nm laser is switched on and raised in the Laser panel. The Positioner panel moves the field over the cell (X, Y) and through focus (Z). Tiling builds an overview from the XY stage, Autofocus finds focus with the Z drive, Timelapse repeats camera frames or tilings, and Setup Modes stores laser and camera presets. To image another sample, change mockSample.image (docs/virtual-microscope.rst, 'Your own samples').",
+  "setupFormat": 2,
+  "// description": "Hardware-free widefield microscope with every panel a camera rig uses: a camera on the shipped 'tubulin' virtual sample (a COS-7-like cell's microtubules, docs/virtual-microscope.rst), a 488 nm laser that lights it, a motorized XY stage and a Z focus drive, everything simulated. Like a real instrument the laser starts off: the camera is dark until the 488 nm laser is switched on and raised in the Laser panel. The Positioner panel moves the field over the cell (X, Y) and through focus (Z). Tiling builds an overview from the XY stage, Autofocus finds focus with the Z drive, Timelapse repeats camera frames or tilings, and Setup Modes stores laser and camera presets. To image another sample, change mockSample.image (docs/virtual-microscope.rst, 'Your own samples').",
   "detectors": {
     "Camera": {
       "analogChannel": null,
       "digitalLine": null,
       "managerName": "AVManager",
+      "simulate": "always",
       "managerProperties": {
-        "cameraListIndex": "mock",
         "cameraPixelSizeUm": 0.03,
-        "mockSensorSize": [1024, 1024],
-        "avcam": {
+        "mockSensorSizePx": [1024, 1024],
+        "cameraSettings": {
           "exposure": 100,
           "gain": 1
         },
@@ -44,8 +45,9 @@
       "analogChannel": null,
       "digitalLine": null,
       "managerName": "KinesisStageManager",
+      "simulate": "always",
       "managerProperties": {
-        "snr": "MOCK_MLS203",
+        "serial": "MLS203",
         "homeOnInit": false
       },
       "axes": ["X", "Y"],

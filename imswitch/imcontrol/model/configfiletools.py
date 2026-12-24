@@ -7,7 +7,7 @@ import sys
 import numpy as np
 
 from imswitch.imcommon.model import dirtools, initLogger, userfolder
-from . import setup_patch, setupfolder
+from . import setup_migration, setup_patch, setupfolder
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
 
@@ -75,6 +75,7 @@ def loadSetupInfo(options, setupInfoType):
         raise ValueError(
             f'The setup file {path} does not hold a setup: it must be a JSON '
             f'object ({{...}}), not {type(data).__name__}. Pick another setup.')
+    data = upgradeLoadedSetup(data, options.setupFileName)
     fixes = []
     data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName, fixes)
     setupInfo = setupInfoType.from_dict(data, infer_missing=True)
@@ -84,6 +85,31 @@ def loadSetupInfo(options, setupInfoType):
     except Exception:  # noqa: BLE001 - a setup type that refuses attributes
         pass
     return setupInfo
+
+
+def upgradeLoadedSetup(data, setupFileName=''):
+    """``data`` (a parsed setup file) in the current setup format. An older
+    file is upgraded in memory with one log line per change; the file on disk
+    is not touched (the Config Studio offers to save it upgraded). A file
+    from a newer ImSwitch2 is read as it is, with a warning."""
+    if not isinstance(data, dict):
+        return data
+    fromFormat = setup_migration.setupFormatOf(data)
+    if fromFormat > setup_migration.CURRENT_SETUP_FORMAT:
+        _logger.warning(
+            f'Setup file {setupFileName} is written in setup format {fromFormat}; '
+            f'this ImSwitch2 reads format {setup_migration.CURRENT_SETUP_FORMAT}. '
+            f'Settings it does not know are ignored.')
+        return data
+    upgraded, changes = setup_migration.upgradeSetupData(data)
+    if changes:
+        _logger.info(
+            f'Setup file {setupFileName} is in setup format {fromFormat}; read as '
+            f'format {setup_migration.CURRENT_SETUP_FORMAT} ({len(changes)} '
+            f'change(s); the file is unchanged, the Config Studio can save it upgraded):')
+        for change in changes:
+            _logger.info(f'  {change}')
+    return upgraded
 
 
 def _tolerateUnreadableValues(data, setupInfoType, setupFileName, fixesOut=None):

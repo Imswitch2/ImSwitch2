@@ -4,6 +4,7 @@ Supports Zelux, Kiralux, and Quantalux cameras via thorlabs_tsi_sdk.
 """
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ON_FAILURE, simulationOf
 from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
@@ -14,23 +15,35 @@ class ThorCamTSIManager(DetectorManager):
     
     Manager properties:
     
-    - ``cameraSerial`` -- camera serial number (str or null). If null, opens
-      the first available camera. Set to a string starting with "MOCK_" to
-      load a mock camera for headless testing.
+    - ``serial`` -- camera serial number (str or null). If null, opens
+      the first available camera. The mock camera takes this as its own serial.
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a detector needs its sensor size when it is built, so a
+      camera that cannot be opened is replaced by the mock until a reconnect
+      finds it. ``"always"`` uses the mock without trying the camera (headless
+      testing); ``"off"`` raises a device-named error instead.
     - ``dllLocation`` -- path to ThorCam DLLs (Windows only). Default: "dlls/64_lib"
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Used by downstream modules such as tiling and stitching.
       Exposed at runtime as the ``'Camera pixel size'`` detector parameter.
       Default: 0.15 µm.
-    - ``defaults`` -- dict of default values:
-        - ``exposure_us``: exposure time in microseconds (default: 50000)
+    - ``cameraSettings`` -- dict of default values:
+        - ``exposureUs``: exposure time in microseconds (default: 50000)
         - ``gain``: camera gain (default: 0)
-        - ``operation_mode``: 'Software', 'Hardware', or 'Bulb' (default: 'Software');
+        - ``operationMode``: 'Software', 'Hardware', or 'Bulb' (default: 'Software');
           available choices depend on camera capabilities
-        - ``trigger_polarity``: 'Active High' or 'Active Low' (default: 'Active High');
+        - ``triggerPolarity``: 'Active High' or 'Active Low' (default: 'Active High');
           ignored when the connected camera does not support configurable polarity
-        - ``frame_rate``: frame rate in Hz when frame rate control enabled (default: 30)
+        - ``frameRateHz``: frame rate in Hz when frame rate control enabled (default: 30)
+
+      Format 1 spelled these ``exposure_us``, ``operation_mode``,
+      ``trigger_polarity`` and ``frame_rate`` (and the block ``defaults``);
+      the setup upgrade renames them.
+    - ``flushFrameLimit`` -- most frames discarded when the camera is
+      flushed before an acquisition (default: 256)
+    - ``frameBufferDepth`` -- frames the camera driver buffers (default: the
+      driver's ``DEFAULT_FRAME_BUFFER_DEPTH``, 4)
     """
     
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
@@ -38,28 +51,28 @@ class ThorCamTSIManager(DetectorManager):
         
         # Extract manager properties
         props = detectorInfo.managerProperties
-        serial = props.get('cameraSerial', None)
+        serial = props.get('serial', None)
         dll_location = props.get('dllLocation', 'dlls/64_lib')
-        defaults = props.get('defaults', {})
+        defaults = props.get('cameraSettings', {})
         if not isinstance(defaults, dict):
             raise ValueError(
-                f"Detector '{name}': managerProperties.defaults must be an "
-                f"object such as {{\"exposure_us\": 50000, \"gain\": 0}}, "
+                f"Detector '{name}': managerProperties.cameraSettings must be an "
+                f"object such as {{\"exposureUs\": 50000, \"gain\": 0}}, "
                 f"not {type(defaults).__name__} {defaults!r}."
             )
         self._flushFrameLimit = int(props.get('flushFrameLimit', 256))
         from imswitch.imcontrol.model.interfaces.thorcamera_tsi import DEFAULT_FRAME_BUFFER_DEPTH
         self._frameBufferDepth = int(props.get('frameBufferDepth', DEFAULT_FRAME_BUFFER_DEPTH))
-        # An absent camera keeps a mock until reconnected (a detector needs
-        # its sensor size at construction); see _initCamera.
-        self.__dict__['_useMockOnFailure'] = bool(props.get('useMockOnFailure', True))
+        # By default an absent camera keeps a mock until reconnected (a
+        # detector needs its sensor size at construction); see _initCamera.
+        self.__dict__['_simulate'] = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         
         # Get default values
-        default_exposure_us = defaults.get('exposure_us', 50000)
+        default_exposure_us = defaults.get('exposureUs', 50000)
         default_gain = defaults.get('gain', 0)
-        default_mode = defaults.get('operation_mode', 'Software')
-        default_polarity = defaults.get('trigger_polarity', 'Active High')
-        default_frame_rate = defaults.get('frame_rate', 30)
+        default_mode = defaults.get('operationMode', 'Software')
+        default_polarity = defaults.get('triggerPolarity', 'Active High')
+        default_frame_rate = defaults.get('frameRateHz', 30)
         
         # Initialize camera (with mock fallback)
         self._camera = self._initCamera(serial, dll_location)
@@ -154,11 +167,11 @@ class ThorCamTSIManager(DetectorManager):
     def _initCamera(self, serial, dll_location):
         """Open the camera through the backend holder.
 
-        A ``MOCK_`` serial configures the mock. A real camera that is absent
-        keeps a mock until it is reconnected -- the one exception to the
-        "not connected, never a mock" rule: a detector needs its sensor size
-        at construction, and only the camera knows it. The reconnect
-        replaces the mock with the real camera.
+        ``simulate: "always"`` configures the mock. By default a real camera
+        that is absent keeps a mock until it is reconnected -- the one
+        exception to the "not connected, never a mock" rule: a detector needs
+        its sensor size at construction, and only the camera knows it. The
+        reconnect replaces the mock with the real camera.
         """
         if serial is not None:
             serial = str(serial)
@@ -174,8 +187,7 @@ class ThorCamTSIManager(DetectorManager):
         return self._installBackend(
             open_real, make_mock,
             label=f'Thorlabs TSI camera {serial}',
-            configured_mock=serial is not None and serial.startswith("MOCK_"),
-            use_mock_on_failure=self.__dict__.get('_useMockOnFailure', True),
+            simulate=self.__dict__.get('_simulate', SIMULATE_ON_FAILURE),
             close=lambda camera: camera.dispose(),
         )
 

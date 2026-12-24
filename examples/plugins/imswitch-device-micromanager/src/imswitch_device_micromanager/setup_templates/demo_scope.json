@@ -1,4 +1,5 @@
 {
+  "setupFormat": 2,
   "rs232devices": {
     "MMCore": {
       "managerName": "micromanager.core",
@@ -28,9 +29,14 @@
       "managerProperties": {
         "rs232device": "MMCore",
         "label": "Z",
-        "posRangeUm": [-1000, 1000]
+        "posRangeUm": [
+          -1000,
+          1000
+        ]
       },
-      "axes": ["Z"],
+      "axes": [
+        "Z"
+      ],
       "forPositioning": true
     },
     "XY": {
@@ -39,9 +45,21 @@
         "rs232device": "MMCore",
         "label": "XY",
         "homeable": true,
-        "posRangeUm": {"X": [-5000, 5000], "Y": [-5000, 5000]}
+        "posRangeUm": {
+          "X": [
+            -5000,
+            5000
+          ],
+          "Y": [
+            -5000,
+            5000
+          ]
+        }
       },
-      "axes": ["X", "Y"],
+      "axes": [
+        "X",
+        "Y"
+      ],
       "forPositioning": true
     }
   },
@@ -51,7 +69,9 @@
       "managerProperties": {
         "rs232device": "MMCore",
         "label": "LED Shutter",
-        "enable": {"kind": "shutter"}
+        "enable": {
+          "kind": "shutter"
+        }
       },
       "wavelength": 470,
       "valueRangeMin": null,
@@ -65,8 +85,19 @@
         "rs232device": "MMCore",
         "label": "White Light Shutter"
       },
-      "state_names": {"0": "Closed", "1": "Open"}
+      "stateNames": {
+        "0": "Closed",
+        "1": "Open"
+      }
     }
   },
-  "availableWidgets": ["Settings", "View", "Recording", "Image", "Positioner", "Laser", "FlipMirror"]
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "Positioner",
+    "Laser",
+    "FlipMirror"
+  ]
 }

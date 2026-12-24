@@ -224,7 +224,32 @@ def computeSetupHash(setupDict: Mapping[str, Any]) -> str:
     data = {k: v for k, v in dict(setupDict or {}).items()
             if k not in _HASH_EXCLUDED_SECTIONS}
     canonical = json.dumps(data, sort_keys=True, separators=(',', ':'), default=str)
-    return 'sha256:' + hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+    digest = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+    try:
+        setupFormat = int(data.get('setupFormat') or 1)
+    except (TypeError, ValueError):
+        setupFormat = 1
+    # Setup format 2 renamed and moved fields, so the same rig hashes
+    # differently after the upgrade; the tag tells such a pair apart from
+    # two different setups (see setupHashesComparable).
+    prefix = 'sha256:' if setupFormat < 2 else f'sha256-f{setupFormat}:'
+    return prefix + digest
+
+
+def setupHashesComparable(first: Optional[str], second: Optional[str]) -> bool:
+    """Whether two setup hashes can say "same" or "different" setup.
+
+    Not when either is missing, or when they were computed from different
+    setup formats (a recording made before setup format 2 and the same rig
+    after it hash differently without anything having changed)."""
+    if not first or not second:
+        return False
+    return str(first).split(':', 1)[0] == str(second).split(':', 1)[0]
+
+
+#: Shown where a recording's setup cannot be compared with another one.
+SETUP_FORMAT_CHANGED_NOTE = ('recorded before setup format 2, so its setup cannot be '
+                             'compared with the one running now')
 
 
 def _fieldWords(name: str) -> List[str]:
@@ -452,6 +477,8 @@ class ReplayPlan:
     items: List[ReplayItem] = field(default_factory=list)
     allowMoves: bool = False
     sameSetup: Optional[bool] = None
+    #: Why ``sameSetup`` is None although both sides carry a setup hash.
+    setupNote: str = ''
     warnings: List[str] = field(default_factory=list)
 
     def item(self, itemId: str) -> ReplayItem:
@@ -508,8 +535,10 @@ def resolveReplay(parsed: ParsedReplayFile, snapshot: SetupSnapshot,
     that is no longer a compatible candidate is ignored.
     """
     plan = ReplayPlan(parsed=parsed, snapshot=snapshot)
-    if parsed.setupHash and snapshot.setupHash:
+    if setupHashesComparable(parsed.setupHash, snapshot.setupHash):
         plan.sameSetup = parsed.setupHash == snapshot.setupHash
+    elif parsed.setupHash and snapshot.setupHash:
+        plan.setupNote = SETUP_FORMAT_CHANGED_NOTE
 
     _resolveLasers(plan)
     _resolveDetectors(plan)

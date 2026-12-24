@@ -6,8 +6,8 @@
       "description": "Conversion factor between ImSwitch position units and the raw values",
       "x-imswitch-kind": "number",
       "x-imswitch-source": [
-        "code:optional(get)",
-        "example:number"
+        "code:default:number",
+        "code:optional(get)"
       ]
     },
     "homeOnInit": {
@@ -34,33 +34,17 @@
         "code:optional(get)"
       ]
     },
-    "snr": {
+    "serial": {
       "description": "Kinesis serial number of the device.",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
         "code:required",
         "example:string"
       ]
-    },
-    "unitsPerUm": {
-      "description": "**Deprecated** spelling of ``driverUnitsPerPositionUnit``; still read",
-      "x-imswitch-kind": "number",
-      "x-imswitch-source": [
-        "code:default:number",
-        "code:optional(get)"
-      ]
-    },
-    "useMockOnFailure": {
-      "description": "When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [
-    "snr"
+    "serial"
   ],
   "title": "KinesisStageManager managerProperties",
   "type": "object",

@@ -87,7 +87,7 @@ def test_the_setup_lists_every_panel_of_a_camera_rig_and_configures_each():
 def test_a_tiling_with_the_default_step_overlaps_and_covers_the_cell():
     data = _data()
     pixelUm = data['detectors']['Camera']['managerProperties']['cameraPixelSizeUm']
-    fieldUm = data['detectors']['Camera']['managerProperties']['mockSensorSize'][0] * pixelUm   # full chip
+    fieldUm = data['detectors']['Camera']['managerProperties']['mockSensorSizePx'][0] * pixelUm   # full chip
     tiling = data['tiling']
     step = tiling['defaultTileStepUm']
     assert step < fieldUm

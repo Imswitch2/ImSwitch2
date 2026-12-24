@@ -1,13 +1,14 @@
 {
+    "setupFormat": 2,
     "detectors": {
         "Camera": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "AVManager",
+            "simulate": "always",
             "managerProperties": {
-                "cameraListIndex": "mock",
                 "cameraPixelSizeUm": 0.15,
-                "avcam": {
+                "cameraSettings": {
                     "exposure": 100,
                     "gain": 1
                 },
@@ -27,8 +28,9 @@
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "KinesisStageManager",
+            "simulate": "always",
             "managerProperties": {
-                "snr": "MOCK_MLS203",
+                "serial": "MLS203",
                 "homeOnInit": false
             },
             "axes": ["X", "Y"],

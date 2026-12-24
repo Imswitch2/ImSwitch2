@@ -99,7 +99,7 @@ class KDC101Manager(DeviceManagerStatusMixin):
         return int(unitsPerSS * self._accConvFac)
 
     def _toAccelerationInUnits(self, encAcceleration):
-        return encAcceleration / self._velConvFac
+        return encAcceleration / self._accConvFac
 
     def home(self):
         self._requireDevice()

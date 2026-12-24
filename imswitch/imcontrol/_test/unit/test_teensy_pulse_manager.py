@@ -317,3 +317,26 @@ class TestFinalize:
         assert m.connected is True
         m.finalize()
         assert m.connected is False
+
+
+def test_a_pulse_generators_entry_with_simulate_always_never_opens_its_port(monkeypatch):
+    from imswitch.imcontrol.model.SetupInfo import PulseGeneratorInfo
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+    from imswitch.imcontrol.model.interfaces import teensypulse
+
+    def hardware(*args, **kwargs):
+        raise AssertionError('the port must not be opened')
+    monkeypatch.setattr(teensypulse, 'TeensyPulseDriver', hardware)
+
+    manager = TeensyPulseManager(
+        PulseGeneratorInfo('TeensyPulseManager', {'port': 'COM7'}, simulate='always'), 'g')
+
+    assert isinstance(manager._driver, MockTeensyPulseDriver)
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+
+
+def test_a_pulse_generators_entry_without_port_or_simulate_is_an_error():
+    from imswitch.imcontrol.model.SetupInfo import PulseGeneratorInfo
+
+    with pytest.raises(RuntimeError, match='useMockOnFailure'):
+        TeensyPulseManager(PulseGeneratorInfo('TeensyPulseManager', {}), 'g')

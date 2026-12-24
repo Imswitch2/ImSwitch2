@@ -275,9 +275,9 @@ A two-device setup (one synthetic camera -- `AVManager` serves mock frames, no v
   "detectors": {
     "Camera": {
       "managerName": "AVManager",
+      "simulate": "always",
       "managerProperties": {
-        "cameraListIndex": "mock",
-        "avcam": { "exposure": 100, "gain": 1 }
+        "cameraSettings": { "exposure": 100, "gain": 1 }
       },
       "analogChannel": null,
       "digitalLine": null,
@@ -287,7 +287,7 @@ A two-device setup (one synthetic camera -- `AVManager` serves mock frames, no v
   "lasers": {
     "561 nm": {
       "managerName": "Cobolt0601NewLaserManager",
-      "managerProperties": { "digitalPorts": ["COM4"] },
+      "managerProperties": { "ports": ["COM4"] },
       "analogChannel": null,
       "digitalLine": null,
       "wavelength": 561,

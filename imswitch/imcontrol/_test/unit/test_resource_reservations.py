@@ -297,7 +297,7 @@ def test_unaudited_and_simulated_devices_are_refused():
     with pytest.raises(NotAuditedError, match='not audited'):
         RotatorManagerControl(FakeRotator())
     kinesis = KinesisRotatorManager(
-        SimpleNamespace(managerProperties={'snr': '55000000'}), 'k10')
+        SimpleNamespace(managerProperties={'serial': '55000000'}), 'k10')
     assert kinesis.isSimulated   # no hardware here: it fell back to a mock
     with pytest.raises(NotAuditedError, match='simulated'):
         RotatorManagerControl(kinesis)
@@ -427,7 +427,7 @@ def _standa(monkeypatch, motor):
     )
 
     monkeypatch.setattr(StandaRotatorManager, '_getMotorObj', lambda self, *a: motor)
-    info = SimpleNamespace(managerProperties={'motorListIndex': 0, 'ximcLibLocation': 'x',
+    info = SimpleNamespace(managerProperties={'index': 0, 'ximcLibLocation': 'x',
                                               'stepsPerTurn': 200, 'microstepsPerStep': 256})
     return StandaRotatorManager(info, 'hwp')
 

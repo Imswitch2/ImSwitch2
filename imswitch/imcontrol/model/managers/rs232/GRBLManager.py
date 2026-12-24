@@ -13,17 +13,8 @@ class GRBLManager(DeviceManagerStatusMixin):
 
     Manager properties:
 
-    - ``port``
-    - ``encoding``
-    - ``recv_termination``
-    - ``send_termination``
-    - ``baudrate``
-    - ``bytesize``
-    - ``parity``
-    - ``stopbits``
-    - ``rtscts``
-    - ``dsrdtr``
-    - ``xonxoff``
+    - ``port`` -- serial port of the board (required)
+    - ``homeOnInit`` -- home the board once at startup (default false)
     """
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):
@@ -33,7 +24,7 @@ class GRBLManager(DeviceManagerStatusMixin):
         self._name = name
         self._port = rs232Info.managerProperties['port']
         try:
-            self.is_home = rs232Info.managerProperties['is_home']
+            self.is_home = rs232Info.managerProperties['homeOnInit']
         except KeyError:
             self.is_home = False 
              

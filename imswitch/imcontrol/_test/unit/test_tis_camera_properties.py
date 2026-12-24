@@ -169,7 +169,7 @@ def _manager(monkeypatch, tis):
         analogChannel=None,
         digitalLine=None,
         managerName='TISManager',
-        managerProperties={'cameraListIndex': 0, 'tis': tis},
+        managerProperties={'index': 0, 'cameraSettings': tis},
         forAcquisition=False,
         forFocusLock=True,
     )

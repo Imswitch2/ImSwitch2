@@ -23,7 +23,7 @@ SETUP_FILE = 'imswitch/_data/user_defaults/imcontrol_setups/mock/point_scanning/
 with open(SETUP_FILE) as _file:
     SETUP_DICT = json.load(_file)
 LASER = list(SETUP_DICT['lasers'])[1]
-LIMITS = {d: {k: SETUP_DICT['positioners'][d]['managerProperties'][k] for k in ('vel_max', 'acc_max')}
+LIMITS = {d: {k: SETUP_DICT['positioners'][d]['managerProperties'][k] for k in ('maxVelocityUmPerUs', 'maxAccelerationUmPerUs2')}
           for d in ('X', 'Y')}
 PIXEL = 0.5
 DWELL = 1e-5

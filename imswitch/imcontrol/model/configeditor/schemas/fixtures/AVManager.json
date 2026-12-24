@@ -3,17 +3,16 @@
   "device": {
     "managerName": "AVManager",
     "managerProperties": {
-      "avcam": {
+      "cameraPixelSizeUm": 1.5,
+      "cameraSettings": {
         "blacklevel": 1.5,
         "exposure": 1.5,
         "gain": 1.5
       },
-      "cameraListIndex": "example",
-      "cameraPixelSizeUm": 1.5,
+      "index": 1,
       "mockRandomSeed": 1,
       "mockSample": {},
-      "mockSensorSize": [],
-      "useMockOnFailure": true
+      "mockSensorSizePx": []
     }
   }
 }

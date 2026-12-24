@@ -7,25 +7,17 @@
         "code:optional(in)"
       ]
     },
-    "digitalPorts": {
+    "ports": {
       "description": "One or more COM ports.  Accepted forms are normalised by",
       "x-imswitch-kind": "array",
       "x-imswitch-source": [
         "code:required",
         "docs:array"
       ]
-    },
-    "useMockOnFailure": {
-      "description": "Defaults to ``false``: a port that cannot be opened leaves the laser",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [
-    "digitalPorts"
+    "ports"
   ],
   "title": "LantzLaserManager managerProperties",
   "type": "object",

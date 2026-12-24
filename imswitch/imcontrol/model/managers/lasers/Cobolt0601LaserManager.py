@@ -62,8 +62,13 @@ class Cobolt0601LaserManager(LantzLaserManager):
 
     Manager properties:
 
-    - ``digitalPorts`` -- a string array containing the COM ports to connect
+    - ``ports`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a laser that
+    cannot be reached not connected; ``"onFailure"`` runs a reported mock then
+    (also after a failed reconnect); ``"always"`` runs the mock without
+    opening the ports.
     """
 
     def __init__(self, laserInfo, name, **_lowLevelManagers):

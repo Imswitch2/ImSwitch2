@@ -26,7 +26,7 @@ with open(SETUP_FILE) as _file:
 SETUP = SetupInfo.from_json(json.dumps(SETUP_DICT), infer_missing=True)
 LASER = list(SETUP_DICT['lasers'])[1]
 #: The mock galvos' own limits (µm/µs, µm/µs²).
-LIMITS = {d: {k: SETUP_DICT['positioners'][d]['managerProperties'][k] for k in ('vel_max', 'acc_max')}
+LIMITS = {d: {k: SETUP_DICT['positioners'][d]['managerProperties'][k] for k in ('maxVelocityUmPerUs', 'maxAccelerationUmPerUs2')}
           for d in ('X', 'Y')}
 FIRST = (-10.0, -10.0)
 PIXEL = 0.5
@@ -99,7 +99,7 @@ def test_the_path_stays_within_the_galvos_limits_and_has_no_jumps():
     for device in ('X', 'Y'):
         x = realized.positions_um[device]
         a = np.abs(np.diff(x, 2)) * RATE ** 2 / 1e12      # µm/µs²
-        assert a.max() <= LIMITS[device]['acc_max'] * 1.0001
+        assert a.max() <= LIMITS[device]['maxAccelerationUmPerUs2'] * 1.0001
 
 
 def test_moves_join_lines_with_their_position_and_velocity():
@@ -181,8 +181,8 @@ def test_the_nidaq_compiles_a_regions_scan_onto_the_whole_field():
 
 
 @pytest.mark.parametrize('change, message', [
-    (dict(limits={'X': {'vel_max': 0.1}, 'Y': LIMITS['Y']}), 'declares no vel_max and acc_max'),
-    (dict(dwell_s=1e-6), 'above a vel_max'),
+    (dict(limits={'X': {'maxVelocityUmPerUs': 0.1}, 'Y': LIMITS['Y']}), 'declares no maxVelocityUmPerUs and maxAccelerationUmPerUs2'),
+    (dict(dwell_s=1e-6), 'above a maxVelocityUmPerUs'),
     (dict(fast_axis='z'), "fast_axis is 'auto'"),
 ])
 def test_a_plan_that_cannot_be_made_says_why(change, message):
@@ -286,5 +286,5 @@ def test_a_full_field_raster_is_bidirectional_without_flyback_and_on_pixels():
     assert np.allclose(plan.p1[moves][:, 1] - plan.p0[moves][:, 1], PIXEL)
     # and none takes more than twice the time-optimal reversal 2 v / a
     v = PIXEL / DWELL
-    a = LIMITS['X']['acc_max'] * 1e12
+    a = LIMITS['X']['maxAccelerationUmPerUs2'] * 1e12
     assert plan.windows[moves].max() * DWELL <= 2 * (2 * v / a)

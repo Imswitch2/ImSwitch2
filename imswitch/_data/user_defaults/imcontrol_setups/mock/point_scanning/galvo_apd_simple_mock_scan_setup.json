@@ -1,14 +1,12 @@
 {
-  "__comment__": "Hardware-free setup for the SimplePointScan panel (scan.scanWidgetType \"Advanced\" with scan.cloak \"SimplePointScan\"): overview and acquisition point scanning on the Advanced scan path. Two APDs (counter-input detectors) and three gated lasers on a SIMULATED NIDAQ (nidaq.simulation = true), so overview, region, pixel size, dwell and laser channels can be tried with NO real hardware. X/Y are galvo-like smooth axes with the example_sted speed limits (vel_max 0.1 um/us, acc_max 1e-4 um/us^2) at 5 um/V over +-10 V, so they reach 100 um; Z is a piezo-like STEPPED axis. Both APDs image the same synthetic sample (mockSample); two of them let the panel's reference-detector choice be tried. scan.simplePointScan gives the objective NA the pixel slider's Nyquist end is computed from.",
+  "setupFormat": 2,
+  "// description": "Hardware-free setup for the SimplePointScan panel (scan.scanWidgetType \"Advanced\" with scan.cloak \"SimplePointScan\"): overview and acquisition point scanning on the Advanced scan path. Two APDs (counter-input detectors) and three gated lasers on a SIMULATED NIDAQ (nidaq.simulation = true), so overview, region, pixel size, dwell and laser channels can be tried with NO real hardware. X/Y are galvo-like smooth axes with the example_sted speed limits (maxVelocityUmPerUs 0.1 um/us, maxAccelerationUmPerUs2 1e-4 um/us^2) at 5 um/V over +-10 V, so they reach 100 um; Z is a piezo-like STEPPED axis. Both APDs image the same synthetic sample (mockSample); two of them let the panel's reference-detector choice be tried. scan.simplePointScan gives the objective NA the pixel slider's Nyquist end is computed from.",
   "detectors": {
     "APD": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr0",
         "terminal": "PFI0",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False",
         "mockSample": {
           "axes": {
             "X": 5.0,
@@ -22,16 +20,16 @@
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     },
     "APD 2": {
       "managerName": "APDManager",
       "managerProperties": {
         "ctrInputLine": "Dev1/ctr1",
         "terminal": "PFI12",
-        "displayRotation": "0",
-        "displayFlipX": "False",
-        "displayFlipY": "False",
         "mockSample": {
           "axes": {
             "X": 5.0,
@@ -45,7 +43,10 @@
       "analogChannel": null,
       "digitalLine": null,
       "forAcquisition": true,
-      "forFocusLock": false
+      "forFocusLock": false,
+      "displayRotation": 0,
+      "displayFlipX": false,
+      "displayFlipY": false
     }
   },
   "lasers": {
@@ -86,8 +87,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "X"
@@ -103,8 +104,8 @@
         "conversionFactor": 5.0,
         "minVolt": -10,
         "maxVolt": 10,
-        "vel_max": 0.1,
-        "acc_max": 0.0001
+        "maxVelocityUmPerUs": 0.1,
+        "maxAccelerationUmPerUs2": 0.0001
       },
       "axes": [
         "Y"
@@ -120,8 +121,8 @@
         "conversionFactor": 1.0,
         "minVolt": 0,
         "maxVolt": 10,
-        "vel_max": 1000.0,
-        "acc_max": 1000.0,
+        "maxVelocityUmPerUs": 1000.0,
+        "maxAccelerationUmPerUs2": 1000.0,
         "smoothScan": false
       },
       "axes": [

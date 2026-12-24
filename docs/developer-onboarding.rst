@@ -303,9 +303,9 @@ In your setup JSON:
      "detectors": {
        "Mock Camera": {
          "managerName": "AVManager",
+         "simulate": "always",
          "managerProperties": {
-           "cameraListIndex": "mock",
-           "avcam": {"exposure": 100, "gain": 1}
+           "cameraSettings": {"exposure": 100, "gain": 1}
          }
        }
      }

@@ -9,10 +9,18 @@ from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import (
     DeviceConnectionState, DeviceManagerStatusMixin,
 )
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 
 
 class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
-    """Manager for communication with Hamamatsu SLM with dvi connection"""
+    """Manager for communication with Hamamatsu SLM with dvi connection.
+
+    ``simulate`` (device setting): ``"off"`` (default) shows patterns on the
+    monitor ``monitorIdx`` and reports the SLM not found when that monitor
+    does not exist. ``"always"`` is a configured mock: no window is opened and
+    patterns are not shown. (``"onFailure"`` behaves as ``"off"``: a missing
+    display is reported, never replaced by a mock.)
+    """
     
     requires_device_connection: bool = False
 
@@ -30,9 +38,7 @@ class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.preferredMonitor = slmInfo.monitorIdx
 
-        self.mockermode = False
-        if slmInfo.managerProperties is not None:
-            self.mockermode = slmInfo.managerProperties.get("mockermode", False)
+        self.mockermode = simulationOf(slmInfo) == SIMULATE_ALWAYS
 
         if self.mockermode:
             self.__logger.info(

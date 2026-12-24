@@ -14,7 +14,7 @@ geometry, so a scale, a flip, a swap of axes, an offset and a rotation are all
 handled the same way the points are.
 
 Limits and bounds are read from the setup's positioners the way
-``NidaqScanEngine`` reads them: ``vel_max`` / ``acc_max`` from
+``NidaqScanEngine`` reads them: ``maxVelocityUmPerUs`` / ``maxAccelerationUmPerUs2`` from
 ``managerProperties``, and the reachable range as ``minVolt`` / ``maxVolt``
 times ``conversionFactor`` (the engine's ``_volts`` divides a position by the
 factor and compares the volts with the range; a ``Mock`` positioner is not
@@ -140,7 +140,7 @@ def scanner_mask(mask: np.ndarray, affine: GridAffine, pixel_um: float, margin_p
 def scanner_limits(setup_info, devices: Sequence[str]):
     """``(limits, bounds_um)`` of the scanners ``devices`` as the Nidaq scan engine reads them.
 
-    ``limits[device]`` = ``{'vel_max', 'acc_max'}`` from the positioner's
+    ``limits[device]`` = ``{'maxVelocityUmPerUs', 'maxAccelerationUmPerUs2'}`` from the positioner's
     ``managerProperties`` (µm/µs, µm/µs²; a missing one stays missing and
     the planner refuses it). ``bounds_um[device]`` = ``(minVolt, maxVolt) *
     conversionFactor`` sorted; absent for a ``Mock`` positioner or one with
@@ -154,7 +154,7 @@ def scanner_limits(setup_info, devices: Sequence[str]):
         if info is None:
             raise ScanRegionsError(f"The setup has no positioner {device!r} to scan with.")
         props = getattr(info, "managerProperties", None) or {}
-        limits[device] = {k: props.get(k) for k in ("vel_max", "acc_max")}
+        limits[device] = {k: props.get(k) for k in ("maxVelocityUmPerUs", "maxAccelerationUmPerUs2")}
         if "Mock" in str(device):
             continue
         low, high = props.get("minVolt"), props.get("maxVolt")

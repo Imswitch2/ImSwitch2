@@ -4,9 +4,8 @@
     "managerName": "PIStageManager",
     "managerProperties": {
       "device": "example",
-      "runtime_timeout_ms": 1,
-      "usb_description": "example",
-      "useMockOnFailure": true
+      "runtimeTimeoutMs": 1,
+      "usbDescription": "example"
     }
   }
 }

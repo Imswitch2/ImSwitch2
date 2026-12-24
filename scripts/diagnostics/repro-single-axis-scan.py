@@ -2,7 +2,7 @@
 
 Originally the crash reproduction; since the branch's fixes EVERY case below
 generates. With the real example_sted setup (ND-GalvoX conv 17.44, ND-GalvoY
-conv 16.63, ND-PiezoZ conv 1.0 / vel_max 1000 / acc_max 1000, smoothScan
+conv 16.63, ND-PiezoZ conv 1.0 / maxVelocityUmPerUs 1000 / maxAccelerationUmPerUs2 1000, smoothScan
 false since the Phase B fix -> Z-only runs as a stepped staircase):
 
 1. Z-piezo-only scan — used to crash at __add_start_end (np.min of the empty

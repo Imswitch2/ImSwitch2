@@ -26,16 +26,28 @@ wired to one by its ``analogChannel`` or ``digitalLine``.
 
 ``managerProperties``:
 
-- ``port`` (required): the board's serial port, or ``"simulated"`` for the
-  simulated board (``step_board.SimulatedStepBoard``);
+- ``port`` (required unless ``simulate`` is ``"always"``): the board's
+  serial port;
 - ``baudrate``, ``replyTimeoutS`` (required for a serial port): the link's
   rate, and how long a command waits for its answer;
-- ``simulatedBoard`` (required for ``"simulated"``): what the simulated board
-  declares -- ``gridNs`` (required), ``dacs`` (``{index: [minV, maxV]}``),
-  ``ttlLines``, ``maxSteps``, ``triggerIn``, ``triggerLatencyTicks``,
-  ``triggerMinTicks``, ``clockPpm``, ``dacBits`` (``{index: bits}``),
-  ``aliveTicks``, and ``actualTriggerLatencyTicks`` when it has a trigger
-  input whose latency it does not declare.
+- ``simulatedBoard`` (required when ``simulate`` is ``"always"``): what the
+  simulated board (``step_board.SimulatedStepBoard``)
+  declares -- ``timingGridNs`` (required, the timing grid in ns),
+  ``dacs`` (``{index: [minV, maxV]}``), ``digitalLineCount`` (the number of
+  TTL lines), ``maxSteps``, ``triggerIn``, ``triggerLatencyTicks``,
+  ``triggerMinTicks``, ``clockAccuracyPpm``, ``dacBits`` (``{index: bits}``),
+  ``aliveTicks`` (its heartbeat interval in ticks), ``board`` and ``firmware``
+  (the names it reports in ``*IDN?``, default ``"simulated"``), ``prologue``
+  (whether it supports a loop prologue and says so in ``*CAPS?``, default
+  true), and ``actualTriggerLatencyTicks`` when it has a trigger
+  input whose latency it does not declare. The spelling follows
+  ``SimulatedStepEngine`` where the meaning is the same (``clockAccuracyPpm``);
+  this board counts in ticks and indices instead of seconds and names.
+
+``simulate`` (device setting): ``"always"`` runs the simulated board and
+opens no port. ``"off"`` (the default) and ``"onFailure"`` use the serial
+port; the engine has no mock to fall back to, so a board that does not
+answer is reported unreachable either way.
 """
 
 from __future__ import annotations
@@ -48,6 +60,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from imswitch.imcontrol.model.scan_program.engine import (
     AnalogOut, EngineCapabilities, FeatureVerdict, IMPOSSIBLE, NATIVE, UNKNOWN,
     ScanEngineRefused,
@@ -144,17 +157,17 @@ class SerialTransport:
 
 def simulated_board(props) -> SimulatedStepBoard:
     """The simulated board a ``simulatedBoard`` property describes."""
-    if 'gridNs' not in props:
-        raise ValueError('simulatedBoard.gridNs is required (the board\'s timing grid, '
+    if 'timingGridNs' not in props:
+        raise ValueError('simulatedBoard.timingGridNs is required (the board\'s timing grid, '
                          'in nanoseconds).')
     caps = BoardCaps(
         board=str(props.get('board', SIMULATED)), firmware=str(props.get('firmware', SIMULATED)),
-        grid_ns=int(props['gridNs']),
+        grid_ns=int(props['timingGridNs']),
         dacs={int(i): (float(r[0]), float(r[1])) for i, r in (props.get('dacs') or {}).items()},
-        ttl_lines=int(props.get('ttlLines', 0)), max_steps=props.get('maxSteps'),
+        ttl_lines=int(props.get('digitalLineCount', 0)), max_steps=props.get('maxSteps'),
         trigger_in=bool(props.get('triggerIn', False)),
         trigger_latency_ticks=props.get('triggerLatencyTicks'),
-        trigger_min_ticks=props.get('triggerMinTicks'), clock_ppm=props.get('clockPpm'),
+        trigger_min_ticks=props.get('triggerMinTicks'), clock_ppm=props.get('clockAccuracyPpm'),
         dac_bits={int(i): int(b) for i, b in (props.get('dacBits') or {}).items()},
         alive_ticks=props.get('aliveTicks'), prologue=bool(props.get('prologue', True)))
     return SimulatedStepBoard(caps, latency_ticks=props.get('actualTriggerLatencyTicks'))
@@ -186,13 +199,14 @@ class StepProtocolScanEngine(StepEngineBase):
         self._transport = transport
         if transport is None:
             port = props.get('port')
-            if not port:
+            simulated = simulationOf(engineInfo) == SIMULATE_ALWAYS
+            if not port and not simulated:
                 raise ValueError(f'{name}: managerProperties.port is required (a serial port, '
-                                 f'or "{SIMULATED}").')
-            if port == SIMULATED:
+                                 f'or simulate "always" with a simulatedBoard).')
+            if simulated:
                 if 'simulatedBoard' not in props:
-                    raise ValueError(f'{name}: managerProperties.simulatedBoard is required on '
-                                     'the simulated port (what the board declares).')
+                    raise ValueError(f'{name}: managerProperties.simulatedBoard is required '
+                                     'when simulate is "always" (what the board declares).')
                 self._transport = SimulatedTransport(simulated_board(props['simulatedBoard']))
             else:
                 baudrate, replyTimeout = props.get('baudrate'), props.get('replyTimeoutS')

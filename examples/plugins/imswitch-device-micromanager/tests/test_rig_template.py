@@ -60,7 +60,7 @@ def test_the_two_entries_are_the_same_camera_through_two_drivers():
     data = _data()
     native = data["detectors"][NATIVE]
     bridged = data["disabledDevices"]["detectors"][BRIDGED]
-    assert native["managerName"] == "HamamatsuManager" and native["managerProperties"]["cameraListIndex"] == 0
+    assert native["managerName"] == "HamamatsuManager" and native["managerProperties"]["index"] == 0
     assert bridged["managerName"] == "micromanager.camera"
     props = bridged["managerProperties"]
     assert (props["rs232device"], props["label"], props["adapter"], props["device"]) == (
