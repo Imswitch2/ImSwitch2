@@ -221,6 +221,23 @@ def histogram_bins_for_period(binwidth_ps, laser_rep_rate_mhz) -> int:
     return max(1, int(math.ceil(period_ps / max(1e-9, float(binwidth_ps)))))
 
 
+def refuse_trajectory(name, scanInfoDict):
+    """A trajectory is refused before the card is armed: the FLIM image is
+    assembled from a raster's line pulses, and a trajectory has measurement
+    windows on a path, no lines (docs/expert-scanning.rst,
+    trajectory-time-tagger, for what supporting it takes)."""
+    info = scanInfoDict or {}
+    participants = info.get(PARTICIPANTS_KEY)
+    if participants is not None and name not in participants:
+        return                       # a scan it takes no part in: not its to refuse
+    if info.get('trajectory'):
+        raise RuntimeError(
+            f'{name}: the Time Tagger does not measure trajectories yet: it builds its '
+            'image from the line pulses of a raster, and a trajectory has measurement '
+            'windows along a path, not lines. Measure the trajectory with an APD or a PMT, '
+            'or scan a raster with the Time Tagger.')
+
+
 class SwabianTimeTaggerManager(TimeResolvedDetectorMixin, DetectorManager):
     #: ``LiveProducts`` for every frame the worker publishes (previews and the
     #: final frame), emitted on the manager's thread; never carries the cube.
@@ -1344,6 +1361,7 @@ class SwabianTimeTaggerManager(TimeResolvedDetectorMixin, DetectorManager):
         try:
             # It builds its image from line pulses in time order; placing
             # interleaved or serpentine visits is not implemented for it.
+            refuse_trajectory(self.name, scanInfoDict)
             require_forward(self.name, scanInfoDict)
             self.initiateScan(scanInfoDict, signalDict)
         except Exception as error:
