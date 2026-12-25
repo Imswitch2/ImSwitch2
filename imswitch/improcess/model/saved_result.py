@@ -323,6 +323,53 @@ def load_saved_result(
     return _mark_restored(result, path, session_origin)
 
 
+def load_saved_non_image_result(path: str | Path):
+    """A saved points, table, curve, value, event or tracks result as the
+    type that wrote it; ``None`` when ``path`` is an image, a recording or
+    anything else (the ordinary loader then takes it).
+
+    For the ordinary open path (File > Open, Quick load, a dropped file):
+    without this, only a Session brought such a file back as what it was; the
+    ordinary loader showed a points file as a picture of its coordinate table
+    and had no image to show for a curve. Raises ``ValueError`` when the file
+    says it is such a result and cannot be read.
+    """
+    from imswitch.improcess.model.result_io import format_for_path
+
+    path = Path(path).expanduser().resolve()
+    if format_for_path(path, default="") not in ("hdf5", "zarr"):
+        return None
+    try:
+        document = read_provenance(path)
+    except Exception:
+        return None
+    restored = _load_non_image_result(path, document)
+    if restored is not None:
+        return _mark_restored(restored, path, None)
+    if _root_kind(path) != "curve":
+        return None
+    # A curve is written by the image writer (see _as_curve).
+    restored = load_saved_result(path)
+    if getattr(restored, "kind", None) == "curve":
+        return restored
+    backing = getattr(restored, "_session_backing_data_obj", None)
+    if backing is not None:
+        backing.checkAndUnloadData()
+    return None
+
+
+def _root_kind(path: Path):
+    """The ``kind`` a saved result's container names at its root, or None."""
+    from imswitch.improcess.model.container_io import open_container
+    from imswitch.improcess.model.result_io import format_for_path
+
+    try:
+        with open_container(path, format_for_path(path, default=""), "r") as container:
+            return _decode_annotation(container.attr("kind"))
+    except Exception:
+        return None
+
+
 def _mark_restored(result, path: Path, session_origin: str | None):
     result._session_saved_path = str(path)
     result._session_restored = True
@@ -333,4 +380,6 @@ def _mark_restored(result, path: Path, session_origin: str | None):
     return result
 
 
-__all__ = ["load_saved_result", "read_saved_result_metadata"]
+__all__ = [
+    "load_saved_non_image_result", "load_saved_result", "read_saved_result_metadata",
+]

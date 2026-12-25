@@ -117,6 +117,26 @@ def test_it_sits_under_the_live_layer_and_is_an_ordinary_layer(rig):
     assert _frozen(rig) is None
 
 
+def test_the_view_is_fitted_to_the_map_and_the_acquisition(rig):
+    """A point-scan frame does not re-fit the view, so it stayed where the
+    overview had been: the map (now partly at negative coordinates) cut off,
+    the acquisition in a corner."""
+    _overviewRan(rig)
+    rig.viewer.reset_view()
+    before = tuple(rig.viewer.camera.center)
+    _show(rig, np.zeros((40, 40)), _acquisition(rig))
+    rig.widget._pollFrozen()
+    low, high = np.asarray(rig.viewer.layers.extent.world)[:, -2:]
+    assert low.min() < 0                                       # the map lies around the acquisition
+    assert tuple(rig.viewer.camera.center)[-2:] == pytest.approx(tuple((low + high) / 2))
+    assert tuple(rig.viewer.camera.center) != pytest.approx(before)
+    # In 3D the camera is the user's.
+    rig.viewer.dims.ndisplay = 3
+    rig.viewer.camera.center = (0.0, 1.0, 2.0)
+    rig.widget.frozenOverview()._fitView()
+    assert tuple(rig.viewer.camera.center) == pytest.approx((0.0, 1.0, 2.0))
+
+
 def test_it_follows_the_acquisition_when_the_region_changes(rig):
     _overviewRan(rig)
     first = _acquisition(rig)

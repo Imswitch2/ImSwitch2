@@ -6,7 +6,7 @@ controller feeds it. What each state means is in
 ``imswitch/imcontrol/model/emission_state.py``.
 """
 
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.view.guitools import theme_tokens as tokens
 
@@ -65,6 +65,7 @@ class EmissionIndicator(QtWidgets.QFrame):
                 f'QLabel#emissionSwatch {{ background-color: {colour or tokens.TEXT};'
                 f' border: 1px solid {tokens.TEXT}; border-radius: 5px; }}')
             self._layout.insertWidget(len(self._swatches), swatch)
+            swatch.show()  # counted in the size hint now, not an event later
             self._swatches.append(swatch)
         self._label.setText(summary)
         fill, border, text = _FRAME.get(kind, _FRAME['unknown'])
@@ -75,6 +76,22 @@ class EmissionIndicator(QtWidgets.QFrame):
             f' QLabel {{ color: {text}; font-size: 12px; font-weight: bold; }}')
         self.setToolTip(f'{details}\n\n{_TOOLTIP}' if details else _TOOLTIP)
         self.setAccessibleDescription(details or summary)
+        self._fitInMenuBar()
+
+    def _fitInMenuBar(self):
+        """A menu bar sizes its corner widget when the bar itself is resized,
+        not when the widget's text grows: without this the indicator keeps the
+        width of 'Lasers off' and 'Laser on: 640' is cut to 'Laser o'."""
+        menuBar = self.parentWidget()
+        if not isinstance(menuBar, QtWidgets.QMenuBar):
+            return
+        # The new style sheet (bold text) must be in the size hint first.
+        for widget in (self, self._label):
+            widget.style().unpolish(widget)
+            widget.ensurePolished()
+        self.updateGeometry()
+        QtWidgets.QApplication.sendEvent(
+            menuBar, QtGui.QResizeEvent(menuBar.size(), menuBar.size()))
 
     def kind(self):
         return self._kind

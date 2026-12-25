@@ -554,7 +554,8 @@ With ``h5py``::
         frame = json.loads(f.attrs["metadata"])["frame"]
 
 **Reopening.**  A saved result that is not an image opens as what it was: from
-the Session's result list, points come back as points in their frame with
+the Session's result list, *File → Quick load data…* or a dropped file,
+points come back as points in their frame with
 their columns, a value as a value, a curve in the Graph panel and not as a
 one-pixel-high image.  An FRC, colocalization or PSF file comes back as a
 *measurement*: its graphs and its table, without the analysis panel that

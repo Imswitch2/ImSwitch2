@@ -135,6 +135,7 @@ class FrozenOverview:
                 layer.affine = liveAffine @ matrix
             self._placed = scan_placement(shown)
             self._liveAffine = liveAffine
+            self._fitView()
         return ''
 
     @staticmethod
@@ -178,3 +179,17 @@ class FrozenOverview:
         self._layer = layer
         self._source = captured.shown
         self._liveAffine = liveAffine
+        self._fitView()
+
+    def _fitView(self):
+        """Show the whole map with the acquisition on it. The acquisition is
+        drawn from the world origin and the map lies around it, partly at
+        negative coordinates; a point-scan frame never re-fits the view by
+        itself, so the view stayed on the overview's old place: the map cut
+        off at the top left, the acquisition in a corner. Only in 2D: in 3D
+        the camera is the user's."""
+        try:
+            if int(self._viewer.dims.ndisplay) == 2:
+                self._viewer.reset_view()
+        except Exception:  # noqa: BLE001 - a view that cannot be fitted stays as it is
+            pass
