@@ -100,6 +100,37 @@ def _route_as_current(controller, data_obj) -> str:
     return 'empty'
 
 
+def _load_saved_result_as_result(controller, dataPath) -> str | None:
+    """Open a saved non-image result straight into the reconstruction list,
+    as a Session does; None when ``dataPath`` is not one. A function over the
+    controller, not a method: ``_loadFromPath`` is also run on stand-ins."""
+    from imswitch.improcess.model.saved_result import load_saved_non_image_result
+
+    def say(message):
+        signal = getattr(getattr(controller, '_commChannel', None), 'sigStatusMessage', None)
+        if signal is not None:
+            signal.emit(str(message))
+
+    name = os.path.basename(str(dataPath).rstrip('/\\')) or str(dataPath)
+    try:
+        result = load_saved_non_image_result(dataPath)
+    except Exception as exc:
+        controller._logger.error(f"Could not open {dataPath}: {exc}")
+        say(f"Could not open {name}: {exc}")
+        return 'empty'
+    if result is None:
+        return None
+    reconstructionController = getattr(controller._main, 'reconstructionController', None)
+    if reconstructionController is None:
+        controller._logger.error("No reconstruction controller available to receive the result")
+        return 'empty'
+    reconstructionController.resultProduced(result, result.name)
+    kind = str(getattr(result, 'kind', '') or 'result')
+    say(f"Opened {name} as a saved {kind} result")
+    controller._logger.info(f"Opened {name} as a saved {kind} result")
+    return 'current'
+
+
 class FileIOController(ImProcessWidgetController):
     """Owns all file-I/O and save logic: data-folder / save-folder state, the
     QuickLoad / drag-drop / picker flow, and the save-reconstruction /
@@ -496,6 +527,13 @@ class FileIOController(ImProcessWidgetController):
         # schema marker and opened as a metadata source for run reconstructors.
         if is_measurement_run_file(dataPath):
             return self._loadMeasurementRunAsCurrent(dataPath)
+
+        # A saved result that is not an image (points, a table, a curve, a
+        # value, tracks) says so in its marker: it goes to the results as
+        # what it was, not to the image loader as the arrays it is made of.
+        savedOutcome = _load_saved_result_as_result(self, dataPath)
+        if savedOutcome is not None:
+            return savedOutcome
 
         try:
             specs = self._activeSourceSpecs()

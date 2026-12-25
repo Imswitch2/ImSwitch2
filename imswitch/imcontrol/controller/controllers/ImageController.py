@@ -249,7 +249,9 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 follow = plane if model is None else model.followPlane(detectorName)
                 self._widget.followLivePlane(detectorName, follow)
             if detectorName in self.__dict__.get('_levelPending', ()):
-                self._levelFirstRealFrame(detectorName, display_im, plane)
+                self._levelFirstRealFrame(detectorName, display_im, plane, geometry)
+            elif detectorName in self.__dict__.get('_levelFilling', ()):
+                self._levelWhileFilling(detectorName, display_im, plane, geometry)
 
     # -- scans: the plane being written, the first frame's levels --------------
 
@@ -281,12 +283,27 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             fast = (False,) * len(plane)
         return plane, fast
 
-    def _levelFirstRealFrame(self, detectorName, image, plane):
-        """Level a scan-driven detector once per run, on the first frame with
+    def _levelFirstRealFrame(self, detectorName, image, plane, geometry=None):
+        """Level a scan-driven detector on the first frame of a run with
         pixels in it (the empty frame published at build has none), from the
         filled pixels of the plane being written -- not from the unfilled
-        zeros, and not again during the run: the levels are the user's after
-        that (Auto levels, the levels box)."""
+        zeros. The first lines of an image are rarely what the image holds
+        (background above the cells: every cell then showed saturated), so
+        the levels follow the image until it is complete
+        (:meth:`_levelWhileFilling`); after that they are the user's (Auto
+        levels, the levels box)."""
+        levels = self._filledLevels(image, plane)
+        if levels is None:
+            return
+        self._levelPending.discard(detectorName)
+        self._widget.setImageDisplayLevels(detectorName, *levels)
+        key = self._fillKey(geometry)
+        if key is not None:
+            self.__dict__.setdefault('_levelFilling', {})[detectorName] = (
+                key, self._shownLevels(detectorName))
+
+    @staticmethod
+    def _filledLevels(image, plane):
         sample = image
         if plane:
             try:
@@ -296,10 +313,49 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         levels = filled_auto_levels(sample)
         if levels is None and sample is not image:
             levels = filled_auto_levels(image)      # the plane is still empty
-        if levels is None:
+        return levels
+
+    @staticmethod
+    def _fillKey(geometry):
+        """``(run, iteration)`` of a frame whose scan says which image of
+        which run it is; None for a scan that does not (its levels are set
+        once, as before: nothing tells when its first image is complete)."""
+        run = getattr(geometry, 'run', None)
+        iteration = getattr(geometry, 'iteration', None)
+        if run is None or iteration is None:
+            return None
+        return run, iteration
+
+    def _shownLevels(self, detectorName):
+        get = getattr(self._widget, 'getImageDisplayLevels', None)
+        try:
+            levels = get(detectorName) if get is not None else None
+            return None if levels is None else tuple(float(v) for v in levels)
+        except Exception:  # noqa: BLE001 - no layer: nothing to compare with
+            return None
+
+    def _levelWhileFilling(self, detectorName, image, plane, geometry, *, last=False):
+        """Fit the levels again while the first image of a run is written.
+        Ends with the first frame of the next image (the storage is
+        overwritten in place, so that frame still shows the whole first
+        image), with the run, or as soon as the levels are not the ones set
+        here: then the user has chosen them."""
+        filling = self.__dict__.get('_levelFilling', {})
+        entry = filling.get(detectorName)
+        if entry is None:
             return
-        self._levelPending.discard(detectorName)
-        self._widget.setImageDisplayLevels(detectorName, *levels)
+        key, applied = entry
+        if applied is None or self._shownLevels(detectorName) != applied:
+            del filling[detectorName]
+            return
+        last = last or self._fillKey(geometry) != key
+        levels = self._filledLevels(image, None if last else plane)
+        if levels is not None:
+            self._widget.setImageDisplayLevels(detectorName, *levels)
+        if last:
+            del filling[detectorName]
+        else:
+            filling[detectorName] = (key, self._shownLevels(detectorName))
 
     def _scanDrivenDetectorNames(self):
         """The acquisition detectors a scan drives (APD, PMT, Time Tagger)."""
@@ -310,6 +366,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
 
     def _onScanRunStarting(self):
         self._levelPending = self._scanDrivenDetectorNames()
+        self.__dict__['_levelFilling'] = {}
         model = self.__dict__.get('_liveLayers')
         if model is not None:
             model.runStarting()
@@ -318,6 +375,13 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
 
     def _onScanRunEnded(self):
         self._levelPending = set()
+        # A run of one image (Acquire) has no next image to end the fit on.
+        for detectorName in list(self.__dict__.get('_levelFilling', {})):
+            image = self._widget.getImage(detectorName)
+            if image is None:
+                self._levelFilling.pop(detectorName, None)
+            else:
+                self._levelWhileFilling(detectorName, image, None, None, last=True)
         model = self.__dict__.get('_liveLayers')
         if model is not None:
             model.runEnded()

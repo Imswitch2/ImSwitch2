@@ -110,6 +110,34 @@ def test_indicator_states(qtbot):
     assert 'commanded state' in indicator.toolTip()
 
 
+@pytest.mark.parametrize('shownBeforeState', [True, False])
+def test_indicator_in_a_menu_bar_grows_with_its_text(qtbot, shownBeforeState):
+    """A menu bar sizes its corner widget only when the bar is resized: the
+    indicator kept the width of 'Lasers off' and cut 'Laser on: 640' off."""
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    window.menuBar().addMenu('File')
+    indicator = EmissionIndicator()
+    window.menuBar().setCornerWidget(indicator, QtCore.Qt.TopRightCorner)
+    indicator.hide()                      # as ImConMainView mounts it
+    window.resize(900, 300)
+    window.show()
+    lasers = [('405 (ON)', '#8200c8'), ('488 (EXC)', '#00ffff')]
+    if shownBeforeState:
+        indicator.show()
+    indicator.setState('on', lasers, 'Lasers on: 405 (ON), 488 (EXC)')
+    indicator.show()
+    QtWidgets.QApplication.processEvents()
+    assert indicator.width() >= indicator.sizeHint().width()
+    assert indicator.geometry().right() <= window.menuBar().width()
+    indicator.setState('off', [], 'Lasers off')
+    QtWidgets.QApplication.processEvents()
+    narrow = indicator.width()
+    indicator.setState('scan', [], 'Scan running')
+    QtWidgets.QApplication.processEvents()
+    assert indicator.width() >= indicator.sizeHint().width() > narrow
+
+
 def test_bridge_loads_current_state_and_follows_changes(qtbot):
     attrs = SharedAttributes()
     attrs[_key('488')] = True

@@ -21,7 +21,7 @@ from imswitch.improcess.model.save_protocol import (
     UnsupportedSaveFormat, dialog_filter, format_for_result, resolve_save_target,
     save_choices_for, save_suffix, supported_formats,
 )
-from imswitch.improcess.model.saved_result import load_saved_result
+from imswitch.improcess.model.saved_result import load_saved_non_image_result, load_saved_result
 
 CONTAINERS = [("hdf5", ".h5"), ("zarr", ".zarr")]
 
@@ -527,3 +527,80 @@ def test_points_measured_on_a_session_recording_are_found_again_under_it(tmp_pat
     assert type(back) is PointsResult and back.frame == "detector:CAM" and back.count == 2
     np.testing.assert_allclose(back.coordinates, points.coordinates)
     assert set(points.properties) == set(back.properties)
+
+
+# --------------------------------------------------------------------------
+# the ordinary open path (File > Open, Quick load, a dropped file)
+# --------------------------------------------------------------------------
+
+def _fileIO():
+    """A FileIOController with only what ``_loadFromPath`` touches before it
+    reaches the image loader (as test_smlm_import_wiring.py builds it)."""
+    from imswitch.improcess.controller.FileIOController import FileIOController
+
+    instance = FileIOController.__new__(FileIOController)
+    published, said, errors = [], [], []
+    instance._main = SimpleNamespace(
+        reconstructionController=SimpleNamespace(
+            resultProduced=lambda result, name: published.append((result, name))),
+        _currentDataObj=None, _activeReconstructor=None,
+    )
+    instance._logger = SimpleNamespace(
+        debug=lambda *a, **k: None, info=lambda *a, **k: None,
+        warning=lambda *a, **k: None, error=lambda *a, **k: errors.append(a[0] if a else ""),
+    )
+    instance._commChannel = SimpleNamespace(
+        sigStatusMessage=SimpleNamespace(emit=said.append))
+    return instance, published, said, errors
+
+
+@pytest.mark.parametrize("fmt, suffix", CONTAINERS)
+def test_quick_load_opens_a_saved_result_as_what_it_was(tmp_path, fmt, suffix):
+    """Only a Session did: the ordinary loader showed a points file as a
+    2-column image of its coordinates and found no image in a measurement."""
+    made = {
+        "p": _points(),
+        "m": _measurement(),
+        "v": ValueResult("focus", 3.5, unit="um"),
+        "c": CurveResult("mean", np.array([1.0, 2.0, 4.0], dtype=np.float32), ["T"]),
+    }
+    for stem, result in made.items():
+        result.save(tmp_path / f"{stem}{suffix}", fmt)
+    controller, published, said, errors = _fileIO()
+
+    for stem, result in made.items():
+        outcome = controller._loadFromPath(str(tmp_path / f"{stem}{suffix}"), prefer_as_current=True)
+        assert outcome == "current"
+        back, name = published[-1]
+        assert type(back) is type(result) and back.kind == result.kind and name == result.name
+        assert back.result_uid == result.result_uid
+        assert back._session_restored                      # on disk already: never autosaved again
+        assert said[-1] == f"Opened {stem}{suffix} as a saved {result.kind} result"
+    assert len(published) == len(made) and not errors
+    np.testing.assert_array_equal(published[0][0].coordinates, made["p"].coordinates)
+
+
+@pytest.mark.parametrize("fmt, suffix", CONTAINERS)
+def test_an_image_or_a_recording_is_left_to_the_image_loader(tmp_path, fmt, suffix):
+    from imswitch.improcess.model.array_result import ArrayProcessingResult
+
+    image = ArrayProcessingResult("img", np.arange(12.0).reshape(3, 4), ["Y", "X"])
+    image.save(tmp_path / f"i{suffix}", fmt)
+    assert load_saved_non_image_result(tmp_path / f"i{suffix}") is None
+    with h5py.File(tmp_path / "rec.hdf5", "w") as handle:      # a file with no marker at all
+        handle.create_dataset("Camera", data=np.zeros((2, 4, 4), np.uint16))
+    assert load_saved_non_image_result(tmp_path / "rec.hdf5") is None
+    assert load_saved_non_image_result(tmp_path / "missing.h5") is None
+    assert load_saved_non_image_result(tmp_path / "table.csv") is None
+
+
+def test_quick_load_says_so_when_a_saved_result_is_damaged(tmp_path):
+    path = tmp_path / "p.h5"
+    _points().save(path, "hdf5")
+    with h5py.File(path, "a") as handle:
+        del handle["coordinates"]
+    controller, published, said, errors = _fileIO()
+
+    assert controller._loadFromPath(str(path)) == "empty"
+    assert not published and errors
+    assert said[-1].startswith("Could not open p.h5: p.h5 is a saved PointsResult result")

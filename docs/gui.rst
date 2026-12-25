@@ -820,9 +820,12 @@ in the detector's ``managerProperties``, 50 ms by default) -- z stacks, time
 series and scans with line steps included.  The layer takes the new scan's
 shape when the scan is built, before the first pixel, so a scan with other
 dimensions than the last one is visible from its first line.  A scan-driven
-detector (APD, PMT, Time Tagger) is levelled once per run, on its first frame
-with data, from the pixels already filled (the empty rest is ignored); after
-that the levels are yours -- **Auto levels** (Ctrl+U) levels again.
+detector (APD, PMT, Time Tagger) is levelled once per run, from its first frame
+with data, from the pixels already filled (the empty rest is ignored). On the
+Simple point scan panel the levels then follow the image until the first image
+of the run is complete, so they do not stay fitted to its first lines; after
+that, or as soon as you set them, the levels are yours -- **Auto levels**
+(Ctrl+U) levels again.
 
 .. image:: ./images/auto/mock-View.png
    :align: center
@@ -2157,7 +2160,8 @@ its header switches between the two, on the same scan.
   **Acquisition** and the acquired region shows, the last overview frame
   stays in the viewer as the layer ``Overview (frozen)``, under the live image
   and placed where it was scanned (both scans' positions are in scanner
-  micrometres, so no calibration is involved). Right-click entries and the
+  micrometres, so no calibration is involved). The view is then fitted to the
+  map and the acquisition together. Right-click entries and the
   drawn rectangle work on it as on the live image. The next overview replaces
   it; hide or delete it like any layer (a deleted one is not brought back). It
   is a copy for looking at: it changes nothing a detector records. It is kept
